@@ -275,6 +275,7 @@ async fn get_root_uuid(data: web::Data<AppState>) -> impl Responder {
     )
 )]
 #[get("/ambient_material")]
+#[allow(clippy::future_not_send)]
 async fn get_ambient_material(
     data: web::Data<AppState>,
     req: HttpRequest,

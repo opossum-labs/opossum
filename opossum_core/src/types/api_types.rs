@@ -1115,7 +1115,7 @@ pub enum PositioningMark {
 }
 
 /// A node marked by a positioning run.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, ToSchema)]
 pub struct NodeMark {
     /// The node's UUID.
     pub uid: Uuid,
