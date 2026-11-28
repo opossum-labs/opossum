@@ -12,8 +12,8 @@ pub mod propagation_strategy;
 pub mod raytrace;
 
 use crate::{
-    error::OpmResult, gain::PumpScenario, nodes::NodeGroup,
-    reporting::analysis_report::AnalysisReport,
+    error::OpmResult, gain::PumpScenario, material::Material, nodes::NodeGroup,
+    properties::proptype::AssetRef, reporting::analysis_report::AnalysisReport,
 };
 pub use analyzable::Analyzable;
 pub use energy::EnergyConfig;
@@ -131,6 +131,15 @@ impl AnalyzerType {
                 light.set_positioning_run(true);
                 Some(light)
             }
+        }
+    }
+    /// Returns the ambient medium this analysis traces its light through, to resolve or embed it in
+    /// place, or `None` for an analysis that defines none, as an energy analysis.
+    pub(crate) const fn ambient_material_mut(&mut self) -> Option<&mut AssetRef<Material>> {
+        match self {
+            Self::Energy(_) => None,
+            Self::RayTrace(config) => Some(config.ambient_material_mut()),
+            Self::GhostFocus(config) => Some(config.ambient_material_mut()),
         }
     }
     /// Whether this analysis defines its light as rays, which can be traced and drawn, and has to

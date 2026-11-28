@@ -231,6 +231,10 @@ impl RayTraceConfig {
     pub fn set_ambient_material_ref(&mut self, asset: AssetRef<Material>) {
         self.ambient_material = asset;
     }
+    /// Returns the raw [`AssetRef`] of the ambient material, to resolve or embed it in place.
+    pub(crate) const fn ambient_material_mut(&mut self) -> &mut AssetRef<Material> {
+        &mut self.ambient_material
+    }
     /// Mark this config as driving the geometry-positioning run.
     ///
     /// When set, [`PropagationStrategy::is_positioning_run`] returns `true` and gain models skip
