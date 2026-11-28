@@ -178,7 +178,9 @@ mod test {
         core_optics::{OpticNode, OpticNodeExt, node_attr::NodePositioning},
         degree,
         geometry::{Extruded, SurfaceGeometry},
-        joule, millimeter, nanometer,
+        joule,
+        material::default_reference_wavelength,
+        millimeter, nanometer,
         nodes::{
             BeamSplitter, EnergyMeter, IdealFilter, Lens, NodeGroup, ReflectiveGrating, SourcePort,
             ThinMirror, round_collimated_ray_builder,
@@ -339,11 +341,18 @@ mod test {
             Extruded::REAR,
             &CoatingConstantR::new(percent!(100.0))?.into(),
         )?;
-        // An uncoated face reflects by the index of the lens behind it: 4 % for n = 1.5.
+        // An uncoated face reflects by the index of the lens behind it, at the wavelength glass is
+        // drawn at: R = ((n - 1) / (n + 1))², about 4 % for glass.
         lens.set_coating(Extruded::FRONT, &CoatingType::Fresnel)?;
+        let n = lens
+            .material()?
+            .as_inline()
+            .ok_or_else(|| OpossumError::Other("the lens holds no material of its own".into()))?
+            .refractive_index(default_reference_wavelength())?;
+        let fresnel = ((n - 1.0) / (n + 1.0)).powi(2);
         let materials = patch_materials(&lens)?;
-        // front, rear, lateral face
-        assert_drawn_as(&materials[0], 0.04, 0.712);
+        // front, rear, lateral face; glass is the more opaque the more it reflects
+        assert_drawn_as(&materials[0], fresnel, 0.3_f64.mul_add(fresnel, 0.7));
         assert_drawn_as(&materials[1], 1.0, 1.0);
         assert_drawn_as(&materials[2], 0.0, 0.7);
         Ok(())
