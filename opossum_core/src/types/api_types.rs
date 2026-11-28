@@ -1098,6 +1098,29 @@ pub struct PositioningSummary {
     /// Where the run placed each node it placed, those inside groups included.
     #[serde(default)]
     pub placements: Vec<NodePlacement>,
+    /// The nodes an editor highlights: the node the run stopped at, the nodes it left unplaced,
+    /// and every group holding one of them, the top-level group included.
+    #[serde(default)]
+    pub marks: Vec<NodeMark>,
+}
+
+/// What a positioning run left wrong at a node, the worse last: a group holding nodes of both
+/// kinds is marked with the worse.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ToSchema)]
+pub enum PositioningMark {
+    /// The run did not place the node, or holds a node it did not place.
+    Unplaced,
+    /// The run stopped at the node, or at a node it holds.
+    Stopped,
+}
+
+/// A node marked by a positioning run.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
+pub struct NodeMark {
+    /// The node's UUID.
+    pub uid: Uuid,
+    /// What the run left wrong at it.
+    pub mark: PositioningMark,
 }
 
 /// Where a positioning run placed one node.

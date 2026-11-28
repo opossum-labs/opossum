@@ -155,12 +155,13 @@ pub fn map_port(
     Ok(())
 }
 
-/// The chain of group ids from `uuid` up to (and including) the scenery root: `[uuid, parent, ..., root]`.
+/// The chain from `uuid` through the groups holding it up to (and including) the scenery root:
+/// `[uuid, parent, ..., root]`.
 ///
 /// # Errors
 ///
 /// Returns an error if `uuid` (or an ancestor of it) doesn't resolve to a node in `scenery`.
-fn ancestor_chain(scenery: &NodeGroup, uuid: Uuid) -> OpmResult<Vec<Uuid>> {
+pub fn ancestor_chain(scenery: &NodeGroup, uuid: Uuid) -> OpmResult<Vec<Uuid>> {
     let root = scenery.node_attr().uuid();
     let mut chain = vec![uuid];
     let mut current = uuid;

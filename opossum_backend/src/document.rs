@@ -4,7 +4,8 @@ use crate::{
     drawn_light::{DigestedFile, DrawnLight},
     error::BackEndErrorResponse,
     helper_functions::{
-        Ron, analyzer_mut_or_404, apply_and_push_undo, connect_infos, ron_or_json_response,
+        Ron, analyzer_mut_or_404, ancestor_chain, apply_and_push_undo, connect_infos,
+        ron_or_json_response,
     },
     sse_logger::SENDER,
     undo::{
@@ -23,11 +24,12 @@ use opossum_core::{
     core_optics::node_attr::HasNodeAttr,
     error::{OpmResult, OpossumError},
     material::Material,
+    nodes::NodeGroup,
     opm_document::{OpmDocument, PositioningRun},
     types::api_types::{
-        DocumentChange, ErrorResponse, JumpTarget, LoadDocumentResponse, NodePlacement,
-        PositionUpdate, PositioningSummary, SceneAnalyzer, SceneManifest, UndoRedoResponse,
-        UpdateNodeRequest, ViewportChangeRequest,
+        DocumentChange, ErrorResponse, JumpTarget, LoadDocumentResponse, NodeMark, NodePlacement,
+        PositionUpdate, PositioningMark, PositioningSummary, SceneAnalyzer, SceneManifest,
+        UndoRedoResponse, UpdateNodeRequest, ViewportChangeRequest,
     },
 };
 use opossum_scene::{
@@ -35,7 +37,7 @@ use opossum_scene::{
     manifest_of, scene_glb, source_wavelength_range,
 };
 use serde::Deserialize;
-use std::{path::PathBuf, str::FromStr, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, str::FromStr, sync::Arc};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use utoipa::IntoParams;
@@ -423,37 +425,72 @@ async fn get_scene_manifest(
 /// same positioning run the 3D view draws, made once per change of the model.
 ///
 /// A distance into a reference usually places nothing, as the reference takes the placement of
-/// the node it refers to, so an editor offers it only where the list names it. A model without a
-/// source port cannot be positioned at all; it lists no connections, no reason and no placements:
-/// that is a model still being built.
+/// the node it refers to, so an editor offers it only where the list names it. The marks name the
+/// node the positioning stopped at, the nodes it left unplaced and every group holding one of
+/// them. A model without a source port cannot be positioned at all; it lists no connections, no
+/// reason, no placements and no marks: that is a model still being built.
 #[utoipa::path(tag = "document",
     responses(
-        (status = 200, description = "what the positioning of the model found", body = PositioningSummary)
+        (status = 200, description = "what the positioning of the model found", body = PositioningSummary),
+        (status = 400, description = "a node of the positioning is missing in the model", body = ErrorResponse)
     )
 )]
 #[get("/positioning")]
-async fn get_positioning(data: web::Data<AppState>) -> impl Responder {
+async fn get_positioning(
+    data: web::Data<AppState>,
+) -> Result<Json<PositioningSummary>, BackEndErrorResponse> {
     let document = data.document.lock();
     let run = data.last_positioning.lock().run_for(&document);
-    let summary = (*run).as_ref().map_or_else(
-        |_| PositioningSummary::default(),
-        |run| PositioningSummary {
-            connections_placing_by_distance: Some(connect_infos(
-                document.scenery(),
-                &run.connections_placing_by_distance(),
-            )),
-            stop_reason: run.positioned_scenery().err().map(|e| e.to_string()),
-            placements: run
-                .placements()
-                .into_iter()
-                .filter_map(|(uid, placement)| {
-                    placement.map(|placement| NodePlacement { uid, placement })
-                })
-                .collect(),
-        },
-    );
+    let Ok(run) = (*run).as_ref() else {
+        return Ok(Json(PositioningSummary::default()));
+    };
+    let summary = PositioningSummary {
+        connections_placing_by_distance: Some(connect_infos(
+            document.scenery(),
+            &run.connections_placing_by_distance(),
+        )),
+        stop_reason: run.positioned_scenery().err().map(|e| e.to_string()),
+        placements: run
+            .placements()
+            .into_iter()
+            .filter_map(|(uid, placement)| {
+                placement.map(|placement| NodePlacement { uid, placement })
+            })
+            .collect(),
+        marks: positioning_marks(document.scenery(), run)?,
+    };
     drop(document);
-    Json(summary)
+    Ok(Json(summary))
+}
+
+/// Marks what a positioning run left wrong: the node it stopped at and the nodes it left
+/// unplaced, each together with every group of `scenery` holding it; a node or group that both
+/// would mark gets the worse.
+///
+/// # Errors
+///
+/// This function returns an error if a node of the run is missing in `scenery`.
+fn positioning_marks(scenery: &NodeGroup, run: &PositioningRun) -> OpmResult<Vec<NodeMark>> {
+    let unplaced = run
+        .placements()
+        .into_iter()
+        .filter(|(_, placement)| placement.is_none())
+        .map(|(uid, _)| (uid, PositioningMark::Unplaced));
+    let stopped = run
+        .stopped_at()
+        .into_iter()
+        .map(|uid| (uid, PositioningMark::Stopped));
+    let mut marks = BTreeMap::new();
+    for (uid, mark) in unplaced.chain(stopped) {
+        for held_by in ancestor_chain(scenery, uid)? {
+            let worst = marks.entry(held_by).or_insert(mark);
+            *worst = (*worst).max(mark);
+        }
+    }
+    Ok(marks
+        .into_iter()
+        .map(|(uid, mark)| NodeMark { uid, mark })
+        .collect())
 }
 
 /// Get one component of the model as a 3D scene
@@ -2215,6 +2252,126 @@ pub(crate) mod test {
         let summary = request_positioning(&app_state).await;
 
         assert_eq!(summary, PositioningSummary::default());
+    }
+
+    /// The nodes of a model whose source feeds a bench of a grating and a mirror, ahead of a
+    /// screen.
+    struct GratingBench {
+        root: Uuid,
+        bench: Uuid,
+        grating: Uuid,
+        mirror: Uuid,
+        screen: Uuid,
+    }
+
+    /// A state whose source is aligned at `nanometers` into a bench of an untilted grating and a
+    /// mirror, ahead of a screen: at 1000 nm the grating swallows the axis, at 500 nm it lets it
+    /// through.
+    fn state_with_a_grating_bench(nanometers: f64) -> (Data<AppState>, GratingBench) {
+        use opossum_core::{
+            core_optics::NodeAttrExt,
+            millimeter, nanometer,
+            nodes::{
+                ALIGNMENT_WAVELENGTH, Dummy, NodeGroup, ReflectiveGrating, SourcePort, ThinMirror,
+            },
+        };
+
+        let mut bench = NodeGroup::new("bench");
+        let grating = bench.add_node(ReflectiveGrating::default()).unwrap();
+        let mirror = bench.add_node(ThinMirror::default()).unwrap();
+        bench
+            .connect_nodes(grating, "output_1", mirror, "input_1", millimeter!(50.0))
+            .unwrap();
+        bench.map_input_port(grating, "input_1", "input_1").unwrap();
+        bench
+            .map_output_port(mirror, "output_1", "output_1")
+            .unwrap();
+        let mut scenery = NodeGroup::default();
+        let mut source = SourcePort::default();
+        source
+            .set_property(ALIGNMENT_WAVELENGTH, nanometer!(nanometers).into())
+            .unwrap();
+        let source = scenery.add_node(source).unwrap();
+        let bench = scenery.add_node(bench).unwrap();
+        let screen = scenery.add_node(Dummy::new("screen")).unwrap();
+        for (from, to) in [(source, bench), (bench, screen)] {
+            scenery
+                .connect_nodes(from, "output_1", to, "input_1", millimeter!(50.0))
+                .unwrap();
+        }
+        let root = scenery.node_attr().uuid();
+        let app_state = Data::new(AppState::default());
+        *app_state.document.lock() = OpmDocument::new(scenery);
+        let nodes = GratingBench {
+            root,
+            bench,
+            grating,
+            mirror,
+            screen,
+        };
+        (app_state, nodes)
+    }
+
+    /// The marks of `summary`, sorted by node.
+    fn sorted_marks(summary: &PositioningSummary) -> Vec<(Uuid, PositioningMark)> {
+        let mut marks: Vec<_> = summary.marks.iter().map(|m| (m.uid, m.mark)).collect();
+        marks.sort();
+        marks
+    }
+
+    /// A positioning that stops marks the node it stopped at and the nodes after it it left
+    /// unplaced; every group holding them is marked with the worse, here the stop.
+    #[actix_web::test]
+    async fn a_stopped_positioning_marks_where_it_stopped_and_what_it_left_unplaced() {
+        use PositioningMark::{Stopped, Unplaced};
+        let (app_state, nodes) = state_with_a_grating_bench(1000.0);
+
+        let summary = request_positioning(&app_state).await;
+
+        let mut expected = vec![
+            (nodes.root, Stopped),
+            (nodes.bench, Stopped),
+            (nodes.grating, Stopped),
+            (nodes.mirror, Unplaced),
+            (nodes.screen, Unplaced),
+        ];
+        expected.sort();
+        assert_eq!(sorted_marks(&summary), expected);
+    }
+
+    /// A positioning that finishes marks nothing, groups included.
+    #[actix_web::test]
+    async fn a_finished_positioning_marks_nothing() {
+        let (app_state, _) = state_with_a_grating_bench(500.0);
+
+        let summary = request_positioning(&app_state).await;
+
+        assert_eq!(summary.stop_reason, None);
+        assert_eq!(sorted_marks(&summary), vec![]);
+    }
+
+    /// A node no axis reaches is marked unplaced, and so is every group holding it.
+    #[actix_web::test]
+    async fn a_node_no_axis_reaches_marks_the_groups_holding_it() {
+        use opossum_core::nodes::Dummy;
+        let (app_state, nodes) = state_with_a_grating_bench(500.0);
+        let aside = app_state
+            .document
+            .lock()
+            .scenery_mut()
+            .with_group_node_mut(nodes.bench, |bench| bench.add_node(Dummy::new("aside")))
+            .unwrap()
+            .unwrap();
+
+        let summary = request_positioning(&app_state).await;
+
+        let mut expected = vec![
+            (nodes.root, PositioningMark::Unplaced),
+            (nodes.bench, PositioningMark::Unplaced),
+            (aside, PositioningMark::Unplaced),
+        ];
+        expected.sort();
+        assert_eq!(sorted_marks(&summary), expected);
     }
 
     /// The light files a manifest digested are served as it built them when asked for by their
