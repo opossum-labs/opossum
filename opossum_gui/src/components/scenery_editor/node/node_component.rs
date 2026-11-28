@@ -3,6 +3,7 @@ use crate::{
     CONTEXT_MENU,
     components::{
         context_menu::cx_menu::{CxMenu, CxtCommand},
+        positioning::mark_look,
         scenery_editor::{
             DragStatus, GraphState, GraphsWorkspaceAction, GraphsWorkspaceStateStoreExt, NodeType,
             constants::{BORDER_WIDTH, NODE_WIDTH},
@@ -43,6 +44,8 @@ pub fn Node(
 
     let active_class = if is_active { "active-node" } else { "" };
     let drop_group_class = if is_drop_group { "drop-group" } else { "" };
+    let mark = mark_look(node_id);
+    let mark_class = mark.map_or("", |look| look.class);
 
     let in_selection_box_class = use_memo(move || {
         let in_selection = nodes_in_selection.read().contains(&node_id);
@@ -67,7 +70,8 @@ pub fn Node(
             "data-testid": "{test_id}",
             id: format!("node_container_{}", node_id.as_simple()),
             tabindex: 0,
-            class: "node {active_class} {in_selection_box_class} {drop_group_class}",
+            class: "node {active_class} {in_selection_box_class} {drop_group_class} {mark_class}",
+            title: mark.map(|look| look.title),
             draggable: false,
             style: format!(
                 "left: {}px; top: {}px; transform: translate({}px, {}px); z-index: {z_index}; border-width:{}px",

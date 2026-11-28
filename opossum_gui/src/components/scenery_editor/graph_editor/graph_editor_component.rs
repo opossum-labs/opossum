@@ -2,6 +2,7 @@ use crate::components::{
     app::SIDEBAR_SWITCHER_WIDTH,
     context_menu::cx_menu::CxMenu,
     node_editor::{NodeConfigEditor, PumpScenarioEditor, SetupEditor},
+    positioning::PositioningBadge,
     scene_view::SceneView,
     scenery_editor::{
         DragStatus, NodeEditorCommand, SelectedNode,
@@ -502,6 +503,7 @@ pub fn GraphEditor(
                                                     match key {
                                                         TabKey::Graph(id) => rsx! {
                                                             span { {tab_label(key)} }
+                                                            PositioningBadge { graph_id: id }
                                                             if id != root_graph_id() {
                                                                 button {
                                                                     class: "tab-close",

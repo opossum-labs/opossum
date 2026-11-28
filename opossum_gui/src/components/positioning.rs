@@ -3,12 +3,15 @@
 use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
-use opossum_core::{types::api_types::PositioningSummary, utils::geom_transformation::Isometry};
+use opossum_core::{
+    types::api_types::{PositioningMark, PositioningSummary},
+    utils::geom_transformation::Isometry,
+};
 use uuid::Uuid;
 
 use crate::{
-    CONNECTIONS_PLACING_BY_DISTANCE, NODE_PLACEMENTS, OPOSSUM_UI_LOGS, SCENE_REVISION, api,
-    api::eval_action_run, utils::debounce,
+    CONNECTIONS_PLACING_BY_DISTANCE, NODE_PLACEMENTS, OPOSSUM_UI_LOGS, POSITIONING_MARKS,
+    SCENE_REVISION, api, api::eval_action_run, utils::debounce,
 };
 
 /// Fetch what the positioning of the model found whenever the model changes, and hand it to the
@@ -17,8 +20,9 @@ use crate::{
 /// The backend positions the model once per change, whether a 3D view is open or not, so the
 /// editor knows the placement from the start: which distances into references place something
 /// (see [`CONNECTIONS_PLACING_BY_DISTANCE`]), where each node stands (see [`NODE_PLACEMENTS`]),
-/// and why the positioning stops, logged once each time the reason changes. A burst of edits is
-/// fetched once, after it settles, as the 3D view does.
+/// what to highlight (see [`POSITIONING_MARKS`]), and why the positioning stops, logged once each
+/// time the reason changes. A burst of edits is fetched once, after it settles, as the 3D view
+/// does.
 ///
 /// Called once, by the layout that is mounted for as long as the app runs.
 pub fn use_positioning() {
@@ -55,6 +59,14 @@ pub fn use_positioning() {
                     if *NODE_PLACEMENTS.peek() != placements {
                         *NODE_PLACEMENTS.write() = placements;
                     }
+                    let marks: HashMap<Uuid, PositioningMark> = fetched
+                        .marks
+                        .iter()
+                        .map(|marked| (marked.uid, marked.mark))
+                        .collect();
+                    if *POSITIONING_MARKS.peek() != marks {
+                        *POSITIONING_MARKS.write() = marks;
+                    }
                     if *stop_reason.peek() != fetched.stop_reason {
                         if let Some(reason) = &fetched.stop_reason {
                             OPOSSUM_UI_LOGS
@@ -67,4 +79,59 @@ pub fn use_positioning() {
             );
         }
     });
+}
+
+/// Forget what the positioning of the model found, as the document it belongs to is gone; the
+/// positioning of the next one is fetched as soon as it is there.
+pub fn forget_positioning() {
+    *CONNECTIONS_PLACING_BY_DISTANCE.write() = None;
+    NODE_PLACEMENTS.write().clear();
+    POSITIONING_MARKS.write().clear();
+}
+
+/// How the GUI shows a [`PositioningMark`] on a node and on the tab of a graph.
+#[derive(Clone, Copy)]
+pub struct MarkLook {
+    /// The CSS class that colors it.
+    pub class: &'static str,
+    /// The tooltip that explains it.
+    pub title: &'static str,
+}
+
+impl From<PositioningMark> for MarkLook {
+    fn from(mark: PositioningMark) -> Self {
+        match mark {
+            PositioningMark::Stopped => Self {
+                class: "positioning-stopped",
+                title: "The positioning stops here; the log says why",
+            },
+            PositioningMark::Unplaced => Self {
+                class: "positioning-unplaced",
+                title: "Not everything here is placed by the positioning",
+            },
+        }
+    }
+}
+
+/// Returns how the mark of the node or group `uid` is shown, or `None` if the positioning left
+/// nothing wrong there.
+///
+/// Reading it subscribes the caller to [`POSITIONING_MARKS`].
+pub fn mark_look(uid: Uuid) -> Option<MarkLook> {
+    POSITIONING_MARKS
+        .read()
+        .get(&uid)
+        .copied()
+        .map(MarkLook::from)
+}
+
+/// A dot on the tab of the graph `graph_id`, colored by what the positioning left wrong in it;
+/// nothing if it left nothing wrong.
+#[component]
+pub fn PositioningBadge(graph_id: Uuid) -> Element {
+    rsx! {
+        if let Some(look) = mark_look(graph_id) {
+            div { class: "positioning-badge {look.class}", title: look.title }
+        }
+    }
 }
