@@ -37,6 +37,7 @@ use crate::{
         node_report::{NodeReport, NodeReportResult},
         report_note::{ReportLevel, ReportNote},
     },
+    types::api_types::PositioningMark,
     utils::geom_transformation::Isometry,
 };
 pub use optic_graph::{ConnectionInfo, OpticGraph};
@@ -816,6 +817,47 @@ impl NodeGroup {
             }
         }
         result
+    }
+
+    /// Marks what the last positioning run left wrong in this group and the groups nested in it:
+    /// a node in `stopped_at` as stopped, a node the run did not place as unplaced, and a group
+    /// with the worse of its own mark and those of the nodes it holds.
+    ///
+    /// # Arguments
+    ///
+    /// - `stopped_at`: where the run stopped, see [`NodeGroup::positioning_stopped_at`]
+    /// - `marks`: receives one entry per marked node, the nodes of a nested group before it
+    ///
+    /// # Returns
+    ///
+    /// The worst mark of the nodes of this group, or `None` if the run left nothing wrong here.
+    pub(crate) fn positioning_marks(
+        &self,
+        stopped_at: &[Uuid],
+        marks: &mut Vec<(Uuid, PositioningMark)>,
+    ) -> Option<PositioningMark> {
+        let mut worst = None;
+        for node_ref in self.nodes() {
+            let uid = node_ref.uuid();
+            let own = if stopped_at.contains(&uid) {
+                Some(PositioningMark::Stopped)
+            } else {
+                node_ref
+                    .positioning()
+                    .effective_position()
+                    .is_none()
+                    .then_some(PositioningMark::Unplaced)
+            };
+            let held = node_ref
+                .as_any()
+                .downcast_ref::<Self>()
+                .and_then(|group| group.positioning_marks(stopped_at, marks));
+            if let Some(mark) = own.max(held) {
+                marks.push((uid, mark));
+                worst = worst.max(Some(mark));
+            }
+        }
+        worst
     }
 
     /// Returns a reference to the accumulated rays after ghost focus analysis.

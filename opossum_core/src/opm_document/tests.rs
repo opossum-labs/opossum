@@ -18,6 +18,7 @@ use crate::{
         SourcePort, ThinMirror, round_collimated_ray_builder,
     },
     opm_document::optimization::{MetricOperand, OperandMode},
+    types::api_types::PositioningMark,
 };
 use approx::assert_relative_eq;
 use uom::si::f64::Length;
@@ -503,10 +504,11 @@ fn a_stopped_run_tells_the_node_it_stopped_at() -> OpmResult<()> {
     Ok(())
 }
 
-/// A run that stops inside a group tells the group and, within it, the node it stopped at. The
-/// group feeds a screen, so its failure stops the run rather than ending a terminal strand.
-#[test]
-fn a_stop_inside_a_group_names_the_group_and_the_node() -> OpmResult<()> {
+/// A source port aligned at 1000 nm into a bench of an untilted grating and a mirror, ahead of a
+/// screen: the grating swallows the axis. The bench feeds the screen, so its failure stops the run
+/// rather than ending a terminal strand. Returns the scenery, the bench, the grating, the mirror
+/// and the screen.
+fn source_into_a_stopping_bench() -> OpmResult<(NodeGroup, Uuid, Uuid, Uuid, Uuid)> {
     let mut bench = NodeGroup::new("bench");
     let grating = bench.add_node(ReflectiveGrating::default())?;
     let mirror = bench.add_node(ThinMirror::default())?;
@@ -521,10 +523,40 @@ fn a_stop_inside_a_group_names_the_group_and_the_node() -> OpmResult<()> {
     let screen = scenery.add_node(Dummy::new("screen"))?;
     scenery.connect_nodes(source, "output_1", bench, "input_1", millimeter!(50.0))?;
     scenery.connect_nodes(bench, "output_1", screen, "input_1", millimeter!(50.0))?;
+    Ok((scenery, bench, grating, mirror, screen))
+}
+
+/// A run that stops inside a group tells the group and, within it, the node it stopped at.
+#[test]
+fn a_stop_inside_a_group_names_the_group_and_the_node() -> OpmResult<()> {
+    let (scenery, bench, grating, ..) = source_into_a_stopping_bench()?;
 
     let run = OpmDocument::new(scenery).run_positioning()?;
 
     assert_eq!(run.stopped_at(), vec![bench, grating]);
+    Ok(())
+}
+
+/// A run that stops marks the node it stopped at and the nodes it left unplaced; every group
+/// holding them, the top-level one included, is marked with the worse, here the stop.
+#[test]
+fn a_stopped_run_marks_where_it_stopped_and_what_it_left_unplaced() -> OpmResult<()> {
+    use PositioningMark::{Stopped, Unplaced};
+    let (scenery, bench, grating, mirror, screen) = source_into_a_stopping_bench()?;
+    let root = scenery.node_attr().uuid();
+
+    let mut marks = OpmDocument::new(scenery).run_positioning()?.marks();
+
+    marks.sort();
+    let mut expected = vec![
+        (root, Stopped),
+        (bench, Stopped),
+        (grating, Stopped),
+        (mirror, Unplaced),
+        (screen, Unplaced),
+    ];
+    expected.sort();
+    assert_eq!(marks, expected);
     Ok(())
 }
 

@@ -4,8 +4,7 @@ use crate::{
     drawn_light::{DigestedFile, DrawnLight},
     error::BackEndErrorResponse,
     helper_functions::{
-        Ron, analyzer_mut_or_404, ancestor_chain, apply_and_push_undo, connect_infos,
-        ron_or_json_response,
+        Ron, analyzer_mut_or_404, apply_and_push_undo, connect_infos, ron_or_json_response,
     },
     sse_logger::SENDER,
     undo::{
@@ -24,12 +23,11 @@ use opossum_core::{
     core_optics::node_attr::HasNodeAttr,
     error::{OpmResult, OpossumError},
     material::Material,
-    nodes::NodeGroup,
     opm_document::{OpmDocument, PositioningRun},
     types::api_types::{
         DocumentChange, ErrorResponse, JumpTarget, LoadDocumentResponse, NodeMark, NodePlacement,
-        PositionUpdate, PositioningMark, PositioningSummary, SceneAnalyzer, SceneManifest,
-        UndoRedoResponse, UpdateNodeRequest, ViewportChangeRequest,
+        PositionUpdate, PositioningSummary, SceneAnalyzer, SceneManifest, UndoRedoResponse,
+        UpdateNodeRequest, ViewportChangeRequest,
     },
 };
 use opossum_scene::{
@@ -37,7 +35,7 @@ use opossum_scene::{
     manifest_of, scene_glb, source_wavelength_range,
 };
 use serde::Deserialize;
-use std::{collections::BTreeMap, path::PathBuf, str::FromStr, sync::Arc};
+use std::{path::PathBuf, str::FromStr, sync::Arc};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use utoipa::IntoParams;
@@ -427,17 +425,14 @@ async fn get_scene_manifest(
 /// reason, no placements and no marks: that is a model still being built.
 #[utoipa::path(tag = "document",
     responses(
-        (status = 200, description = "what the positioning of the model found", body = PositioningSummary),
-        (status = 400, description = "a node of the positioning is missing in the model", body = ErrorResponse)
+        (status = 200, description = "what the positioning of the model found", body = PositioningSummary)
     )
 )]
 #[get("/positioning")]
-async fn get_positioning(
-    data: web::Data<AppState>,
-) -> Result<Json<PositioningSummary>, BackEndErrorResponse> {
+async fn get_positioning(data: web::Data<AppState>) -> Json<PositioningSummary> {
     let mut document = data.document.lock();
     let Ok(run) = document.positioning_run() else {
-        return Ok(Json(PositioningSummary::default()));
+        return Json(PositioningSummary::default());
     };
     let summary = PositioningSummary {
         connections_placing_by_distance: Some(connect_infos(
@@ -452,40 +447,14 @@ async fn get_positioning(
                 placement.map(|placement| NodePlacement { uid, placement })
             })
             .collect(),
-        marks: positioning_marks(document.scenery(), &run)?,
+        marks: run
+            .marks()
+            .into_iter()
+            .map(|(uid, mark)| NodeMark { uid, mark })
+            .collect(),
     };
     drop(document);
-    Ok(Json(summary))
-}
-
-/// Marks what a positioning run left wrong: the node it stopped at and the nodes it left
-/// unplaced, each together with every group of `scenery` holding it; a node or group that both
-/// would mark gets the worse.
-///
-/// # Errors
-///
-/// This function returns an error if a node of the run is missing in `scenery`.
-fn positioning_marks(scenery: &NodeGroup, run: &PositioningRun) -> OpmResult<Vec<NodeMark>> {
-    let unplaced = run
-        .placements()
-        .into_iter()
-        .filter(|(_, placement)| placement.is_none())
-        .map(|(uid, _)| (uid, PositioningMark::Unplaced));
-    let stopped = run
-        .stopped_at()
-        .into_iter()
-        .map(|uid| (uid, PositioningMark::Stopped));
-    let mut marks = BTreeMap::new();
-    for (uid, mark) in unplaced.chain(stopped) {
-        for held_by in ancestor_chain(scenery, uid)? {
-            let worst = marks.entry(held_by).or_insert(mark);
-            *worst = (*worst).max(mark);
-        }
-    }
-    Ok(marks
-        .into_iter()
-        .map(|(uid, mark)| NodeMark { uid, mark })
-        .collect())
+    Json(summary)
 }
 
 /// Get one component of the model as a 3D scene
@@ -976,6 +945,7 @@ pub(crate) mod test {
     use opossum_core::{
         meter,
         nodes::{ConnectionInfo, GraphDelta, create_node_ref},
+        types::api_types::PositioningMark,
     };
 
     /// The medium of the setup is read and replaced through its endpoint, and the replacement is

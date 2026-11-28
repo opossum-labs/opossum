@@ -1,9 +1,11 @@
 //! The result of a positioning run on a copy of a model.
 
 use crate::{
+    core_optics::node_attr::HasNodeAttr,
     error::OpmResult,
     light::Rays,
     nodes::{ConnectionInfo, NodeGroup},
+    types::api_types::PositioningMark,
     utils::geom_transformation::Isometry,
 };
 use uuid::Uuid;
@@ -90,5 +92,25 @@ impl PositioningRun {
     #[must_use]
     pub fn placements(&self) -> Vec<(Uuid, Option<Isometry>)> {
         self.scenery.placements()
+    }
+
+    /// Returns what the run left wrong: the node it stopped at, the nodes it left unplaced, and
+    /// every group holding one of them, the top-level group included; a node or group both would
+    /// mark gets the worse.
+    ///
+    /// # Returns
+    ///
+    /// One entry per marked node, the nodes of a group before it; empty if the run placed every
+    /// node.
+    #[must_use]
+    pub fn marks(&self) -> Vec<(Uuid, PositioningMark)> {
+        let mut marks = Vec::new();
+        if let Some(mark) = self
+            .scenery
+            .positioning_marks(&self.stopped_at(), &mut marks)
+        {
+            marks.push((self.scenery.node_attr().uuid(), mark));
+        }
+        marks
     }
 }
