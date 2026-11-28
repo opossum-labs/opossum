@@ -12,10 +12,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use crate::{
-    drawn_light::DrawnLight, live_document::LiveDocument, positioning::LastPositioning,
-    undo::Command,
-};
+use crate::{drawn_light::DrawnLight, live_document::LiveDocument, undo::Command};
 
 /// Maximum number of entries kept per undo/redo stack. Entries are small (single-field diffs, or at
 /// most a handful of captured nodes for a delete/paste), so this is a generous ceiling, not a tight
@@ -64,9 +61,6 @@ pub struct AppState {
     pub optimization: OptimizationManager,
     /// The light files the last `/scene/manifest` built, see [`DrawnLight`].
     pub last_drawn_light: Mutex<DrawnLight>,
-    /// The last positioning run of the document, see [`LastPositioning`]. Locked only while
-    /// `document` is locked, after it.
-    pub last_positioning: Mutex<LastPositioning>,
 }
 impl AppState {
     /// Sets the server handle to stop.
@@ -103,7 +97,6 @@ impl Clone for AppState {
             redo_stack: Mutex::new(VecDeque::new()),
             optimization: self.optimization.clone(),
             last_drawn_light: Mutex::new(self.last_drawn_light.lock().clone()),
-            last_positioning: Mutex::new(self.last_positioning.lock().clone()),
         }
     }
 }

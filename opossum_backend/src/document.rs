@@ -122,8 +122,8 @@ fn drawn_rays(max_rays: Option<usize>, full_spectrum: Option<bool>) -> (usize, S
 /// # Arguments
 ///
 /// - `light`: the positioning run of the model (see
-///   [`LastPositioning`](crate::positioning::LastPositioning)) with the sources whose light to
-///   draw, or `None` if the model has no light of its own
+///   [`DocumentGuard::positioning_run`](crate::live_document::DocumentGuard::positioning_run))
+///   with the sources whose light to draw, or `None` if the model has no light of its own
 /// - `max_rays`, `full_spectrum`: what the view asks for, see [`drawn_rays`]
 ///
 /// # Returns
@@ -132,19 +132,18 @@ fn drawn_rays(max_rays: Option<usize>, full_spectrum: Option<bool>) -> (usize, S
 ///
 /// # Errors
 ///
-/// This function returns an error if the model could not be positioned, the positioning run
-/// stopped part way or the light cannot be drawn.
+/// This function returns an error if the positioning run stopped part way or the light cannot be
+/// drawn.
 async fn traced_light(
-    light: Option<(Arc<OpmResult<PositioningRun>>, RayTraceConfig)>,
+    light: Option<(Arc<PositioningRun>, RayTraceConfig)>,
     max_rays: Option<usize>,
     full_spectrum: Option<bool>,
 ) -> OpmResult<Vec<u8>> {
     let (max_rays, drawing) = drawn_rays(max_rays, full_spectrum);
     web::block(move || {
-        let light = light.as_ref().map(|(run, sources)| {
-            let run = (**run).as_ref().map_err(Clone::clone)?;
-            OpmResult::Ok((run.positioned_scenery()?, sources))
-        });
+        let light = light
+            .as_ref()
+            .map(|(run, sources)| OpmResult::Ok((run.positioned_scenery()?, sources)));
         light_glb(light.transpose()?, max_rays, drawing)
     })
     .await
@@ -170,12 +169,12 @@ async fn traced_light(
 /// This function returns an error if the wavelengths of the sources cannot be read or the
 /// components cannot be listed.
 fn listed_scene(
-    run: &OpmResult<PositioningRun>,
+    run: &OpmResult<Arc<PositioningRun>>,
     sources: Option<&RayTraceConfig>,
     rays: Option<(usize, SpectrumDrawing)>,
 ) -> OpmResult<(SceneManifest, DrawnLight)> {
     let colors = LineColors::Wavelength(source_wavelength_range(sources)?);
-    let run = run.as_ref().map_err(Clone::clone);
+    let run = run.as_deref().map_err(Clone::clone);
     let positioned = match run.clone().and_then(PositioningRun::positioned_scenery) {
         Ok(positioned) => positioned,
         Err(e) => {
@@ -342,11 +341,7 @@ async fn get_document(data: web::Data<AppState>) -> Result<impl Responder, BackE
 async fn get_scene(data: web::Data<AppState>) -> Result<impl Responder, BackEndErrorResponse> {
     // Only the copy needs the live model. Meshing it is by far the longer half of the work, and
     // holding the document across that would block every other edit for as long as it takes.
-    let run = {
-        let document = data.document.lock();
-        data.last_positioning.lock().run_for(&document)
-    };
-    let run = (*run).as_ref().map_err(Clone::clone)?;
+    let run = data.document.lock().positioning_run()?;
     let glb = scene_glb(run.positioned_scenery()?)?;
     Ok(HttpResponse::Ok().content_type(GLB_MEDIA_TYPE).body(glb))
 }
@@ -391,7 +386,7 @@ async fn get_scene_manifest(
     // Only the positioning needs the live model: meshing and tracing its copy must not block every
     // other edit for as long as they take.
     let (run, analyzer, sources) = {
-        let document = data.document.lock();
+        let mut document = data.document.lock();
         let asked = analyzer_still_there(&document, query.analyzer);
         let analyzer = document
             .drawing_analyzer(asked)?
@@ -400,7 +395,7 @@ async fn get_scene_manifest(
                 name: info.display_name(),
             });
         let sources = drawn_light_sources(&document, asked)?;
-        let run = data.last_positioning.lock().run_for(&document);
+        let run = document.positioning_run();
         drop(document);
         (run, analyzer, sources)
     };
@@ -440,9 +435,8 @@ async fn get_scene_manifest(
 async fn get_positioning(
     data: web::Data<AppState>,
 ) -> Result<Json<PositioningSummary>, BackEndErrorResponse> {
-    let document = data.document.lock();
-    let run = data.last_positioning.lock().run_for(&document);
-    let Ok(run) = (*run).as_ref() else {
+    let mut document = data.document.lock();
+    let Ok(run) = document.positioning_run() else {
         return Ok(Json(PositioningSummary::default()));
     };
     let summary = PositioningSummary {
@@ -458,7 +452,7 @@ async fn get_positioning(
                 placement.map(|placement| NodePlacement { uid, placement })
             })
             .collect(),
-        marks: positioning_marks(document.scenery(), run)?,
+        marks: positioning_marks(document.scenery(), &run)?,
     };
     drop(document);
     Ok(Json(summary))
@@ -563,11 +557,9 @@ async fn get_scene_axis(
     let glb = if let Some(glb) = built {
         glb
     } else {
-        let run = {
-            let document = data.document.lock();
-            data.last_positioning.lock().run_for(&document)
-        };
-        axis_glb((*run).as_ref().map_err(Clone::clone)?)?
+        // Bound first, so the document is unlocked before the axis is built.
+        let run = data.document.lock().positioning_run()?;
+        axis_glb(&run)?
     };
     Ok(HttpResponse::Ok().content_type(GLB_MEDIA_TYPE).body(glb))
 }
@@ -615,11 +607,12 @@ async fn get_scene_rays(
         glb
     } else {
         let light = {
-            let document = data.document.lock();
+            let mut document = data.document.lock();
             let analyzer = analyzer_still_there(&document, query.analyzer);
             // A model without light of its own is not positioned for it.
             let light = drawn_light_sources(&document, analyzer)?
-                .map(|sources| (data.last_positioning.lock().run_for(&document), sources));
+                .map(|sources| OpmResult::Ok((document.positioning_run()?, sources)))
+                .transpose()?;
             drop(document);
             light
         };

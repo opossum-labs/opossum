@@ -1,15 +1,24 @@
 //! The live document behind a lock that counts every change made through it.
 
-use std::ops::{Deref, DerefMut};
+use std::{
+    ops::{Deref, DerefMut},
+    sync::Arc,
+};
 
-use opossum_core::opm_document::OpmDocument;
+use opossum_core::{
+    error::OpmResult,
+    opm_document::{OpmDocument, PositioningRun},
+};
 use parking_lot::{Mutex, MutexGuard};
 
-/// The document together with how often it was changed.
+use crate::positioning::LastPositioning;
+
+/// The document together with how often it was changed, and what was derived from it.
 #[derive(Debug, Clone, Default)]
 struct Revised {
     document: OpmDocument,
     revision: u64,
+    positioning: LastPositioning,
 }
 
 /// The live document, behind a lock whose guard raises a revision number whenever it hands out
@@ -45,10 +54,20 @@ impl Clone for LiveDocument {
 pub struct DocumentGuard<'a>(MutexGuard<'a, Revised>);
 
 impl DocumentGuard<'_> {
-    /// Returns how often the document was changed so far.
-    #[must_use]
-    pub fn revision(&self) -> u64 {
-        self.0.revision
+    /// Returns the positioning run of the document, made once per revision (see
+    /// [`LastPositioning`]); asking for it does not count as a change.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the model cannot be placed at all (see
+    /// [`OpmDocument::run_positioning`]).
+    pub fn positioning_run(&mut self) -> OpmResult<Arc<PositioningRun>> {
+        let Revised {
+            document,
+            revision,
+            positioning,
+        } = &mut *self.0;
+        positioning.run_for(document, *revision)
     }
 }
 
@@ -76,9 +95,10 @@ mod test {
     #[test]
     fn reading_does_not_count_as_a_change() {
         let live = LiveDocument::default();
-        let document = live.lock();
+        let mut document = live.lock();
         let _ = document.scenery();
-        assert_eq!(document.revision(), 0);
+        let _ = document.positioning_run();
+        assert_eq!(document.0.revision, 0);
     }
 
     /// Every mutable access counts as a change, a replaced document as well.
@@ -88,7 +108,7 @@ mod test {
         let mut document = live.lock();
         let _ = document.scenery_mut();
         *document = OpmDocument::default();
-        assert_eq!(document.revision(), 2);
+        assert_eq!(document.0.revision, 2);
     }
 
     /// A copy keeps the revision of the document it copies.
@@ -96,6 +116,6 @@ mod test {
     fn a_copy_keeps_the_revision() {
         let live = LiveDocument::default();
         let _ = live.lock().scenery_mut();
-        assert_eq!(live.clone().lock().revision(), 1);
+        assert_eq!(live.clone().lock().0.revision, 1);
     }
 }
