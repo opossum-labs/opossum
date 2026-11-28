@@ -81,7 +81,6 @@ mod test {
         error::OpossumError,
         light::lightdata::ray_data_builder::RayDataBuilder,
         nanometer,
-        nodes::ALIGNMENT_WAVELENGTH,
         prelude::{CollimatedSrc, ImageSrc, RayDataSource},
         utils::{geom_transformation::Isometry, test_helper::helper::assert_warned},
     };
@@ -123,8 +122,7 @@ mod test {
     /// analysis sends in through it shines at.
     #[test]
     fn the_axis_leaves_at_the_alignment_wavelength_of_the_port() -> OpmResult<()> {
-        let mut node = SourcePort::default();
-        node.set_property(ALIGNMENT_WAVELENGTH, nanometer!(500.0).into())?;
+        let mut node = SourcePort::default().with_alignment_wavelength(nanometer!(500.0))?;
         let config = feeding(&node, collimated_at(nanometer!(1000.0))?);
         let axis = axis_ray_of(&mut node, &config)?;
         assert_relative_eq!(axis.wavelength().get::<nanometer>(), 500.0, epsilon = 1e-9);

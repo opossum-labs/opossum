@@ -853,8 +853,8 @@ mod test {
         material::Material,
         millimeter, nanometer,
         nodes::{
-            ALIGNMENT_WAVELENGTH, BeamSplitter, Dummy, IdealFilter, Lens, NodeGroup, NodeReference,
-            ParaxialSurface, ReflectiveGrating, SourcePort, SpotDiagram, ThinMirror,
+            BeamSplitter, Dummy, IdealFilter, Lens, NodeGroup, NodeReference, ParaxialSurface,
+            ReflectiveGrating, SourcePort, SpotDiagram, ThinMirror,
             ideal_filter::{FilterConst, FilterTypeBuilder},
             round_collimated_ray_builder,
         },
@@ -1651,8 +1651,8 @@ mod test {
                 millimeter!(200.0),
             )?))?;
             let screen = scenery.add_node(screen)?;
-            let mut source = automatic_source("chain")?;
-            source.set_property(ALIGNMENT_WAVELENGTH, nanometer!(1053.0).into())?;
+            let source =
+                automatic_source("chain")?.with_alignment_wavelength(nanometer!(1053.0))?;
             let source = scenery.add_node(source)?;
             let turning = scenery.add_node_ref(turning)?;
             scenery.connect_nodes(source, "output_1", turning, "input_1", millimeter!(100.0))?;

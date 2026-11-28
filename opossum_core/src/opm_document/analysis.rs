@@ -312,7 +312,7 @@ mod tests {
     use super::*;
     use crate::{
         analyzers::{AnalyzerType, RayTraceConfig, energy::EnergyConfig},
-        core_optics::{Alignable, NodeAttrExt, OpticNode, OpticRef, node_attr::NodePositioning},
+        core_optics::{Alignable, OpticNode, OpticRef, node_attr::NodePositioning},
         degree,
         distributions::{energy::UniformDist, position::Hexapolar, spectral::LaserLines},
         gain::{ConstGain, GainModel},
@@ -327,8 +327,7 @@ mod tests {
         material::Material,
         millimeter, nanometer,
         nodes::{
-            ALIGNMENT_WAVELENGTH, Dummy, EnergyMeter, Lens, NodeGroup, NodeReference,
-            ReflectiveGrating, SourcePort,
+            Dummy, EnergyMeter, Lens, NodeGroup, NodeReference, ReflectiveGrating, SourcePort,
         },
         prelude::{CollimatedSrc, RayDataSource},
         refractive_index::RefrIndexConst,
@@ -595,9 +594,8 @@ mod tests {
         medium: Option<Material>,
     ) -> OpmResult<(OpmDocument, Uuid)> {
         let mut scenery = NodeGroup::default();
-        let mut source = SourcePort::default();
-        source.set_property(ALIGNMENT_WAVELENGTH, port_wavelength.into())?;
-        let source = scenery.add_node(source)?;
+        let source =
+            scenery.add_node(SourcePort::default().with_alignment_wavelength(port_wavelength)?)?;
         let turning = scenery.add_node_ref(turning)?;
         let screen = scenery.add_node(Dummy::new("screen"))?;
         scenery.connect_nodes(source, "output_1", turning, "input_1", millimeter!(100.0))?;

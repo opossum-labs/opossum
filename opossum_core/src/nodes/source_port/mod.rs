@@ -100,6 +100,17 @@ impl SourcePort {
         }
     }
 
+    /// Sets the [`ALIGNMENT_WAVELENGTH`] of this source port, for use with the "builder pattern".
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if `wavelength` is not positive and finite.
+    pub fn with_alignment_wavelength(mut self, wavelength: Length) -> OpmResult<Self> {
+        self.node_attr
+            .set_property(ALIGNMENT_WAVELENGTH, wavelength.into())?;
+        Ok(self)
+    }
+
     /// Returns the light an analysis defines for this source, warning if it defines none: the
     /// source then sends out no light in that analysis.
     ///

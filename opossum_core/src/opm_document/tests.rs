@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     analyzers::{AnalyzerType, RayTraceConfig, energy::EnergyConfig, raytrace::AnalysisRayTrace},
-    core_optics::{Alignable, NodeAttrExt, node_attr::HasNodeAttr},
+    core_optics::{Alignable, node_attr::HasNodeAttr},
     degree,
     gain::{ConstGain, GainModel},
     joule,
@@ -451,9 +451,8 @@ fn a_group_and_a_reference_are_placed_as_through_the_file_form() -> OpmResult<()
 /// optical axis ends at the grating.
 fn source_then_untilted_grating(mirror_after: bool) -> OpmResult<(NodeGroup, Uuid, Uuid)> {
     let mut scenery = NodeGroup::default();
-    let mut source = SourcePort::default();
-    source.set_property(ALIGNMENT_WAVELENGTH, nanometer!(1000.0).into())?;
-    let source = scenery.add_node(source)?;
+    let source =
+        scenery.add_node(SourcePort::default().with_alignment_wavelength(nanometer!(1000.0))?)?;
     let grating = scenery.add_node(ReflectiveGrating::default())?;
     scenery.connect_nodes(source, "output_1", grating, "input_1", millimeter!(50.0))?;
     if mirror_after {
@@ -516,9 +515,8 @@ fn source_into_a_stopping_bench() -> OpmResult<(NodeGroup, Uuid, Uuid, Uuid, Uui
     bench.map_input_port(grating, "input_1", "input_1")?;
     bench.map_output_port(mirror, "output_1", "output_1")?;
     let mut scenery = NodeGroup::default();
-    let mut source = SourcePort::default();
-    source.set_property(ALIGNMENT_WAVELENGTH, nanometer!(1000.0).into())?;
-    let source = scenery.add_node(source)?;
+    let source =
+        scenery.add_node(SourcePort::default().with_alignment_wavelength(nanometer!(1000.0))?)?;
     let bench = scenery.add_node(bench)?;
     let screen = scenery.add_node(Dummy::new("screen"))?;
     scenery.connect_nodes(source, "output_1", bench, "input_1", millimeter!(50.0))?;

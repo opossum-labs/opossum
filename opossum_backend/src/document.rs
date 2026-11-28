@@ -2233,11 +2233,8 @@ pub(crate) mod test {
     /// through.
     fn state_with_a_grating_bench(nanometers: f64) -> (Data<AppState>, GratingBench) {
         use opossum_core::{
-            core_optics::NodeAttrExt,
             millimeter, nanometer,
-            nodes::{
-                ALIGNMENT_WAVELENGTH, Dummy, NodeGroup, ReflectiveGrating, SourcePort, ThinMirror,
-            },
+            nodes::{Dummy, NodeGroup, ReflectiveGrating, SourcePort, ThinMirror},
         };
 
         let mut bench = NodeGroup::new("bench");
@@ -2251,9 +2248,8 @@ pub(crate) mod test {
             .map_output_port(mirror, "output_1", "output_1")
             .unwrap();
         let mut scenery = NodeGroup::default();
-        let mut source = SourcePort::default();
-        source
-            .set_property(ALIGNMENT_WAVELENGTH, nanometer!(nanometers).into())
+        let source = SourcePort::default()
+            .with_alignment_wavelength(nanometer!(nanometers))
             .unwrap();
         let source = scenery.add_node(source).unwrap();
         let bench = scenery.add_node(bench).unwrap();
