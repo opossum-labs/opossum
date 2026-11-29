@@ -2622,12 +2622,12 @@ pub(crate) mod test {
         assert!(notice.contains("no source port"), "{notice}");
     }
 
-    /// A model whose positioning stops part way is answered with what is placed up to the stop,
-    /// and says why, not with a failed request: the untilted grating swallows the optical axis, so
-    /// the mirror behind it has no place. The grating is listed and the axis drawn up to it; the
-    /// mirror is left out without being reported as a component that cannot be drawn.
-    #[actix_web::test]
-    async fn the_manifest_of_a_stopped_positioning_lists_what_is_placed_and_says_why() {
+    /// A state holding a source port, an untilted grating 50 mm along and a mirror 50 mm after it,
+    /// analyzed by a ray trace: the grating swallows the optical axis at the alignment wavelength,
+    /// so the positioning stops there and the mirror has no place.
+    ///
+    /// Returns the state and the grating.
+    fn state_with_a_stopping_grating() -> (Data<AppState>, Uuid) {
         use opossum_core::{
             analyzers::{AnalyzerType, RayTraceConfig},
             joule, millimeter,
@@ -2655,6 +2655,16 @@ pub(crate) mod test {
         document.add_analyzer(AnalyzerType::RayTrace(config));
         let app_state = Data::new(AppState::default());
         *app_state.document.lock() = document;
+        (app_state, grating)
+    }
+
+    /// A model whose positioning stops part way is answered with what is placed up to the stop,
+    /// and says why, not with a failed request: the untilted grating swallows the optical axis, so
+    /// the mirror behind it has no place. The grating is listed and the axis drawn up to it; the
+    /// mirror is left out without being reported as a component that cannot be drawn.
+    #[actix_web::test]
+    async fn the_manifest_of_a_stopped_positioning_lists_what_is_placed_and_says_why() {
+        let (app_state, grating) = state_with_a_stopping_grating();
 
         let resp = request_manifest(&app_state, "?max_rays=50").await;
 
@@ -2672,6 +2682,25 @@ pub(crate) mod test {
         let resp = request_axis(&app_state, &format!("?v={axis}")).await;
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(holds_lines(&test::read_body(resp).await));
+    }
+
+    /// The light of a model needs the whole model placed. For a positioning that stops, the
+    /// manifest digests it by why the positioning stops, and asked for by that digest the rays
+    /// fail with that reason, so a viewer is told once rather than shown light through half a
+    /// setup.
+    #[actix_web::test]
+    async fn the_light_of_a_stopped_positioning_is_digested_by_why_it_stops() {
+        let (app_state, _) = state_with_a_stopping_grating();
+
+        let manifest = manifest_drawing_rays(&app_state).await;
+
+        let reason = manifest.notice.expect("the positioning stops");
+        let rays = manifest.rays.expect("the rays are asked for");
+        assert_eq!(rays, digest(reason.as_bytes()));
+        let resp = request_rays(&app_state, &format!("?max_rays=50&v={rays}")).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let error: ErrorResponse = test::read_body_json(resp).await;
+        assert!(error.message.contains("evanescent"), "{}", error.message);
     }
 
     /// Light that cannot be drawn is digested by the reason, so another reason is another digest

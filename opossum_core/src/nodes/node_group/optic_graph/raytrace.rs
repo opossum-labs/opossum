@@ -997,6 +997,7 @@ mod test {
             ideal_filter::{FilterConst, FilterTypeBuilder},
             round_collimated_ray_builder,
         },
+        opm_document::{OpmDocument, PositioningRun},
         percent,
         utils::{geom_transformation::Isometry, test_helper::helper::assert_warned},
     };
@@ -1828,6 +1829,79 @@ mod test {
                 );
             });
         }
+        Ok(())
+    }
+    /// A model whose automatic source feeds `chain`, 100 mm and then 10 mm apart, the last node
+    /// feeding a screen placed absolutely 200 mm along z, 50 mm away: no axis reaches the chain,
+    /// so it is deferred and placed back to front.
+    fn chain_in_front_of_a_placed_screen(chain: &[OpticRef]) -> OpmResult<NodeGroup> {
+        let mut scenery = NodeGroup::default();
+        let mut screen = Dummy::new("screen");
+        screen.set_positioning(NodePositioning::Absolute(Isometry::new_along_z(
+            millimeter!(200.0),
+        )?))?;
+        let screen = scenery.add_node(screen)?;
+        let source = scenery.add_node(automatic_source("chain")?)?;
+        let mut upstream = (source, millimeter!(100.0));
+        for node in chain {
+            let node = scenery.add_node_ref(node.clone())?;
+            scenery.connect_nodes(upstream.0, "output_1", node, "input_1", upstream.1)?;
+            upstream = (node, millimeter!(10.0));
+        }
+        scenery.connect_nodes(upstream.0, "output_1", screen, "input_1", millimeter!(50.0))?;
+        Ok(scenery)
+    }
+    /// The nodes the stops of `run` name, with their reasons.
+    fn stops_of(run: &PositioningRun) -> Vec<(Uuid, String)> {
+        run.stops()
+            .iter()
+            .map(|stop| (stop.node(), stop.reason().to_string()))
+            .collect()
+    }
+    /// A deferred node that cannot be placed in front of what it feeds stops the run there: an
+    /// untilted grating, whose order does not propagate at the source's alignment wavelength, lets
+    /// no axis out to aim at the screen. The stop names the grating and says why.
+    #[test]
+    fn a_deferred_node_that_cannot_be_placed_is_where_the_run_stops() -> OpmResult<()> {
+        let grating = OpticRef::new(Box::new(ReflectiveGrating::default()));
+        let scenery = chain_in_front_of_a_placed_screen(std::slice::from_ref(&grating))?;
+
+        let run = OpmDocument::new(scenery).run_positioning()?;
+
+        assert!(run.positioned_scenery().is_err());
+        let stops = stops_of(&run);
+        assert_eq!(stops.len(), 1, "{stops:?}");
+        assert_eq!(stops[0].0, grating.uuid());
+        assert!(stops[0].1.contains("evanescent"), "{}", stops[0].1);
+        Ok(())
+    }
+    /// A deferred chain that passes a lens twice in a row is placed back to front - the second
+    /// pass hands the lens its place - but cannot be traced: the run stops at the second pass, says
+    /// why, and ends the axis there, 10 mm behind the lens.
+    #[test]
+    fn a_deferred_node_that_cannot_be_traced_is_where_the_run_stops() -> OpmResult<()> {
+        let lens = OpticRef::new(Box::new(Lens::default()));
+        let again = OpticRef::new(Box::new(NodeReference::from_node(&lens)?));
+        let scenery = chain_in_front_of_a_placed_screen(&[lens.clone(), again.clone()])?;
+
+        let run = OpmDocument::new(scenery).run_positioning()?;
+
+        assert!(run.positioned_scenery().is_err());
+        let stops = stops_of(&run);
+        assert_eq!(stops.len(), 1, "{stops:?}");
+        assert_eq!(stops[0].0, again.uuid());
+        assert!(stops[0].1.contains("twice in a row"), "{}", stops[0].1);
+        let rear = run
+            .scenery()
+            .node(lens.uuid())?
+            .effective_surface_iso("output_1")?
+            .translation();
+        let ends_behind_the_lens = run.optical_axis().iter().any(|end| {
+            end.iter()
+                .next()
+                .is_some_and(|ray| (distance_between(ray.position(), rear) - 0.01).abs() < 1e-9)
+        });
+        assert!(ends_behind_the_lens, "the axis ends at the second pass");
         Ok(())
     }
 }

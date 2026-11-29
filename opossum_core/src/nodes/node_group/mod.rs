@@ -847,14 +847,16 @@ impl NodeGroup {
         let mut worst = None;
         for node_ref in self.nodes() {
             let uid = node_ref.uuid();
-            let own = match stops.iter().find(|stop| stop.node() == uid) {
-                Some(stop) => Some((PositioningMark::Stopped, Some(stop.reason().to_string()))),
-                None => node_ref
-                    .positioning()
-                    .effective_position()
-                    .is_none()
-                    .then_some((PositioningMark::Unplaced, None)),
-            };
+            let own = stops.iter().find(|stop| stop.node() == uid).map_or_else(
+                || {
+                    node_ref
+                        .positioning()
+                        .effective_position()
+                        .is_none()
+                        .then_some((PositioningMark::Unplaced, None))
+                },
+                |stop| Some((PositioningMark::Stopped, Some(stop.reason().to_string()))),
+            );
             let held = node_ref
                 .as_any()
                 .downcast_ref::<Self>()
