@@ -22,7 +22,7 @@ use dioxus::{
     signals::{GlobalSignal, Signal},
 };
 use opossum_core::{
-    types::api_types::{NodeEditorPanel, PositioningMark},
+    types::api_types::{NodeEditorPanel, NodeMark},
     utils::geom_transformation::Isometry,
 };
 use std::collections::{HashMap, HashSet};
@@ -161,11 +161,10 @@ static CONNECTIONS_PLACING_BY_DISTANCE: GlobalSignal<Option<HashSet<(Uuid, Strin
 /// A node switched to an absolute position starts from here, so it stays where it stands instead
 /// of jumping to the origin.
 static NODE_PLACEMENTS: GlobalSignal<HashMap<Uuid, Isometry>> = Signal::global(HashMap::new);
-/// What the last positioning of the model left wrong at a node or group - where it stopped, what
-/// it did not place - for the canvas and the tabs to highlight; fetched by
-/// [`use_positioning`](crate::components::positioning::use_positioning).
-static POSITIONING_MARKS: GlobalSignal<HashMap<Uuid, PositioningMark>> =
-    Signal::global(HashMap::new);
+/// What the last positioning of the model left wrong at a node or group - where it lost the
+/// optical axis and why, what it did not place - for the canvas and the tabs to highlight; fetched
+/// by [`use_positioning`](crate::components::positioning::use_positioning).
+static POSITIONING_MARKS: GlobalSignal<HashMap<Uuid, NodeMark>> = Signal::global(HashMap::new);
 /// Set right before a `RevealNode` action whose `bring_to_front` is `false` changes `active_tab`
 /// (a 3D view pick), so `GraphEditor`'s effect that otherwise brings a graph's tab to the front
 /// whenever `active_tab` changes can skip that step this one time - where the graph would cover the

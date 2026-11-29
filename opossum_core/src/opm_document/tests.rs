@@ -542,6 +542,13 @@ fn a_stop_inside_a_group_names_the_group_and_the_node() -> OpmResult<()> {
     Ok(())
 }
 
+/// The marks of `run` as node and mark, sorted by node.
+fn marked(run: &PositioningRun) -> Vec<(Uuid, PositioningMark)> {
+    let mut marks: Vec<_> = run.marks().iter().map(|m| (m.uid, m.mark)).collect();
+    marks.sort();
+    marks
+}
+
 /// A run that stops marks the node it stopped at and the nodes it left unplaced; every group
 /// holding them, the top-level one included, is marked with the worse, here the stop.
 #[test]
@@ -550,9 +557,8 @@ fn a_stopped_run_marks_where_it_stopped_and_what_it_left_unplaced() -> OpmResult
     let (scenery, bench, grating, mirror, screen) = source_into_a_stopping_bench()?;
     let root = scenery.node_attr().uuid();
 
-    let mut marks = OpmDocument::new(scenery).run_positioning()?.marks();
+    let marks = marked(&OpmDocument::new(scenery).run_positioning()?);
 
-    marks.sort();
     let mut expected = vec![
         (root, Stopped),
         (bench, Stopped),
@@ -562,6 +568,40 @@ fn a_stopped_run_marks_where_it_stopped_and_what_it_left_unplaced() -> OpmResult
     ];
     expected.sort();
     assert_eq!(marks, expected);
+    Ok(())
+}
+
+/// A stopped node carries the reason of its stop, and so do the groups holding it: the reason
+/// the grating gives, not the bench's own, which only wraps it. An unplaced node carries none.
+#[test]
+fn a_stop_mark_carries_the_reason_of_the_node_it_stopped_at() -> OpmResult<()> {
+    let (scenery, bench, grating, mirror, _) = source_into_a_stopping_bench()?;
+    let root = scenery.node_attr().uuid();
+    let run = OpmDocument::new(scenery).run_positioning()?;
+    let grating_reason = run
+        .stops()
+        .iter()
+        .find(|stop| stop.node() == grating)
+        .map(|stop| stop.reason().to_string());
+
+    let marks = run.marks();
+
+    let reason_of = |uid: Uuid| {
+        marks
+            .iter()
+            .find(|m| m.uid == uid)
+            .map(|m| m.reason.clone())
+    };
+    assert!(
+        grating_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("evanescent")),
+        "{grating_reason:?}"
+    );
+    for stopped in [grating, bench, root] {
+        assert_eq!(reason_of(stopped), Some(grating_reason.clone()));
+    }
+    assert_eq!(reason_of(mirror), Some(None));
     Ok(())
 }
 
@@ -729,7 +769,7 @@ fn a_missed_last_lens_is_marked_but_the_run_finishes() -> OpmResult<()> {
         let run = OpmDocument::new(scenery).run_positioning()?;
 
         assert!(run.positioned_scenery().is_ok(), "{case}");
-        let marks = run.marks();
+        let marks = marked(&run);
         for marked in [Some(lens.uuid()), bench, Some(root)].into_iter().flatten() {
             assert!(
                 marks.contains(&(marked, PositioningMark::Stopped)),
@@ -756,7 +796,7 @@ fn a_missed_lens_stops_the_run_whether_grouped_or_not() -> OpmResult<()> {
         let run = OpmDocument::new(scenery).run_positioning()?;
 
         assert!(run.positioned_scenery().is_err(), "grouped: {grouped}");
-        let marks = run.marks();
+        let marks = marked(&run);
         assert!(
             marks.contains(&(lens_id, PositioningMark::Stopped)),
             "grouped: {grouped}: {marks:?}"

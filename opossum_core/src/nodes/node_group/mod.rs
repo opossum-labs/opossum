@@ -38,7 +38,7 @@ use crate::{
         node_report::{NodeReport, NodeReportResult},
         report_note::{ReportLevel, ReportNote},
     },
-    types::api_types::PositioningMark,
+    types::api_types::{NodeMark, PositioningMark},
     utils::geom_transformation::Isometry,
 };
 pub use optic_graph::{ConnectionInfo, OpticGraph};
@@ -825,8 +825,10 @@ impl NodeGroup {
     }
 
     /// Marks what the last positioning run left wrong in this group and the groups nested in it:
-    /// a node a stop names as stopped, a node the run did not place as unplaced, and a group
-    /// with the worse of its own mark and those of the nodes it holds.
+    /// a node a stop names as stopped, with the reason of that stop, a node the run did not place
+    /// as unplaced, and a group with the worse of its own mark and those of the nodes it holds.
+    /// A stopped group takes the reason of the first stop it holds rather than its own, which only
+    /// wraps it.
     ///
     /// # Arguments
     ///
@@ -835,31 +837,35 @@ impl NodeGroup {
     ///
     /// # Returns
     ///
-    /// The worst mark of the nodes of this group, or `None` if the run left nothing wrong here.
+    /// The worst mark of the nodes of this group with its reason, or `None` if the run left
+    /// nothing wrong here.
     pub(crate) fn positioning_marks(
         &self,
         stops: &[PositioningStop],
-        marks: &mut Vec<(Uuid, PositioningMark)>,
-    ) -> Option<PositioningMark> {
+        marks: &mut Vec<NodeMark>,
+    ) -> Option<ReasonedMark> {
         let mut worst = None;
         for node_ref in self.nodes() {
             let uid = node_ref.uuid();
-            let own = if stops.iter().any(|stop| stop.node() == uid) {
-                Some(PositioningMark::Stopped)
-            } else {
-                node_ref
+            let own = match stops.iter().find(|stop| stop.node() == uid) {
+                Some(stop) => Some((PositioningMark::Stopped, Some(stop.reason().to_string()))),
+                None => node_ref
                     .positioning()
                     .effective_position()
                     .is_none()
-                    .then_some(PositioningMark::Unplaced)
+                    .then_some((PositioningMark::Unplaced, None)),
             };
             let held = node_ref
                 .as_any()
                 .downcast_ref::<Self>()
                 .and_then(|group| group.positioning_marks(stops, marks));
-            if let Some(mark) = own.max(held) {
-                marks.push((uid, mark));
-                worst = worst.max(Some(mark));
+            if let Some((mark, reason)) = worse(held, own) {
+                marks.push(NodeMark {
+                    uid,
+                    mark,
+                    reason: reason.clone(),
+                });
+                worst = worse(worst, Some((mark, reason)));
             }
         }
         worst
@@ -924,6 +930,18 @@ impl NodeGroup {
         self.clear_cached_positions();
         self.rebuild_surfaces()?;
         AnalysisRayTrace::calc_node_positions(self, LightResult::default(), config).map(|_| ())
+    }
+}
+
+/// A positioning mark with the reason of the stop that gave it, if a stop did (see [`NodeMark`]).
+pub(crate) type ReasonedMark = (PositioningMark, Option<String>);
+
+/// Returns the worse of two marks, `first` on a tie: of several stops, the first one gives the
+/// reason.
+fn worse(first: Option<ReasonedMark>, other: Option<ReasonedMark>) -> Option<ReasonedMark> {
+    match (first, other) {
+        (Some(first), Some(other)) if other.0 > first.0 => Some(other),
+        (first, other) => first.or(other),
     }
 }
 

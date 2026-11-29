@@ -45,7 +45,7 @@ pub fn Node(
     let active_class = if is_active { "active-node" } else { "" };
     let drop_group_class = if is_drop_group { "drop-group" } else { "" };
     let mark = mark_look(node_id);
-    let mark_class = mark.map_or("", |look| look.class);
+    let mark_class = mark.as_ref().map_or("", |look| look.class);
 
     let in_selection_box_class = use_memo(move || {
         let in_selection = nodes_in_selection.read().contains(&node_id);

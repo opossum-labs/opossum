@@ -25,7 +25,7 @@ use opossum_core::{
     material::Material,
     opm_document::{OpmDocument, PositioningRun},
     types::api_types::{
-        DocumentChange, ErrorResponse, JumpTarget, LoadDocumentResponse, NodeMark, NodePlacement,
+        DocumentChange, ErrorResponse, JumpTarget, LoadDocumentResponse, NodePlacement,
         PositionUpdate, PositioningSummary, SceneAnalyzer, SceneManifest, UndoRedoResponse,
         UpdateNodeRequest, ViewportChangeRequest,
     },
@@ -426,8 +426,8 @@ async fn get_scene_manifest(
 ///
 /// A distance into a reference usually places nothing, as the reference takes the placement of
 /// the node it refers to, so an editor offers it only where the list names it. The marks name the
-/// node the positioning stopped at, the nodes it left unplaced and every group holding one of
-/// them. A model without a source port cannot be positioned at all; it lists no connections, no
+/// nodes the positioning lost the optical axis at, with the reason, the nodes it left unplaced and
+/// every group holding one of them. A model without a source port cannot be positioned at all; it lists no connections, no
 /// reason, no placements and no marks: that is a model still being built.
 #[utoipa::path(tag = "document",
     responses(
@@ -453,11 +453,7 @@ async fn get_positioning(data: web::Data<AppState>) -> Json<PositioningSummary> 
                 placement.map(|placement| NodePlacement { uid, placement })
             })
             .collect(),
-        marks: run
-            .marks()
-            .into_iter()
-            .map(|(uid, mark)| NodeMark { uid, mark })
-            .collect(),
+        marks: run.marks(),
     };
     drop(document);
     Json(summary)

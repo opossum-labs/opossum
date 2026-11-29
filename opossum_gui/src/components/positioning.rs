@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
 use opossum_core::{
-    types::api_types::{PositioningMark, PositioningSummary},
+    types::api_types::{NodeMark, PositioningMark, PositioningSummary},
     utils::geom_transformation::Isometry,
 };
 use uuid::Uuid;
@@ -59,10 +59,10 @@ pub fn use_positioning() {
                     if *NODE_PLACEMENTS.peek() != placements {
                         *NODE_PLACEMENTS.write() = placements;
                     }
-                    let marks: HashMap<Uuid, PositioningMark> = fetched
+                    let marks: HashMap<Uuid, NodeMark> = fetched
                         .marks
                         .iter()
-                        .map(|marked| (marked.uid, marked.mark))
+                        .map(|marked| (marked.uid, marked.clone()))
                         .collect();
                     if *POSITIONING_MARKS.peek() != marks {
                         *POSITIONING_MARKS.write() = marks;
@@ -89,25 +89,28 @@ pub fn forget_positioning() {
     POSITIONING_MARKS.write().clear();
 }
 
-/// How the GUI shows a [`PositioningMark`] on a node and on the tab of a graph.
-#[derive(Clone, Copy)]
+/// How the GUI shows a [`NodeMark`] on a node and on the tab of a graph.
+#[derive(Clone)]
 pub struct MarkLook {
     /// The CSS class that colors it.
     pub class: &'static str,
-    /// The tooltip that explains it.
-    pub title: &'static str,
+    /// The tooltip that explains it: for a stop, the reason the positioning gave.
+    pub title: String,
 }
 
-impl From<PositioningMark> for MarkLook {
-    fn from(mark: PositioningMark) -> Self {
-        match mark {
+impl From<&NodeMark> for MarkLook {
+    fn from(marked: &NodeMark) -> Self {
+        match marked.mark {
             PositioningMark::Stopped => Self {
                 class: "positioning-stopped",
-                title: "The positioning stops here; the log says why",
+                title: marked.reason.as_deref().map_or_else(
+                    || "The optical axis ends here".to_owned(),
+                    |reason| format!("The optical axis ends here: {reason}"),
+                ),
             },
             PositioningMark::Unplaced => Self {
                 class: "positioning-unplaced",
-                title: "Not everything here is placed by the positioning",
+                title: "Not everything here is placed by the positioning".to_owned(),
             },
         }
     }
@@ -118,11 +121,7 @@ impl From<PositioningMark> for MarkLook {
 ///
 /// Reading it subscribes the caller to [`POSITIONING_MARKS`].
 pub fn mark_look(uid: Uuid) -> Option<MarkLook> {
-    POSITIONING_MARKS
-        .read()
-        .get(&uid)
-        .copied()
-        .map(MarkLook::from)
+    POSITIONING_MARKS.read().get(&uid).map(MarkLook::from)
 }
 
 /// A dot on the tab of the graph `graph_id`, colored by what the positioning left wrong in it;

@@ -5,7 +5,7 @@ use crate::{
     error::OpmResult,
     light::Rays,
     nodes::{ConnectionInfo, NodeGroup, PositioningStop},
-    types::api_types::PositioningMark,
+    types::api_types::NodeMark,
     utils::geom_transformation::Isometry,
 };
 use uuid::Uuid;
@@ -109,18 +109,23 @@ impl PositioningRun {
     }
 
     /// Returns what the run left wrong: the nodes it lost the optical axis at (see
-    /// [`stops`](Self::stops)), the nodes it left unplaced, and every group holding one of them,
-    /// the top-level group included; a node or group both would mark gets the worse.
+    /// [`stops`](Self::stops)), with the reason, the nodes it left unplaced, and every group
+    /// holding one of them, the top-level group included; a node or group both would mark gets
+    /// the worse.
     ///
     /// # Returns
     ///
     /// One entry per marked node, the nodes of a group before it; empty if the run placed every
     /// node and lost the axis nowhere.
     #[must_use]
-    pub fn marks(&self) -> Vec<(Uuid, PositioningMark)> {
+    pub fn marks(&self) -> Vec<NodeMark> {
         let mut marks = Vec::new();
-        if let Some(mark) = self.scenery.positioning_marks(&self.stops, &mut marks) {
-            marks.push((self.scenery.node_attr().uuid(), mark));
+        if let Some((mark, reason)) = self.scenery.positioning_marks(&self.stops, &mut marks) {
+            marks.push(NodeMark {
+                uid: self.scenery.node_attr().uuid(),
+                mark,
+                reason,
+            });
         }
         marks
     }
