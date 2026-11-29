@@ -78,14 +78,15 @@ status line says so. No analyzer is needed: the setup is placed the same for all
 only adds the rays of its light — see [Whose light the view draws](#whose-light-the-view-draws).
 
 Components the axis does not reach — a block pasted next to the setup, say, or any other strand no
-source feeds — are left out rather than stopping the rest of the setup from being drawn. The status
-line counts them: click the count for a list, and pick one to go to it in the graph.
+source feeds — are left out rather than stopping the rest of the setup from being drawn. The graph
+frames them in amber (see
+[Geometry → Placing While You Edit](../concepts/geometry.md#placing-while-you-edit)).
 
-If the optical axis ends *at* a component that still has others after it, those cannot be placed,
-and the view cannot be drawn at all. The status line says why and names the component the axis
-ended at, and the graph frames that component and the ones it could not place (see
-[Geometry → Placing While You Edit](../concepts/geometry.md#placing-while-you-edit)). There are two
-usual causes:
+If the optical axis ends *at* a component that still has others after it, those cannot be placed.
+The view draws the setup up to that component, with the optical axis up to where it ends, and
+leaves out what comes after it. The rays need the whole setup placed, so **Rays** draws no light
+until the cause is gone. The status line says why and names the component the axis ended at, and
+the graph frames that component and the ones it could not place. There are two usual causes:
 
 - **The axis passes the component outside its optic shape** — a lens decentered by more than its
   radius, say, or a double pass whose return path walks off. Enlarge the optic shape or correct the
@@ -94,7 +95,8 @@ usual causes:
 - **A grating is not tilted**: its diffraction order then does not propagate at the wavelength the
   source feeding it is aligned at, and the message names the Littrow angle to tilt the grating by.
 
-A component with nothing after it is drawn either way.
+A component with nothing after it only ends the axis there: the whole setup is drawn, and the graph
+frames that component red.
 
 ## Whose light the view draws
 
@@ -310,7 +312,7 @@ Above the picture the view keeps a single line about itself:
 | :--- | :--- |
 | **Analyzer name ▾** | The analyzer whose light the view draws; click it to draw another's |
 | **λ ▬▬ λ** | The false colors the rays are drawn in, from the shortest to the longest wavelength of the sources; shown while **Rays** is on and the sources hold several wavelengths |
-| Red message | Why nothing could be drawn: no source port, or where the optical axis ends |
+| Red message | Why nothing, or not all of the setup, could be drawn: no source port, or where the optical axis ends |
 | **N component(s) could not be drawn** | Click it for a list of them; pick one to go to it in the graph |
 | **N components** | How many components are drawn |
 

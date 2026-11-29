@@ -393,9 +393,11 @@ ordinary nodes before references and nodes no axis reaches last (`PlacingOrder` 
 (`LightFlow::placed_by_distance`). A node no axis reaches is deferred and, once every other node was visited, placed
 in front of what it feeds, back to front (`OpticGraph::place_nodes_back_to_front`): a node light passes through by its
 own response to the axis (`OpticGraph::axis_response` sends the axis through a copy of the node at the origin,
-alignment included), a source by the face of its output port. The deferred nodes are then traced front to back. For
-the lens,
-`OpticGraph::set_node_isometry` (`nodes/node_group/optic_graph/analysis.rs`) does the following:
+alignment included), a source by the face of its output port. The deferred nodes are then traced front to back. Where
+handling a node fails, the run notes a `PositioningStop` with the reason (`OpticGraph::stop_at`): the stop ends the run
+if it leaves nodes unplaced, otherwise only the axis through that node; `PositioningRun::stops` and
+`PositioningRun::marks` hand the stops on to the editor. For the lens, `OpticGraph::set_node_isometry`
+(`nodes/node_group/optic_graph/analysis.rs`) does the following:
 
 1. It propagates the axis ray by the 100 mm of the connection.
 2. It turns the ray into a frame, `world_frame`.

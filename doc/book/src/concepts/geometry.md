@@ -100,11 +100,11 @@ The GUI places the model again after every change, whether a 3D view is open or 
 
 Where the placement goes wrong, the graph shows it:
 
-* The node where the positioning stops — the optical axis misses it, say, or a grating cannot pass it on (see [Misaligned Absolute Components](#misaligned-absolute-components)) — gets a red frame. The log says why, once each time the reason changes.
-* The nodes it does not place — those after the stop, and any strand no source feeds — get an amber frame.
-* A group holding such a node is framed as well, red if it holds the stop. So is the tab of every graph holding one, with a dot after its name.
+* A node where the optical axis is lost — it misses the node, say, or a grating cannot pass it on (see [Misaligned Absolute Components](#misaligned-absolute-components)) — gets a red frame. If nodes come after it, the positioning stops there. If nothing does, the axis just ends there and the rest of the model is placed all the same.
+* The nodes it does not place — those after a stop, and any strand no source feeds — get an amber frame.
+* A group holding such a node is framed as well, red if it holds a node where the axis is lost. So is the tab of every graph holding one, with a dot after its name.
 
-Hovering a frame or a dot tells what it means. A model without a source port cannot be placed at all and shows no frames: it is still being built.
+Hovering a frame or a dot tells what it means; on a red one it also gives the reason. Why the positioning stops is noted in the log as well, once each time the reason changes. A group changes none of this: a setup is framed, and the positioning stops, exactly as it would without the group. A model without a source port cannot be placed at all and shows no frames: it is still being built.
 
 ## Pitfalls of Relative Positioning
 
@@ -153,7 +153,7 @@ Care must be taken when mixing absolute positioning with the optical axis logic.
 The reference ray (optical axis) travels straight from the source. Because the lens is physically located outside this path, the ray misses the lens entirely.
 
 * The optical axis is "lost" at this point.
-* The downstream components (e.g., the `Energy meter`) cannot be placed, so OPOSSUM stops the alignment with an error naming the lens. A component at the end of a path, without successors, is only warned about.
+* The downstream components (e.g., the `Energy meter`) cannot be placed, so OPOSSUM stops the alignment with an error naming the lens. A component at the end of a path, without successors, stops nothing: the alignment goes on, and the component is framed red all the same (see [Placing While You Edit](#placing-while-you-edit)).
 
 The same happens if the axis reaches a component but passes it outside its `optic shape`, e.g. a lens decentered by more than its radius or a double pass whose return path walks off. Enlarge the optic shape (see [Optic shape](../reference/nodes.md#optic-shape)) or correct the position. If the axis misses the window of a detector, OPOSSUM only warns that the measurement may fail.
 
