@@ -803,7 +803,7 @@ mod test {
         Ok(())
     }
     /// Neither dummy is placed: no axis reaches either, and nothing either feeds is placed. Both
-    /// are put back and, placed back to front, still have nothing to stand in front of.
+    /// are deferred and, placed back to front, still have nothing to stand in front of.
     #[test]
     fn test_no_optical_axis_warning() -> OpmResult<()> {
         let mut scenery = NodeGroup::new("OpticScenery demo");

@@ -4,7 +4,7 @@ use crate::{
     core_optics::node_attr::HasNodeAttr,
     error::OpmResult,
     light::Rays,
-    nodes::{ConnectionInfo, NodeGroup},
+    nodes::{ConnectionInfo, NodeGroup, PositioningStop},
     types::api_types::PositioningMark,
     utils::geom_transformation::Isometry,
 };
@@ -20,6 +20,7 @@ use uuid::Uuid;
 pub struct PositioningRun {
     scenery: NodeGroup,
     optical_axis: Vec<Rays>,
+    stops: Vec<PositioningStop>,
     outcome: OpmResult<()>,
 }
 
@@ -28,17 +29,20 @@ impl PositioningRun {
     ///
     /// # Arguments
     ///
-    /// - `scenery`: the copy, placed as far as the run got, with the ray ends of its axis collected
+    /// - `scenery`: the copy, placed as far as the run got, with the ray ends of its axis and the
+    ///   stops of the run collected
     /// - `outcome`: what the run gave: an error if it stopped part way
     ///
     /// # Returns
     ///
-    /// The result, with the ray ends taken out of the copy as its optical axis.
+    /// The result, with the ray ends taken out of the copy as its optical axis, and the stops.
     pub(super) fn new(mut scenery: NodeGroup, outcome: OpmResult<()>) -> Self {
         let optical_axis = scenery.take_ray_ends();
+        let stops = scenery.take_positioning_stops();
         Self {
             scenery,
             optical_axis,
+            stops,
             outcome,
         }
     }
@@ -74,15 +78,17 @@ impl PositioningRun {
         self.scenery.connections_placing_by_distance()
     }
 
-    /// Returns where the run stopped, if it did: the node it was handling, after the groups around
-    /// it, outermost first (see [`NodeGroup::positioning_stopped_at`]).
+    /// Returns where the run lost the optical axis, and why: at the node it stopped at, if it
+    /// stopped part way, and at every node with nothing after it the axis did not pass. A stop
+    /// inside a group comes with one at the group, if the group's failure was noted around it too.
     ///
     /// # Returns
     ///
-    /// The chain; empty if the run finished, or if it stopped before it handled any node.
+    /// The stops of the top-level group first, followed by those of nested groups in node-index
+    /// order; empty if the run lost the axis nowhere.
     #[must_use]
-    pub fn stopped_at(&self) -> Vec<Uuid> {
-        self.scenery.positioning_stopped_at()
+    pub fn stops(&self) -> &[PositioningStop] {
+        &self.stops
     }
 
     /// Returns where the run placed each node of the model, or `None` for a node it could not
@@ -94,21 +100,18 @@ impl PositioningRun {
         self.scenery.placements()
     }
 
-    /// Returns what the run left wrong: the node it stopped at, the nodes it left unplaced, and
-    /// every group holding one of them, the top-level group included; a node or group both would
-    /// mark gets the worse.
+    /// Returns what the run left wrong: the nodes it lost the optical axis at (see
+    /// [`stops`](Self::stops)), the nodes it left unplaced, and every group holding one of them,
+    /// the top-level group included; a node or group both would mark gets the worse.
     ///
     /// # Returns
     ///
     /// One entry per marked node, the nodes of a group before it; empty if the run placed every
-    /// node.
+    /// node and lost the axis nowhere.
     #[must_use]
     pub fn marks(&self) -> Vec<(Uuid, PositioningMark)> {
         let mut marks = Vec::new();
-        if let Some(mark) = self
-            .scenery
-            .positioning_marks(&self.stopped_at(), &mut marks)
-        {
+        if let Some(mark) = self.scenery.positioning_marks(&self.stops, &mut marks) {
             marks.push((self.scenery.node_attr().uuid(), mark));
         }
         marks

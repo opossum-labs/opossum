@@ -27,9 +27,12 @@ impl AnalysisRayTrace for NodeGroup {
         self.graph
             .set_external_distances(self.input_port_distances.clone());
         let ray_ends = config.collect_ray_ends().then_some(&mut self.ray_ends);
-        let result = self
-            .graph
-            .calc_node_positions(&incoming_data, config, ray_ends);
+        let result = self.graph.calc_node_positions(
+            &incoming_data,
+            config,
+            ray_ends,
+            &mut self.positioning_stops,
+        );
         self.reset_data();
         result
     }

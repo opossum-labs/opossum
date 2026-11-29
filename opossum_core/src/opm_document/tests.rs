@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     analyzers::{AnalyzerType, RayTraceConfig, energy::EnergyConfig, raytrace::AnalysisRayTrace},
-    core_optics::{Alignable, node_attr::HasNodeAttr},
+    core_optics::{Alignable, OpticRef, node_attr::HasNodeAttr},
     degree,
     gain::{ConstGain, GainModel},
     joule,
@@ -14,8 +14,8 @@ use crate::{
     },
     millimeter, nanometer,
     nodes::{
-        ALIGNMENT_WAVELENGTH, BeamSplitter, Dummy, Lens, NodeReference, ReflectiveGrating,
-        SourcePort, ThinMirror, round_collimated_ray_builder,
+        ALIGNMENT_WAVELENGTH, BeamSplitter, Dummy, Lens, NodeReference, PositioningStop,
+        ReflectiveGrating, SourcePort, ThinMirror, round_collimated_ray_builder,
     },
     opm_document::optimization::{MetricOperand, OperandMode},
     types::api_types::PositioningMark,
@@ -493,13 +493,20 @@ fn positioning_stops_at_an_evanescent_grating_with_a_clear_error() -> OpmResult<
     Ok(())
 }
 
-/// A run that stops tells where: at the untilted grating that swallows the axis, ahead of the
-/// mirror after it.
+/// The nodes the stops of `run` name, in the order it lists them.
+fn stopped_at(run: &PositioningRun) -> Vec<Uuid> {
+    run.stops().iter().map(PositioningStop::node).collect()
+}
+
+/// A run that stops tells where and why: at the untilted grating that swallows the axis, ahead of
+/// the mirror after it.
 #[test]
 fn a_stopped_run_tells_the_node_it_stopped_at() -> OpmResult<()> {
     let (scenery, _, grating) = source_then_untilted_grating(true)?;
     let run = OpmDocument::new(scenery).run_positioning()?;
-    assert_eq!(run.stopped_at(), vec![grating]);
+    assert_eq!(stopped_at(&run), vec![grating]);
+    let reason = run.stops()[0].reason().to_string();
+    assert!(reason.contains("evanescent"), "{reason}");
     Ok(())
 }
 
@@ -531,7 +538,7 @@ fn a_stop_inside_a_group_names_the_group_and_the_node() -> OpmResult<()> {
 
     let run = OpmDocument::new(scenery).run_positioning()?;
 
-    assert_eq!(run.stopped_at(), vec![bench, grating]);
+    assert_eq!(stopped_at(&run), vec![bench, grating]);
     Ok(())
 }
 
@@ -562,25 +569,25 @@ fn a_stopped_run_marks_where_it_stopped_and_what_it_left_unplaced() -> OpmResult
 #[test]
 fn a_finished_run_tells_no_stop() -> OpmResult<()> {
     let (document, ..) = lined_up_model()?;
-    assert!(document.run_positioning()?.stopped_at().is_empty());
+    assert!(document.run_positioning()?.stops().is_empty());
     Ok(())
 }
 
-/// Positioned again once the cause is gone, the same scenery no longer tells the stop of the run
+/// Positioned again once the cause is gone, the same scenery no longer holds the stop of the run
 /// before: at 500 nm the untilted grating lets the axis through.
 #[test]
 fn a_second_run_forgets_where_the_first_stopped() -> OpmResult<()> {
     let (mut scenery, source, _) = source_then_untilted_grating(true)?;
     let config = OpmDocument::default().positioning_config();
     assert!(scenery.reposition(&config).is_err());
-    assert!(!scenery.positioning_stopped_at().is_empty());
+    assert!(!scenery.clone().take_positioning_stops().is_empty());
 
     scenery.with_node_attr_mut(source, |attr| {
         attr.set_property(ALIGNMENT_WAVELENGTH, nanometer!(500.0).into())
     })??;
     scenery.reposition(&config)?;
 
-    assert!(scenery.positioning_stopped_at().is_empty());
+    assert!(scenery.take_positioning_stops().is_empty());
     Ok(())
 }
 
@@ -654,6 +661,111 @@ fn an_empty_outgoing_bundle_at_the_last_node_stops_nothing() -> OpmResult<()> {
     )?;
 
     assert!(is_placed(&scenery, grating)?);
+    Ok(())
+}
+
+/// A default lens shifted 20 mm up, so the optical axis runs past its optic shape of 12.5 mm.
+fn missed_lens() -> OpmResult<OpticRef> {
+    let lens = Lens::default().with_decenter(millimeter!(0.0, 20.0, 0.0))?;
+    Ok(OpticRef::new(Box::new(lens)))
+}
+
+/// A source port 50 mm in front of the nodes `row`, which follow each other 50 mm apart, each
+/// node's first output feeding the next one's first input.
+///
+/// # Arguments
+///
+/// - `row`: the nodes
+/// - `grouped`: whether they sit in a group with nothing after it, its input mapped to the first
+///   node's
+/// - `mapped`: whether the group also maps the last node's output outward, to an output nothing is
+///   connected to
+///
+/// # Returns
+///
+/// The scenery and the group, if there is one.
+fn behind_a_source(
+    row: Vec<OpticRef>,
+    grouped: bool,
+    mapped: bool,
+) -> OpmResult<(NodeGroup, Option<Uuid>)> {
+    let mut chain = NodeGroup::new("bench");
+    let mut ids = Vec::new();
+    for node in row {
+        ids.push(chain.add_node_ref(node)?);
+    }
+    for pair in ids.windows(2) {
+        chain.connect_nodes(pair[0], "output_1", pair[1], "input_1", millimeter!(50.0))?;
+    }
+    let (first, last) = (ids[0], ids[ids.len() - 1]);
+    let (mut scenery, entry, bench) = if grouped {
+        chain.map_input_port(first, "input_1", "input_1")?;
+        if mapped {
+            chain.map_output_port(last, "output_1", "output_1")?;
+        }
+        let mut scenery = NodeGroup::default();
+        let bench = scenery.add_node(chain)?;
+        (scenery, bench, Some(bench))
+    } else {
+        (chain, first, None)
+    };
+    let source = scenery.add_node(SourcePort::default())?;
+    scenery.connect_nodes(source, "output_1", entry, "input_1", millimeter!(50.0))?;
+    Ok((scenery, bench))
+}
+
+/// A lens the optical axis misses, with nothing after it, leaves nothing unplaced, so the run
+/// finishes; but the lens, and every group holding it, is marked as where the axis stops. The run
+/// used to pass it unnoticed, whether the lens sits in a group or not, and whether that group maps
+/// its output outward or not.
+#[test]
+fn a_missed_last_lens_is_marked_but_the_run_finishes() -> OpmResult<()> {
+    for (grouped, mapped) in [(false, false), (true, false), (true, true)] {
+        let case = format!("grouped: {grouped}, output mapped: {mapped}");
+        let lens = missed_lens()?;
+        let (scenery, bench) = behind_a_source(vec![lens.clone()], grouped, mapped)?;
+        let root = scenery.node_attr().uuid();
+
+        let run = OpmDocument::new(scenery).run_positioning()?;
+
+        assert!(run.positioned_scenery().is_ok(), "{case}");
+        let marks = run.marks();
+        for marked in [Some(lens.uuid()), bench, Some(root)].into_iter().flatten() {
+            assert!(
+                marks.contains(&(marked, PositioningMark::Stopped)),
+                "{case}: {marks:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A lens the optical axis misses, with a screen after it, stops the run there and leaves the
+/// screen unplaced; grouped with the screen in a group with nothing after it, just as without the
+/// group. The group's failure used to be passed over as that of a node with nothing after it.
+#[test]
+fn a_missed_lens_stops_the_run_whether_grouped_or_not() -> OpmResult<()> {
+    for grouped in [false, true] {
+        let (lens, screen) = (
+            missed_lens()?,
+            OpticRef::new(Box::new(Dummy::new("screen"))),
+        );
+        let (lens_id, screen_id) = (lens.uuid(), screen.uuid());
+        let (scenery, _) = behind_a_source(vec![lens, screen], grouped, false)?;
+
+        let run = OpmDocument::new(scenery).run_positioning()?;
+
+        assert!(run.positioned_scenery().is_err(), "grouped: {grouped}");
+        let marks = run.marks();
+        assert!(
+            marks.contains(&(lens_id, PositioningMark::Stopped)),
+            "grouped: {grouped}: {marks:?}"
+        );
+        assert!(
+            marks.contains(&(screen_id, PositioningMark::Unplaced)),
+            "grouped: {grouped}: {marks:?}"
+        );
+    }
     Ok(())
 }
 
