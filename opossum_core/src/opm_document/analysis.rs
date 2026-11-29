@@ -512,7 +512,7 @@ mod tests {
         document.add_analyzer(AnalyzerType::RayTrace(config));
 
         let run = document.run_positioning()?;
-        let axes = run.optical_axis()?;
+        let axes = run.optical_axis();
         assert_eq!(axes.len(), 1, "one open output, so one end");
         assert_eq!(axes[0].nr_of_rays(true), 1, "the axis is a single ray");
         let path = axes[0]
@@ -572,7 +572,7 @@ mod tests {
         assert_relative_eq!(lens_at.y.value, 0.010, epsilon = 1e-12);
         assert_relative_eq!(lens_at.z.value, 0.100, epsilon = 1e-12);
 
-        let axes = run.optical_axis()?;
+        let axes = run.optical_axis();
         let path = axes
             .first()
             .and_then(|axis| axis.iter().next())
@@ -890,7 +890,7 @@ mod tests {
         let (document, _, _) = source_into_a_group()?;
         let run = document.run_positioning()?;
         assert_eq!(
-            run.optical_axis()?.len(),
+            run.optical_axis().len(),
             1,
             "the open output inside the group"
         );
@@ -899,8 +899,8 @@ mod tests {
     }
 
     /// A placement that stops part way still tells which distances placed a node before it
-    /// stopped: here the one into a forward reference, ahead of a component passed twice in a
-    /// row, which no ray can follow.
+    /// stopped - here the one into a forward reference, ahead of a component passed twice in a
+    /// row, which no ray can follow - and hands out the optical axis up to where it stopped.
     #[test]
     fn the_distances_placing_a_node_before_a_failure_are_still_listed() -> OpmResult<()> {
         let mut scenery = NodeGroup::default();
@@ -920,7 +920,15 @@ mod tests {
         document.add_analyzer(AnalyzerType::RayTrace(config));
         let run = document.run_positioning()?;
         assert!(run.positioned_scenery().is_err(), "the placement fails");
-        assert!(run.optical_axis().is_err(), "and with it the axis");
+        // The axis ends at the second pass, 160 mm along, where the run stopped.
+        let ends: Vec<f64> = run
+            .optical_axis()
+            .iter()
+            .filter_map(|axis| axis.iter().next())
+            .map(|ray| ray.position().z.value)
+            .collect();
+        assert_eq!(ends.len(), 1, "{ends:?}");
+        assert_relative_eq!(ends[0], 0.16, epsilon = 1e-9);
 
         let placing = placing_by_distance(&run);
         assert!(placing.contains(&(source, ahead)), "{placing:?}");

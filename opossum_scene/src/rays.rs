@@ -209,9 +209,9 @@ pub fn rays_glb(bundles: &[Rays], colors: &LineColors, max_lines: usize) -> OpmR
 ///
 /// # Errors
 ///
-/// This function returns an error if the run stopped part way, or if the lines cannot be drawn.
+/// This function returns an error if the lines cannot be drawn.
 pub fn axis_glb(run: &PositioningRun) -> OpmResult<Vec<u8>> {
-    rays_glb(run.optical_axis()?, &LineColors::Axis, usize::MAX)
+    rays_glb(run.optical_axis(), &LineColors::Axis, usize::MAX)
 }
 
 /// Build the glTF binary of the light of a model's sources.
@@ -482,7 +482,7 @@ mod test {
     #[test]
     fn the_same_rays_give_the_same_file() -> OpmResult<()> {
         let run = two_lenses(millimeter!(100.0))?.run_positioning()?;
-        let axes = run.optical_axis()?;
+        let axes = run.optical_axis();
         assert!(!axes.is_empty(), "the model has an open output");
         assert_eq!(
             rays_glb(axes, &LineColors::Axis, 10)?,

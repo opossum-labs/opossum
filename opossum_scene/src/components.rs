@@ -191,10 +191,12 @@ impl<'a> Drawn<'a> {
 ///
 /// Which components a 3D view shows is one decision, and it is made here rather than twice: the
 /// scene and the manifest that lists it have to agree on the set, or a viewer would be told about
-/// components it can never fetch. A component whose type is not drawn is passed over. A component
-/// that cannot be drawn, including one whose type has no look at all (see
-/// [`Appearance::of_node_type`]), is reported and skipped rather than failing the whole walk, so one
-/// unusual component does not cost the view of the rest of the setup.
+/// components it can never fetch. A component whose type is not drawn is passed over, and so is one
+/// the positioning left without a place - one no optical axis reaches, or one behind where the
+/// positioning stopped: the editor marks it already. A component that cannot be drawn, including
+/// one whose type has no look at all (see [`Appearance::of_node_type`]), is reported and skipped
+/// rather than failing the whole walk, so one unusual component does not cost the view of the rest
+/// of the setup.
 ///
 /// # Arguments
 ///
@@ -220,17 +222,7 @@ where
         let Some(appearance) = Appearance::of_node_type(node_ref.node_type()).transpose() else {
             continue;
         };
-        let left_out = |reason: String| -> OpmResult<SkippedSceneNode> {
-            Ok(SkippedSceneNode {
-                uid: node_ref.uuid(),
-                group: placed.parent_group_id_or_self(node_ref.uuid())?,
-                name: node_ref.name().to_string(),
-                reason,
-            })
-        };
         let Some(placement) = node_ref.effective_node_iso() else {
-            warn!("{node_ref} has no place in the setup and is left out of the scene");
-            skipped.push(left_out("has no place in the setup".to_string())?);
             continue;
         };
         let drawn = appearance
@@ -238,7 +230,12 @@ where
             .and_then(|drawn| draw(drawn, placement.get_transform()));
         if let Err(e) = drawn {
             warn!("{node_ref} cannot be drawn and is left out of the scene: {e}");
-            skipped.push(left_out(e.to_string())?);
+            skipped.push(SkippedSceneNode {
+                uid: node_ref.uuid(),
+                group: placed.parent_group_id_or_self(node_ref.uuid())?,
+                name: node_ref.name().to_string(),
+                reason: e.to_string(),
+            });
         }
     }
     Ok(skipped)

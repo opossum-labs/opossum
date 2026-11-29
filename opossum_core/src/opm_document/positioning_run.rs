@@ -47,7 +47,8 @@ impl PositioningRun {
         }
     }
 
-    /// Returns the copy with every node at the position the run gave it.
+    /// Returns the copy with every node at the position the run gave it, for what needs the whole
+    /// model placed, as an analysis does.
     ///
     /// # Errors
     ///
@@ -56,16 +57,23 @@ impl PositioningRun {
         self.outcome.clone().map(|()| &self.scenery)
     }
 
-    /// Returns the optical axis: the one ray per source the run followed, as it leaves the model
-    /// through every open output port, each ray carrying its path in global coordinates.
+    /// Returns the copy the run went through, its nodes placed as far as the run got: all of them
+    /// if it finished, those before the stop if it stopped part way. What draws the model shows
+    /// that much.
+    #[must_use]
+    pub const fn scenery(&self) -> &NodeGroup {
+        &self.scenery
+    }
+
+    /// Returns the optical axis as far as the run traced it: the one ray per source the run
+    /// followed, as it leaves the model through every open output port and as it ends at every
+    /// node the run lost it at (see [`stops`](Self::stops)), each ray carrying its path in global
+    /// coordinates.
     ///
     /// Light that ends in a component without any output port is missing.
-    ///
-    /// # Errors
-    ///
-    /// This function returns the error the run stopped with, if it stopped part way.
-    pub fn optical_axis(&self) -> OpmResult<&[Rays]> {
-        self.outcome.clone().map(|()| self.optical_axis.as_slice())
+    #[must_use]
+    pub fn optical_axis(&self) -> &[Rays] {
+        &self.optical_axis
     }
 
     /// Returns the connections of all groups of the model whose distance placed a node in this

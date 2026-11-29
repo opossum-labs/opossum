@@ -833,7 +833,7 @@ mod test {
         let run = document.run_positioning()?;
         let (aside_at, _) = placed(run.positioned_scenery()?, aside);
 
-        let axes = run.optical_axis()?;
+        let axes = run.optical_axis();
 
         assert_eq!(axes.len(), 2, "one end behind each output");
         for axis in axes {

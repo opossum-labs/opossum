@@ -160,7 +160,10 @@ async fn traced_light(
 /// # Returns
 ///
 /// The manifest, without the analyzer it follows and the connections placing a node, and the
-/// light files it names. A model that cannot be placed is listed empty, with a notice saying why.
+/// light files it names. A model whose positioning stopped part way is listed with the components
+/// placed before the stop and the optical axis up to it, with a notice saying why; its light, which
+/// needs the whole model placed, is digested by that reason. A model that cannot be positioned at
+/// all is listed empty, with a notice saying why.
 ///
 /// # Errors
 ///
@@ -172,9 +175,8 @@ fn listed_scene(
     rays: Option<(usize, SpectrumDrawing)>,
 ) -> OpmResult<(SceneManifest, DrawnLight)> {
     let colors = LineColors::Wavelength(source_wavelength_range(sources)?);
-    let run = run.as_deref().map_err(Clone::clone);
-    let positioned = match run.clone().and_then(PositioningRun::positioned_scenery) {
-        Ok(positioned) => positioned,
+    let run = match run.as_deref() {
+        Ok(run) => run,
         Err(e) => {
             let manifest = SceneManifest {
                 notice: Some(e.to_string()),
@@ -183,16 +185,19 @@ fn listed_scene(
             return Ok((manifest, DrawnLight::default()));
         }
     };
-    let axis = run.and_then(axis_glb);
+    let axis = axis_glb(run);
     let rays = rays.map(|(max_rays, drawing)| {
-        let light = sources.map(|sources| (positioned, sources));
+        let light = sources
+            .map(|sources| OpmResult::Ok((run.positioned_scenery()?, sources)))
+            .transpose()?;
         light_glb(light, max_rays, drawing)
     });
     let manifest = SceneManifest {
+        notice: run.positioned_scenery().err().map(|e| e.to_string()),
         spectrum: colors.legend(),
         axis: Some(digest_of(&axis)),
         rays: rays.as_ref().map(digest_of),
-        ..manifest_of(positioned)?
+        ..manifest_of(run.scenery())?
     };
     let drawn = DrawnLight {
         axis: axis.ok().map(DigestedFile::new),
@@ -367,8 +372,9 @@ async fn get_scene(data: web::Data<AppState>) -> Result<impl Responder, BackEndE
 /// nothing. The rays are traced for their digest only when asked for. The files digested are kept,
 /// and fetched by their digest they are served as built here, without positioning the model again.
 ///
-/// A model that cannot be placed is answered with an empty list whose `notice` says why: that is
-/// a state of the model a viewer has to show, not a failed request.
+/// A model whose positioning stops part way is answered with the components placed before the
+/// stop and a `notice` saying why; one that cannot be positioned at all, with an empty list and a
+/// notice. That is a state of the model a viewer has to show, not a failed request.
 #[utoipa::path(tag = "document",
     params(ManifestQuery),
     responses(
@@ -501,7 +507,8 @@ async fn get_scene_node(
 /// and why each component sits where it does.
 ///
 /// The axis is traced on a copy, leaving the document itself untouched; it is the setup's own,
-/// whichever analyzer examines it. The axis is drawn up to every open output port it reaches; light that ends in a component without any
+/// whichever analyzer examines it. The axis is drawn up to every open output port it reaches and
+/// up to every component the positioning lost it at; light that ends in a component without any
 /// output port is not drawn into it. Asked for by the digest `/scene/manifest` named it by, the
 /// axis that manifest built is served without positioning the model again.
 #[utoipa::path(tag = "document",
@@ -2619,11 +2626,12 @@ pub(crate) mod test {
         assert!(notice.contains("no source port"), "{notice}");
     }
 
-    /// A model that cannot be placed is answered with an empty list that says why, not with a
-    /// failed request: the untilted grating swallows the optical axis at 1000 nm, so the mirror
-    /// behind it has no place. Nor is there any light to draw, even with rays asked for.
+    /// A model whose positioning stops part way is answered with what is placed up to the stop,
+    /// and says why, not with a failed request: the untilted grating swallows the optical axis, so
+    /// the mirror behind it has no place. The grating is listed and the axis drawn up to it; the
+    /// mirror is left out without being reported as a component that cannot be drawn.
     #[actix_web::test]
-    async fn the_manifest_of_a_model_that_cannot_be_placed_says_why() {
+    async fn the_manifest_of_a_stopped_positioning_lists_what_is_placed_and_says_why() {
         use opossum_core::{
             analyzers::{AnalyzerType, RayTraceConfig},
             joule, millimeter,
@@ -2656,16 +2664,18 @@ pub(crate) mod test {
 
         assert_eq!(resp.status(), StatusCode::OK);
         let manifest: SceneManifest = test::read_body_json(resp).await;
-        assert!(manifest.nodes.is_empty());
-        assert!(
-            manifest.analyzer.is_some(),
-            "the analyzer that cannot place the model is still named, so another can be chosen"
-        );
-        assert_eq!((manifest.axis, manifest.rays), (None, None));
+        let listed: Vec<Uuid> = manifest.nodes.iter().map(|node| node.uid).collect();
+        assert_eq!(listed, vec![grating]);
+        assert!(manifest.skipped.is_empty(), "{:?}", manifest.skipped);
+        assert!(manifest.analyzer.is_some());
         let notice = manifest
             .notice
-            .expect("the manifest says why nothing is drawn");
+            .expect("the manifest says why the positioning stops");
         assert!(notice.contains("evanescent"), "{notice}");
+        let axis = manifest.axis.expect("the axis is drawn up to the grating");
+        let resp = request_axis(&app_state, &format!("?v={axis}")).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(holds_lines(&test::read_body(resp).await));
     }
 
     /// Light that cannot be drawn is digested by the reason, so another reason is another digest

@@ -140,7 +140,7 @@ impl OpticGraph {
             flow.set_placed_by_distance(false);
         }
 
-        while let Some(idx) = order.next() {
+        while let Some(idx) = order.next_node() {
             let visited = self.visit_node(
                 idx,
                 &mut order,
@@ -260,13 +260,13 @@ impl OpticGraph {
                     return Ok(());
                 }
                 InFront::Refused => {
-                    order.release(self, idx);
+                    order.release_successors(self, idx);
                     return Ok(());
                 }
             }
         }
         calculate_single_node_position(self, idx, incoming_data, config, light_result, ray_ends)?;
-        order.release(self, idx);
+        order.release_successors(self, idx);
         Ok(())
     }
 
@@ -754,7 +754,7 @@ impl PlacingOrder {
         })
     }
     /// Returns the next node to visit, or `None` once no node is ready any more.
-    fn next(&mut self) -> Option<NodeIndex> {
+    fn next_node(&mut self) -> Option<NodeIndex> {
         self.ready.pop_first().map(|(_, idx)| idx)
     }
     /// Consumes the order and returns the nodes it deferred, in the order they were deferred: a
@@ -763,7 +763,7 @@ impl PlacingOrder {
         self.deferred_nodes
     }
     /// Lets the nodes after the node at `idx` of `graph` stop waiting for it.
-    fn release(&mut self, graph: &OpticGraph, idx: NodeIndex) {
+    fn release_successors(&mut self, graph: &OpticGraph, idx: NodeIndex) {
         for edge in graph.g.edges_directed(idx, Direction::Outgoing) {
             let next = edge.target();
             if let Some(count) = self.waiting.get_mut(next.index()) {
@@ -777,7 +777,7 @@ impl PlacingOrder {
     }
     /// Defers the node at `idx` of `graph`: the nodes after it go on without it.
     fn defer_node(&mut self, graph: &OpticGraph, idx: NodeIndex) {
-        self.release(graph, idx);
+        self.release_successors(graph, idx);
         self.deferred_nodes.push(idx);
     }
 }

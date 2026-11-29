@@ -618,7 +618,7 @@ fn the_axis_a_terminal_grating_swallows_ends_at_the_grating() -> OpmResult<()> {
     let grating_at = z_of(run.positioned_scenery()?, grating)?
         .ok_or_else(|| OpossumError::Other("the grating is not placed".into()))?;
 
-    let axes = run.optical_axis()?;
+    let axes = run.optical_axis();
 
     assert_eq!(axes.len(), 1, "the axis ends at the grating");
     let ends: Vec<f64> = axes[0].iter().map(|ray| ray.position().z.value).collect();

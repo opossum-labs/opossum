@@ -232,49 +232,47 @@ mod test {
         Ok(())
     }
 
-    /// A drawable component that was not positioned (not connected to any source) is listed in
-    /// `skipped` rather than silently absent, so the user knows which component is missing and why.
+    /// A drawable component the positioning did not place - here one connected to no source - is
+    /// left out without being listed as skipped: the editor marks it as unplaced, and behind a
+    /// positioning that stopped every component would otherwise be reported on each edit.
     #[test]
-    fn a_drawable_component_without_placement_is_listed_as_skipped() -> OpmResult<()> {
+    fn a_drawable_component_without_placement_is_left_out_unreported() -> OpmResult<()> {
         let mut scenery = NodeGroup::default();
         let source = scenery.add_node(SourcePort::default())?;
         let connected = scenery.add_node(Lens::default())?;
-        let unconnected = scenery.add_node(Lens::default())?;
+        scenery.add_node(Lens::default())?;
         scenery.connect_nodes(source, "output_1", connected, "input_1", millimeter!(50.0))?;
 
         let m = manifest(&traced(scenery, source))?;
 
-        assert_eq!(m.nodes.len(), 1, "only the connected lens is drawn");
-        assert_eq!(
-            m.skipped.len(),
-            1,
-            "the unconnected lens is reported as skipped"
-        );
-        assert_eq!(m.skipped[0].uid, unconnected);
-        assert!(
-            m.skipped[0].reason.contains("no place"),
-            "the reason should mention placement: '{}'",
-            m.skipped[0].reason
-        );
+        let drawn: Vec<_> = m.nodes.iter().map(|node| node.uid).collect();
+        assert_eq!(drawn, vec![connected], "only the connected lens is drawn");
+        assert!(m.skipped.is_empty(), "{:?}", m.skipped);
         Ok(())
     }
 
+    /// A dummy of a type that has no look, placed at the origin.
+    fn stranger() -> Dummy {
+        let mut attr = NodeAttr::new("no such type");
+        attr.set_positioning(NodePositioning::Absolute(Isometry::identity()));
+        let mut stranger = Dummy::default();
+        *stranger.node_attr_mut() = attr;
+        stranger
+    }
+
     /// A component left out of the scene is listed with the graph that contains it, so a viewer can
-    /// take the user there: here a lens inside a group no light reaches.
+    /// take the user there: here one of a type without a look inside a group.
     #[test]
     fn a_skipped_component_inside_a_group_is_listed_with_that_group() -> OpmResult<()> {
-        let mut scenery = NodeGroup::default();
-        let source = scenery.add_node(SourcePort::default())?;
-        let connected = scenery.add_node(Lens::default())?;
-        scenery.connect_nodes(source, "output_1", connected, "input_1", millimeter!(50.0))?;
         let mut inner = NodeGroup::new("inner");
-        let unreached = inner.add_node(Lens::default())?;
+        let stranger = inner.add_node(stranger())?;
+        let mut scenery = NodeGroup::default();
         let group_id = scenery.add_node(inner)?;
 
-        let m = manifest(&traced(scenery, source))?;
+        let m = manifest_of(&scenery)?;
 
         assert_eq!(m.skipped.len(), 1);
-        assert_eq!(m.skipped[0].uid, unreached);
+        assert_eq!(m.skipped[0].uid, stranger);
         assert_eq!(m.skipped[0].group, group_id);
         Ok(())
     }
@@ -283,12 +281,8 @@ mod test {
     /// silently left out.
     #[test]
     fn a_component_of_a_type_without_a_look_is_listed_as_skipped() -> OpmResult<()> {
-        let mut attr = NodeAttr::new("no such type");
-        attr.set_positioning(NodePositioning::Absolute(Isometry::identity()));
-        let mut stranger = Dummy::default();
-        *stranger.node_attr_mut() = attr;
         let mut scenery = NodeGroup::default();
-        let stranger = scenery.add_node(stranger)?;
+        let stranger = scenery.add_node(stranger())?;
 
         let m = manifest_of(&scenery)?;
 
