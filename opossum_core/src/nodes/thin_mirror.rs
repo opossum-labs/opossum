@@ -231,11 +231,9 @@ mod test {
     use super::*;
     use crate::{
         analyzers::{RayTraceConfig, energy::EnergyConfig},
-        apertures::{CircleShape, OpticShape},
+        apertures::CircleShape,
         core_optics::{Alignable, NodeAttrExt, PortType, node_attr::NodePositioning},
-        degree,
-        geometry::body::OPTIC_SHAPE,
-        joule,
+        degree, joule,
         light::{Ray, Rays, spectrum_helper::create_he_ne_spec},
         nanometer,
         nodes::test_helper::helper::*,
@@ -369,11 +367,7 @@ mod test {
     #[test]
     fn energy_analysis_ignores_the_optic_shape() -> OpmResult<()> {
         let mut mirror = ThinMirror::default();
-        mirror.set_property(
-            OPTIC_SHAPE,
-            OpticShape::from(CircleShape::new(millimeter!(0.1))?).into(),
-        )?;
-        mirror.update_surfaces()?;
+        mirror.set_optic_shape(CircleShape::new(millimeter!(0.1))?)?;
         let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
         let output = AnalysisEnergy::analyze(
             &mut mirror,

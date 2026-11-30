@@ -2,13 +2,12 @@ use nalgebra::Point2;
 use num_traits::Zero;
 use opossum_core::{
     apertures::{CircleShape, RectangleShape},
-    core_optics::NodeAttrExt,
+    core_optics::OpticNodeExt,
     distributions::energy::{EnergyDistType, UniformDist},
     distributions::position::{
         FibonacciRectangle, Grid, HexagonalTiling, Hexapolar, PosDistType, Random, SobolDist,
     },
     distributions::spectral::{LaserLines, SpecDistType},
-    geometry::body::OPTIC_SHAPE,
     light::lightdata::ray_data_builder::RayDataBuilder,
     prelude::*,
 };
@@ -31,10 +30,7 @@ fn main() -> OpmResult<()> {
     // diameter.
     let beam_splitter = || -> OpmResult<BeamSplitter> {
         let mut node = BeamSplitter::default();
-        node.set_property(
-            OPTIC_SHAPE,
-            OpticShape::from(CircleShape::new(millimeter!(38.1))?).into(),
-        )?;
+        node.set_optic_shape(CircleShape::new(millimeter!(38.1))?)?;
         Ok(node)
     };
     let i_bs = scenery.add_node(beam_splitter()?)?;
@@ -45,10 +41,7 @@ fn main() -> OpmResult<()> {
 
     // The sources spread up to 25 mm off the axis: the spot diagram is 60 mm square.
     let mut spot_diagram = SpotDiagram::default();
-    spot_diagram.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(RectangleShape::new(millimeter!(60.0), millimeter!(60.0))?).into(),
-    )?;
+    spot_diagram.set_optic_shape(RectangleShape::new(millimeter!(60.0), millimeter!(60.0))?)?;
     let i_sd = scenery.add_node(spot_diagram)?;
 
     scenery.connect_nodes(src_hexapolar, "output_1", i_bs, "input_1", Length::zero())?;

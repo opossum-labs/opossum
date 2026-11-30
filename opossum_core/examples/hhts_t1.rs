@@ -1,7 +1,7 @@
 use opossum_core::apertures::CircleShape;
 use opossum_core::coatings::CoatingConstantR;
-use opossum_core::core_optics::{NodeAttrExt, OpticNodeExt};
-use opossum_core::geometry::{Extruded, SurfaceGeometry, body::OPTIC_SHAPE};
+use opossum_core::core_optics::OpticNodeExt;
+use opossum_core::geometry::{Extruded, SurfaceGeometry};
 use opossum_core::{J_per_cm2, percent, prelude::*};
 use opossum_core::{
     distributions::{energy::General2DGaussian, position::HexagonalTiling, spectral::LaserLines},
@@ -54,7 +54,7 @@ fn main() -> OpmResult<()> {
         millimeter!(30.0),
         &refr_index_hk9l,
     )?;
-    node.set_property(OPTIC_SHAPE, front_lens.clone().into())?;
+    node.set_optic_shape(front_lens.clone())?;
     let t1_l1a = scenery.add_node(node)?;
     let mut node = Lens::new(
         "T1 L1b",
@@ -63,7 +63,7 @@ fn main() -> OpmResult<()> {
         millimeter!(21.66602),
         &refr_index_hzf52,
     )?;
-    node.set_property(OPTIC_SHAPE, front_lens.into())?;
+    node.set_optic_shape(front_lens)?;
     let t1_l1b = scenery.add_node(node)?;
     let mut node = Lens::new(
         "T1 L2a",
@@ -72,7 +72,7 @@ fn main() -> OpmResult<()> {
         millimeter!(5.77736),
         &refr_index_hzf52,
     )?;
-    node.set_property(OPTIC_SHAPE, a_2inch.clone().into())?;
+    node.set_optic_shape(a_2inch.clone())?;
     node.set_coating(Extruded::FRONT, ar_coating)?;
     node.set_lidt(Extruded::FRONT, J_per_cm2!(0.1))?;
     node.set_lidt(Extruded::REAR, J_per_cm2!(0.1))?;
@@ -85,7 +85,7 @@ fn main() -> OpmResult<()> {
         millimeter!(14.0),
         &refr_index_hzf52,
     )?;
-    node.set_property(OPTIC_SHAPE, a_2inch.clone().into())?;
+    node.set_optic_shape(a_2inch.clone())?;
     node.set_coating(Extruded::FRONT, ar_coating)?;
     node.set_lidt(Extruded::FRONT, J_per_cm2!(0.1))?;
     node.set_lidt(Extruded::REAR, J_per_cm2!(0.1))?;
@@ -97,7 +97,7 @@ fn main() -> OpmResult<()> {
         millimeter!(7.68327),
         &refr_index_hzf2,
     )?;
-    node.set_property(OPTIC_SHAPE, a_2inch.into())?;
+    node.set_optic_shape(a_2inch)?;
     node.set_coating(Extruded::FRONT, ar_coating)?;
     node.set_lidt(Extruded::FRONT, J_per_cm2!(0.1))?;
     node.set_lidt(Extruded::REAR, J_per_cm2!(0.1))?;

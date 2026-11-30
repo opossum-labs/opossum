@@ -1,7 +1,6 @@
 use opossum_core::{
     apertures::{CircleShape, RectangleShape},
-    core_optics::{NodeAttrExt, node_attr::NodePositioning},
-    geometry::body::OPTIC_SHAPE,
+    core_optics::{NodeAttrExt, OpticNodeExt, node_attr::NodePositioning},
     prelude::*,
     refractive_index::RefrIndexConst,
     utils::geom_transformation::Isometry,
@@ -20,7 +19,7 @@ fn main() -> OpmResult<()> {
         degree!(30.0),
         RefrIndexConst::new(1.5068)?,
     )?;
-    prism1.set_property(OPTIC_SHAPE, prism_size.clone().into())?;
+    prism1.set_optic_shape(prism_size.clone())?;
     let p1 = scenery.add_node(prism1)?;
 
     let mut prism2 = Wedge::new(
@@ -29,7 +28,7 @@ fn main() -> OpmResult<()> {
         degree!(-30.0),
         RefrIndexConst::new(1.5068)?,
     )?;
-    prism2.set_property(OPTIC_SHAPE, prism_size.into())?;
+    prism2.set_optic_shape(prism_size)?;
     prism2.set_positioning(NodePositioning::Absolute(Isometry::new(
         millimeter!(0.0, 20.0, 110.0),
         degree!(30.0, 0.0, 0.0),
@@ -41,10 +40,7 @@ fn main() -> OpmResult<()> {
     let det = scenery.add_node(rpv)?;
     // The spot diagram takes the line of 50 mm: it is 60 mm square.
     let mut spot_diagram = SpotDiagram::default();
-    spot_diagram.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(RectangleShape::new(millimeter!(60.0), millimeter!(60.0))?).into(),
-    )?;
+    spot_diagram.set_optic_shape(RectangleShape::new(millimeter!(60.0), millimeter!(60.0))?)?;
     let sd = scenery.add_node(spot_diagram)?;
 
     scenery.connect_nodes(src, "output_1", p1, "input_1", millimeter!(10.0))?;

@@ -1,6 +1,5 @@
 use opossum_core::{
-    apertures::RectangleShape, core_optics::NodeAttrExt, geometry::body::OPTIC_SHAPE,
-    nodes::point_ray_builder, prelude::*,
+    apertures::RectangleShape, core_optics::OpticNodeExt, nodes::point_ray_builder, prelude::*,
 };
 use std::path::Path;
 fn main() -> OpmResult<()> {
@@ -9,10 +8,7 @@ fn main() -> OpmResult<()> {
     // The 90° cone of the point source reaches the monitor up to 100 mm off the axis: it is
     // 220 mm square.
     let mut wavefront = WaveFront::default();
-    wavefront.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(RectangleShape::new(millimeter!(220.0), millimeter!(220.0))?).into(),
-    )?;
+    wavefront.set_optic_shape(RectangleShape::new(millimeter!(220.0), millimeter!(220.0))?)?;
     let i_wf1 = scenery.add_node(wavefront)?;
 
     scenery.connect_nodes(i_src, "output_1", i_wf1, "input_1", meter!(0.1))?;

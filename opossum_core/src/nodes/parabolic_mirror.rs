@@ -491,12 +491,11 @@ mod test {
             ghostfocus::AnalysisGhostFocus,
             raytrace::AnalysisRayTrace,
         },
-        apertures::{CircleShape, OpticShape},
-        core_optics::{NodeAttrExt, OpticNode, node_attr::NodePositioning},
+        apertures::CircleShape,
+        core_optics::{OpticNode, OpticNodeExt, node_attr::NodePositioning},
         degree,
         distributions::position::Hexapolar,
         error::OpmResult,
-        geometry::body::OPTIC_SHAPE,
         joule,
         light::{
             LightData, LightResult, Ray, Rays, light_result::light_result_to_light_rays,
@@ -560,10 +559,7 @@ mod test {
     fn an_off_axis_parabola_measures_its_optic_shape_along_the_parent_axis() -> OpmResult<()> {
         let mut parabola =
             ParabolicMirror::new_with_off_axis_x("oap", millimeter!(100.0), true, degree!(90.0))?;
-        parabola.set_property(
-            OPTIC_SHAPE,
-            OpticShape::from(CircleShape::new(millimeter!(25.0))?).into(),
-        )?;
+        parabola.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
         parabola.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         let mut reflect = |ray: Ray| -> OpmResult<Option<Ray>> {
             let input =

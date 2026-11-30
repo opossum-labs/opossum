@@ -852,9 +852,7 @@ mod test {
     fn a_detector_tells_the_energy_within_its_window() -> OpmResult<()> {
         use crate::{apertures::RectangleShape, millimeter};
         let mut detector = FluenceDetector::default();
-        let window: crate::apertures::OpticShape =
-            RectangleShape::new(millimeter!(10.0), millimeter!(10.0))?.into();
-        detector.set_property(OPTIC_SHAPE, window.into())?;
+        detector.set_optic_shape(RectangleShape::new(millimeter!(10.0), millimeter!(10.0))?)?;
         let detector = traced(detector, grid_beam(false)?.into(), false)?;
         let Proptype::Energy(energy) = report_of(&detector)?.get("Total energy")?.clone() else {
             panic!("Expected the total energy");

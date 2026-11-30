@@ -131,8 +131,7 @@ pub mod helper {
     >() -> OpmResult<()> {
         let make = || -> OpmResult<T> {
             let mut node = placed_at_origin::<T>()?;
-            node.set_property(OPTIC_SHAPE, default_optic_shape().into())?;
-            node.update_surfaces()?;
+            node.set_optic_shape(default_optic_shape())?;
             Ok(node)
         };
         let (inside, outside) = around_the_default_rim();
@@ -284,8 +283,7 @@ pub mod helper {
         for bounded in [false, true] {
             let mut detector = placed_at_origin::<T>()?;
             if !bounded {
-                detector.set_property(OPTIC_SHAPE, OpticShape::Open.into())?;
-                detector.update_surfaces()?;
+                detector.set_optic_shape(OpticShape::Open)?;
             }
             let expected: &[f64] = if bounded { &[5.0] } else { &[5.0, 20.0] };
             let context = if bounded { "bounded" } else { "unbounded" };
@@ -722,10 +720,7 @@ pub mod helper {
         assert!(body.contains(&point_at(default_edge - millimeter!(0.1))));
         assert!(!body.contains(&point_at(default_edge + millimeter!(0.1))));
         // a wider optic shape widens it
-        node.node_attr_mut().set_property(
-            OPTIC_SHAPE,
-            OpticShape::from(CircleShape::new(millimeter!(25.0))?).into(),
-        )?;
+        node.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
         let geometry = placed_geometry(&node)?;
         let body = body_of(&geometry)?;
         assert!(body.contains(&point_at(millimeter!(24.9))));
