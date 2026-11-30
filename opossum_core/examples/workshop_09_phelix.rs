@@ -40,7 +40,6 @@ use opossum_core::{
     apertures::{CircleShape, PolygonShape},
     distributions::{energy::UniformDist, position::Grid, spectral::LaserLines},
     geometry::body::OPTIC_SHAPE,
-    properties::Proptype,
 };
 use std::env;
 use std::path::Path;
@@ -216,7 +215,7 @@ fn main() -> OpmResult<()> {
     // Configure ray visualization transparency
     ray_prop_vis.set_property("ray transparency", 1.0.into())?;
     // Configure visualization direction
-    ray_prop_vis.set_property("view direction", Proptype::Vec3(Vector3::y()))?;
+    ray_prop_vis.set_property("view direction", Vector3::y().into())?;
     // Add visualizer node
     let i_sd3 = scenery.add_node(ray_prop_vis)?;
 
