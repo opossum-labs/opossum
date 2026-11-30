@@ -176,6 +176,9 @@ pub fn proptype_to_html(
                     joule_per_square_centimeter::abbreviation()
                 ),
             ),
+            Proptype::FluenceEstimator(estimator) => {
+                template_engine.render("simple", &estimator.to_string())
+            }
             Proptype::WfLambda(value, wvl) => template_engine.render(
                 "simple",
                 &format!(
