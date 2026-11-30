@@ -304,9 +304,10 @@ the geometry, it is rebuilt with it; the inversion stays empty until the medium 
 | Placing the node (alignment run, absolute position) | yes |
 | Changing the alignment (decenter, tilt) | yes |
 | Changing the coating or LIDT of a surface through `set_coating` or `set_lidt` | yes |
+| Changing the optic shape through `set_optic_shape` | yes |
 | Start of a ray-trace or ghost-focus analysis | yes, for every node |
 | Preparing the medium of a volume node | yes |
-| Changing any other property (curvature, thickness, optic shape, a surface property in the GUI, ...) | **no** |
+| Changing any property through `set_property` or the GUI (curvature, thickness, optic shape, a surface property, ...) | **no** |
 | Inverting a node | no, nothing to rebuild |
 
 A property change does not rebuild anything. For that reason, every analysis that traces rays first rebuilds all

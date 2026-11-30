@@ -14,7 +14,7 @@
         update_surfaces(), keeps the moved geometry as the runtime geometry, gives every face the
         coating and LIDT of its surface property and lets
         every port name its face; it is rebuilt on create, load, placement, alignment, set_coating,
-        set_lidt and analysis start, not on set_property. The runtime geometry holds the faces with
+        set_lidt, set_optic_shape and analysis start, not on set_property. The runtime geometry holds the faces with
         their optic surfaces and, for a solid, the body, which is the medium and holds the inversion
         built by prepare_volume(). Used by: ray trace and ghost focus at the faces, gain and absorption
         in the body, the 3D view, which draws those meshes and never reads the runtime geometry,
@@ -109,8 +109,8 @@
   <text x="508" y="397" font-size="11" text-anchor="end" fill="#4a5568">every face: coating + LIDT of its surface property</text>
   <text x="508" y="412" font-size="11" text-anchor="end" fill="#4a5568">every port names the face it sits on (surface_ports)</text>
   <text x="508" y="432" font-size="11" text-anchor="end" fill="#b7791f">rebuilt on create, load, placement, alignment,</text>
-  <text x="508" y="447" font-size="11" text-anchor="end" fill="#b7791f">set_coating, set_lidt and analysis start;</text>
-  <text x="508" y="462" font-size="11" text-anchor="end" fill="#c53030">not on set_property</text>
+  <text x="508" y="447" font-size="11" text-anchor="end" fill="#b7791f">set_coating, set_lidt, set_optic_shape</text>
+  <text x="508" y="462" font-size="11" text-anchor="end" fill="#b7791f">and analysis start; <tspan fill="#c53030">not on set_property</tspan></text>
 
   <rect x="52" y="480" width="548" height="114" rx="6" fill="#c6f6d5" stroke="#276749"/>
   <text x="326" y="502" font-size="14" text-anchor="middle" fill="#1a202c">runtime geometry</text>
