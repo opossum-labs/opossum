@@ -105,7 +105,8 @@ impl<T> AssetRef<T> {
 impl AssetRef<Material> {
     /// Takes the material held inline into `embedded` and leaves its id in its place, as a file
     /// holds it. Vacuum, whose id is nil, is known without being embedded. A material named by id
-    /// already stays as it is.
+    /// already stays as it is. Writing a document does this, so a material used several times is
+    /// stored once.
     ///
     /// # Arguments
     ///
@@ -121,7 +122,8 @@ impl AssetRef<Material> {
     }
 
     /// Puts the material named by id back inline: vacuum for the nil id, else the one of that id
-    /// in `embedded`. A material held inline already stays as it is.
+    /// in `embedded`. A material held inline already stays as it is. Reading a document does this,
+    /// undoing [`embed_into`](Self::embed_into).
     ///
     /// # Arguments
     ///

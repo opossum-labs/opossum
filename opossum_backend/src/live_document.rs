@@ -67,7 +67,7 @@ impl DocumentGuard<'_> {
             revision,
             positioning,
         } = &mut *self.0;
-        positioning.run_for(document, *revision)
+        positioning.run_at_revision(document, *revision)
     }
 }
 

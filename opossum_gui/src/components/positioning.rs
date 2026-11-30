@@ -125,7 +125,7 @@ pub fn mark_look(uid: Uuid) -> Option<MarkLook> {
 }
 
 /// A dot on the tab of the graph `graph_id`, colored by what the positioning left wrong in it;
-/// nothing if it left nothing wrong.
+/// nothing if it left nothing wrong. It shows a problem inside a group while another graph is open.
 #[component]
 pub fn PositioningBadge(graph_id: Uuid) -> Element {
     rsx! {

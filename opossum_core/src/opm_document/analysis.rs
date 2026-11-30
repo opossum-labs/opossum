@@ -37,7 +37,7 @@ impl OpmDocument {
         self.metric_store.clear();
         self.vector_metric_store.clear();
         let runs = self.analysis_runs()?;
-        self.reposition_for(&runs)?;
+        self.reposition_for_ray_tracing(&runs)?;
         for AnalysisRun {
             analyzer_id,
             analyzer_type,
@@ -95,7 +95,7 @@ impl OpmDocument {
         }
 
         let runs = self.analysis_runs()?;
-        self.reposition_for(&runs)?;
+        self.reposition_for_ray_tracing(&runs)?;
         let mut reports = Vec::new();
 
         for AnalysisRun {
@@ -184,14 +184,18 @@ impl OpmDocument {
     /// every analysis examines that same placement. An energy analysis needs no placement and runs
     /// on a model that cannot be placed all the same.
     ///
+    /// It is needed because a ray trace places nothing itself but traces through the nodes where
+    /// they stand, and an edit may have moved them since the model was last placed.
+    ///
     /// # Arguments
     ///
-    /// - `runs`: the analysis runs about to be performed
+    /// - `runs`: the analysis runs about to be performed; they only decide whether the model is
+    ///   placed, not where
     ///
     /// # Errors
     ///
     /// This function returns an error if the model cannot be placed.
-    fn reposition_for(&mut self, runs: &[AnalysisRun]) -> OpmResult<()> {
+    fn reposition_for_ray_tracing(&mut self, runs: &[AnalysisRun]) -> OpmResult<()> {
         if runs.iter().any(|run| run.analyzer_type.has_ray_sources()) {
             let config = self.positioning_config();
             info!("Calculate node positions of the model.");

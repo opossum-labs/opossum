@@ -104,7 +104,8 @@ impl OpticGraph {
         Ok(light_result)
     }
 
-    /// Positions nodes in the graph based on optical ray propagation.
+    /// Positions nodes in the graph based on optical ray propagation. A model states distances, not
+    /// positions: this is where its nodes get theirs (see [`NodeGroup::reposition`]).
     ///
     /// The nodes are visited in the order `PlacingOrder` describes. A node no axis reaches is
     /// placed in front of what it feeds; if nothing it feeds is placed yet, it is deferred. Once
@@ -171,6 +172,9 @@ impl OpticGraph {
     /// an axis meeting a node visited before ends there, checked against where that node sits.
     /// Where handling a node fails, the run notes a stop (see [`stop_at`](OpticGraph::stop_at)).
     ///
+    /// Back to front, because a deferred node can only stand in front of what it feeds once that
+    /// is placed, and what it feeds may be deferred as well.
+    ///
     /// # Arguments
     ///
     /// * `deferred_nodes` - the deferred nodes, in the order they were deferred.
@@ -222,6 +226,9 @@ impl OpticGraph {
     /// Handles the node at `idx`, the next one `order` visits: places it on the optical axis and
     /// passes the axis on (see [`calculate_single_node_position`]). A node no axis reaches is
     /// placed in front of what it feeds instead, or deferred if nothing it feeds is placed yet.
+    ///
+    /// It returns its failure rather than noting it, so the run turns every failure into a stop
+    /// at one place, [`stop_at`](OpticGraph::stop_at).
     ///
     /// # Arguments
     ///
@@ -275,6 +282,9 @@ impl OpticGraph {
     /// [`end_axes_where_they_arrive`](OpticGraph::end_axes_where_they_arrive)). A node that could
     /// not be placed there either is passed over with a warning.
     ///
+    /// Like [`visit_node`](OpticGraph::visit_node), it returns its failure for
+    /// [`stop_at`](OpticGraph::stop_at) to note.
+    ///
     /// # Arguments
     ///
     /// * `idx` - the node.
@@ -316,7 +326,8 @@ impl OpticGraph {
     }
 
     /// Notes a stop at the node at `idx`, whose handling failed for `reason`, and ends the optical
-    /// axis arriving at the node where it sits.
+    /// axis arriving at the node where it sits. It is the one place a failure becomes a stop, which
+    /// the editor marks and the 3D view draws the axis up to.
     ///
     /// A failure that leaves nothing unplaced does not end the run: the node has nothing after it
     /// and, if it is a group, every node in it is placed. The run then goes on without the axis
@@ -632,7 +643,9 @@ impl OpticGraph {
     /// Returns the wavelength of the optical axis the node at `idx` gets: the alignment wavelength
     /// of the source port at the start of the connections leading to it, followed back through
     /// the first connection into each node; the default alignment wavelength if they start at
-    /// something else, as at an input of this group.
+    /// something else, as at an input of this group. A node no axis reaches is placed with an axis
+    /// of this wavelength (see [`axis_response`](OpticGraph::axis_response)), so it stands where
+    /// the light of its source would put it.
     ///
     /// # Errors
     ///

@@ -67,10 +67,11 @@ impl PositioningRun {
 
     /// Returns the optical axis as far as the run traced it: the one ray per source the run
     /// followed, as it leaves the model through every open output port and as it ends at every
-    /// node the run lost it at (see [`stops`](Self::stops)), each ray carrying its path in global
+    /// node the run lost it at (see [`PositioningStop`]), each ray carrying its path in global
     /// coordinates.
     ///
-    /// Light that ends in a component without any output port is missing.
+    /// Light that ends in a component without any output port is missing. The 3D view draws this
+    /// as the axis.
     #[must_use]
     pub fn optical_axis(&self) -> &[Rays] {
         &self.optical_axis
@@ -86,32 +87,21 @@ impl PositioningRun {
         self.scenery.connections_placing_by_distance()
     }
 
-    /// Returns where the run lost the optical axis, and why: at the node it stopped at, if it
-    /// stopped part way, and at every node with nothing after it the axis did not pass. A stop
-    /// inside a group comes with one at the group, if the group's failure was noted around it too.
-    ///
-    /// # Returns
-    ///
-    /// The stops of the top-level group first, followed by those of nested groups in node-index
-    /// order; empty if the run lost the axis nowhere.
-    #[must_use]
-    pub fn stops(&self) -> &[PositioningStop] {
-        &self.stops
-    }
-
     /// Returns where the run placed each node of the model, or `None` for a node it could not
     /// place (see [`NodeGroup::placements`]).
     ///
-    /// A run that stopped part way gives the placements it made before it stopped.
+    /// A run that stopped part way gives the placements it made before it stopped. A node switched
+    /// to an absolute position in the editor starts from its placement.
     #[must_use]
     pub fn placements(&self) -> Vec<(Uuid, Option<Isometry>)> {
         self.scenery.placements()
     }
 
     /// Returns what the run left wrong: the nodes it lost the optical axis at (see
-    /// [`stops`](Self::stops)), with the reason, the nodes it left unplaced, and every group
+    /// [`PositioningStop`]), with the reason, the nodes it left unplaced, and every group
     /// holding one of them, the top-level group included; a node or group both would mark gets
-    /// the worse.
+    /// the worse. The editor highlights these nodes, so a user sees where the placement fails
+    /// without opening the 3D view.
     ///
     /// # Returns
     ///
@@ -128,5 +118,26 @@ impl PositioningRun {
             });
         }
         marks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PositioningRun;
+    use crate::nodes::PositioningStop;
+
+    impl PositioningRun {
+        /// Returns where the run lost the optical axis, and why: at the node it stopped at, if it
+        /// stopped part way, and at every node with nothing after it the axis did not pass. A stop
+        /// inside a group comes with one at the group, if the group's failure was noted around it
+        /// too. Tests check the stops themselves rather than the marks made from them.
+        ///
+        /// # Returns
+        ///
+        /// The stops of the top-level group first, followed by those of nested groups in
+        /// node-index order; empty if the run lost the axis nowhere.
+        pub(crate) fn stops(&self) -> &[PositioningStop] {
+            &self.stops
+        }
     }
 }

@@ -29,7 +29,7 @@ impl LastPositioning {
     ///
     /// This function returns an error if the model cannot be placed at all (see
     /// [`OpmDocument::run_positioning`]).
-    pub fn run_for(
+    pub fn run_at_revision(
         &mut self,
         document: &OpmDocument,
         revision: u64,

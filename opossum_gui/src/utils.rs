@@ -6,7 +6,8 @@ use heck::ToSnakeCase;
 /// than dozens, short enough that a single deliberate edit still feels immediate.
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// Wait out [`SETTLE`], on whichever platform this is.
+/// Wait out [`SETTLE`], on whichever platform this is, so a view asks for the model once a burst
+/// of edits is over rather than after each one.
 pub async fn debounce() {
     #[cfg(feature = "desktop")]
     tokio::time::sleep(SETTLE).await;

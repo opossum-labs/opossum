@@ -123,7 +123,8 @@ impl GhostFocusConfig {
         self.ambient_material = AssetRef::Inline(material);
     }
 
-    /// Returns the raw [`AssetRef`] of the ambient material, to resolve or embed it in place.
+    /// Returns the raw [`AssetRef`] of the ambient material, so reading or writing a file can
+    /// resolve or embed it in place.
     pub(crate) const fn ambient_material_mut(&mut self) -> &mut AssetRef<Material> {
         &mut self.ambient_material
     }

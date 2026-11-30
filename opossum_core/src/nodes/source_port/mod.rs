@@ -75,7 +75,7 @@ impl SourcePort {
     }
 
     /// Returns the wavelength a new source port places the setup with: the central wavelength of
-    /// the default light source.
+    /// the default light source, so a new port aligns the setup for the light it sends by default.
     ///
     /// # Errors
     ///

@@ -22,7 +22,9 @@ pub async fn get_document_root_uuid() -> Result<Uuid, String> {
     HTTP_API_CLIENT().get("/api/document/root_uuid").await
 }
 /// Ask what the positioning of the current model found: the connections whose distance placed a
-/// node, and why the positioning stopped, if it did.
+/// node, why the positioning stopped, if it did, where it placed each node and which nodes to
+/// highlight (see [`PositioningSummary`]). The editor shows the placement from it without a 3D
+/// view (see [`crate::components::positioning::use_positioning`]).
 ///
 /// # Errors
 ///

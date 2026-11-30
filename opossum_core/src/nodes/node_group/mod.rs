@@ -751,7 +751,9 @@ impl NodeGroup {
     }
 
     /// Takes the stops the positioning runs of this group and of the groups nested in it noted
-    /// (see [`OpticGraph::calc_node_positions`]) out of them, leaving them empty.
+    /// (see [`OpticGraph::calc_node_positions`]) out of them, leaving them empty, so the
+    /// positioning run of a copy can hand them out (see
+    /// [`PositioningRun`](crate::opm_document::PositioningRun)).
     ///
     /// # Returns
     ///
@@ -760,7 +762,13 @@ impl NodeGroup {
         self.take_from_every_group(|group| &mut group.positioning_stops)
     }
 
-    /// Takes what `list` names out of this group and the groups nested in it, leaving it empty.
+    /// Takes what `list` names out of this group and the groups nested in it, leaving it empty:
+    /// the walk [`take_ray_ends`](Self::take_ray_ends) and
+    /// [`take_positioning_stops`](Self::take_positioning_stops) share.
+    ///
+    /// # Arguments
+    ///
+    /// - `list`: the list of a group to take out
     ///
     /// # Returns
     ///
@@ -795,7 +803,8 @@ impl NodeGroup {
 
     /// Returns where each node of this group and of the groups nested in it is placed: its
     /// placement without its alignment - what an absolute position of the node states - or `None`
-    /// if it is not placed.
+    /// if it is not placed. A positioning run hands them out (see
+    /// [`PositioningRun::placements`](crate::opm_document::PositioningRun::placements)).
     ///
     /// # Returns
     ///
@@ -816,7 +825,8 @@ impl NodeGroup {
     }
 
     /// Returns whether every node of this group and of the groups nested in it is placed (see
-    /// [`NodeGroup::placements`]).
+    /// [`NodeGroup::placements`]). A positioning run asks it of a group whose handling failed: if
+    /// nothing in it is left unplaced, the run goes on.
     #[must_use]
     pub fn every_node_placed(&self) -> bool {
         self.placements()
@@ -828,7 +838,8 @@ impl NodeGroup {
     /// a node a stop names as stopped, with the reason of that stop, a node the run did not place
     /// as unplaced, and a group with the worse of its own mark and those of the nodes it holds.
     /// A stopped group takes the reason of the first stop it holds rather than its own, which only
-    /// wraps it.
+    /// wraps it. The editor highlights these marks (see
+    /// [`PositioningRun::marks`](crate::opm_document::PositioningRun::marks)).
     ///
     /// # Arguments
     ///
@@ -918,6 +929,8 @@ impl NodeGroup {
     /// Positions this group anew along its optical axis: forgets where its automatic nodes were
     /// placed before, rebuilds their surfaces - an edit changes a node's position or properties
     /// without rebuilding them - and places every node from the source ports on.
+    ///
+    /// An analysis and a drawing both place the model through it, so both see the same placement.
     ///
     /// # Arguments
     ///

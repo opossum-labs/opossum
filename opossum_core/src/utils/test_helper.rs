@@ -24,6 +24,10 @@ pub mod helper {
     /// Places `scenery` along its optical axis as a document does before it analyzes it, with the
     /// setup aligned in vacuum (see [`NodeGroup::reposition`]): an analysis that traces rays needs
     /// its nodes placed.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if `scenery` cannot be placed.
     pub fn reposition_in_vacuum(scenery: &mut NodeGroup) -> OpmResult<()> {
         scenery.reposition(&RayTraceConfig::default().for_positioning())
     }

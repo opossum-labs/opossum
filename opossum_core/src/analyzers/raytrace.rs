@@ -30,7 +30,8 @@ inventory::submit! {
     )
 }
 
-/// The ambient medium of an analysis or a setup that names none: vacuum.
+/// The ambient medium of an analysis or a setup that names none: vacuum. Reading a file fills it
+/// in where the medium is left out.
 pub(crate) fn default_ambient_material() -> AssetRef<Material> {
     AssetRef::Inline(Material::vacuum())
 }
@@ -231,7 +232,8 @@ impl RayTraceConfig {
     pub fn set_ambient_material_ref(&mut self, asset: AssetRef<Material>) {
         self.ambient_material = asset;
     }
-    /// Returns the raw [`AssetRef`] of the ambient material, to resolve or embed it in place.
+    /// Returns the raw [`AssetRef`] of the ambient material, so reading or writing a file can
+    /// resolve or embed it in place.
     pub(crate) const fn ambient_material_mut(&mut self) -> &mut AssetRef<Material> {
         &mut self.ambient_material
     }

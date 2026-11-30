@@ -133,8 +133,9 @@ impl AnalyzerType {
             }
         }
     }
-    /// Returns the ambient medium this analysis traces its light through, to resolve or embed it in
-    /// place, or `None` for an analysis that defines none, as an energy analysis.
+    /// Returns the ambient medium this analysis traces its light through, so reading or writing a
+    /// file can resolve or embed it in place, or `None` for an analysis that defines none, as an
+    /// energy analysis.
     pub(crate) const fn ambient_material_mut(&mut self) -> Option<&mut AssetRef<Material>> {
         match self {
             Self::Energy(_) => None,
