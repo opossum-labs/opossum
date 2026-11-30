@@ -1,6 +1,4 @@
-use opossum_core::{
-    apertures::CircleShape, core_optics::NodeAttrExt, geometry::body::OPTIC_SHAPE, prelude::*,
-};
+use opossum_core::{apertures::CircleShape, core_optics::OpticNodeExt, prelude::*};
 use std::path::Path;
 fn main() -> OpmResult<()> {
     // Turned by 45°, the mirrors meet the line of ±10 mm up to 14.1 mm from their centers: they are
@@ -10,12 +8,12 @@ fn main() -> OpmResult<()> {
     let src = SourcePort::default().with_tilt(degree!(20.0, 0.0, 0.0))?;
     let i_src = scenery.add_node(src)?;
     let mut mirror1 = ThinMirror::new("mirror 1").with_tilt(degree!(45.0, 0.0, 0.0))?;
-    mirror1.set_property(OPTIC_SHAPE, two_inch.clone().into())?;
+    mirror1.set_optic_shape(two_inch.clone())?;
     let i_m1 = scenery.add_node(mirror1)?;
     let mut mirror2 = ThinMirror::new("mirror 2")
         .with_curvature(millimeter!(-100.0))?
         .with_tilt(degree!(45.0, 0.0, 0.0))?;
-    mirror2.set_property(OPTIC_SHAPE, two_inch.into())?;
+    mirror2.set_optic_shape(two_inch)?;
     let i_m2 = scenery.add_node(mirror2)?;
     let i_sd3 = scenery.add_node(RayPropagationVisualizer::default())?;
 

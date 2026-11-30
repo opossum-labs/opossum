@@ -54,7 +54,7 @@ pub struct Lens {
 }
 
 impl Default for Lens {
-    /// Create a lens with a center thickness of 10.0 mm. front & back radii of curvature of 500.0 mm and a refractive index of 1.5.
+    /// Create a lens with a center thickness of 10.0 mm. front & back radii of curvature of 500.0 mm and a refractive index of n-bk7.
     fn default() -> Self {
         let mut node_attr = NodeAttr::new("lens");
         node_attr
@@ -515,7 +515,7 @@ mod test {
     fn a_small_lens_is_built_with_its_own_optic_shape() -> OpmResult<()> {
         let optic_shape: OpticShape = CircleShape::new(millimeter!(9.0))?.into();
         let mut lens = Lens::default();
-        lens.set_property(OPTIC_SHAPE, optic_shape.clone().into())?;
+        lens.set_optic_shape(optic_shape.clone())?;
         lens.set_property(
             "front radius of curvature",
             Proptype::RadiusOfCurvature(millimeter!(10.0)),

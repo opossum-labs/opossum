@@ -2,7 +2,7 @@ use uom::si::f64::{Angle, Length};
 
 use crate::{
     analyzers::propagation_strategy::PropagationStrategy,
-    apertures::Outline,
+    apertures::{OpticShape, Outline},
     coatings::{CoatingType, SplittingConfigBuilder},
     core_optics::{
         NodeAttrExt, OpticNode, OpticPorts, PortType, SurfaceConfig, SurfacePorts,
@@ -129,6 +129,21 @@ pub trait OpticNodeExt {
     /// This function returns an error if the geometry has no such face, the LIDT is negative or
     /// NaN, or the surfaces cannot be rebuilt.
     fn set_lidt(&mut self, face: FaceIndex, lidt: Fluence) -> OpmResult<()>;
+
+    /// Set the optic shape of this node, its [`OPTIC_SHAPE`] property, and install its surfaces
+    /// anew, so that they end at the new edge.
+    ///
+    /// # Arguments
+    ///
+    /// * `optic_shape` - the new optic shape, or an edge such as a
+    ///   [`CircleShape`](crate::apertures::CircleShape) to bound the node with.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the node has no optic shape, if its validator refuses the
+    /// given one (an open one for a lens, say), or if the surfaces cannot be rebuilt, as when a
+    /// curved face does not reach the new edge.
+    fn set_optic_shape(&mut self, optic_shape: impl Into<OpticShape>) -> OpmResult<()>;
 
     /// Create this node's [`Geometry`] from its current properties (see
     /// [`OpticNode::create_geometry`]) and move it to where the node sits: its position followed by
@@ -517,6 +532,12 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
         self.update_surfaces()
     }
 
+    fn set_optic_shape(&mut self, optic_shape: impl Into<OpticShape>) -> OpmResult<()> {
+        self.node_attr_mut()
+            .set_property(OPTIC_SHAPE, optic_shape.into().into())?;
+        self.update_surfaces()
+    }
+
     fn placed_geometry(&self) -> OpmResult<Option<Geometry>> {
         let mut geometry = self.create_geometry()?;
         if let Some(geometry) = &mut geometry {
@@ -820,7 +841,7 @@ mod test {
     use crate::{
         J_per_cm2,
         analyzers::RayTraceConfig,
-        apertures::OpticShape,
+        apertures::CircleShape,
         coatings::SplittingConfigBuilder,
         core_optics::{
             node_attr::{HasNodeAttr, NodePositioning},
@@ -1036,6 +1057,32 @@ mod test {
                 .ok_or_else(|| OpossumError::Other(format!("the lens has no {port} surface")))?;
             assert_eq!(*surface.lidt(), J_per_cm2!(3.0));
         }
+        Ok(())
+    }
+    /// Setting the optic shape installs the surfaces anew: a mirror grown from 12.5 mm to 25 mm
+    /// radius reaches a point 20 mm off its axis at once.
+    #[test]
+    fn setting_the_optic_shape_rebuilds_the_surfaces() -> OpmResult<()> {
+        let mut mirror = ThinMirror::default();
+        let off_axis = millimeter!(0.0, 20.0, 0.0);
+        let reaches = |mirror: &ThinMirror| {
+            mirror
+                .node_attr()
+                .runtime_geometry()
+                .is_some_and(|geometry| geometry.kind().includes(SurfaceGeometry::FACE, &off_axis))
+        };
+        assert!(!reaches(&mirror), "the default mirror reaches 20 mm");
+        mirror.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
+        assert!(reaches(&mirror), "the grown mirror does not reach 20 mm");
+        Ok(())
+    }
+    /// An optic shape the node refuses is not set: a lens cannot be open.
+    #[test]
+    fn an_optic_shape_the_node_refuses_is_not_set() -> OpmResult<()> {
+        let mut lens = Lens::default();
+        let before = lens.node_attr().get_property(OPTIC_SHAPE)?.clone();
+        assert!(lens.set_optic_shape(OpticShape::Open).is_err());
+        assert_eq!(lens.node_attr().get_property(OPTIC_SHAPE)?, &before);
         Ok(())
     }
     /// A node without the surface property of a face cannot install its surfaces.

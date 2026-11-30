@@ -60,7 +60,7 @@ impl Default for RayPropagationVisualizer {
             .create_property(
                 "view direction",
                 "plane to project the ray positions onto, defined by the normal vector. default: y-z plane",
-                Proptype::Vec3(Vector3::x()),
+                Vector3::x().into(),
             )
             .unwrap();
 
@@ -98,10 +98,10 @@ impl RayPropagationVisualizer {
         rpv.node_attr.set_name(name);
         if let Some(view_vec) = view_normal_vector {
             rpv.node_attr
-                .set_property("view direction", Proptype::Vec3(view_vec))?;
+                .set_property("view direction", view_vec.into())?;
         } else {
             rpv.node_attr
-                .set_property("view direction", Proptype::Vec3(Vector3::x()))?;
+                .set_property("view direction", Vector3::x().into())?;
         }
         Ok(rpv)
     }

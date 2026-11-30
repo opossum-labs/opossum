@@ -1,10 +1,9 @@
-use opossum_core::core_optics::NodeAttrExt;
+use opossum_core::core_optics::{NodeAttrExt, OpticNodeExt};
 use opossum_core::distributions::spectral::LaserLines;
 use opossum_core::prelude::*;
 use opossum_core::{
     apertures::RectangleShape, core_optics::hit_map::fluence_estimator::FluenceEstimator,
     distributions::energy::General2DGaussian, distributions::position::SobolDist,
-    geometry::body::OPTIC_SHAPE,
 };
 use std::{f64::consts::PI, path::Path};
 use uom::si::{length::millimeter, radiant_exposure::millijoule_per_square_centimeter};
@@ -15,17 +14,17 @@ fn main() -> OpmResult<()> {
     let window: OpticShape = RectangleShape::new(millimeter!(120.0), millimeter!(120.0))?.into();
     let mut fd = FluenceDetector::new("Binning");
     fd.set_property("fluence estimator", FluenceEstimator::Binning.into())?;
-    fd.set_property(OPTIC_SHAPE, window.clone().into())?;
+    fd.set_optic_shape(window.clone())?;
     let i_fl1 = scenery.add_node(fd)?;
 
     let mut fd = FluenceDetector::new("Voronoi");
     fd.set_property("fluence estimator", FluenceEstimator::Voronoi.into())?;
-    fd.set_property(OPTIC_SHAPE, window.clone().into())?;
+    fd.set_optic_shape(window.clone())?;
     let i_fl2 = scenery.add_node(fd)?;
 
     let mut fd = FluenceDetector::new("KDE");
     fd.set_property("fluence estimator", FluenceEstimator::KDE.into())?;
-    fd.set_property(OPTIC_SHAPE, window.into())?;
+    fd.set_optic_shape(window)?;
     let i_fl3 = scenery.add_node(fd)?;
 
     scenery.connect_nodes(i_src, "output_1", i_fl1, "input_1", millimeter!(0.0))?;

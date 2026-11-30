@@ -38,6 +38,7 @@
 //! - `std::{env, path::Path}` is used to determine the output directory and
 //!   save the generated `.opm` file.
 
+use opossum_core::apertures::CircleShape;
 use opossum_core::coatings::CoatingConstantR;
 use opossum_core::core_optics::OpticNodeExt;
 use opossum_core::core_optics::node_attr::HasNodeAttr;
@@ -67,11 +68,16 @@ fn main() -> OpmResult<()> {
     // Add the source to the optical system.
     let i_src = scenery.add_node(src)?;
     // First steering mirror redirecting the beam by 45°.
-    let mir1 = scenery.add_node(ThinMirror::new("Mirror 1").with_tilt(degree!(45., 0., 0.))?)?;
+    let mut m1 = ThinMirror::new("Mirror 1").with_tilt(degree!(45., 0., 0.))?;
+    m1.set_lidt(SurfaceGeometry::FACE, J_per_cm2!(2.0))?;
+    m1.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
+    let mir1 = scenery.add_node(m1)?;
 
     // First lens with constant-reflectivity coatings on both surfaces.
     // The coating introduces ghost reflections that can later be analyzed.
     let mut lens = Lens::default();
+    lens.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
+
     lens.node_attr_mut().set_name("Lens 1");
     lens.set_coating(
         Extruded::FRONT,
@@ -87,7 +93,10 @@ fn main() -> OpmResult<()> {
     let i_l = scenery.add_node(lens)?;
 
     // Second steering mirror redirecting the beam toward the second lens
-    let mir2 = scenery.add_node(ThinMirror::new("Mirror 2").with_tilt(degree!(45., 0., 0.))?)?;
+    let mut m2 = ThinMirror::new("Mirror 2").with_tilt(degree!(45., 0., 0.))?;
+    m2.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
+    m2.set_lidt(SurfaceGeometry::FACE, J_per_cm2!(2.0))?;
+    let mir2 = scenery.add_node(m2)?;
 
     // Second lens.
     //
@@ -95,6 +104,8 @@ fn main() -> OpmResult<()> {
     // subsequent Fresnel coating assignment. Consequently, the simulation
     // uses Fresnel reflections for both surfaces.
     let mut lens2 = Lens::default();
+    lens2.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
+
     lens2.node_attr_mut().set_name("Lens 2");
     lens2.set_coating(
         Extruded::FRONT,

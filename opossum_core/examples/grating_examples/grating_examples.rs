@@ -2,7 +2,7 @@ use nalgebra::Vector3;
 use opossum_core::distributions::{energy::UniformDist, position::Hexapolar, spectral::Gaussian};
 use opossum_core::light::lightdata::ray_data_builder::RayDataBuilder;
 use opossum_core::prelude::*;
-use opossum_core::{apertures::CircleShape, core_optics::NodeAttrExt, geometry::body::OPTIC_SHAPE};
+use opossum_core::{apertures::CircleShape, core_optics::OpticNodeExt};
 
 mod folded_martinez;
 use folded_martinez::folded_martinez;
@@ -339,7 +339,7 @@ fn main() -> OpmResult<()> {
         millimeter!(3.0),
         &nbk7,
     )?;
-    lens1.set_property(OPTIC_SHAPE, a_4inch.clone().into())?;
+    lens1.set_optic_shape(a_4inch.clone())?;
     let lens1 = scenery.add_node(lens1)?;
     let mir_1 =
         scenery.add_node(ThinMirror::new("mirr").align_like_node_at_distance(lens1, tel_dist))?;
@@ -348,7 +348,7 @@ fn main() -> OpmResult<()> {
     let lens_1_ref1 = scenery.add_node(lens_1_ref1)?;
 
     let mut paraxial_lens = ParaxialSurface::new("ideal lens", millimeter!(500.))?;
-    paraxial_lens.set_property(OPTIC_SHAPE, a_4inch.into())?;
+    paraxial_lens.set_optic_shape(a_4inch)?;
     let paraxial_lens = scenery.add_node(paraxial_lens)?;
     let spot_diag = scenery.add_node(SpotDiagram::new("spot diagram")?)?;
     let i_prop_vis = scenery.add_node(RayPropagationVisualizer::new(

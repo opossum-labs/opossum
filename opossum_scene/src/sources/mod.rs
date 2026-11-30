@@ -149,8 +149,8 @@ mod test {
     use approx::assert_relative_eq;
     use opossum_core::{
         analyzers::{AnalyzerType, EnergyConfig, RayTraceConfig},
-        apertures::{CircleShape, OpticShape},
-        core_optics::NodeAttrExt,
+        apertures::CircleShape,
+        core_optics::OpticNodeExt,
         degree,
         distributions::{
             energy::UniformDist,
@@ -158,7 +158,6 @@ mod test {
             spectral::{Gaussian, LaserLines, SpecDistType},
         },
         error::OpossumError,
-        geometry::body::OPTIC_SHAPE,
         joule,
         light::lightdata::{
             energy_data_builder::{EnergyDataBuilder, EnergyLaserLines},
@@ -496,10 +495,7 @@ mod test {
         let mut scenery = NodeGroup::default();
         let source = scenery.add_node(SourcePort::default())?;
         let mut aperture = Dummy::default();
-        aperture.set_property(
-            OPTIC_SHAPE,
-            OpticShape::from(CircleShape::new(millimeter!(2.0))?).into(),
-        )?;
+        aperture.set_optic_shape(CircleShape::new(millimeter!(2.0))?)?;
         let aperture = scenery.add_node(aperture)?;
         let screen = scenery.add_node(Dummy::default())?;
         scenery.connect_nodes(source, "output_1", aperture, "input_1", millimeter!(50.0))?;

@@ -1,8 +1,7 @@
 use nalgebra::Vector3;
 use opossum_core::{
     apertures::{CircleShape, RectangleShape},
-    core_optics::NodeAttrExt,
-    geometry::body::OPTIC_SHAPE,
+    core_optics::OpticNodeExt,
     nodes::round_collimated_ray_builder,
     prelude::*,
 };
@@ -20,10 +19,7 @@ fn main() -> OpmResult<()> {
         false,
         degree!(45.0),
     )?;
-    parabola1.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(250.0))?).into(),
-    )?;
+    parabola1.set_optic_shape(CircleShape::new(millimeter!(250.0))?)?;
     let i_m1 = scenery.add_node(parabola1)?;
     let mut parabola2 = ParabolicMirror::new_with_off_axis_y(
         "parabola 2",
@@ -31,10 +27,7 @@ fn main() -> OpmResult<()> {
         true,
         degree!(-45.0),
     )?;
-    parabola2.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(38.1))?).into(),
-    )?;
+    parabola2.set_optic_shape(CircleShape::new(millimeter!(38.1))?)?;
     let i_m2 = scenery.add_node(parabola2)?;
     let rpv =
         RayPropagationVisualizer::new("visualizer", Some(Vector3::new(10., 0., 0.).normalize()))?;
@@ -42,13 +35,13 @@ fn main() -> OpmResult<()> {
     // The detectors take the beam of 30 mm radius: they are 70 mm square.
     let window: OpticShape = RectangleShape::new(millimeter!(70.0), millimeter!(70.0))?.into();
     let mut spot_diagram = SpotDiagram::default();
-    spot_diagram.set_property(OPTIC_SHAPE, window.clone().into())?;
+    spot_diagram.set_optic_shape(window.clone())?;
     let i_sd = scenery.add_node(spot_diagram)?;
     let mut wavefront = WaveFront::default();
-    wavefront.set_property(OPTIC_SHAPE, window.clone().into())?;
+    wavefront.set_optic_shape(window.clone())?;
     let i_wf = scenery.add_node(wavefront)?;
     let mut energy_meter = EnergyMeter::default();
-    energy_meter.set_property(OPTIC_SHAPE, window.into())?;
+    energy_meter.set_optic_shape(window)?;
     let i_pm = scenery.add_node(energy_meter)?;
     scenery.connect_nodes(i_src, "output_1", i_m1, "input_1", millimeter!(500.0))?;
     scenery.connect_nodes(i_m1, "output_1", i_m2, "input_1", millimeter!(450.0))?;

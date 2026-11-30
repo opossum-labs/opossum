@@ -9,8 +9,7 @@ use hhts_input::hhts_input;
 
 use num_traits::Zero;
 use opossum_core::apertures::CircleShape;
-use opossum_core::core_optics::NodeAttrExt;
-use opossum_core::geometry::body::OPTIC_SHAPE;
+use opossum_core::core_optics::OpticNodeExt;
 use opossum_core::light::lightdata::ray_data_builder::RayDataBuilder;
 use opossum_core::prelude::*;
 use opossum_core::{
@@ -68,7 +67,7 @@ fn main() -> OpmResult<()> {
         millimeter!(30.0),
         &refr_index_hk9l,
     )?;
-    node.set_property(OPTIC_SHAPE, front_lens.clone().into())?;
+    node.set_optic_shape(front_lens.clone())?;
     let t1_l1a = group_t1.add_node(node)?;
     let mut node = Lens::new(
         "T1 L1b",
@@ -77,7 +76,7 @@ fn main() -> OpmResult<()> {
         millimeter!(21.66602),
         &refr_index_hzf52,
     )?;
-    node.set_property(OPTIC_SHAPE, front_lens.into())?;
+    node.set_optic_shape(front_lens)?;
     let t1_l1b = group_t1.add_node(node)?;
     let mut node = Lens::new(
         "T1 L2a",
@@ -86,7 +85,7 @@ fn main() -> OpmResult<()> {
         millimeter!(5.77736),
         &refr_index_hzf52,
     )?;
-    node.set_property(OPTIC_SHAPE, a_2inch.clone().into())?;
+    node.set_optic_shape(a_2inch.clone())?;
     let t1_l2a = group_t1.add_node(node)?;
     let mut node = Lens::new(
         "T1 L2b",
@@ -95,7 +94,7 @@ fn main() -> OpmResult<()> {
         millimeter!(14.0),
         &refr_index_hzf52,
     )?;
-    node.set_property(OPTIC_SHAPE, a_2inch.clone().into())?;
+    node.set_optic_shape(a_2inch.clone())?;
     let t1_l2b = group_t1.add_node(node)?;
     let mut node = Lens::new(
         "T1 L2c",
@@ -104,7 +103,7 @@ fn main() -> OpmResult<()> {
         millimeter!(7.68327),
         &refr_index_hzf2,
     )?;
-    node.set_property(OPTIC_SHAPE, a_2inch.into())?;
+    node.set_optic_shape(a_2inch)?;
     let t1_l2c = group_t1.add_node(node)?;
 
     group_t1.connect_nodes(t1_l1a, "output_1", t1_l1b, "input_1", millimeter!(10.0))?;
@@ -157,7 +156,7 @@ fn main() -> OpmResult<()> {
             Path::new("./opossum_core/examples/hhts/FELH1000_Transmission.csv").to_path_buf(),
         )),
     )?;
-    node.set_property(OPTIC_SHAPE, a_1inch.clone().into())?;
+    node.set_optic_shape(a_1inch.clone())?;
     let filter_1w = group_bs.add_node(node)?;
     group_bs.connect_nodes(
         bs,
@@ -177,7 +176,7 @@ fn main() -> OpmResult<()> {
             Path::new("./opossum_core/examples/hhts/FESH0700_Transmission.csv").to_path_buf(),
         )),
     )?;
-    node.set_property(OPTIC_SHAPE, a_1inch.into())?;
+    node.set_optic_shape(a_1inch)?;
     let filter_2w = group_bs.add_node(node)?;
     group_bs.connect_nodes(
         bs,
@@ -290,11 +289,11 @@ fn main() -> OpmResult<()> {
     let det_prop = group_det_1w.add_node(RayPropagationVisualizer::new("Propagation", None)?)?;
     // Ghost foci spread across these detectors in the ghost focus analysis: they record all light.
     let mut wavefront = WaveFront::new("Wavefront")?;
-    wavefront.set_property(OPTIC_SHAPE, OpticShape::Open.into())?;
+    wavefront.set_optic_shape(OpticShape::Open)?;
     let det_wavefront_1w = group_det_1w.add_node(wavefront)?;
     let cambox_1w = group_det_1w.add_node(cambox_1w()?)?;
     let mut energy_meter = EnergyMeter::new("Energy", Metertype::IdealEnergyMeter)?;
-    energy_meter.set_property(OPTIC_SHAPE, OpticShape::Open.into())?;
+    energy_meter.set_optic_shape(OpticShape::Open)?;
     let det_energy_1w = group_det_1w.add_node(energy_meter)?;
 
     group_det_1w.connect_nodes(

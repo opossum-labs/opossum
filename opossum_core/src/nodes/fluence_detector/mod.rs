@@ -21,7 +21,6 @@ use crate::{
         body::{OPTIC_SHAPE, default_square_optic_shape},
     },
     joule,
-    light::LightData,
     nodes::NodeRegistration,
     properties::{Properties, Proptype, validator::Validator},
     reporting::node_report::{NodeReport, NodeReportResult},
@@ -56,7 +55,6 @@ inventory::submit! {
 pub struct FluenceDetector {
     node_attr: NodeAttr,
     apodization_warning: bool,
-    light_data: Option<LightData>,
 }
 
 /// The property that switches the error estimates of the report on (see the handbook, "Fluence
@@ -94,7 +92,6 @@ impl Default for FluenceDetector {
         let mut fld = Self {
             node_attr,
             apodization_warning: false,
-            light_data: None,
         };
         fld.create_default_surface_properties()
             .expect("Hardcoded surface properties creation must not fail");
@@ -186,7 +183,6 @@ impl OpticNode for FluenceDetector {
     }
 
     fn reset_data(&mut self) {
-        self.set_light_data(None);
         self.apodization_warning = false;
         self.reset_optic_surfaces();
     }
@@ -285,10 +281,6 @@ impl OpticNode for FluenceDetector {
             uuid,
             props,
         )))
-    }
-
-    fn set_light_data(&mut self, ld: Option<LightData>) {
-        self.light_data = ld;
     }
 
     fn observable_metrics(&self, analyzer: AnalyzerKind) -> Vec<ObservableDescriptor> {
@@ -405,12 +397,6 @@ mod test {
     #[test]
     fn optic_shape_absent_in_file() -> OpmResult<()> {
         test_optic_shape_absent_in_file::<FluenceDetector>()
-    }
-    #[test]
-    fn records_inside_and_passes_all() -> OpmResult<()> {
-        test_detector_records_inside_and_passes_all::<FluenceDetector>(|detector| {
-            detector.light_data.as_ref()
-        })
     }
     #[test]
     fn analyze_inverse() -> OpmResult<()> {
@@ -868,9 +854,7 @@ mod test {
     fn a_detector_tells_the_energy_within_its_window() -> OpmResult<()> {
         use crate::{apertures::RectangleShape, millimeter};
         let mut detector = FluenceDetector::default();
-        let window: crate::apertures::OpticShape =
-            RectangleShape::new(millimeter!(10.0), millimeter!(10.0))?.into();
-        detector.set_property(OPTIC_SHAPE, window.into())?;
+        detector.set_optic_shape(RectangleShape::new(millimeter!(10.0), millimeter!(10.0))?)?;
         let detector = traced(detector, grid_beam(false)?.into(), false)?;
         let Proptype::Energy(energy) = report_of(&detector)?.get("Total energy")?.clone() else {
             panic!("Expected the total energy");

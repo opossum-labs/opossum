@@ -1,7 +1,6 @@
 use opossum_core::{
     apertures::RectangleShape,
-    core_optics::{NodeAttrExt, node_attr::HasNodeAttr},
-    geometry::body::OPTIC_SHAPE,
+    core_optics::{OpticNodeExt, node_attr::HasNodeAttr},
     prelude::*,
 };
 use uom::si::f64::Length;
@@ -27,12 +26,12 @@ pub fn treacy_compressor(alignment_wvl: Length) -> OpmResult<NodeGroup> {
         RectangleShape::new(millimeter!(300.0), millimeter!(30.0))?.into();
     let mut grating_2 = ReflectiveGrating::new("grating 2", num_per_mm!(1740.), -1)?
         .to_rot_from_littrow(alignment_wvl, degree!(-4.001))?;
-    grating_2.set_property(OPTIC_SHAPE, wide_grating.clone().into())?;
+    grating_2.set_optic_shape(wide_grating.clone())?;
     let i_g2 = cb.add_node(grating_2)?;
 
     let mut grating_3 = ReflectiveGrating::new("grating 3", num_per_mm!(1740.), 1)?
         .with_rot_from_littrow(alignment_wvl, degree!(4.))?;
-    grating_3.set_property(OPTIC_SHAPE, wide_grating.into())?;
+    grating_3.set_optic_shape(wide_grating)?;
     let i_g3 = cb.add_node(grating_3)?;
 
     let grating_4 = ReflectiveGrating::new("grating 4", num_per_mm!(1740.), 1)?

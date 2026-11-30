@@ -994,12 +994,11 @@ mod test {
         analyzers::{RayTraceConfig, raytrace::AnalysisRayTrace},
         apertures::{CircleShape, OpticShape},
         core_optics::{
-            Alignable, NodeAttrExt, OpticNode, OpticNodeExt, OpticRef, PortType,
-            node_attr::NodePositioning,
+            Alignable, OpticNode, OpticNodeExt, OpticRef, PortType, node_attr::NodePositioning,
         },
         degree,
         error::{OpmResult, OpossumError},
-        geometry::body::{OPTIC_SHAPE, default_optic_shape},
+        geometry::body::default_optic_shape,
         joule,
         light::LightResult,
         material::Material,
@@ -1038,7 +1037,7 @@ mod test {
             millimeter!(DECENTRE),
             Length::zero(),
         ))?;
-        lens.set_property(OPTIC_SHAPE, optic_shape.into())?;
+        lens.set_optic_shape(optic_shape)?;
         Ok(lens)
     }
     /// Put a source in front of the given row of nodes, 100 mm apart, and position the row.
@@ -1151,7 +1150,7 @@ mod test {
                 millimeter!(decentre),
                 Length::zero(),
             ))?;
-            detector.set_property(OPTIC_SHAPE, default_optic_shape().into())?;
+            detector.set_optic_shape(default_optic_shape())?;
             let mut scenery = NodeGroup::default();
             let detector = scenery.add_node(detector)?;
             testing_logger::setup();

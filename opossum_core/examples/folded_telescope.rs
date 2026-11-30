@@ -2,9 +2,8 @@ use nalgebra::Vector3;
 use opossum_core::light::lightdata::ray_data_builder::RayDataBuilder;
 use opossum_core::prelude::*;
 use opossum_core::{
-    apertures::CircleShape, core_optics::NodeAttrExt, distributions::energy::UniformDist,
+    apertures::CircleShape, core_optics::OpticNodeExt, distributions::energy::UniformDist,
     distributions::position::Hexapolar, distributions::spectral::Gaussian,
-    geometry::body::OPTIC_SHAPE,
 };
 use std::path::Path;
 
@@ -26,18 +25,12 @@ pub fn main() -> OpmResult<()> {
         &nbk7,
     )?
     .with_decenter(centimeter!(2., 0., 0.))?;
-    lens1.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(38.1))?).into(),
-    )?;
+    lens1.set_optic_shape(CircleShape::new(millimeter!(38.1))?)?;
     let lens1 = scenery.add_node(lens1)?;
 
     // The focus lies 20 mm off the center of the mirror: it is 2 inches in diameter.
     let mut mir_1 = ThinMirror::new("mirr").align_like_node_at_distance(lens1, millimeter!(996.7));
-    mir_1.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(25.4))?).into(),
-    )?;
+    mir_1.set_optic_shape(CircleShape::new(millimeter!(25.4))?)?;
     let mir_1 = scenery.add_node(mir_1)?;
     let mut lens_1_ref = NodeReference::from_node(&scenery.node(lens1)?)?;
     lens_1_ref.set_inverted(true)?;

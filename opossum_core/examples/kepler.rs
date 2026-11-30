@@ -2,9 +2,8 @@ use nalgebra::Point2;
 use num_traits::Zero;
 use opossum_core::{
     apertures::CircleShape,
-    core_optics::NodeAttrExt,
+    core_optics::OpticNodeExt,
     distributions::{energy::UniformDist, position::Grid, spectral::LaserLines},
-    geometry::body::OPTIC_SHAPE,
     nodes::SourcePort,
     prelude::*,
 };
@@ -15,10 +14,7 @@ fn main() -> OpmResult<()> {
     let mut scenery = NodeGroup::default();
     let i_src = scenery.add_node(SourcePort::default())?;
     let mut lens1 = ParaxialSurface::new("100 mm lens", millimeter!(100.0))?;
-    lens1.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(25.))?).into(),
-    )?;
+    lens1.set_optic_shape(CircleShape::new(millimeter!(25.))?)?;
     let i_pl1 = scenery.add_node(lens1)?;
     let i_pl2 = scenery.add_node(ParaxialSurface::new("50 mm lens", millimeter!(50.0))?)?;
     let i_sd3 = scenery.add_node(RayPropagationVisualizer::new("after telecope", None)?)?;
