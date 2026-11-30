@@ -67,7 +67,9 @@ fn main() -> OpmResult<()> {
     // Add the source to the optical system.
     let i_src = scenery.add_node(src)?;
     // First steering mirror redirecting the beam by 45°.
-    let mir1 = scenery.add_node(ThinMirror::new("Mirror 1").with_tilt(degree!(45., 0., 0.))?)?;
+    let mut m1 = ThinMirror::new("Mirror 1").with_tilt(degree!(45., 0., 0.))?;
+    m1.set_lidt(SurfaceGeometry::FACE, J_per_cm2!(2.0))?;
+    let mir1 = scenery.add_node(m1)?;
 
     // First lens with constant-reflectivity coatings on both surfaces.
     // The coating introduces ghost reflections that can later be analyzed.
@@ -87,7 +89,9 @@ fn main() -> OpmResult<()> {
     let i_l = scenery.add_node(lens)?;
 
     // Second steering mirror redirecting the beam toward the second lens
-    let mir2 = scenery.add_node(ThinMirror::new("Mirror 2").with_tilt(degree!(45., 0., 0.))?)?;
+    let mut m2 = ThinMirror::new("Mirror 2").with_tilt(degree!(45., 0., 0.))?;
+    m2.set_lidt(SurfaceGeometry::FACE, J_per_cm2!(2.0))?;
+    let mir2 = scenery.add_node(m2)?;
 
     // Second lens.
     //
