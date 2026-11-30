@@ -465,7 +465,7 @@ mod test {
                 .with_tilt(degree!(0.0), degree!(towards_x)),
             ),
         )?;
-        mirror.set_property(OPTIC_SHAPE, OpticShape::from(outline).into())?;
+        mirror.set_optic_shape(outline)?;
         Ok(mirror)
     }
     /// Place the given mirror, turned by 45° about y, 100 mm from a source along z, and a dummy

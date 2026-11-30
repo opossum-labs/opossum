@@ -305,11 +305,7 @@ mod test {
     #[test]
     fn an_open_optic_shape_makes_an_unbounded_ideal_lens() -> OpmResult<()> {
         let mut node = placed_at_origin::<ParaxialSurface>()?;
-        node.set_property(
-            crate::geometry::body::OPTIC_SHAPE,
-            crate::apertures::OpticShape::Open.into(),
-        )?;
-        node.update_surfaces()?;
+        node.set_optic_shape(crate::apertures::OpticShape::Open)?;
         let far_off = rays_along_z_from(&[millimeter!(0.0, 100.0, -10.0)], nanometer!(1000.0))?;
         let output = AnalysisRayTrace::analyze(
             &mut node,

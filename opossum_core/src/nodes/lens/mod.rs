@@ -515,7 +515,7 @@ mod test {
     fn a_small_lens_is_built_with_its_own_optic_shape() -> OpmResult<()> {
         let optic_shape: OpticShape = CircleShape::new(millimeter!(9.0))?.into();
         let mut lens = Lens::default();
-        lens.set_property(OPTIC_SHAPE, optic_shape.clone().into())?;
+        lens.set_optic_shape(optic_shape.clone())?;
         lens.set_property(
             "front radius of curvature",
             Proptype::RadiusOfCurvature(millimeter!(10.0)),

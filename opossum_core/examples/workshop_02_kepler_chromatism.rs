@@ -33,6 +33,8 @@
 //!   macros, and document types
 //! - `opossum_core::core_optics::NodeAttrExt` — extension trait for setting
 //!   node names and properties
+//! - `opossum_core::core_optics::OpticNodeExt` — extension trait for setting
+//!   a lens's optic shape
 //! - `opossum_core::apertures::CircleShape` — the outline of a lens's optic
 //!   shape
 //! - `opossum_core::distributions::{energy::UniformDist, position::Grid,
@@ -46,9 +48,8 @@
 use nalgebra::Point2;
 use num_traits::Zero;
 use opossum_core::apertures::CircleShape;
-use opossum_core::core_optics::NodeAttrExt;
+use opossum_core::core_optics::{NodeAttrExt, OpticNodeExt};
 use opossum_core::distributions::{energy::UniformDist, position::Grid, spectral::LaserLines};
-use opossum_core::geometry::body::OPTIC_SHAPE;
 use opossum_core::prelude::*;
 use std::env;
 use std::path::Path;
@@ -87,10 +88,7 @@ fn main() -> OpmResult<()> {
         millimeter!(10.0),
         &refr_index_hzf52,
     )?;
-    lens1.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(25.0))?).into(),
-    )?;
+    lens1.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
     // Add the first lens to the optical scene.
     let i_pl1 = scenery.add_node(lens1)?;
     // Create the second spherical lens of the telescope. It is slightly larger than the first one,
@@ -102,10 +100,7 @@ fn main() -> OpmResult<()> {
         millimeter!(10.0),
         &refr_index_hzf52,
     )?;
-    lens2.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(27.5))?).into(),
-    )?;
+    lens2.set_optic_shape(CircleShape::new(millimeter!(27.5))?)?;
     // Add the second lens to the scene.
     let i_pl2 = scenery.add_node(lens2)?;
     // Add a ray propagation visualizer.

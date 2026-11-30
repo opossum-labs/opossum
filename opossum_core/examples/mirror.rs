@@ -2,8 +2,7 @@ use opossum_core::geometry::SurfaceGeometry;
 use opossum_core::{
     apertures::{CircleShape, RectangleShape},
     coatings::CoatingConstantR,
-    core_optics::{NodeAttrExt, OpticNodeExt},
-    geometry::body::OPTIC_SHAPE,
+    core_optics::OpticNodeExt,
     nodes::round_collimated_ray_builder,
     percent,
     prelude::*,
@@ -16,7 +15,7 @@ fn main() -> OpmResult<()> {
     let mut scenery = NodeGroup::default();
     let i_src = scenery.add_node(SourcePort::new("collimated ray source"))?;
     let mut mirror1 = ThinMirror::new("mirror 1").with_tilt(degree!(22.5, 0.0, 0.0))?;
-    mirror1.set_property(OPTIC_SHAPE, two_inch.clone().into())?;
+    mirror1.set_optic_shape(two_inch.clone())?;
     mirror1.set_coating(
         SurfaceGeometry::FACE,
         &CoatingConstantR::new(percent!(50.0))?.into(),
@@ -25,19 +24,19 @@ fn main() -> OpmResult<()> {
     let mut mirror2 = ThinMirror::new("mirror 2")
         .with_curvature(millimeter!(-100.0))?
         .with_tilt(degree!(-22.5, 0.0, 0.0))?;
-    mirror2.set_property(OPTIC_SHAPE, two_inch.into())?;
+    mirror2.set_optic_shape(two_inch)?;
     let i_m2 = scenery.add_node(mirror2)?;
     let i_prop_vis = scenery.add_node(RayPropagationVisualizer::default())?;
     // The beam reaches the detectors up to 21 mm off their center: they are 50 mm square.
     let window: OpticShape = RectangleShape::new(millimeter!(50.0), millimeter!(50.0))?.into();
     let mut spot_diagram = SpotDiagram::default();
-    spot_diagram.set_property(OPTIC_SHAPE, window.clone().into())?;
+    spot_diagram.set_optic_shape(window.clone())?;
     let i_sd = scenery.add_node(spot_diagram)?;
     let mut wavefront = WaveFront::default();
-    wavefront.set_property(OPTIC_SHAPE, window.clone().into())?;
+    wavefront.set_optic_shape(window.clone())?;
     let i_wf = scenery.add_node(wavefront)?;
     let mut energy_meter = EnergyMeter::default();
-    energy_meter.set_property(OPTIC_SHAPE, window.into())?;
+    energy_meter.set_optic_shape(window)?;
     let i_pm = scenery.add_node(energy_meter)?;
     scenery.connect_nodes(i_src, "output_1", i_m1, "input_1", millimeter!(100.0))?;
     scenery.connect_nodes(i_m1, "output_1", i_m2, "input_1", millimeter!(100.0))?;

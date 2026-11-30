@@ -1,7 +1,6 @@
 use opossum_core::{
     apertures::{CircleShape, RectangleShape},
-    core_optics::NodeAttrExt,
-    geometry::body::OPTIC_SHAPE,
+    core_optics::OpticNodeExt,
     prelude::*,
     refractive_index::RefractiveIndexType,
 };
@@ -20,10 +19,7 @@ pub fn folded_martinez(
     // The grating takes the dispersed beam on its return passes, up to 58 mm off its center.
     let mut grating = ReflectiveGrating::new("grating 1", num_per_mm!(1740.), -1)?
         .with_rot_from_littrow(alignment_wvl, degree!(-4.))?;
-    grating.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(RectangleShape::new(millimeter!(140.0), millimeter!(60.0))?).into(),
-    )?;
+    grating.set_optic_shape(RectangleShape::new(millimeter!(140.0), millimeter!(60.0))?)?;
     let i_g1 = cb.add_node(grating)?;
     // focal length = 996.7 mm (Thorlabs LA1779-B). The dispersed beam passes the lens up to 70 mm
     // off its center; at that radius the lens is only 0.2 mm thick at its edge.
@@ -35,18 +31,12 @@ pub fn folded_martinez(
         refr_index.into(),
     )?
     .with_decenter(centimeter!(0., 0., 0.))?;
-    lens1.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(70.0))?).into(),
-    )?;
+    lens1.set_optic_shape(CircleShape::new(millimeter!(70.0))?)?;
     let lens1 = cb.add_node(lens1)?;
 
     // The spectrum spreads up to 58 mm across the mirror in the focal plane: 5 inches.
     let mut mirror = ThinMirror::new("mirr").align_like_node_at_distance(lens1, telescope_distance);
-    mirror.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(63.5))?).into(),
-    )?;
+    mirror.set_optic_shape(CircleShape::new(millimeter!(63.5))?)?;
     let mir_1 = cb.add_node(mirror)?;
     let mir_1_ref = cb.add_node(NodeReference::from_node(&cb.node(mir_1)?)?)?;
     let mut lens_1_ref1 = NodeReference::from_node(&cb.node(lens1)?)?;
@@ -65,10 +55,7 @@ pub fn folded_martinez(
     let g1ref3 = cb.add_node(g1ref3)?;
     // The spatially chirped beam is up to 19 mm off the center of the retro mirror: 2 inches.
     let mut retro_mirror = ThinMirror::new("retro_mir1");
-    retro_mirror.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(25.4))?).into(),
-    )?;
+    retro_mirror.set_optic_shape(CircleShape::new(millimeter!(25.4))?)?;
     let retro_mir1 = cb.add_node(retro_mirror)?;
 
     //first grating pass up to 0° mirror

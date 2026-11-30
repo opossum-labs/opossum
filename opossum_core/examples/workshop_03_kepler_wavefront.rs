@@ -34,6 +34,8 @@
 //!   macros, and document types
 //! - `opossum_core::core_optics::NodeAttrExt` — extension trait for setting
 //!   node names and properties
+//! - `opossum_core::core_optics::OpticNodeExt` — extension trait for setting
+//!   the optic shape of a component
 //! - `opossum_core::apertures::CircleShape` — the outline of a lens's optic
 //!   shape
 //! - `opossum_core::nodes::round_collimated_ray_builder` — builds a round
@@ -43,8 +45,7 @@
 
 use opossum_core::{
     apertures::{CircleShape, RectangleShape},
-    core_optics::NodeAttrExt,
-    geometry::body::OPTIC_SHAPE,
+    core_optics::{NodeAttrExt, OpticNodeExt},
     nodes::round_collimated_ray_builder,
     prelude::*,
 };
@@ -72,7 +73,7 @@ fn main() -> OpmResult<()> {
     // 24 mm radius.
     let sensor: OpticShape = RectangleShape::new(millimeter!(50.0), millimeter!(50.0))?.into();
     let mut wavefront = WaveFront::new("wavefront before telescope")?;
-    wavefront.set_property(OPTIC_SHAPE, sensor.clone().into())?;
+    wavefront.set_optic_shape(sensor.clone())?;
     let i_sd5 = scenery.add_node(wavefront)?;
     // 3. Define the Refractive Index
     // Define wavelength-dependent refractive index data for HZF52 glass
@@ -95,10 +96,7 @@ fn main() -> OpmResult<()> {
         millimeter!(10.0),    // thickness
         &refr_index_hzf52,
     )?;
-    lens1.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(25.0))?).into(),
-    )?;
+    lens1.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
     // Add the first lens to the optical system.
     let i_pl1 = scenery.add_node(lens1)?;
     // 5. Define the Spot Diagram Analyzer
@@ -112,10 +110,7 @@ fn main() -> OpmResult<()> {
         millimeter!(10.0),
         &refr_index_hzf52,
     )?;
-    lens2.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(25.0))?).into(),
-    )?;
+    lens2.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
     let i_pl2 = scenery.add_node(lens2)?;
     // 6. Define the Ray Propagation Visualizer
     // Add a ray propagation visualizer for 3D visualization of rays through the system.
@@ -126,7 +121,7 @@ fn main() -> OpmResult<()> {
     // Add a wavefront analyzer to inspect the beam after it passes through the telescope. Its
     // sensor is as large as the first one.
     let mut wavefront = WaveFront::new("wavefront after telescope")?;
-    wavefront.set_property(OPTIC_SHAPE, sensor.into())?;
+    wavefront.set_optic_shape(sensor)?;
     let i_sd4 = scenery.add_node(wavefront)?;
     // 8. Connect Components
     // Connect the nodes in order to create the optical path:
