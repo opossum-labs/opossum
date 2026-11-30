@@ -38,9 +38,11 @@
 //! - `std::{env, path::Path}` is used to determine the output directory and
 //!   save the generated `.opm` file.
 
+use opossum_core::apertures::{CircleShape, Outline};
 use opossum_core::coatings::CoatingConstantR;
-use opossum_core::core_optics::OpticNodeExt;
+use opossum_core::core_optics::{NodeAttrExt, OpticNodeExt};
 use opossum_core::core_optics::node_attr::HasNodeAttr;
+use opossum_core::geometry::body::OPTIC_SHAPE;
 use opossum_core::geometry::{Extruded, SurfaceGeometry};
 use opossum_core::{
     J_per_cm2, coatings::CoatingType, distributions::energy::General2DGaussian,
@@ -69,11 +71,14 @@ fn main() -> OpmResult<()> {
     // First steering mirror redirecting the beam by 45°.
     let mut m1 = ThinMirror::new("Mirror 1").with_tilt(degree!(45., 0., 0.))?;
     m1.set_lidt(SurfaceGeometry::FACE, J_per_cm2!(2.0))?;
+    m1.set_property(OPTIC_SHAPE, Proptype::OpticShape(OpticShape::Bounded(Outline::new(CircleShape::new(millimeter!(25.0))?, None)?)))?;
     let mir1 = scenery.add_node(m1)?;
 
     // First lens with constant-reflectivity coatings on both surfaces.
     // The coating introduces ghost reflections that can later be analyzed.
     let mut lens = Lens::default();
+    lens.set_property(OPTIC_SHAPE, Proptype::OpticShape(OpticShape::Bounded(Outline::new(CircleShape::new(millimeter!(25.0))?, None)?)))?;
+
     lens.node_attr_mut().set_name("Lens 1");
     lens.set_coating(
         Extruded::FRONT,
@@ -90,6 +95,7 @@ fn main() -> OpmResult<()> {
 
     // Second steering mirror redirecting the beam toward the second lens
     let mut m2 = ThinMirror::new("Mirror 2").with_tilt(degree!(45., 0., 0.))?;
+    m2.set_property(OPTIC_SHAPE, Proptype::OpticShape(OpticShape::Bounded(Outline::new(CircleShape::new(millimeter!(25.0))?, None)?)))?;
     m2.set_lidt(SurfaceGeometry::FACE, J_per_cm2!(2.0))?;
     let mir2 = scenery.add_node(m2)?;
 
@@ -99,6 +105,8 @@ fn main() -> OpmResult<()> {
     // subsequent Fresnel coating assignment. Consequently, the simulation
     // uses Fresnel reflections for both surfaces.
     let mut lens2 = Lens::default();
+    lens2.set_property(OPTIC_SHAPE, Proptype::OpticShape(OpticShape::Bounded(Outline::new(CircleShape::new(millimeter!(25.0))?, None)?)))?;
+
     lens2.node_attr_mut().set_name("Lens 2");
     lens2.set_coating(
         Extruded::FRONT,
