@@ -1,37 +1,12 @@
 //! Benches of whole analyses: a model built in code and analyzed as the CLI analyzes a file it
 //! has read, without reading or writing files.
 
+mod common;
+
+use common::{NR_OF_RAYS, sobol_source};
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use opossum_core::{
-    distributions::{energy::General2DGaussian, position::SobolDist, spectral::LaserLines},
-    prelude::*,
-};
+use opossum_core::prelude::*;
 use uuid::Uuid;
-
-/// The numbers of rays the analyses are measured for; `fluence_test` sends 64000.
-const NR_OF_RAYS: [usize; 4] = [1_000, 4_000, 16_000, 64_000];
-
-/// A collimated source of the given number of rays over 15 mm × 15 mm, spread by a Sobol
-/// sequence, with a Gaussian energy profile at 1000 nm. It fits the optics and detectors of 25 mm
-/// the nodes start out with.
-fn sobol_source(nr_of_rays: usize) -> RayDataSource {
-    let positions = SobolDist::new(millimeter!(15.0), millimeter!(15.0), nr_of_rays).unwrap();
-    let energies = General2DGaussian::new(
-        joule!(1.0),
-        millimeter!(0.0, 0.0),
-        millimeter!(5.0, 5.0),
-        1.0,
-        degree!(0.0),
-        false,
-    )
-    .unwrap();
-    let spectrum = LaserLines::new(vec![(nanometer!(1000.0), 1.0)]).unwrap();
-    RayDataSource::Collimated(CollimatedSrc::new(
-        positions.into(),
-        energies.into(),
-        spectrum.into(),
-    ))
-}
 
 /// Measures a ray trace of the given model with [`sobol_source`] for every number of rays of
 /// [`NR_OF_RAYS`], each on a fresh copy of the document, as the CLI analyzes a model it has just
