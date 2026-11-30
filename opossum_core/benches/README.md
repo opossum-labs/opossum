@@ -21,8 +21,15 @@ bundle.
 
 ## Setup
 
-- Install samply: `cargo install --locked samply`. On Windows it records through ETW and needs a terminal run as
+- Install samply: `cargo install --locked samply`.
+- On Windows, samply records through `xperf`, which comes with the
+  [Windows Performance Toolkit](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/). Without it, samply
+  stops with "Could not find an xperf installation". Install the toolkit from the
+  [Windows ADK](https://go.microsoft.com/fwlink/?linkid=2243390), unchecking everything but
+  **Windows Performance Toolkit**. If samply still does not find `xperf`, add the toolkit's folder (by default
+  `C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit`) to `PATH`. Record from a terminal run as
   administrator.
+- On Linux, samply may ask to lower `kernel.perf_event_paranoid`; follow its message.
 - Bench executables inherit `strip = true` from the release profile, so a profiler sees no function names. Build
   them with symbols while profiling:
   - PowerShell: `$env:CARGO_PROFILE_BENCH_DEBUG="true"; $env:CARGO_PROFILE_BENCH_STRIP="false"`
@@ -48,11 +55,14 @@ samply record <executable> --bench --profile-time 10 "ray trace to detector by r
 ```
 
 `--profile-time` runs only the loop of that one bench for 10 s, without any analysis, so the profile holds little
-else. In the Firefox Profiler that samply opens:
+else. samply keeps the profile in `%LOCALAPPDATA%\samply\profiles\` on Windows (`~/.local/share/samply/profiles/`
+elsewhere) and opens it in the Firefox Profiler:
 
 - **Call Tree** with **Invert call stack**: the functions with the most time of their own, the hot spots.
 - **Flame Graph**: the width of a bar is its share of the time.
 - Allocation, `memcpy`, `clone` or `drop` high up point to memory traffic, not to the math.
+- On Windows and macOS samply also records the time a thread waits. A thread waiting for parallel workers (KDE
+  runs on rayon) shows that wait; the work is in the worker threads.
 
 ### 3. Compare with the stages
 
