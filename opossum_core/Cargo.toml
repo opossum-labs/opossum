@@ -88,3 +88,7 @@ harness = false
 [[bench]]
 name = "surface_benches"
 harness = false
+
+[[bench]]
+name = "analysis_bench"
+harness = false
