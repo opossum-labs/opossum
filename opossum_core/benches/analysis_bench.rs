@@ -5,7 +5,7 @@ mod common;
 
 use common::{NR_OF_RAYS, sobol_source};
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use opossum_core::prelude::*;
+use opossum_core::{prelude::*, reporting::analysis_report::AnalysisReport};
 use uuid::Uuid;
 
 /// Measures a ray trace of the given model with [`sobol_source`] for every number of rays of
@@ -34,7 +34,7 @@ fn bench_ray_trace(
         assert!(
             reports
                 .iter()
-                .flat_map(|report| report.node_reports())
+                .flat_map(AnalysisReport::node_reports)
                 .any(|node| node.properties().get("Fluence").is_ok()),
             "no detector drew a fluence map"
         );

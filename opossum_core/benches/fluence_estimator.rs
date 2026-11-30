@@ -28,7 +28,7 @@ fn sobol_hits(nr_of_rays: usize) -> HitMap {
     let mut rays = sobol_source(nr_of_rays).build().unwrap();
     rays.attach_mesh().unwrap();
     let mut hit_map = HitMap::default();
-    for ray in rays.iter() {
+    for ray in &rays {
         let hit_point = HitPoint::new(ray.position(), ray.energy()).unwrap();
         hit_map
             .add_to_hitmap(hit_point, 0, rays.uuid(), ray.source())
