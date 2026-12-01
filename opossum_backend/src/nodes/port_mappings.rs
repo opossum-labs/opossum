@@ -192,4 +192,59 @@ mod test {
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
+
+    /// Regression test for issue #1375: a reference to a group kept the ports the group had when the
+    /// reference was made. Builds `root { G { A, B }, ref -> G }` with only `A.output_1` mapped as
+    /// `out_1`, maps `B.output_1` as `out_2` through the endpoint the GUI uses, and asserts that the
+    /// reference's ports, read the way the GUI reads them afterwards, hold both.
+    #[actix_web::test]
+    async fn test_post_port_mapping_updates_the_ports_of_a_reference_to_the_group() {
+        use crate::nodes::ports::get_ports;
+        use opossum_core::{
+            nodes::{Dummy, NodeGroup, NodeReference},
+            types::api_types::NodePortsResponse,
+        };
+        use std::collections::BTreeSet;
+
+        let app_state = create_test_state();
+        let (group_id, b_id, ref_id) = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let mut group = NodeGroup::new("G");
+            let a_id = group.add_node(Dummy::default()).unwrap();
+            let b_id = group.add_node(Dummy::default()).unwrap();
+            group.map_output_port(a_id, "output_1", "out_1").unwrap();
+            let group_id = scenery.add_node(group).unwrap();
+            let reference = NodeReference::from_node(&scenery.node(group_id).unwrap()).unwrap();
+            let ref_id = scenery.add_node(reference).unwrap();
+            (group_id, b_id, ref_id)
+        };
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state)
+                .service(post_port_mapping)
+                .service(get_ports),
+        )
+        .await;
+
+        let req = test::TestRequest::post()
+            .uri(&format!("/{group_id}/port_mappings"))
+            .set_json(AddPortMappingRequest {
+                internal_node_id: b_id,
+                internal_port_name: "output_1".into(),
+                external_port_name: "out_2".into(),
+                port_type: PortType::Output,
+            })
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::CREATED);
+
+        let req = test::TestRequest::get()
+            .uri(&format!("/{ref_id}/ports"))
+            .to_request();
+        let response: NodePortsResponse = test::read_body_json(app.call(req).await.unwrap()).await;
+        assert_eq!(
+            response.outputs,
+            BTreeSet::from(["out_1".to_string(), "out_2".to_string()])
+        );
+    }
 }
