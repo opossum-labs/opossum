@@ -136,10 +136,12 @@ impl LostLight {
 #[cfg(test)]
 impl LightAmount {
     /// Return the number of rays.
+    #[must_use]
     pub const fn rays(&self) -> usize {
         self.rays
     }
     /// Return the energy of the rays.
+    #[must_use]
     pub const fn energy(&self) -> Energy {
         self.energy
     }
@@ -148,6 +150,7 @@ impl LightAmount {
 #[cfg(test)]
 impl LostLight {
     /// Return how much light arrived at the surface.
+    #[must_use]
     pub const fn arrived(&self) -> LightAmount {
         self.arrived
     }
