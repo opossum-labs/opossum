@@ -185,11 +185,6 @@ impl OpticNode for FluenceDetector {
         SurfacePorts::SINGLE_SURFACE
     }
 
-    fn reset_data(&mut self) {
-        self.apodization_warning = false;
-        self.reset_optic_surfaces();
-    }
-
     fn node_report(&self, uuid: &str, analyzer: AnalyzerKind) -> OpmResult<NodeReportResult> {
         if analyzer == AnalyzerKind::Energy {
             return Ok(NodeReportResult::incompatible_warning(format!(
@@ -436,22 +431,26 @@ mod test {
         Ok(())
     }
     /// An optic shape that limited the measurement is noted in the report, as on every detector,
-    /// even when no map could be computed.
+    /// even when no map could be computed. A reset clears the note for the next run.
     #[test]
     fn the_report_notes_an_optic_shape_limit() -> OpmResult<()> {
+        let notes = |detector: &FluenceDetector| -> OpmResult<Vec<String>> {
+            let NodeReportResult::Report(report) =
+                detector.node_report("test_uuid", AnalyzerKind::RayTrace)?
+            else {
+                panic!("Expected report");
+            };
+            Ok(report
+                .notes()
+                .iter()
+                .map(|note| note.message.clone())
+                .collect())
+        };
         let mut detector = FluenceDetector::default();
         detector.set_apodization_warning(true);
-        let NodeReportResult::Report(report) =
-            detector.node_report("test_uuid", AnalyzerKind::RayTrace)?
-        else {
-            panic!("Expected report");
-        };
-        let notes: Vec<&str> = report
-            .notes()
-            .iter()
-            .map(|note| note.message.as_str())
-            .collect();
-        assert_eq!(notes, [APERTURE_LIMIT_NOTE]);
+        assert_eq!(notes(&detector)?, [APERTURE_LIMIT_NOTE]);
+        detector.reset_data();
+        assert!(notes(&detector)?.is_empty(), "a reset clears the note");
         Ok(())
     }
     /// A map that cannot be computed says why in the report: rays that span no ray tubes leave a

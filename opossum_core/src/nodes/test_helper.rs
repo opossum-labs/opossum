@@ -260,7 +260,7 @@ pub mod helper {
     /// 25 mm, a detector records the one inside only, warns that the other was not recorded and
     /// notes in its report of the ray trace that an optic shape limits the measurement. Set open,
     /// it records both and notes nothing. Either way both rays leave it valid, with their direction
-    /// and energy.
+    /// and energy, and a reset clears the note for the next run.
     ///
     /// # Arguments
     ///
@@ -293,6 +293,17 @@ pub mod helper {
                 &format!("a {analysis} passes all rays"),
             );
             assert!(passed.iter().all(|ray| ray.direction() == Vector3::z()));
+        };
+        let noted = |detector: &T| -> OpmResult<bool> {
+            let NodeReportResult::Report(report) =
+                detector.node_report("", AnalyzerKind::RayTrace)?
+            else {
+                panic!("the detector gives no report of the ray trace");
+            };
+            Ok(report
+                .notes()
+                .iter()
+                .any(|note| note.message == APERTURE_LIMIT_NOTE))
         };
         for bounded in [false, true] {
             let mut detector = placed_at_origin::<T>()?;
@@ -337,17 +348,9 @@ pub mod helper {
                     .any(|log| log.body.contains("were not recorded"));
                 assert_eq!(warned, bounded, "{context}: warning about unrecorded rays");
             });
-            let NodeReportResult::Report(report) =
-                detector.node_report("", AnalyzerKind::RayTrace)?
-            else {
-                panic!("{context}: the detector gives no report of the ray trace");
-            };
-            let noted = report
-                .notes()
-                .iter()
-                .any(|note| note.message == APERTURE_LIMIT_NOTE);
             assert_eq!(
-                noted, bounded,
+                noted(&detector)?,
+                bounded,
                 "{context}: report note about unrecorded rays"
             );
 
@@ -367,6 +370,12 @@ pub mod helper {
             };
             let ghost_heights: Vec<f64> = ghosts.iter().flat_map(heights).collect();
             assert_recorded(&ghost_heights, "ghost focus analysis");
+
+            detector.reset_data();
+            assert!(
+                !noted(&detector)?,
+                "{context}: a reset detector keeps no note of the last run"
+            );
         }
         Ok(())
     }

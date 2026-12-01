@@ -88,10 +88,11 @@ pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
         self.update_surfaces()
     }
 
-    /// Resets internal data: the captured light data, the caches and hit maps of the optic surfaces
-    /// and the inversion in the body of the runtime geometry.
+    /// Resets internal data: the captured light data, the apodization warning, the caches and hit
+    /// maps of the optic surfaces and the inversion in the body of the runtime geometry.
     fn reset_data(&mut self) {
         self.set_light_data(None);
+        self.set_apodization_warning(false);
         self.reset_optic_surfaces();
         if let Some(body) = self
             .node_attr_mut()
