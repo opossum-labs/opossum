@@ -1110,6 +1110,32 @@ button.material-btn:hover{
     box-shadow: none;
 }
 
+/* What the positioning left wrong at a node, a group or the graph of a tab: where it stops (red),
+   what it does not place (amber) - the colors of the 3D view's notice and skipped list. */
+.node.positioning-stopped {
+    border-color: #ff7b72;
+}
+
+.node.positioning-unplaced {
+    border-color: #f0a500;
+}
+
+.positioning-badge {
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    margin-left: 6px;
+    border-radius: 50%;
+}
+
+.positioning-badge.positioning-stopped {
+    background-color: #ff7b72;
+}
+
+.positioning-badge.positioning-unplaced {
+    background-color: #f0a500;
+}
+
 /* Ports styling */
 .port {
     position: absolute;

@@ -3,12 +3,17 @@ use crate::{
     app_state::AppState,
     drawn_light::{DigestedFile, DrawnLight},
     error::BackEndErrorResponse,
-    helper_functions::{analyzer_mut_or_404, connect_infos},
+    helper_functions::{
+        Ron, analyzer_mut_or_404, apply_and_push_undo, connect_infos, ron_or_json_response,
+    },
     sse_logger::SENDER,
-    undo::{Command, PatchNode, RepositionAnalyzer, SetViewport, capture_old_node_request},
+    undo::{
+        Command, PatchAmbientMaterial, PatchNode, RepositionAnalyzer, SetViewport,
+        capture_old_node_request,
+    },
 };
 use actix_web::{
-    Error, HttpResponse, Responder, delete, get, patch, post, put,
+    Error, HttpRequest, HttpResponse, Responder, delete, get, patch, post, put,
     web::{self, Json},
 };
 use futures_util::StreamExt;
@@ -17,10 +22,12 @@ use opossum_core::{
     analyzers::RayTraceConfig,
     core_optics::node_attr::HasNodeAttr,
     error::{OpmResult, OpossumError},
+    material::Material,
     opm_document::{OpmDocument, PositioningRun},
     types::api_types::{
-        DocumentChange, ErrorResponse, JumpTarget, LoadDocumentResponse, PositionUpdate,
-        SceneAnalyzer, SceneManifest, UndoRedoResponse, UpdateNodeRequest, ViewportChangeRequest,
+        DocumentChange, ErrorResponse, JumpTarget, LoadDocumentResponse, NodePlacement,
+        PositionUpdate, PositioningSummary, SceneAnalyzer, SceneManifest, UndoRedoResponse,
+        UpdateNodeRequest, ViewportChangeRequest,
     },
 };
 use opossum_scene::{
@@ -28,7 +35,7 @@ use opossum_scene::{
     manifest_of, scene_glb, source_wavelength_range,
 };
 use serde::Deserialize;
-use std::{path::PathBuf, str::FromStr};
+use std::{path::PathBuf, str::FromStr, sync::Arc};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use utoipa::IntoParams;
@@ -38,20 +45,9 @@ use uuid::Uuid;
 const RON_MEDIA_TYPE: &str = "application/ron";
 const GLB_MEDIA_TYPE: &str = "model/gltf-binary";
 
-/// Which analyzer a 3D view of the model should follow.
-#[derive(Debug, Deserialize, IntoParams)]
-struct SceneQuery {
-    /// Uuid of the analyzer to take the placement from, or none to follow the first analyzer whose
-    /// light is rays, else the first. One the document no longer has is ignored.
-    analyzer: Option<Uuid>,
-}
-
-/// Which analyzer's optical axis a 3D view of the model should draw, and which file of it.
+/// Which file of the optical axis a 3D view of the model should draw.
 #[derive(Debug, Deserialize, IntoParams)]
 struct AxisQuery {
-    /// Uuid of the analyzer to take the sources from, or none to follow the first analyzer whose
-    /// light is rays, else the first. One the document no longer has is ignored.
-    analyzer: Option<Uuid>,
     /// The digest `/scene/manifest` named the axis by. The file it built under that digest is
     /// served without positioning the model again.
     v: Option<String>,
@@ -79,10 +75,10 @@ struct RaysQuery {
     v: Option<String>,
 }
 
-/// Which analyzer a 3D view of the model should follow, and which of its rays the view draws.
+/// Which analyzer's light a 3D view of the model should draw, and which of its rays.
 #[derive(Debug, Deserialize, IntoParams)]
 struct ManifestQuery {
-    /// Uuid of the analyzer to take the placement from, or none to follow the first analyzer whose
+    /// Uuid of the analyzer to take the light from, or none to follow the first analyzer whose
     /// light is rays, else the first. One the document no longer has is ignored.
     analyzer: Option<Uuid>,
     /// The most rays drawn, as asked of `/scene/rays.glb`. Without it the manifest digests no
@@ -123,8 +119,9 @@ fn drawn_rays(max_rays: Option<usize>, full_spectrum: Option<bool>) -> (usize, S
 ///
 /// # Arguments
 ///
-/// - `light`: the positioning run of the model with the sources whose light to draw, or `None`
-///   if the model has no light of its own
+/// - `light`: the positioning run of the model (see
+///   [`DocumentGuard::positioning_run`](crate::live_document::DocumentGuard::positioning_run))
+///   with the sources whose light to draw, or `None` if the model has no light of its own
 /// - `max_rays`, `full_spectrum`: what the view asks for, see [`drawn_rays`]
 ///
 /// # Returns
@@ -136,7 +133,7 @@ fn drawn_rays(max_rays: Option<usize>, full_spectrum: Option<bool>) -> (usize, S
 /// This function returns an error if the positioning run stopped part way or the light cannot be
 /// drawn.
 async fn traced_light(
-    light: Option<(PositioningRun, RayTraceConfig)>,
+    light: Option<(Arc<PositioningRun>, RayTraceConfig)>,
     max_rays: Option<usize>,
     full_spectrum: Option<bool>,
 ) -> OpmResult<Vec<u8>> {
@@ -163,21 +160,23 @@ async fn traced_light(
 /// # Returns
 ///
 /// The manifest, without the analyzer it follows and the connections placing a node, and the
-/// light files it names. A model that cannot be placed is listed empty, with a notice saying why.
+/// light files it names. A model whose positioning stopped part way is listed with the components
+/// placed before the stop and the optical axis up to it, with a notice saying why; its light, which
+/// needs the whole model placed, is digested by that reason. A model that cannot be positioned at
+/// all is listed empty, with a notice saying why.
 ///
 /// # Errors
 ///
 /// This function returns an error if the wavelengths of the sources cannot be read or the
 /// components cannot be listed.
 fn listed_scene(
-    run: &OpmResult<PositioningRun>,
+    run: &OpmResult<Arc<PositioningRun>>,
     sources: Option<&RayTraceConfig>,
     rays: Option<(usize, SpectrumDrawing)>,
 ) -> OpmResult<(SceneManifest, DrawnLight)> {
     let colors = LineColors::Wavelength(source_wavelength_range(sources)?);
-    let run = run.as_ref().map_err(Clone::clone);
-    let positioned = match run.clone().and_then(PositioningRun::positioned_scenery) {
-        Ok(positioned) => positioned,
+    let run = match run.as_deref() {
+        Ok(run) => run,
         Err(e) => {
             let manifest = SceneManifest {
                 notice: Some(e.to_string()),
@@ -186,16 +185,19 @@ fn listed_scene(
             return Ok((manifest, DrawnLight::default()));
         }
     };
-    let axis = run.and_then(axis_glb);
+    let axis = axis_glb(run);
     let rays = rays.map(|(max_rays, drawing)| {
-        let light = sources.map(|sources| (positioned, sources));
+        let light = sources
+            .map(|sources| OpmResult::Ok((run.positioned_scenery()?, sources)))
+            .transpose()?;
         light_glb(light, max_rays, drawing)
     });
     let manifest = SceneManifest {
+        notice: run.positioned_scenery().err().map(|e| e.to_string()),
         spectrum: colors.legend(),
         axis: Some(digest_of(&axis)),
         rays: rays.as_ref().map(digest_of),
-        ..manifest_of(positioned)?
+        ..manifest_of(run.scenery())?
     };
     let drawn = DrawnLight {
         axis: axis.ok().map(DigestedFile::new),
@@ -223,11 +225,11 @@ fn digest_of(answer: &OpmResult<Vec<u8>>) -> String {
     }
 }
 
-/// The analyzer a 3D view asked to follow, if the document still has it.
+/// The analyzer whose light a 3D view asked to draw, if the document still has it.
 ///
 /// A viewer holds on to its choice while the document changes underneath it: the analyzer may have
 /// been deleted, undone, or belong to a document since loaded over it. A choice that is gone is
-/// dropped, so the view follows the analyzer the model is drawn after by default rather than fail.
+/// dropped, so the view draws the light of the default analyzer rather than fail.
 ///
 /// # Arguments
 ///
@@ -264,6 +266,51 @@ async fn get_root_uuid(data: web::Data<AppState>) -> impl Responder {
     web::Json(document.scenery().node_attr().uuid())
 }
 
+/// Get the medium the setup is aligned in
+///
+/// This function returns the material the model is placed in: the optical axis is sent through it,
+/// whichever analysis examines the model. It is answered as RON if asked for, else as JSON.
+#[utoipa::path(tag = "document",
+    responses(
+        (status = 200, description = "the ambient medium of the setup, as a material"),
+        (status = 400, description = "the medium cannot be read", body = ErrorResponse)
+    )
+)]
+#[get("/ambient_material")]
+#[allow(clippy::future_not_send)]
+async fn get_ambient_material(
+    data: web::Data<AppState>,
+    req: HttpRequest,
+) -> Result<HttpResponse, BackEndErrorResponse> {
+    let material = data.document.lock().ambient_material()?.clone();
+    ron_or_json_response(&req, &material)
+}
+
+/// Set the medium the setup is aligned in
+///
+/// This function replaces the material the model is placed in. It moves the setup wherever the
+/// medium bends the optical axis differently, and it can be undone.
+#[utoipa::path(tag = "document",
+    request_body(content = String, description = "the new ambient medium, as a material in RON", content_type = "application/ron"),
+    responses(
+        (status = NO_CONTENT, description = "the medium was replaced"),
+        (status = 400, description = "invalid RON, or the current medium cannot be read", body = ErrorResponse)
+    )
+)]
+#[patch("/ambient_material")]
+async fn patch_ambient_material(
+    data: web::Data<AppState>,
+    body: Ron<Material>,
+) -> Result<HttpResponse, BackEndErrorResponse> {
+    let document = data.document.lock();
+    let old = document.ambient_material()?.clone();
+    let command = Command::PatchAmbientMaterial(Box::new(PatchAmbientMaterial {
+        old,
+        new: body.into_inner(),
+    }));
+    apply_and_push_undo(&data, document, command, true)
+}
+
 /// Get the document as an (OPM file) string
 ///
 /// This function returns the entire document as an OPM model file string.
@@ -284,11 +331,9 @@ async fn get_document(data: web::Data<AppState>) -> Result<impl Responder, BackE
 /// binary glTF (GLB) file, ready to be opened in any glTF viewer.
 ///
 /// The components of a model only have a place in space once its optical axis has been traced, so
-/// that run happens here — on a copy, leaving the document itself untouched. Which analyzer the
-/// axis is traced after can be named with the `analyzer` parameter; without it, the first analyzer
-/// whose light is rays is used, or else the first of all.
+/// that run happens here — on a copy, leaving the document itself untouched. The placement is the
+/// setup's own, whichever analyzer examines it.
 #[utoipa::path(tag = "document",
-    params(SceneQuery),
     responses(
         (status = 200, description = "glTF binary of the model", body = Vec<u8>,
             content_type = GLB_MEDIA_TYPE),
@@ -296,16 +341,10 @@ async fn get_document(data: web::Data<AppState>) -> Result<impl Responder, BackE
     )
 )]
 #[get("/scene.glb")]
-async fn get_scene(
-    data: web::Data<AppState>,
-    query: web::Query<SceneQuery>,
-) -> Result<impl Responder, BackEndErrorResponse> {
+async fn get_scene(data: web::Data<AppState>) -> Result<impl Responder, BackEndErrorResponse> {
     // Only the copy needs the live model. Meshing it is by far the longer half of the work, and
     // holding the document across that would block every other edit for as long as it takes.
-    let run = {
-        let document = data.document.lock();
-        document.run_positioning(analyzer_still_there(&document, query.analyzer))?
-    };
+    let run = data.document.lock().positioning_run()?;
     let glb = scene_glb(run.positioned_scenery()?)?;
     Ok(HttpResponse::Ok().content_type(GLB_MEDIA_TYPE).body(glb))
 }
@@ -322,23 +361,20 @@ async fn get_scene(
 /// again.
 ///
 /// As with `/scene.glb`, the components only have a place in space once the optical axis has been
-/// traced, so that run happens here on a copy, and the `analyzer` parameter picks which analyzer to
-/// follow when the model has more than one. The list names the analyzer it followed, and the false
-/// colors `/scene/rays.glb` draws that analyzer's light in if it holds several wavelengths.
+/// traced, so that run happens here on a copy; the placement is the setup's own. The `analyzer`
+/// parameter picks whose light is drawn when the model has more than one analyzer. The list names
+/// the analyzer it followed, and the false colors `/scene/rays.glb` draws that analyzer's light in
+/// if it holds several wavelengths.
 ///
-/// The drawn light takes the same way: the list holds a digest of what `/scene/axis.glb` serves
-/// for the same analyzer, and, if `max_rays` is given, of what `/scene/rays.glb` serves for the
-/// same parameters. A viewer that names the digest in the address fetches the light again only when
+/// The drawn light takes the same way: the list holds a digest of what `/scene/axis.glb` serves,
+/// and, if `max_rays` is given, of what `/scene/rays.glb` serves for the same parameters. A viewer that names the digest in the address fetches the light again only when
 /// it changed, so an edit that draws nothing new - another analyzer, an amplifier - redraws
 /// nothing. The rays are traced for their digest only when asked for. The files digested are kept,
 /// and fetched by their digest they are served as built here, without positioning the model again.
 ///
-/// The list also names the connections whose distance placed a node in this positioning, so an
-/// editor can offer the distance of a connection into a reference only where it does something.
-///
-/// A model that cannot be placed is answered with an empty list whose `notice` says why: that is
-/// a state of the model a viewer has to show, not a failed request. The connections that placed a
-/// node before the positioning stopped are listed all the same.
+/// A model whose positioning stops part way is answered with the components placed before the
+/// stop and a `notice` saying why; one that cannot be positioned at all, with an empty list and a
+/// notice. That is a state of the model a viewer has to show, not a failed request.
 #[utoipa::path(tag = "document",
     params(ManifestQuery),
     responses(
@@ -353,8 +389,8 @@ async fn get_scene_manifest(
 ) -> Result<impl Responder, BackEndErrorResponse> {
     // Only the positioning needs the live model: meshing and tracing its copy must not block every
     // other edit for as long as they take.
-    let (run, analyzer, sources, placing) = {
-        let document = data.document.lock();
+    let (run, analyzer, sources) = {
+        let mut document = data.document.lock();
         let asked = analyzer_still_there(&document, query.analyzer);
         let analyzer = document
             .drawing_analyzer(asked)?
@@ -363,13 +399,9 @@ async fn get_scene_manifest(
                 name: info.display_name(),
             });
         let sources = drawn_light_sources(&document, asked)?;
-        let run = document.run_positioning(asked);
-        let placing = run.as_ref().map_or_else(
-            |_| Vec::new(),
-            |run| connect_infos(document.scenery(), &run.connections_placing_by_distance()),
-        );
+        let run = document.positioning_run();
         drop(document);
-        (run, analyzer, sources, placing)
+        (run, analyzer, sources)
     };
     // The rays are only traced while a view asks for them.
     let rays = query
@@ -381,9 +413,50 @@ async fn get_scene_manifest(
     *data.last_drawn_light.lock() = drawn;
     Ok(Json(SceneManifest {
         analyzer,
-        connections_placing_by_distance: placing,
         ..manifest
     }))
+}
+
+/// Get what the positioning of the model found
+///
+/// This function answers what an editor shows of the placement without a 3D view: the
+/// connections whose distance placed a node, why the positioning stopped part way, if it did, and
+/// where it placed each node - what a node switched to an absolute position starts from. It is the
+/// same positioning run the 3D view draws, made once per change of the model.
+///
+/// A distance into a reference usually places nothing, as the reference takes the placement of
+/// the node it refers to, so an editor offers it only where the list names it. The marks name the
+/// nodes the positioning lost the optical axis at, with the reason, the nodes it left unplaced and
+/// every group holding one of them. A model without a source port cannot be positioned at all; it lists no connections, no
+/// reason, no placements and no marks: that is a model still being built.
+#[utoipa::path(tag = "document",
+    responses(
+        (status = 200, description = "what the positioning of the model found", body = PositioningSummary)
+    )
+)]
+#[get("/positioning")]
+async fn get_positioning(data: web::Data<AppState>) -> Json<PositioningSummary> {
+    let mut document = data.document.lock();
+    let Ok(run) = document.positioning_run() else {
+        return Json(PositioningSummary::default());
+    };
+    let summary = PositioningSummary {
+        connections_placing_by_distance: Some(connect_infos(
+            document.scenery(),
+            &run.connections_placing_by_distance(),
+        )),
+        stop_reason: run.positioned_scenery().err().map(|e| e.to_string()),
+        placements: run
+            .placements()
+            .into_iter()
+            .filter_map(|(uid, placement)| {
+                placement.map(|placement| NodePlacement { uid, placement })
+            })
+            .collect(),
+        marks: run.marks(),
+    };
+    drop(document);
+    Json(summary)
 }
 
 /// Get one component of the model as a 3D scene
@@ -429,9 +502,9 @@ async fn get_scene_node(
 /// the path the positioning run follows, one ray per source, so it shows how the setup is built up
 /// and why each component sits where it does.
 ///
-/// The axis is traced on a copy, leaving the document itself untouched, and the `analyzer`
-/// parameter picks which analyzer's sources to follow exactly as for `/scene.glb`. The axis is
-/// drawn up to every open output port it reaches; light that ends in a component without any
+/// The axis is traced on a copy, leaving the document itself untouched; it is the setup's own,
+/// whichever analyzer examines it. The axis is drawn up to every open output port it reaches and
+/// up to every component the positioning lost it at; light that ends in a component without any
 /// output port is not drawn into it. Asked for by the digest `/scene/manifest` named it by, the
 /// axis that manifest built is served without positioning the model again.
 #[utoipa::path(tag = "document",
@@ -456,8 +529,9 @@ async fn get_scene_axis(
     let glb = if let Some(glb) = built {
         glb
     } else {
-        let document = data.document.lock();
-        axis_glb(&document.run_positioning(analyzer_still_there(&document, query.analyzer))?)?
+        // Bound first, so the document is unlocked before the axis is built.
+        let run = data.document.lock().positioning_run()?;
+        axis_glb(&run)?
     };
     Ok(HttpResponse::Ok().content_type(GLB_MEDIA_TYPE).body(glb))
 }
@@ -479,7 +553,7 @@ async fn get_scene_axis(
 /// primary path is traced; a ghost focus analyzer contributes its sources, not its reflections.
 /// Without an analyzer whose light is rays - none at all, or an energy analysis - the file is
 /// empty. The trace runs on a copy, off the request thread, and the `analyzer` parameter picks
-/// which analyzer's sources to follow exactly as for `/scene.glb`. Asked for by the digest
+/// which analyzer's sources to follow exactly as for `/scene/manifest`. Asked for by the digest
 /// `/scene/manifest` named them by, the rays that manifest traced are served without positioning
 /// the model or tracing its light again.
 #[utoipa::path(tag = "document",
@@ -505,11 +579,11 @@ async fn get_scene_rays(
         glb
     } else {
         let light = {
-            let document = data.document.lock();
+            let mut document = data.document.lock();
             let analyzer = analyzer_still_there(&document, query.analyzer);
             // A model without light of its own is not positioned for it.
             let light = drawn_light_sources(&document, analyzer)?
-                .map(|sources| OpmResult::Ok((document.run_positioning(analyzer)?, sources)))
+                .map(|sources| OpmResult::Ok((document.positioning_run()?, sources)))
                 .transpose()?;
             drop(document);
             light
@@ -850,6 +924,9 @@ pub fn config(cfg: &mut ServiceConfig<'_>) {
     cfg.service(delete_document);
 
     cfg.service(get_root_uuid);
+    cfg.service(get_ambient_material);
+    cfg.service(patch_ambient_material);
+    cfg.service(get_positioning);
     cfg.service(get_scene);
     cfg.service(get_scene_manifest);
     cfg.service(get_scene_node);
@@ -871,7 +948,59 @@ pub(crate) mod test {
     use opossum_core::{
         meter,
         nodes::{ConnectionInfo, GraphDelta, create_node_ref},
+        types::api_types::PositioningMark,
     };
+
+    /// The medium of the setup is read and replaced through its endpoint, and the replacement is
+    /// undone in one step that tells the GUI the medium changed.
+    #[actix_web::test]
+    async fn the_medium_of_the_setup_is_replaced_and_the_replacement_undone() {
+        use opossum_core::refractive_index::RefrIndexConst;
+
+        let app_state = Data::new(AppState::default());
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(get_ambient_material)
+                .service(patch_ambient_material)
+                .service(undo_document),
+        )
+        .await;
+        let medium = async || -> Material {
+            let req = test::TestRequest::get()
+                .uri("/ambient_material")
+                .to_request();
+            test::read_body_json(app.call(req).await.unwrap()).await
+        };
+        assert_eq!(medium().await, Material::vacuum());
+
+        let water = Material::new_draft(
+            "water",
+            None,
+            None,
+            RefrIndexConst::new(1.33).unwrap().into(),
+        );
+        let req = test::TestRequest::patch()
+            .uri("/ambient_material")
+            .insert_header((actix_web::http::header::CONTENT_TYPE, "application/ron"))
+            .set_payload(ron::to_string(&water).unwrap())
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(medium().await, water);
+
+        let req = test::TestRequest::post().uri("/undo").to_request();
+        let undone: UndoRedoResponse = test::read_body_json(app.call(req).await.unwrap()).await;
+        assert!(
+            undone
+                .changes
+                .iter()
+                .any(|change| matches!(change, DocumentChange::AmbientMaterialChanged))
+        );
+        assert_eq!(medium().await, Material::vacuum());
+    }
 
     #[actix_web::test]
     async fn test_undo_redo_empty_stack_returns_409() {
@@ -1823,29 +1952,19 @@ pub(crate) mod test {
         assert!(body.starts_with(b"glTF"));
     }
 
-    /// A model with nothing in it has neither a source port nor an analyzer to place it with, so
-    /// it cannot be exported, and the answer says why.
+    /// A model with nothing in it has no source port to place it from, so it cannot be exported,
+    /// and the answer says why.
     #[actix_web::test]
     async fn the_scene_of_an_empty_model_is_refused_with_the_reason() {
         let resp = request_scene(&Data::new(AppState::default()), "").await;
 
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
         let error: ErrorResponse = test::read_body_json(resp).await;
-        assert!(error.message.contains("neither"), "{}", error.message);
-    }
-
-    /// A model analyzed several ways is drawn after the analyzer named, or else after its first
-    /// analysis with rays.
-    #[actix_web::test]
-    async fn a_model_analyzed_several_ways_is_drawn_without_the_analyzer_named() {
-        let app_state = state_with_a_lens();
-        let named = analyze_two_more_ways(&app_state);
-
-        let resp = request_scene(&app_state, "").await;
-        assert_eq!(resp.status(), StatusCode::OK);
-
-        let resp = request_scene(&app_state, &format!("?analyzer={named}")).await;
-        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(
+            error.message.contains("no source port"),
+            "{}",
+            error.message
+        );
     }
 
     /// Ask a state for the optical axis of its model.
@@ -1974,42 +2093,58 @@ pub(crate) mod test {
         (app_state, root, vec![(first, lens), (second, reference)])
     }
 
-    /// The source and target of every connection `manifest` lists as placing a node.
-    fn placing_pairs(manifest: &SceneManifest) -> Vec<(Uuid, Uuid)> {
-        let mut pairs: Vec<(Uuid, Uuid)> = manifest
+    /// Ask a state what the positioning of its model found.
+    async fn request_positioning(app_state: &Data<AppState>) -> PositioningSummary {
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(web::scope("/document").service(get_positioning)),
+        )
+        .await;
+        let req = test::TestRequest::get()
+            .uri("/document/positioning")
+            .to_request();
+        test::read_body_json(app.call(req).await.unwrap()).await
+    }
+
+    /// The source and target of every connection `summary` lists as placing a node.
+    fn placing_pairs(summary: &PositioningSummary) -> Vec<(Uuid, Uuid)> {
+        let mut pairs: Vec<(Uuid, Uuid)> = summary
             .connections_placing_by_distance
             .iter()
+            .flatten()
             .map(|c| (c.src_uuid(), c.target_uuid()))
             .collect();
         pairs.sort();
         pairs
     }
 
-    /// The manifest lists the connections whose distance placed a node, marked when they lead
+    /// The positioning lists the connections whose distance placed a node, marked when they lead
     /// into a reference: here the one into the lens, and the one into the reference that the
-    /// automatic source stands in front of.
+    /// automatic source stands in front of. It did not stop.
     #[actix_web::test]
-    async fn the_manifest_lists_the_connections_placing_a_node_by_distance() {
+    async fn the_positioning_lists_the_connections_placing_a_node_by_distance() {
         let (app_state, _, mut expected) = state_with_a_source_in_front_of_a_reference();
 
-        let manifest: SceneManifest =
-            test::read_body_json(request_manifest(&app_state, "").await).await;
+        let summary = request_positioning(&app_state).await;
 
         expected.sort();
-        assert_eq!(placing_pairs(&manifest), expected);
+        assert_eq!(placing_pairs(&summary), expected);
         assert!(
-            manifest
+            summary
                 .connections_placing_by_distance
                 .iter()
+                .flatten()
                 .any(opossum_core::types::api_types::ConnectInfo::targets_reference)
         );
+        assert_eq!(summary.stop_reason, None);
     }
 
     /// A positioning that stops part way still lists the connections that placed a node before
-    /// it stopped, next to the notice why: here the one into a forward reference, ahead of a
+    /// it stopped, next to the reason why: here the one into a forward reference, ahead of a
     /// component passed twice in a row, which no ray can follow.
     #[actix_web::test]
-    async fn the_manifest_lists_the_connections_placed_before_a_stop() {
+    async fn the_positioning_lists_the_connections_placed_before_a_stop() {
         use opossum_core::{
             analyzers::{AnalyzerType, RayTraceConfig},
             light::lightdata::ray_data_builder::RayDataBuilder,
@@ -2043,25 +2178,163 @@ pub(crate) mod test {
         let app_state = Data::new(AppState::default());
         *app_state.document.lock() = document;
 
-        let manifest: SceneManifest =
-            test::read_body_json(request_manifest(&app_state, "").await).await;
+        let summary = request_positioning(&app_state).await;
 
-        assert!(manifest.notice.is_some(), "the positioning stops");
-        assert!(placing_pairs(&manifest).contains(&(source, ahead)));
+        let reason = summary.stop_reason.clone().expect("the positioning stops");
+        assert!(reason.contains("passed twice"), "{reason}");
+        assert!(placing_pairs(&summary).contains(&(source, ahead)));
     }
 
-    /// A model that cannot be positioned at all, here for lack of an analyzer, places nothing by
-    /// any distance: the list is empty, next to the notice why.
+    /// The positioning tells where it placed each node: here the lens, 100 mm along the axis of
+    /// the source in the origin.
     #[actix_web::test]
-    async fn the_manifest_lists_no_connection_when_the_model_cannot_be_positioned() {
+    async fn the_positioning_tells_where_it_placed_each_node() {
+        let (app_state, _, placing) = state_with_a_source_in_front_of_a_reference();
+        let (_, lens) = placing[0];
+
+        let summary = request_positioning(&app_state).await;
+
+        let lens_at = summary
+            .placements
+            .iter()
+            .find(|placed| placed.uid == lens)
+            .expect("the lens is placed")
+            .placement
+            .translation();
+        assert!((lens_at.z.value - 0.1).abs() < 1e-12, "{lens_at:?}");
+    }
+
+    /// A model that cannot be positioned at all, for lack of a source port, is still being built:
+    /// it lists no connections, and no reason either.
+    #[actix_web::test]
+    async fn a_model_that_cannot_be_positioned_lists_nothing() {
         let (app_state, _, _) = state_with_a_source_in_front_of_a_reference();
-        app_state.document.lock().analyzers_mut().clear();
+        {
+            let mut document = app_state.document.lock();
+            for source in document.scenery().find_source_ports().unwrap() {
+                document.scenery_mut().delete_node(source).unwrap();
+            }
+        }
 
-        let manifest: SceneManifest =
-            test::read_body_json(request_manifest(&app_state, "").await).await;
+        let summary = request_positioning(&app_state).await;
 
-        assert!(manifest.notice.is_some());
-        assert!(manifest.connections_placing_by_distance.is_empty());
+        assert_eq!(summary, PositioningSummary::default());
+    }
+
+    /// The nodes of a model whose source feeds a bench of a grating and a mirror, ahead of a
+    /// screen.
+    struct GratingBench {
+        root: Uuid,
+        bench: Uuid,
+        grating: Uuid,
+        mirror: Uuid,
+        screen: Uuid,
+    }
+
+    /// A state whose source is aligned at `nanometers` into a bench of an untilted grating and a
+    /// mirror, ahead of a screen: at 1000 nm the grating swallows the axis, at 500 nm it lets it
+    /// through.
+    fn state_with_a_grating_bench(nanometers: f64) -> (Data<AppState>, GratingBench) {
+        use opossum_core::{
+            millimeter, nanometer,
+            nodes::{Dummy, NodeGroup, ReflectiveGrating, SourcePort, ThinMirror},
+        };
+
+        let mut bench = NodeGroup::new("bench");
+        let grating = bench.add_node(ReflectiveGrating::default()).unwrap();
+        let mirror = bench.add_node(ThinMirror::default()).unwrap();
+        bench
+            .connect_nodes(grating, "output_1", mirror, "input_1", millimeter!(50.0))
+            .unwrap();
+        bench.map_input_port(grating, "input_1", "input_1").unwrap();
+        bench
+            .map_output_port(mirror, "output_1", "output_1")
+            .unwrap();
+        let mut scenery = NodeGroup::default();
+        let source = SourcePort::default()
+            .with_alignment_wavelength(nanometer!(nanometers))
+            .unwrap();
+        let source = scenery.add_node(source).unwrap();
+        let bench = scenery.add_node(bench).unwrap();
+        let screen = scenery.add_node(Dummy::new("screen")).unwrap();
+        for (from, to) in [(source, bench), (bench, screen)] {
+            scenery
+                .connect_nodes(from, "output_1", to, "input_1", millimeter!(50.0))
+                .unwrap();
+        }
+        let root = scenery.node_attr().uuid();
+        let app_state = Data::new(AppState::default());
+        *app_state.document.lock() = OpmDocument::new(scenery);
+        let nodes = GratingBench {
+            root,
+            bench,
+            grating,
+            mirror,
+            screen,
+        };
+        (app_state, nodes)
+    }
+
+    /// The marks of `summary`, sorted by node.
+    fn sorted_marks(summary: &PositioningSummary) -> Vec<(Uuid, PositioningMark)> {
+        let mut marks: Vec<_> = summary.marks.iter().map(|m| (m.uid, m.mark)).collect();
+        marks.sort();
+        marks
+    }
+
+    /// A positioning that stops marks the node it stopped at and the nodes after it it left
+    /// unplaced; every group holding them is marked with the worse, here the stop.
+    #[actix_web::test]
+    async fn a_stopped_positioning_marks_where_it_stopped_and_what_it_left_unplaced() {
+        use PositioningMark::{Stopped, Unplaced};
+        let (app_state, nodes) = state_with_a_grating_bench(1000.0);
+
+        let summary = request_positioning(&app_state).await;
+
+        let mut expected = vec![
+            (nodes.root, Stopped),
+            (nodes.bench, Stopped),
+            (nodes.grating, Stopped),
+            (nodes.mirror, Unplaced),
+            (nodes.screen, Unplaced),
+        ];
+        expected.sort();
+        assert_eq!(sorted_marks(&summary), expected);
+    }
+
+    /// A positioning that finishes marks nothing, groups included.
+    #[actix_web::test]
+    async fn a_finished_positioning_marks_nothing() {
+        let (app_state, _) = state_with_a_grating_bench(500.0);
+
+        let summary = request_positioning(&app_state).await;
+
+        assert_eq!(summary.stop_reason, None);
+        assert_eq!(sorted_marks(&summary), vec![]);
+    }
+
+    /// A node no axis reaches is marked unplaced, and so is every group holding it.
+    #[actix_web::test]
+    async fn a_node_no_axis_reaches_marks_the_groups_holding_it() {
+        use opossum_core::nodes::Dummy;
+        let (app_state, nodes) = state_with_a_grating_bench(500.0);
+        let aside = app_state
+            .document
+            .lock()
+            .scenery_mut()
+            .with_group_node_mut(nodes.bench, |bench| bench.add_node(Dummy::new("aside")))
+            .unwrap()
+            .unwrap();
+
+        let summary = request_positioning(&app_state).await;
+
+        let mut expected = vec![
+            (nodes.root, PositioningMark::Unplaced),
+            (nodes.bench, PositioningMark::Unplaced),
+            (aside, PositioningMark::Unplaced),
+        ];
+        expected.sort();
+        assert_eq!(sorted_marks(&summary), expected);
     }
 
     /// The light files a manifest digested are served as it built them when asked for by their
@@ -2218,20 +2491,6 @@ pub(crate) mod test {
         assert!(holds_lines(&test::read_body(resp).await));
     }
 
-    /// The axis follows the same analyzer as the scene: the one named, or else the first with
-    /// rays.
-    #[actix_web::test]
-    async fn the_axis_of_a_model_analyzed_several_ways_is_drawn_without_the_analyzer_named() {
-        let app_state = state_with_a_lens();
-        let named = analyze_two_more_ways(&app_state);
-
-        let resp = request_axis(&app_state, "").await;
-        assert_eq!(resp.status(), StatusCode::OK);
-
-        let resp = request_axis(&app_state, &format!("?analyzer={named}")).await;
-        assert_eq!(resp.status(), StatusCode::OK);
-    }
-
     /// Ask a state for the list of its drawable components.
     async fn request_manifest(
         app_state: &Data<AppState>,
@@ -2254,9 +2513,10 @@ pub(crate) mod test {
         *app_state.document.lock().analyzers().keys().next().unwrap()
     }
 
-    /// The manifest names the analyzer it was drawn after, so a viewer can say which one it shows.
+    /// The manifest names the analyzer whose light it draws, so a viewer can say which one it
+    /// shows.
     #[actix_web::test]
-    async fn the_manifest_names_the_analyzer_it_is_drawn_after() {
+    async fn the_manifest_names_the_analyzer_whose_light_it_draws() {
         let app_state = state_with_a_lens();
         let ray_trace = first_analyzer(&app_state);
 
@@ -2268,9 +2528,9 @@ pub(crate) mod test {
         assert_eq!(analyzer.name, "RayTracing");
     }
 
-    /// Named, an analyzer is the one the manifest is drawn after.
+    /// Named, an analyzer is the one whose light the manifest draws.
     #[actix_web::test]
-    async fn the_manifest_is_drawn_after_the_analyzer_named() {
+    async fn the_manifest_draws_the_light_of_the_analyzer_named() {
         let app_state = state_with_a_lens();
         let named = analyze_two_more_ways(&app_state);
 
@@ -2282,7 +2542,7 @@ pub(crate) mod test {
     }
 
     /// A view may still ask for an analyzer that has gone since - deleted, undone, or part of a
-    /// document loaded over it. The model is drawn after the one it follows by default instead.
+    /// document loaded over it. The light of the default analyzer is drawn instead.
     #[actix_web::test]
     async fn an_analyzer_that_is_gone_falls_back_to_the_default() {
         let app_state = state_with_a_lens();
@@ -2359,14 +2619,15 @@ pub(crate) mod test {
         let notice = manifest
             .notice
             .expect("the manifest says why nothing is drawn");
-        assert!(notice.contains("neither"), "{notice}");
+        assert!(notice.contains("no source port"), "{notice}");
     }
 
-    /// A model that cannot be placed is answered with an empty list that says why, not with a
-    /// failed request: the untilted grating swallows the optical axis at 1000 nm, so the mirror
-    /// behind it has no place. Nor is there any light to draw, even with rays asked for.
-    #[actix_web::test]
-    async fn the_manifest_of_a_model_that_cannot_be_placed_says_why() {
+    /// A state holding a source port, an untilted grating 50 mm along and a mirror 50 mm after it,
+    /// analyzed by a ray trace: the grating swallows the optical axis at the alignment wavelength,
+    /// so the positioning stops there and the mirror has no place.
+    ///
+    /// Returns the state and the grating.
+    fn state_with_a_stopping_grating() -> (Data<AppState>, Uuid) {
         use opossum_core::{
             analyzers::{AnalyzerType, RayTraceConfig},
             joule, millimeter,
@@ -2394,21 +2655,52 @@ pub(crate) mod test {
         document.add_analyzer(AnalyzerType::RayTrace(config));
         let app_state = Data::new(AppState::default());
         *app_state.document.lock() = document;
+        (app_state, grating)
+    }
+
+    /// A model whose positioning stops part way is answered with what is placed up to the stop,
+    /// and says why, not with a failed request: the untilted grating swallows the optical axis, so
+    /// the mirror behind it has no place. The grating is listed and the axis drawn up to it; the
+    /// mirror is left out without being reported as a component that cannot be drawn.
+    #[actix_web::test]
+    async fn the_manifest_of_a_stopped_positioning_lists_what_is_placed_and_says_why() {
+        let (app_state, grating) = state_with_a_stopping_grating();
 
         let resp = request_manifest(&app_state, "?max_rays=50").await;
 
         assert_eq!(resp.status(), StatusCode::OK);
         let manifest: SceneManifest = test::read_body_json(resp).await;
-        assert!(manifest.nodes.is_empty());
-        assert!(
-            manifest.analyzer.is_some(),
-            "the analyzer that cannot place the model is still named, so another can be chosen"
-        );
-        assert_eq!((manifest.axis, manifest.rays), (None, None));
+        let listed: Vec<Uuid> = manifest.nodes.iter().map(|node| node.uid).collect();
+        assert_eq!(listed, vec![grating]);
+        assert!(manifest.skipped.is_empty(), "{:?}", manifest.skipped);
+        assert!(manifest.analyzer.is_some());
         let notice = manifest
             .notice
-            .expect("the manifest says why nothing is drawn");
+            .expect("the manifest says why the positioning stops");
         assert!(notice.contains("evanescent"), "{notice}");
+        let axis = manifest.axis.expect("the axis is drawn up to the grating");
+        let resp = request_axis(&app_state, &format!("?v={axis}")).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(holds_lines(&test::read_body(resp).await));
+    }
+
+    /// The light of a model needs the whole model placed. For a positioning that stops, the
+    /// manifest digests it by why the positioning stops, and asked for by that digest the rays
+    /// fail with that reason, so a viewer is told once rather than shown light through half a
+    /// setup.
+    #[actix_web::test]
+    async fn the_light_of_a_stopped_positioning_is_digested_by_why_it_stops() {
+        let (app_state, _) = state_with_a_stopping_grating();
+
+        let manifest = manifest_drawing_rays(&app_state).await;
+
+        let reason = manifest.notice.expect("the positioning stops");
+        let rays = manifest.rays.expect("the rays are asked for");
+        assert_eq!(rays, digest(reason.as_bytes()));
+        let resp = request_rays(&app_state, &format!("?max_rays=50&v={rays}")).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let error: ErrorResponse = test::read_body_json(resp).await;
+        assert!(error.message.contains("evanescent"), "{}", error.message);
     }
 
     /// Light that cannot be drawn is digested by the reason, so another reason is another digest

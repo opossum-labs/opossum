@@ -27,17 +27,20 @@ use uuid::Uuid;
 use crate::{
     NODE_DETAILS_REFRESH, OPOSSUM_UI_LOGS, PENDING_PANEL_OPEN, PENDING_SOURCE_CARD_OPEN,
     api::{self, delete_document, eval_action_run},
-    components::scenery_editor::{
-        DragStatus, NodeType, SidebarView,
-        constants::{MIN_NODE_DISTANCE_RADIUS, NODE_PLACEMENT_MAX_ITERATIONS, NODE_WIDTH},
-        graph_workspace::{
-            EditorStateStoreExt, GraphStateStoreExt, GraphStoreStoreExt, GraphsWorkspaceState,
-            GraphsWorkspaceStateStoreExt, GraphsWorkspaceStateStoreImplExt,
-            WorkSpaceSignalHandlers,
-            workspace_action::GraphsWorkspaceAction,
-            workspace_state::{GraphInfo, optimize_layout},
+    components::{
+        positioning::forget_positioning,
+        scenery_editor::{
+            DragStatus, NodeType, SidebarView,
+            constants::{MIN_NODE_DISTANCE_RADIUS, NODE_PLACEMENT_MAX_ITERATIONS, NODE_WIDTH},
+            graph_workspace::{
+                EditorStateStoreExt, GraphStateStoreExt, GraphStoreStoreExt, GraphsWorkspaceState,
+                GraphsWorkspaceStateStoreExt, GraphsWorkspaceStateStoreImplExt,
+                WorkSpaceSignalHandlers,
+                workspace_action::GraphsWorkspaceAction,
+                workspace_state::{GraphInfo, optimize_layout},
+            },
+            node::DEFAULT_NODE_HEIGHT,
         },
-        node::DEFAULT_NODE_HEIGHT,
     },
 };
 #[allow(clippy::too_many_lines)]
@@ -94,9 +97,10 @@ pub fn use_workspace_processor(
                         *crate::AMP_LIST_REFRESH.write() += 1;
                         *crate::PUMP_SCENARIO_LIST_REFRESH.write() += 1;
                         // A different document altogether - whatever the 3D view shows is gone,
-                        // and no view has positioned this one yet.
+                        // and the positioning of the old one stops applying until the new one's
+                        // is fetched.
                         *crate::SCENE_REVISION.write() += 1;
-                        *crate::CONNECTIONS_PLACING_BY_DISTANCE.write() = None;
+                        forget_positioning();
                     }
                     GraphsWorkspaceAction::SaveToFile(path) => {
                         process_save_root_scenery_to_file(
@@ -127,9 +131,10 @@ pub fn use_workspace_processor(
                         *crate::AMP_LIST_REFRESH.write() += 1;
                         *crate::PUMP_SCENARIO_LIST_REFRESH.write() += 1;
                         // A different document altogether - whatever the 3D view shows is gone,
-                        // and no view has positioned this one yet.
+                        // and the positioning of the old one stops applying until the new one's
+                        // is fetched.
                         *crate::SCENE_REVISION.write() += 1;
-                        *crate::CONNECTIONS_PLACING_BY_DISTANCE.write() = None;
+                        forget_positioning();
                     }
                     GraphsWorkspaceAction::ResetAndInitializeRootScenery { name } => {
                         // 1. Abort any running optimization/simulation session first
@@ -143,8 +148,8 @@ pub fn use_workspace_processor(
                         .await;
                         // Clear undo/redo history on initial startup/reset
                         *crate::UNDO_REDO_STATUS.write() = (false, false);
-                        // No view has positioned the new document yet.
-                        *crate::CONNECTIONS_PLACING_BY_DISTANCE.write() = None;
+                        // The positioning of the new document has not been fetched yet.
+                        forget_positioning();
                     }
                     GraphsWorkspaceAction::Refresh { preserve_undo } => {
                         process_refresh(
@@ -547,6 +552,12 @@ pub fn use_workspace_processor(
                         )
                         .await;
                     }
+                    GraphsWorkspaceAction::SetAmbientMaterial(material) => {
+                        eval_action_run(
+                            api::patch_ambient_material(material).await,
+                            Some(move |()| workspace_handlers.workspace.set_needs_saving(true)),
+                        );
+                    }
                     GraphsWorkspaceAction::RevealNode {
                         node_id,
                         graph_id,
@@ -700,6 +711,7 @@ const fn is_document_edit_action(action: &GraphsWorkspaceAction) -> bool {
             | GraphsWorkspaceAction::SetScenarioGainModel { .. }
             | GraphsWorkspaceAction::SetScenarioPumpSource { .. }
             | GraphsWorkspaceAction::SetAmplifierCandidate { .. }
+            | GraphsWorkspaceAction::SetAmbientMaterial(_)
     )
 }
 
@@ -1131,6 +1143,9 @@ async fn apply_document_changes(
                 // reasoning `PumpScenarioAdded` above follows.
                 *crate::PUMP_SCENARIO_LIST_REFRESH.write() += 1;
             }
+            // Nothing to replay here: the undo/redo raised `SCENE_REVISION`, on which the Setup
+            // view and the 3D view fetch the medium and the placement again.
+            DocumentChange::AmbientMaterialChanged => {}
             DocumentChange::ViewportChanged {
                 graph_id,
                 zoom,

@@ -383,17 +383,22 @@ circle, material)` and returns it as `Geometry::Extruded`.
 axis as its frame and wraps each face in an optic surface with the default coating and LIDT; for a lens the axis is
 the identity.
 
-**Step 2: place.** `RayTracingAnalyzer::analyze` (`analyzers/raytrace.rs`) first calls `NodeGroup::rebuild_surfaces`.
-It then calls `calc_node_positions` with `RayTraceConfig::for_positioning`. Placing a model for the 3D view
-(`OpmDocument::run_positioning`) rebuilds the surfaces of its copy the same way, since an edit in the GUI writes a
+**Step 2: place.** Before the first analyzer whose light is rays, `OpmDocument::analyze` (`opm_document/analysis.rs`)
+places the model once with `NodeGroup::reposition`: it clears the cached positions, calls
+`NodeGroup::rebuild_surfaces` and then `calc_node_positions` with `OpmDocument::positioning_config`, the medium of the
+document made `RayTraceConfig::for_positioning`. The positioning the backend runs on every change of the model
+(`OpmDocument::run_positioning`) does the same on a copy, since an edit in the GUI writes a
 position or a property into a node without rebuilding them. The run visits the nodes in a topological order that takes
 ordinary nodes before references and nodes no axis reaches last (`PlacingOrder` in
 `nodes/node_group/optic_graph/raytrace.rs`); it marks every connection whose distance places a node
-(`LightFlow::placed_by_distance`). A node no axis reaches is put back and, once every other node was visited, placed
-in front of what it feeds, back to front: a node light passes through by its own response to the axis
-(`OpticGraph::axis_response` sends the axis through a copy of the node at the origin, alignment included), a source
-by the face of its output port. The nodes put back are then traced front to back. For the lens,
-`OpticGraph::set_node_isometry` (`nodes/node_group/optic_graph/analysis.rs`) does the following:
+(`LightFlow::placed_by_distance`). A node no axis reaches is deferred and, once every other node was visited, placed
+in front of what it feeds, back to front (`OpticGraph::place_nodes_back_to_front`): a node light passes through by its
+own response to the axis (`OpticGraph::axis_response` sends the axis through a copy of the node at the origin,
+alignment included), a source by the face of its output port. The deferred nodes are then traced front to back. Where
+handling a node fails, the run notes a `PositioningStop` with the reason (`OpticGraph::stop_at`): the stop ends the run
+if it leaves nodes unplaced, otherwise only the axis through that node; `PositioningRun::stops` and
+`PositioningRun::marks` hand the stops on to the editor. For the lens, `OpticGraph::set_node_isometry`
+(`nodes/node_group/optic_graph/analysis.rs`) does the following:
 
 1. It propagates the axis ray by the 100 mm of the connection.
 2. It turns the ray into a frame, `world_frame`.
@@ -579,11 +584,14 @@ in `opossum_backend/src/document.rs` answers "not found" for a node that is not 
 
 ### One analysis run, in order
 
-A ray-tracing analysis (`RayTracingAnalyzer::analyze`) runs these steps:
+A ray-tracing analysis runs these steps. The first two place the model; `OpmDocument::analyze` runs them once
+through `NodeGroup::reposition`, before the first analyzer whose light is rays, so every analyzer traces the same
+placement. `RayTracingAnalyzer::analyze` runs the rest (`trace_positioned`).
 
 1. `NodeGroup::rebuild_surfaces` calls `update_surfaces` on every node, recursing into groups, so the trace sees the
    properties as they are now.
-2. `calc_node_positions` runs with `RayTraceConfig::for_positioning`:
+2. `calc_node_positions` runs with `OpmDocument::positioning_config`, the medium of the document made
+   `RayTraceConfig::for_positioning`; each source port sends the axis at its own alignment wavelength:
    - the missed-surface strategy is fixed to `Stop`;
    - `positioning_run` is true, so there is no energy threshold and no medium;
    - every node that gets placed rebuilds its surfaces through `set_positioning`;
@@ -593,9 +601,8 @@ A ray-tracing analysis (`RayTracingAnalyzer::analyze`) runs these steps:
    model needs one (see Example 1, Step 4).
 5. `AnalysisRayTrace::analyze` performs the trace itself.
 
-A ghost-focus analysis (`GhostFocusAnalyzer::analyze`, `analyzers/ghostfocus/analyzer.rs`) runs the same first four
-steps. Its alignment run uses `AnalyzerType::positioning_config`: a plain ray-trace configuration with the
-analysis's sources. Then the bounce passes follow:
+A ghost-focus analysis (`GhostFocusAnalyzer::analyze`, `analyzers/ghostfocus/analyzer.rs`) traces the same
+placement and runs steps 3 and 4 itself. Then the bounce passes follow:
 
 - Even passes run forward.
 - Odd passes run with the scenery inverted. `OpticGraph::analyze_ghostfocus` then reverses the graph for the pass

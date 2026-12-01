@@ -10,11 +10,10 @@ use dioxus_glb_viewer::{
 use opossum_core::types::api_types::{
     AnalyzerItemDto, SceneAnalyzer, SceneManifest, SceneSpectrum, SkippedSceneNode,
 };
-use uuid::Uuid;
 
 use crate::{
-    CONNECTIONS_PLACING_BY_DISTANCE, CONTEXT_MENU, HTTP_API_CLIENT, OPOSSUM_UI_LOGS,
-    SCENE_REVISION, SCENE_VIEW_ANALYZER, SCENE_VIEW_CONTROLS, SCENE_VIEW_REQUEST, api,
+    CONTEXT_MENU, HTTP_API_CLIENT, OPOSSUM_UI_LOGS, SCENE_REVISION, SCENE_VIEW_ANALYZER,
+    SCENE_VIEW_CONTROLS, SCENE_VIEW_REQUEST, api,
     api::eval_action_run,
     components::{
         context_menu::cx_menu::CxMenu,
@@ -28,21 +27,8 @@ use crate::{
             GraphsWorkspaceStateStoreExt,
         },
     },
+    utils::debounce,
 };
-
-/// How long the view waits for the edits to stop before asking for the model again.
-///
-/// Long enough that holding a spinner or dragging a value through a range costs one fetch rather
-/// than dozens, short enough that a single deliberate edit still feels immediate.
-const SETTLE: std::time::Duration = std::time::Duration::from_millis(100);
-
-/// Wait out [`SETTLE`], on whichever platform this is.
-async fn debounce() {
-    #[cfg(feature = "desktop")]
-    tokio::time::sleep(SETTLE).await;
-    #[cfg(not(feature = "desktop"))]
-    gloo_timers::future::sleep(SETTLE).await;
-}
 
 /// Show the model's components in three dimensions.
 ///
@@ -60,8 +46,8 @@ pub fn SceneView() -> Element {
     let mut skipped = use_signal(Vec::<SkippedSceneNode>::new);
     // Why nothing of the model can be drawn, as the last fetch said; `None` while it can be.
     let mut notice = use_signal(|| None::<String>);
-    // The analyzer the last fetch was placed after. The axis and the rays follow the same one, and
-    // the status line names it.
+    // The analyzer whose light the last fetch drew; the status line names it. The placement is the
+    // setup's own, whichever analyzer this is.
     let mut drawn_after = use_signal(|| None::<SceneAnalyzer>);
     // The false colors that analyzer's light is drawn in, for the legend; `None` for one wavelength.
     let mut spectrum = use_signal(|| None::<SceneSpectrum>);
@@ -157,17 +143,6 @@ pub fn SceneView() -> Element {
                             s.name, s.reason
                         ));
                     }
-                    // The edges take which distances place a node from this positioning rather
-                    // than run one of their own; written only when it differs, so they re-render
-                    // only then.
-                    let placing: HashSet<(Uuid, String)> = fetched
-                        .connections_placing_by_distance
-                        .iter()
-                        .map(|c| (c.src_uuid(), c.src_port().to_owned()))
-                        .collect();
-                    if CONNECTIONS_PLACING_BY_DISTANCE.peek().as_ref() != Some(&placing) {
-                        *CONNECTIONS_PLACING_BY_DISTANCE.write() = Some(placing);
-                    }
                     // Handing over a whole new list is the point: the viewer compares it against
                     // what it already draws and moves, reloads or removes only what differs. The
                     // light is named by its digests, so light that did not change is not fetched
@@ -179,7 +154,7 @@ pub fn SceneView() -> Element {
                     if let Some(axis) = &fetched.axis {
                         list.push(ray_object(
                             AXIS_OBJECT_ID,
-                            api::scene_axis_url(&base_url, axis, analyzer),
+                            api::scene_axis_url(&base_url, axis),
                             controls.beam_axis,
                             // Always solid, whatever the rays are set to: the axis is the single
                             // line the whole setup is built on, and it is one line per source
@@ -398,7 +373,7 @@ pub fn SceneView() -> Element {
                 if let Some(analyzer) = drawn_after() {
                     span {
                         class: "scene-view-analyzer",
-                        title: "The analyzer the 3D view is drawn after. Click to follow another.",
+                        title: "The analyzer whose light the 3D view draws. Click to draw another's.",
                         onclick: move |event: MouseEvent| {
                             let (x, y) = (event.page_coordinates().x, event.page_coordinates().y);
                             spawn(async move {

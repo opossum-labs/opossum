@@ -10,10 +10,14 @@ mod analysis_ghostfocus;
 mod analysis_raytrace;
 pub mod optic_graph;
 pub mod port_map;
+mod positioning_stop;
 mod undo;
 
 use crate::{
-    analyzers::{AnalyzerKind, propagation_strategy::PropagationStrategy},
+    analyzers::{
+        AnalyzerKind, RayTraceConfig, propagation_strategy::PropagationStrategy,
+        raytrace::AnalysisRayTrace,
+    },
     core_optics::{
         NodeAttr, NodeAttrExt, OpticNode, OpticPorts, OpticRef, PortType, SurfacePorts,
         node_attr::HasNodeAttr, optic_ref::DeserializedNode,
@@ -21,7 +25,7 @@ use crate::{
     error::{OpmResult, OpossumError},
     geometry::Geometry,
     light::{
-        Rays,
+        LightResult, Rays,
         lightdata::{LightData, light_data_builder::LightDataBuilder},
     },
     nodes::{
@@ -34,8 +38,11 @@ use crate::{
         node_report::{NodeReport, NodeReportResult},
         report_note::{ReportLevel, ReportNote},
     },
+    types::api_types::{NodeMark, PositioningMark},
+    utils::geom_transformation::Isometry,
 };
 pub use optic_graph::{ConnectionInfo, OpticGraph};
+pub use positioning_stop::PositioningStop;
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
@@ -59,6 +66,7 @@ pub struct NodeGroup {
     input_port_distances: BTreeMap<String, Length>,
     accumulated_rays: Vec<HashMap<Uuid, Rays>>,
     ray_ends: Vec<Rays>,
+    positioning_stops: Vec<PositioningStop>,
 }
 
 impl Analyzable for NodeGroup {
@@ -83,6 +91,7 @@ impl Default for NodeGroup {
             node_attr,
             accumulated_rays: Vec::<HashMap<Uuid, Rays>>::new(),
             ray_ends: Vec::<Rays>::new(),
+            positioning_stops: Vec::new(),
         }
     }
 }
@@ -738,10 +747,37 @@ impl NodeGroup {
     ///
     /// The bundles in the order [`ray_ends`](NodeGroup::ray_ends) lists them.
     pub fn take_ray_ends(&mut self) -> Vec<Rays> {
-        let mut result = std::mem::take(&mut self.ray_ends);
+        self.take_from_every_group(|group| &mut group.ray_ends)
+    }
+
+    /// Takes the stops the positioning runs of this group and of the groups nested in it noted
+    /// (see [`OpticGraph::calc_node_positions`]) out of them, leaving them empty, so the
+    /// positioning run of a copy can hand them out (see
+    /// [`PositioningRun`](crate::opm_document::PositioningRun)).
+    ///
+    /// # Returns
+    ///
+    /// This group's stops first, followed by those of nested groups in node-index order.
+    pub fn take_positioning_stops(&mut self) -> Vec<PositioningStop> {
+        self.take_from_every_group(|group| &mut group.positioning_stops)
+    }
+
+    /// Takes what `list` names out of this group and the groups nested in it, leaving it empty:
+    /// the walk [`take_ray_ends`](Self::take_ray_ends) and
+    /// [`take_positioning_stops`](Self::take_positioning_stops) share.
+    ///
+    /// # Arguments
+    ///
+    /// - `list`: the list of a group to take out
+    ///
+    /// # Returns
+    ///
+    /// This group's entries first, followed by those of nested groups in node-index order.
+    fn take_from_every_group<T>(&mut self, list: fn(&mut Self) -> &mut Vec<T>) -> Vec<T> {
+        let mut result = std::mem::take(list(self));
         for node in self.graph.g.node_weights_mut() {
             if let Some(group) = node.as_any_mut().downcast_mut::<Self>() {
-                result.extend(group.take_ray_ends());
+                result.extend(group.take_from_every_group(list));
             }
         }
         result
@@ -763,6 +799,89 @@ impl NodeGroup {
             }
         }
         result
+    }
+
+    /// Returns where each node of this group and of the groups nested in it is placed: its
+    /// placement without its alignment - what an absolute position of the node states - or `None`
+    /// if it is not placed. A positioning run hands them out (see
+    /// [`PositioningRun::placements`](crate::opm_document::PositioningRun::placements)).
+    ///
+    /// # Returns
+    ///
+    /// One entry per node, in node-index order, the nodes of a nested group right after it.
+    #[must_use]
+    pub fn placements(&self) -> Vec<(Uuid, Option<Isometry>)> {
+        let mut result = Vec::new();
+        for node_ref in self.nodes() {
+            result.push((
+                node_ref.uuid(),
+                node_ref.positioning().effective_position().copied(),
+            ));
+            if let Some(group) = node_ref.as_any().downcast_ref::<Self>() {
+                result.extend(group.placements());
+            }
+        }
+        result
+    }
+
+    /// Returns whether every node of this group and of the groups nested in it is placed (see
+    /// [`NodeGroup::placements`]). A positioning run asks it of a group whose handling failed: if
+    /// nothing in it is left unplaced, the run goes on.
+    #[must_use]
+    pub fn every_node_placed(&self) -> bool {
+        self.placements()
+            .iter()
+            .all(|(_, placement)| placement.is_some())
+    }
+
+    /// Marks what the last positioning run left wrong in this group and the groups nested in it:
+    /// a node a stop names as stopped, with the reason of that stop, a node the run did not place
+    /// as unplaced, and a group with the worse of its own mark and those of the nodes it holds.
+    /// A stopped group takes the reason of the first stop it holds rather than its own, which only
+    /// wraps it. The editor highlights these marks (see
+    /// [`PositioningRun::marks`](crate::opm_document::PositioningRun::marks)).
+    ///
+    /// # Arguments
+    ///
+    /// - `stops`: where the run lost the optical axis, see [`NodeGroup::take_positioning_stops`]
+    /// - `marks`: receives one entry per marked node, the nodes of a nested group before it
+    ///
+    /// # Returns
+    ///
+    /// The worst mark of the nodes of this group with its reason, or `None` if the run left
+    /// nothing wrong here.
+    pub(crate) fn positioning_marks(
+        &self,
+        stops: &[PositioningStop],
+        marks: &mut Vec<NodeMark>,
+    ) -> Option<ReasonedMark> {
+        let mut worst = None;
+        for node_ref in self.nodes() {
+            let uid = node_ref.uuid();
+            let own = stops.iter().find(|stop| stop.node() == uid).map_or_else(
+                || {
+                    node_ref
+                        .positioning()
+                        .effective_position()
+                        .is_none()
+                        .then_some((PositioningMark::Unplaced, None))
+                },
+                |stop| Some((PositioningMark::Stopped, Some(stop.reason().to_string()))),
+            );
+            let held = node_ref
+                .as_any()
+                .downcast_ref::<Self>()
+                .and_then(|group| group.positioning_marks(stops, marks));
+            if let Some((mark, reason)) = worse(held, own) {
+                marks.push(NodeMark {
+                    uid,
+                    mark,
+                    reason: reason.clone(),
+                });
+                worst = worse(worst, Some((mark, reason)));
+            }
+        }
+        worst
     }
 
     /// Returns a reference to the accumulated rays after ghost focus analysis.
@@ -800,10 +919,44 @@ impl NodeGroup {
         self.graph.find_source_ports()
     }
     /// Clears the cached runtime isometry on all automatically positioned nodes
-    /// across this group and any nested sub-groups.
+    /// across this group and any nested sub-groups. The stops an earlier positioning run noted
+    /// are forgotten with them.
     pub fn clear_cached_positions(&mut self) {
         self.node_attr_mut().clear_cached_position();
+        self.positioning_stops.clear();
         self.graph.clear_cached_positions();
+    }
+    /// Positions this group anew along its optical axis: forgets where its automatic nodes were
+    /// placed before, rebuilds their surfaces - an edit changes a node's position or properties
+    /// without rebuilding them - and places every node from the source ports on.
+    ///
+    /// An analysis and a drawing both place the model through it, so both see the same placement.
+    ///
+    /// # Arguments
+    ///
+    /// - `config`: the configuration of the positioning run, see
+    ///   [`OpmDocument::positioning_config`](crate::opm_document::OpmDocument::positioning_config)
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if a node cannot rebuild its surfaces or the optical axis
+    /// cannot be traced through the group.
+    pub fn reposition(&mut self, config: &RayTraceConfig) -> OpmResult<()> {
+        self.clear_cached_positions();
+        self.rebuild_surfaces()?;
+        AnalysisRayTrace::calc_node_positions(self, LightResult::default(), config).map(|_| ())
+    }
+}
+
+/// A positioning mark with the reason of the stop that gave it, if a stop did (see [`NodeMark`]).
+pub(crate) type ReasonedMark = (PositioningMark, Option<String>);
+
+/// Returns the worse of two marks, `first` on a tie: of several stops, the first one gives the
+/// reason.
+fn worse(first: Option<ReasonedMark>, other: Option<ReasonedMark>) -> Option<ReasonedMark> {
+    match (first, other) {
+        (Some(first), Some(other)) if other.0 > first.0 => Some(other),
+        (first, other) => first.or(other),
     }
 }
 

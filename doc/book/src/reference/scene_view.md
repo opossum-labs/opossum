@@ -72,42 +72,47 @@ so every optic shape it accepts can be drawn. A component that cannot be drawn a
 out, and the status line and the log say so.
 
 A component only knows where it is once the optical axis has been traced from a source, so the
-model needs a **source port** and an **analyzer** that defines its light — see
-[Which analyzer the view follows](#which-analyzer-the-view-follows). Without either there is
-nothing to place: the view stays empty, and its status line says what is missing.
+model needs a **source port**. Without one there is nothing to place: the view stays empty, and its
+status line says so. No analyzer is needed: the setup is placed the same for all of them (see
+[Geometry → Component Placement](../concepts/geometry.md#component-placement)), and an analyzer
+only adds the rays of its light — see [Whose light the view draws](#whose-light-the-view-draws).
 
 Components the axis does not reach — a block pasted next to the setup, say, or any other strand no
-source feeds — are left out rather than stopping the rest of the setup from being drawn. The status
-line counts them: click the count for a list, and pick one to go to it in the graph.
+source feeds — are left out rather than stopping the rest of the setup from being drawn. The graph
+frames them in amber (see
+[Geometry → Placing While You Edit](../concepts/geometry.md#placing-while-you-edit)).
 
-If the optical axis ends *at* a component that still has others after it, those cannot be placed,
-and the view cannot be drawn at all. The status line says why and names the component the axis
-ended at. There are two usual causes:
+If the optical axis ends *at* a component that still has others after it, those cannot be placed.
+The view draws the setup up to that component, with the optical axis up to where it ends, and
+leaves out what comes after it. The rays need the whole setup placed, so **Rays** draws no light
+until the cause is gone. The status line says why and names the component the axis ended at, and
+the graph frames that component and the ones it could not place. There are two usual causes:
 
 - **The axis passes the component outside its optic shape** — a lens decentered by more than its
   radius, say, or a double pass whose return path walks off. Enlarge the optic shape or correct the
   position (see [Geometry](../concepts/geometry.md)). The bore of a bored mirror is no such case:
   the axis passes it, and behind the mirror it is drawn from the center of the bore on.
 - **A grating is not tilted**: its diffraction order then does not propagate at the wavelength the
-  setup is placed at, and the message names the Littrow angle to tilt the grating by.
+  source feeding it is aligned at, and the message names the Littrow angle to tilt the grating by.
 
-A component with nothing after it is drawn either way.
+A component with nothing after it only ends the axis there: the whole setup is drawn, and the graph
+frames that component red.
 
-## Which analyzer the view follows
+## Whose light the view draws
 
-Where a component ends up depends on the light that reaches it: an off-axis source, another
-alignment wavelength or another ambient medium all move it. The view therefore places the setup
-after one analyzer, and draws the optical axis and the rays of that same one.
+The components and the optical axis do not depend on an analyzer: each source places the setup at
+its own alignment wavelength, in the medium of the setup (see
+[Geometry → Component Placement](../concepts/geometry.md#component-placement)). An analyzer only
+decides the light the **Rays** show, and the view draws the light of one of them.
 
-- **Unless you choose one**, it follows the first analyzer whose light is rays — a ray trace or a
-  ghost focus analysis — and the first analyzer of all only when none has rays.
-- **An energy analysis** knows its light only as spectra. When the view follows one, each source is
-  placed at the center wavelength of its own spectrum, which is what decides where a grating or a
-  wedge sends the axis. It has no rays of its own, so **Rays** shows nothing while the view follows
-  it.
-- **To follow another**, click the analyzer's name at the left of the status line and pick one from
-  the list; the one followed is marked. The choice lasts while OPOSSUM runs but is not saved with the
-  model, and when the chosen analyzer is deleted, the view goes back to the default.
+- **Unless you choose one**, it draws the light of the first analyzer whose light is rays — a ray
+  trace or a ghost focus analysis — and names the first analyzer of all only when none has rays.
+- **An energy analysis** knows its light only as spectra and has no rays of its own, so **Rays**
+  shows nothing while the view draws its light.
+- **To draw another's**, click the analyzer's name at the left of the status line and pick one from
+  the list; the one drawn is marked. Only the rays change: the components stay where they are. The
+  choice lasts while OPOSSUM runs but is not saved with the model, and when the chosen analyzer is
+  deleted, the view goes back to the default.
 
 ## Light: the optical axis and the rays
 
@@ -124,8 +129,8 @@ components in front of it, placed in front of a component only after that compon
 axis there (see
 [Geometry → Sources in Front of a Component](../concepts/geometry.md#sources-in-front-of-a-component)).
 
-**The rays** (**Rays**, off by default) are the light of the sources as the analyzer the view
-follows defines it, traced through the setup like a ray trace does. They show what the axis alone
+**The rays** (**Rays**, off by default) are the light of the sources as the analyzer whose light the
+view draws defines it, traced through the setup like a ray trace does. They show what the axis alone
 cannot: how a bundle widens and focuses, where an optic shape clips it, where a beam splitter divides
 it, how a grating fans a spectrum out.
 
@@ -173,7 +178,7 @@ A few things to know about the rays:
 - **Only the primary path is drawn.** A ghost focus analyzer contributes its sources, but not its
   reflections.
 - **They need an analyzer whose light is rays.** An energy analysis has none of its own, and the
-  **Rays** entry shows nothing while the view follows one.
+  **Rays** entry shows nothing while the view draws its light.
 - **They cost a trace.** While Rays is on, every change to the model traces the sources again, and
   so does a new **max. rays** or a switch of how the spectrum is laid on the rays; the additive
   overlay and the opacity only change the picture. Turn Rays off when you do not need it; while it
@@ -305,9 +310,9 @@ Above the picture the view keeps a single line about itself:
 
 | Part | Effect |
 | :--- | :--- |
-| **Analyzer name ▾** | The analyzer the view follows; click it to follow another |
+| **Analyzer name ▾** | The analyzer whose light the view draws; click it to draw another's |
 | **λ ▬▬ λ** | The false colors the rays are drawn in, from the shortest to the longest wavelength of the sources; shown while **Rays** is on and the sources hold several wavelengths |
-| Red message | Why nothing could be drawn: no source port, no analyzer, or where the optical axis ends |
+| Red message | Why nothing, or not all of the setup, could be drawn: no source port, or where the optical axis ends |
 | **N component(s) could not be drawn** | Click it for a list of them; pick one to go to it in the graph |
 | **N components** | How many components are drawn |
 
@@ -351,7 +356,7 @@ Three things are worth knowing about the menu itself:
 - **Everything below the first entry needs an open view** and is greyed out until there is one. Grid
   and Rulers need orthographic projection as well.
 - **What the view shows is remembered.** Close the view and open it again and the toggles, the
-  projection, the ray count, the opacity and the analyzer it follows are as you left them. The camera
+  projection, the ray count, the opacity and the analyzer whose light it draws are as you left them. The camera
   is not — see below.
 
 Refresh, Fit view, and Reset camera move the camera, and so does clicking a gizmo axis in the
@@ -370,7 +375,7 @@ Three things are worth knowing about how it updates:
 
 - **Only what changed is drawn again.** A component is fetched again only when its shape or its look
   changed, the optical axis and the rays only when they came out different. An edit that leaves the
-  picture as it was — an analyzer the view does not follow, marking a component as an amplifier, a
+  picture as it was — an analyzer whose light the view does not draw, marking a component as an amplifier, a
   pump scenario — redraws nothing. While **Rays** is on, every edit still costs a trace to find that
   out, and a source whose rays start at random points comes out different on every trace, so its
   rays are drawn anew each time.

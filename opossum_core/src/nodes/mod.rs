@@ -54,7 +54,7 @@ pub use fluence_detector::FluenceDetector;
 pub use ideal_filter::{FilterType, IdealFilter};
 pub use lens::Lens;
 pub use node_group::optic_graph::delta::{GraphDeletionDelta, GraphDelta, RemovedPortMapping};
-pub use node_group::{ConnectionInfo, NodeGroup, OpticGraph};
+pub use node_group::{ConnectionInfo, NodeGroup, OpticGraph, PositioningStop};
 pub use parabolic_mirror::ParabolicMirror;
 pub use paraxial_surface::ParaxialSurface;
 pub use ray_propagation_visualizer::RayPropagationVisualizer;
@@ -63,7 +63,7 @@ pub use reflective_grating::ReflectiveGrating;
 pub use source_helper::{
     collimated_line_ray_builder, point_ray_builder, round_collimated_ray_builder,
 };
-pub use source_port::SourcePort;
+pub use source_port::{ALIGNMENT_WAVELENGTH, SourcePort};
 pub use spectrometer::{Spectrometer, SpectrometerType};
 pub use spot_diagram::{SpotDiagram, SpotDiagramData};
 pub use thin_mirror::ThinMirror;

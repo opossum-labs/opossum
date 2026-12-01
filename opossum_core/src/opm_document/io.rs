@@ -2,10 +2,8 @@
 
 use super::OpmDocument;
 use crate::{
-    analyzers::AnalyzerType,
     core_optics::OpticNode,
     error::{OpmResult, OpossumError},
-    material::Material,
     properties::{Proptype, proptype::AssetRef},
 };
 use ron::{extensions::Extensions, ser::PrettyConfig};
@@ -22,8 +20,8 @@ struct OpmHeader {
 
 impl OpmDocument {
     /// Replaces all `AssetRef::Id(Uuid)` properties in scene nodes (including all nested
-    /// groups) and analyzer ambient materials with the full `AssetRef::Inline(Material)`
-    /// looked up from `embedded_materials`.
+    /// groups), the ambient medium of the setup and analyzer ambient materials with the full
+    /// `AssetRef::Inline(Material)` looked up from `embedded_materials`.
     pub(crate) fn resolve_embedded_materials(&mut self) -> OpmResult<()> {
         let embedded_materials = &self.embedded_materials;
         let mut err = None;
@@ -58,43 +56,21 @@ impl OpmDocument {
             return Err(e);
         }
 
-        for (analyzer_id, analyzer_info) in &mut self.analyzers {
-            let ambient_ref = match analyzer_info.analyzer_type() {
-                AnalyzerType::RayTrace(cfg) => Some(cfg.ambient_material_ref()),
-                AnalyzerType::GhostFocus(cfg) => Some(cfg.ambient_material_ref()),
-                AnalyzerType::Energy(_) => None,
-            };
-            if let Some(AssetRef::Id(id)) = ambient_ref {
-                let material = if id.is_nil() {
-                    Material::vacuum()
-                } else {
-                    embedded_materials
-                        .get(id)
-                        .cloned()
-                        .ok_or_else(|| {
-                            OpossumError::OpmDocument(format!(
-                                "Embedded ambient material with UUID {id} not found for analyzer '{analyzer_id}'"
-                            ))
-                        })?
-                };
-                match analyzer_info.analyzer_type_mut() {
-                    AnalyzerType::RayTrace(cfg) => {
-                        cfg.set_ambient_material(material);
-                    }
-                    AnalyzerType::GhostFocus(cfg) => {
-                        cfg.set_ambient_material(material);
-                    }
-                    AnalyzerType::Energy(_) => {}
-                }
-            }
+        self.ambient_material.resolve_from(embedded_materials)?;
+        for ambient in self
+            .analyzers
+            .values_mut()
+            .filter_map(|info| info.analyzer_type_mut().ambient_material_mut())
+        {
+            ambient.resolve_from(embedded_materials)?;
         }
 
         Ok(())
     }
 
     /// Extracts full `Material` structs into `embedded_materials` from all nodes
-    /// (including all nested groups) and analyzer ambient materials, replacing them
-    /// with explicit `AssetRef::Id(Uuid)`.
+    /// (including all nested groups), the ambient medium of the setup and analyzer ambient
+    /// materials, replacing them with explicit `AssetRef::Id(Uuid)`.
     pub(crate) fn prepare_materials_for_serialization(&mut self) -> OpmResult<()> {
         self.embedded_materials.clear();
         let embedded_materials = &mut self.embedded_materials;
@@ -126,28 +102,13 @@ impl OpmDocument {
             return Err(e);
         }
 
-        for analyzer_info in self.analyzers.values_mut() {
-            match analyzer_info.analyzer_type_mut() {
-                AnalyzerType::RayTrace(cfg) => {
-                    if let AssetRef::Inline(material) = cfg.ambient_material_ref() {
-                        let id = material.id();
-                        if !id.is_nil() {
-                            embedded_materials.insert(id, material.clone());
-                        }
-                        cfg.set_ambient_material_ref(AssetRef::Id(id));
-                    }
-                }
-                AnalyzerType::GhostFocus(cfg) => {
-                    if let AssetRef::Inline(material) = cfg.ambient_material_ref() {
-                        let id = material.id();
-                        if !id.is_nil() {
-                            embedded_materials.insert(id, material.clone());
-                        }
-                        cfg.set_ambient_material_ref(AssetRef::Id(id));
-                    }
-                }
-                AnalyzerType::Energy(_) => {}
-            }
+        self.ambient_material.embed_into(embedded_materials);
+        for ambient in self
+            .analyzers
+            .values_mut()
+            .filter_map(|info| info.analyzer_type_mut().ambient_material_mut())
+        {
+            ambient.embed_into(embedded_materials);
         }
 
         Ok(())
@@ -274,12 +235,47 @@ mod tests {
             ideal_filter::{EdgeFilter, EdgeFilterType, SpectralFilterBuilder},
             round_collimated_ray_builder,
         },
+        opm_document::AnalyzerInfo,
         refractive_index::RefrIndexConst,
-        utils::test_helper::helper::check_logs,
+        utils::test_helper::helper::{check_logs, reposition_in_vacuum},
     };
     use std::path::PathBuf;
     use tempfile::NamedTempFile;
     use uuid::Uuid;
+
+    /// The ambient medium of a ray trace and of a ghost focus analysis is embedded in the file and
+    /// read back; an energy analysis, which has none, is passed over.
+    #[test]
+    fn the_ambient_medium_of_an_analysis_survives_the_file() -> OpmResult<()> {
+        use crate::analyzers::EnergyConfig;
+        let water = Material::new_for_test(
+            Uuid::new_v4(),
+            1,
+            "water",
+            RefrIndexConst::new(1.33)?.into(),
+        );
+        let mut ray_trace = RayTraceConfig::default();
+        ray_trace.set_ambient_material(water.clone());
+        let mut ghost_focus = GhostFocusConfig::default();
+        ghost_focus.set_ambient_material(water.clone());
+        let mut document = OpmDocument::default();
+        let ray_trace = document.add_analyzer(AnalyzerType::RayTrace(ray_trace));
+        let ghost_focus = document.add_analyzer(AnalyzerType::GhostFocus(ghost_focus));
+        document.add_analyzer(AnalyzerType::Energy(EnergyConfig::default()));
+
+        let read_back = OpmDocument::from_string(&document.to_opm_file_string()?)?;
+
+        assert_eq!(read_back.embedded_materials().len(), 1);
+        let analyzers = read_back.analyzers();
+        let ambient_of = |id| match analyzers.get(&id).map(AnalyzerInfo::analyzer_type) {
+            Some(AnalyzerType::RayTrace(config)) => Some(config.ambient_material().clone()),
+            Some(AnalyzerType::GhostFocus(config)) => Some(config.ambient_material().clone()),
+            _ => None,
+        };
+        assert_eq!(ambient_of(ray_trace), Some(water.clone()));
+        assert_eq!(ambient_of(ghost_focus), Some(water));
+        Ok(())
+    }
 
     #[test]
     fn pump_scenarios_survive_a_file_round_trip() -> OpmResult<()> {
@@ -934,7 +930,9 @@ mod tests {
     #[test]
     fn all_nodes_integration_test() -> OpmResult<()> {
         let mut scenery = NodeGroup::default();
-        let i_0 = scenery.add_node(SourcePort::default())?;
+        // Aligned at the wavelength the grating is turned for and the light shines at.
+        let i_0 = scenery
+            .add_node(SourcePort::default().with_alignment_wavelength(nanometer!(1000.0))?)?;
         let i_1 = scenery.add_node(BeamSplitter::default())?;
         let i_2 = scenery.add_node(CylindricLens::default())?;
         let i_3 = scenery.add_node(FluenceDetector::default())?;
@@ -982,6 +980,7 @@ mod tests {
         config.map_source(i_0, ray_builder.clone());
 
         testing_logger::setup();
+        reposition_in_vacuum(&mut scenery)?;
         let analyzer = RayTracingAnalyzer::new(config);
         analyzer.analyze(&mut scenery)?;
         check_logs(log::Level::Warn, vec![]);

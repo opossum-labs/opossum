@@ -22,6 +22,10 @@ Although relative positioning is key, every system needs a defined starting poin
 
 During the component alignment run, OPOSSUM traces a reference ray along the optical axis. By default, this starts at the center of the `Sourceport` and propagates (usually along the Z-axis) by the distance specified in the connection to the next node.
 
+The reference ray of a source has the wavelength set in its source port's `alignment wavelength` property, 1054 nm by default. That wavelength matters wherever the axis depends on it — a grating diffracts it, a wedge refracts it — and each source has its own, so a pump and a signal can each be aligned at theirs. The reference ray runs through the medium the setup stands in, set as `Ambient medium` in the sidebar's `Setup` view; it is vacuum by default.
+
+The placement belongs to the model, not to an analysis: every analyzer examines the same setup. An analyzer only defines the light it sends in through the source ports — spectra, ray shapes, where the rays start and where they point. A beam it starts off the axis enters the setup off the axis instead of moving the setup with it. The `Ambient Material` of a ray tracing analyzer moves nothing either: it traces the rays through another medium than the one the setup was aligned in, to show what the same setup does there.
+
 Consider the following diagram:
 
 ![geometry1](../images/geometry_1.PNG)
@@ -76,6 +80,8 @@ When a component is set to `absolute`, OPOSSUM places it at the defined coordina
 
 > **Important Caveat:** When using absolute placement, the distance value specified in the connection *before* the component is **completely ignored**.
 
+Switching a component's `Position` to `absolute` in the `Node Editor` starts it where the positioning placed it, so it stays where it stands and its coordinates can be edited from there. A component the positioning did not place starts at the absolute position it last had.
+
 ### Sources in Front of a Component
 
 A `Sourceport` is placed absolutely at the origin by default. Set its `Position` property to `automatic` instead, and OPOSSUM places it in front of the component it feeds: the source's beam leaves it at the distance of the connection before that component and runs along the component's axis, the way the component sits. This needs the component to be placed by something else — another source, an absolute position or, for a reference node, the component it refers to. The source's `Alignment` then shifts and tilts it from there, so a second beam can, for example, enter a lens slightly off its axis.
@@ -86,7 +92,19 @@ A source, or a chain, that cannot be placed this way is not placed at all: OPOSS
 
 A component that is placed automatically waits for the light of every source feeding it — a beam combiner, say. An automatic source, or a chain, in front of it is then held back: the combiner is placed by its other input first, and the chain is placed in front of it afterwards.
 
-A source that an analysis defines no light for sends out none in that analysis: OPOSSUM warns, and everything else is placed, traced and drawn as usual.
+A source that an analysis defines no light for sends out none in that analysis: OPOSSUM warns, and everything else is traced and drawn as usual. What the source feeds is placed all the same, since the placement does not depend on the analysis.
+
+### Placing While You Edit
+
+The GUI places the model again after every change, whether a 3D view is open or not, and the editor works with that placement: it decides which connection distances are offered (see [Connecting Nodes](../tutorial/usage.md#connecting-nodes)), and a component switched to an absolute position starts from it (see [Absolute Placement](#absolute-placement)).
+
+Where the placement goes wrong, the graph shows it:
+
+* A node where the optical axis is lost — it misses the node, say, or a grating cannot pass it on (see [Misaligned Absolute Components](#misaligned-absolute-components)) — gets a red frame. If nodes come after it, the positioning stops there. If nothing does, the axis just ends there and the rest of the model is placed all the same.
+* The nodes it does not place — those after a stop, and any strand no source feeds — get an amber frame.
+* A group holding such a node is framed as well, red if it holds a node where the axis is lost. So is the tab of every graph holding one, with a dot after its name.
+
+Hovering a frame or a dot tells what it means; on a red one it also gives the reason. Why the positioning stops is noted in the log as well, once each time the reason changes. A group changes none of this: a setup is framed, and the positioning stops, exactly as it would without the group. A model without a source port cannot be placed at all and shows no frames: it is still being built.
 
 ## Pitfalls of Relative Positioning
 
@@ -135,7 +153,7 @@ Care must be taken when mixing absolute positioning with the optical axis logic.
 The reference ray (optical axis) travels straight from the source. Because the lens is physically located outside this path, the ray misses the lens entirely.
 
 * The optical axis is "lost" at this point.
-* The downstream components (e.g., the `Energy meter`) cannot be placed, so OPOSSUM stops the alignment with an error naming the lens. A component at the end of a path, without successors, is only warned about.
+* The downstream components (e.g., the `Energy meter`) cannot be placed, so OPOSSUM stops the alignment with an error naming the lens. A component at the end of a path, without successors, stops nothing: the alignment goes on, and the component is framed red all the same (see [Placing While You Edit](#placing-while-you-edit)).
 
 The same happens if the axis reaches a component but passes it outside its `optic shape`, e.g. a lens decentered by more than its radius or a double pass whose return path walks off. Enlarge the optic shape (see [Optic shape](../reference/nodes.md#optic-shape)) or correct the position. If the axis misses the window of a detector, OPOSSUM only warns that the measurement may fail.
 
@@ -146,6 +164,6 @@ The same happens if the axis reaches a component but passes it outside its `opti
 **Behavior:**
 
 1. **Original Node:** During the positioning run, the "real" node is placed by its own input, like any other node — whatever order the nodes were added to the model in. A reference elsewhere does not move it.
-2. **Reference Node:** A reference node takes the placement of the "real" node. The light reaching it passes the "real" node where that node sits; the distance of the connection into the reference is ignored, just as for an absolutely placed component, and the editor does not offer it. The editor learns which distances place something from the 3D view's last placement (see [Connecting Nodes](../tutorial/usage.md#connecting-nodes)).
+2. **Reference Node:** A reference node takes the placement of the "real" node. The light reaching it passes the "real" node where that node sits; the distance of the connection into the reference is ignored, just as for an absolutely placed component, and the editor does not offer it. The editor learns which distances place something from the placement made after every change (see [Placing While You Edit](#placing-while-you-edit)).
 3. **Forward Reference:** If the light reaches a reference node before the "real" node — the first pass of a double pass whose "real" node only comes later on the path — the reference places the "real" node, by the distance of the connection into the reference. The editor offers that distance, as it does for the connection from an automatic source in front of a reference (see [Sources in Front of a Component](#sources-in-front-of-a-component)).
 4. **Twice in a Row:** A node connected directly to a reference to it, or two references to the same node connected to each other, says that the light passes the component twice in a row. That is a shorthand only an energy analysis can follow — it counts how often the light passes, as for a multi-pass amplifier. A ray needs something between the passes to turn it back, so placing such a model (ray tracing, the 3D view) says so: as an error while components after the second pass are still to be placed, as a warning when the second pass ends the setup.

@@ -1,6 +1,9 @@
-use opossum_core::types::api_types::{
-    LoadDocumentResponse, PositionUpdate, SceneManifest, UndoRedoResponse, Viewport,
-    ViewportChangeRequest,
+use opossum_core::{
+    material::Material,
+    types::api_types::{
+        LoadDocumentResponse, PositionUpdate, PositioningSummary, SceneManifest, UndoRedoResponse,
+        Viewport, ViewportChangeRequest,
+    },
 };
 use uuid::Uuid;
 
@@ -17,6 +20,37 @@ pub async fn delete_document() -> Result<String, String> {
 }
 pub async fn get_document_root_uuid() -> Result<Uuid, String> {
     HTTP_API_CLIENT().get("/api/document/root_uuid").await
+}
+/// Ask what the positioning of the current model found: the connections whose distance placed a
+/// node, why the positioning stopped, if it did, where it placed each node and which nodes to
+/// highlight (see [`PositioningSummary`]). The editor shows the placement from it without a 3D
+/// view (see [`crate::components::positioning::use_positioning`]).
+///
+/// # Errors
+///
+/// This function will return an error if the request fails.
+pub async fn get_positioning_summary() -> Result<PositioningSummary, String> {
+    HTTP_API_CLIENT().get("/api/document/positioning").await
+}
+/// Ask for the medium the setup is aligned in, which the model is placed in.
+///
+/// # Errors
+///
+/// This function will return an error if the medium cannot be read or deserialized.
+pub async fn get_ambient_material() -> Result<Material, String> {
+    HTTP_API_CLIENT()
+        .get_ron::<Material>("/api/document/ambient_material")
+        .await
+}
+/// Replace the medium the setup is aligned in. The backend records the change for undo.
+///
+/// # Errors
+///
+/// This function will return an error if the request fails.
+pub async fn patch_ambient_material(material: Material) -> Result<(), String> {
+    HTTP_API_CLIENT()
+        .patch_ron::<Material>("/api/document/ambient_material", material)
+        .await
 }
 /// Send request to receive the `OPM` file representation (as string) of the scenery.
 /// This function is used to while saving a model file to disk.
@@ -109,8 +143,8 @@ pub async fn post_viewport_change(
 ///
 /// # Arguments
 ///
-/// - `analyzer`: the analyzer to take the placement from, or `None` for the one the model is drawn
-///   after by default
+/// - `analyzer`: the analyzer whose light is drawn, or `None` for the one drawn by default; the
+///   placement is the setup's own, whichever analyzer is named
 /// - `rays`: the most rays drawn and whether each start point shines every wavelength, or `None`
 ///   while no rays are drawn; only then does the manifest digest the rays, which costs a trace
 ///
@@ -168,17 +202,13 @@ pub fn scene_node_url(base_url: &str, uid: Uuid, geometry: &str) -> String {
 ///
 /// - `base_url`: the backend's root, from [`crate::api::http_client::HTTPClient::base_url`]
 /// - `version`: the axis's digest, from the manifest's `axis`
-/// - `analyzer`: the analyzer the components were placed after, so the axis follows the same one
 ///
 /// # Returns
 ///
 /// An absolute URL the webview can fetch.
 #[must_use]
-pub fn scene_axis_url(base_url: &str, version: &str, analyzer: Option<Uuid>) -> String {
-    format!(
-        "{base_url}/api/document/scene/axis.glb?v={version}{}",
-        analyzer_param(analyzer)
-    )
+pub fn scene_axis_url(base_url: &str, version: &str) -> String {
+    format!("{base_url}/api/document/scene/axis.glb?v={version}")
 }
 
 /// The URL the 3D viewer fetches the light of the model's sources from.
@@ -192,7 +222,7 @@ pub fn scene_axis_url(base_url: &str, version: &str, analyzer: Option<Uuid>) -> 
 /// - `version`: the rays' digest, from the manifest's `rays`
 /// - `max_rays`: the most rays drawn, of all sources together; the backend caps it
 /// - `full_spectrum`: whether each start point shines every wavelength rather than one
-/// - `analyzer`: the analyzer the components were placed after, so the rays are its light
+/// - `analyzer`: the analyzer the manifest drew the light of, so the rays are its light
 ///
 /// # Returns
 ///
@@ -207,11 +237,6 @@ pub fn scene_rays_url(
 ) -> String {
     format!(
         "{base_url}/api/document/scene/rays.glb?max_rays={max_rays}&full_spectrum={full_spectrum}&v={version}{}",
-        analyzer_param(analyzer)
+        analyzer.map_or_default(|id| format!("&analyzer={id}"))
     )
-}
-
-/// The query parameter naming `analyzer`, to append after another one; empty for none.
-fn analyzer_param(analyzer: Option<Uuid>) -> String {
-    analyzer.map_or_default(|id| format!("&analyzer={id}"))
 }

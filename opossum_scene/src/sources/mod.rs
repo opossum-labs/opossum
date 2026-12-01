@@ -27,13 +27,14 @@ use uom::si::f64::Length;
 use uuid::Uuid;
 
 /// Returns the sources whose light a drawing of a model shows: those of the analyzer the drawing
-/// follows, in the configuration the model is positioned with.
+/// follows (see
+/// [`AnalyzerType::drawn_light_config`](opossum_core::analyzers::AnalyzerType::drawn_light_config)).
 ///
 /// # Arguments
 ///
 /// - `document`: the model whose sources to look at
 /// - `analyzer_id`: the analyzer to take the sources from, or `None` to follow the one chosen
-///   exactly as for [`OpmDocument::run_positioning`]
+///   by [`OpmDocument::drawing_analyzer`]
 ///
 /// # Returns
 ///
@@ -50,8 +51,7 @@ pub fn drawn_light_sources(
 ) -> OpmResult<Option<RayTraceConfig>> {
     Ok(document
         .drawing_analyzer(analyzer_id)?
-        .filter(|(_, analyzer)| analyzer.analyzer_type().has_ray_sources())
-        .map(|(_, analyzer)| analyzer.analyzer_type().positioning_config()))
+        .and_then(|(_, analyzer)| analyzer.analyzer_type().drawn_light_config()))
 }
 
 /// Returns the rays of a model's sources, traced through it, for drawing them.
@@ -233,8 +233,8 @@ mod test {
         Ok(())
     }
 
-    /// Traces the light of the analyzer `document` is drawn after as the 3D view does: through
-    /// the model as its positioning run placed it.
+    /// Traces the light of the analyzer whose light `document` draws by default, as the 3D view
+    /// does: through the model as its positioning run placed it.
     fn light_of(
         document: &OpmDocument,
         max_rays: usize,
@@ -242,7 +242,7 @@ mod test {
     ) -> OpmResult<Vec<Rays>> {
         let sources = drawn_light_sources(document, None)?
             .ok_or_else(|| OpossumError::Other("the model has no light to draw".into()))?;
-        let run = document.run_positioning(None)?;
+        let run = document.run_positioning()?;
         traced_rays(run.positioned_scenery()?, &sources, max_rays, drawing)
     }
 
@@ -417,10 +417,7 @@ mod test {
         document.add_analyzer(AnalyzerType::RayTrace(config));
         let sources = drawn_light_sources(&document, None)?
             .ok_or_else(|| OpossumError::Other("the model has no light to draw".into()))?;
-        let mut positioned = document
-            .run_positioning(None)?
-            .positioned_scenery()?
-            .clone();
+        let mut positioned = document.run_positioning()?.positioned_scenery()?.clone();
         positioned.update_connection_distance(source, "output_1", millimeter!(80.0))?;
 
         let ends = traced_rays(&positioned, &sources, 10, SpectrumDrawing::Dealt)?;

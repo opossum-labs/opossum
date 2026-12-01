@@ -892,6 +892,9 @@ pub enum DocumentChange {
     /// carried; anything showing candidacy (the context-menu toggle's state, every scenario editor's
     /// row list) should re-fetch it.
     AmplifierNodesChanged,
+    /// The medium the setup is aligned in changed, and with it where the setup stands. Anything
+    /// showing the medium or the placement should re-fetch it.
+    AmbientMaterialChanged,
     /// One tab's nodes/edges/port-maps should be re-fetched from scratch (see the type's own doc
     /// comment for which operations use this).
     GraphNeedsRefresh { graph_id: Uuid },
@@ -1014,7 +1017,7 @@ pub struct SkippedSceneNode {
     pub reason: String,
 }
 
-/// The analyzer a 3D view of a model is drawn after.
+/// The analyzer whose light a 3D view of a model draws.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema, Eq)]
 pub struct SceneAnalyzer {
     /// The analyzer's UUID, for asking for the same one again.
@@ -1056,18 +1059,17 @@ pub struct SceneManifest {
     /// no longer matches the model.
     #[serde(default)]
     pub notice: Option<String>,
-    /// The analyzer the placement follows, or `None` if the model has none.
+    /// The analyzer whose light is drawn, or `None` if the model has none.
     ///
-    /// Named even when the model cannot be placed after it, so that a viewer can offer to follow
-    /// another one instead.
+    /// Named even when the model cannot be placed, so that a viewer can offer to draw another
+    /// one's light instead.
     #[serde(default)]
     pub analyzer: Option<SceneAnalyzer>,
     /// The false colors the light of the analyzer's sources is drawn in, or `None` if it is drawn
     /// in the colors of its wavelength - light of a single wavelength, or no light at all.
     #[serde(default)]
     pub spectrum: Option<SceneSpectrum>,
-    /// A digest of what the optical axis is served as for the same analyzer, or `None` if the
-    /// model cannot be placed.
+    /// A digest of what the optical axis is served as, or `None` if the model cannot be placed.
     ///
     /// It changes exactly when the axis does, so a viewer that names it in the axis's address
     /// fetches the axis again only then, as `geometry` does for a component.
@@ -1077,11 +1079,62 @@ pub struct SceneManifest {
     /// `axis`; `None` if no rays were asked for or the model cannot be placed.
     #[serde(default)]
     pub rays: Option<String>,
+}
+
+/// What the positioning run of a model found, for an editor to show without a 3D view.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default, ToSchema)]
+pub struct PositioningSummary {
     /// The connections of the model, those of nested groups included, whose distance placed a
-    /// node in the positioning this manifest follows, also when it stopped part way.
+    /// node, also when the run stopped part way; `None` if the model could not be positioned at
+    /// all, as it has no source port.
     ///
     /// A distance into a reference usually places nothing, as the reference takes the placement
     /// of the node it refers to, so an editor offers it only where this list names it.
     #[serde(default)]
-    pub connections_placing_by_distance: Vec<ConnectInfo>,
+    pub connections_placing_by_distance: Option<Vec<ConnectInfo>>,
+    /// Why the run stopped part way, or `None` if it finished or could not start.
+    #[serde(default)]
+    pub stop_reason: Option<String>,
+    /// Where the run placed each node it placed, those inside groups included.
+    #[serde(default)]
+    pub placements: Vec<NodePlacement>,
+    /// The nodes an editor highlights: the nodes the run lost the optical axis at, the nodes it
+    /// left unplaced, and every group holding one of them, the top-level group included.
+    #[serde(default)]
+    pub marks: Vec<NodeMark>,
+}
+
+/// What a positioning run left wrong at a node, the worse last: a group holding nodes of both
+/// kinds is marked with the worse.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ToSchema)]
+pub enum PositioningMark {
+    /// The run did not place the node, or holds a node it did not place.
+    Unplaced,
+    /// The run lost the optical axis at the node, or at a node it holds.
+    Stopped,
+}
+
+/// A node marked by a positioning run.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, ToSchema)]
+pub struct NodeMark {
+    /// The node's UUID.
+    pub uid: Uuid,
+    /// What the run left wrong at it.
+    pub mark: PositioningMark,
+    /// Why the run lost the optical axis, for a [`PositioningMark::Stopped`]: at the node itself,
+    /// or for a group at the first node in it the run lost the axis at; `None` for an unplaced
+    /// node.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Where a positioning run placed one node.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
+pub struct NodePlacement {
+    /// The node's UUID.
+    pub uid: Uuid,
+    /// The node's placement without its alignment: what an absolute position of the node states,
+    /// so that switching it to one keeps it where it stands.
+    #[schema(value_type = Object)]
+    pub placement: Isometry,
 }
