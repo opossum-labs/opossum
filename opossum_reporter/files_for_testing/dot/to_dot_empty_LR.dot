@@ -1,9 +1,0 @@
-digraph {
-	fontsize = 10;
-	compound = true;
-	rankdir = "LR";
-	fontname="Courier"
-	node [fontname="Courier" fontsize = 10]
-	edge [fontname="Courier" fontsize = 10]
-
-}

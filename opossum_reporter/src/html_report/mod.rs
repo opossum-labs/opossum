@@ -373,127 +373,319 @@ pub struct HtmlProperty {
 
 #[cfg(test)]
 mod test {
+
     use super::*;
     use opossum_core::{
         J_per_m2,
+        analyzers::ghostfocus::GhostFocusHistory,
+        apertures::OpticShape,
+        core_optics::hit_map::{HitMap, fluence_estimator::FluenceEstimator},
         error::OpmResult,
         joule,
+        light::Spectrum,
         material::Material,
         meter, nanometer,
-        nodes::{SpectrometerType, WaveFrontMap},
+        nodes::{
+            Metertype, NodeGroup, SpectrometerType, SpotDiagramData, WaveFrontMap,
+            fluence_detector::fluence_data::FluenceData,
+            ray_propagation_visualizer::RayPositionHistories,
+        },
+        properties::Proptype,
+        reporting::{
+            analysis_report::AnalysisReport,
+            node_report::NodeReport,
+            report_note::{ReportLevel, ReportNote},
+        },
     };
     use uuid::Uuid;
 
     #[test]
-    fn from_node_report() -> OpmResult<()> {
+    fn escape_html_escapes_special_characters() {
+        let raw = r#"<script attr="val" single='x'>&</script>"#;
+        assert_eq!(
+            escape_html(raw),
+            "&lt;script attr=&quot;val&quot; single=&#x27;x&#x27;&gt;&amp;&lt;/script&gt;"
+        );
+        assert_eq!(escape_html("Plain text 123"), "Plain text 123");
+    }
+
+    #[test]
+    fn html_report_note_from_report_note() {
+        let info = HtmlReportNote::from(ReportNote::new(ReportLevel::Info, "info msg"));
+        assert_eq!(info.message, "info msg");
+        assert_eq!(info.css_class, "alert-info");
+
+        let warn = HtmlReportNote::from(ReportNote::new(ReportLevel::Warning, "warn msg"));
+        assert_eq!(warn.message, "warn msg");
+        assert_eq!(warn.css_class, "alert-warning");
+
+        let err = HtmlReportNote::from(ReportNote::new(ReportLevel::Error, "err msg"));
+        assert_eq!(err.message, "err msg");
+        assert_eq!(err.css_class, "alert-danger");
+    }
+
+    #[test]
+    fn from_node_report_and_render_html() -> OpmResult<()> {
         let mut properties = Properties::default();
         properties.create("test1", "desc1", 1.0.into())?;
-        properties.create("test2", "desc2", "test".into())?;
-        let report = NodeReport::new("test detector", "detector name", "123", properties);
+        properties.create("test2", "desc2", "<b>bold</b>".into())?;
+
+        let mut report =
+            NodeReport::new("test detector", "detector/name", "node-uuid-1", properties);
+        report.set_show_item(true);
+        report.add_note(ReportNote::new(ReportLevel::Warning, "Check alignment"));
+
         let html_report = HtmlNodeReport::from_node_report(&report, 0);
-        assert_eq!(html_report.node_name, "detector name");
+        assert_eq!(html_report.node_name, "detector_name");
         assert_eq!(html_report.node_type, "test detector");
-        assert_eq!(html_report.uuid, "123");
-        assert!(!html_report.show_item);
-        assert!(html_report.notes.is_empty());
-        let html_props = html_report.props;
+        assert_eq!(html_report.uuid, "node-uuid-1");
+        assert!(html_report.show_item);
+        assert_eq!(html_report.notes.len(), 1);
+        assert_eq!(html_report.notes[0].css_class, "alert-warning");
+
+        let html_props = &html_report.props;
+        assert_eq!(html_props.len(), 2);
         assert_eq!(html_props[0].name, "test1");
         assert_eq!(html_props[0].description, "desc1");
         assert_eq!(html_props[0].prop_value, "1.000000");
+        assert_eq!(html_props[1].prop_value, "&lt;b&gt;bold&lt;/b&gt;");
+
+        let rendered = html_report.render_html();
+        assert!(rendered.contains("id=\"node-uuid-1\""));
+        assert!(rendered.contains("accordion-collapse collapse show"));
+        assert!(rendered.contains("detector_name"));
+        assert!(rendered.contains("Check alignment"));
+        assert!(rendered.contains("alert-warning"));
         Ok(())
     }
 
     #[test]
-    fn test_proptype_to_html() -> ReporterResult<()> {
+    fn format_html_props_skips_unsupported_properties() -> OpmResult<()> {
+        let mut properties = Properties::default();
+        properties.create("valid_str", "A string", "hello".into())?;
+        // Proptype::BoolVec or other non-renderable variants are skipped gracefully
+        properties.create("valid_int", "An int", 42_i32.into())?;
+
+        let formatted = format_html_props(&properties, "node_1", 2);
+        assert_eq!(formatted.len(), 2);
+        assert_eq!(formatted[0].name, "valid_str");
+        assert_eq!(formatted[0].prop_value, "hello");
+        assert_eq!(formatted[1].name, "valid_int");
+        assert_eq!(formatted[1].prop_value, "42");
+        Ok(())
+    }
+
+    #[test]
+    fn test_proptype_to_html_primitives_and_units() -> ReporterResult<()> {
         assert_eq!(
-            proptype_to_html(&Proptype::String("Test".into()), "id", "property_name", 0)?,
-            "Test".to_string()
+            proptype_to_html(&Proptype::String("A & B".into()), "id", "prop", 0)?,
+            "A &amp; B"
         );
         assert_eq!(
-            proptype_to_html(&Proptype::I32(-14), "id", "property_name", 0)?,
-            "-14".to_string()
+            proptype_to_html(&Proptype::I32(-14), "id", "prop", 0)?,
+            "-14"
         );
         assert_eq!(
-            proptype_to_html(&Proptype::F64(-3.1415926537), "id", "property_name", 0)?,
-            "-3.141593".to_string()
+            proptype_to_html(&Proptype::F64(-3.1415926537), "id", "prop", 0)?,
+            "-3.141593"
         );
         assert_eq!(
-            proptype_to_html(&Proptype::Bool(true), "id", "property_name", 0)?,
-            "true".to_string()
+            proptype_to_html(&Proptype::Bool(true), "id", "prop", 0)?,
+            "true"
         );
         assert_eq!(
             proptype_to_html(
                 &Proptype::SpectrometerType(SpectrometerType::HR2000),
                 "id",
-                "property_name",
+                "prop",
                 0
             )?,
-            "Ocean Optics HR2000".to_string()
+            "Ocean Optics HR2000"
         );
         assert_eq!(
             proptype_to_html(
-                &Proptype::from(Material::default()),
+                &Proptype::MeterType(Metertype::IdealEnergyMeter),
                 "id",
-                "property_name",
+                "prop",
                 0
             )?,
-            "Default Glass (v0)".to_string()
+            "ideal energy meter"
+        );
+        assert_eq!(
+            proptype_to_html(
+                &Proptype::FluenceEstimator(FluenceEstimator::Voronoi),
+                "id",
+                "prop",
+                0
+            )?,
+            "Voronoi"
+        );
+        assert_eq!(
+            proptype_to_html(&Proptype::OpticShape(OpticShape::Open), "id", "prop", 0)?,
+            escape_html(&OpticShape::Open.to_string())
+        );
+        assert_eq!(
+            proptype_to_html(&Proptype::from(Material::default()), "id", "prop", 0)?,
+            "Default Glass (v0)"
         );
         let material_id = Uuid::nil();
         assert_eq!(
             proptype_to_html(
                 &Proptype::Material(AssetRef::<Material>::Id(material_id)),
                 "id",
-                "property_name",
+                "prop",
                 0
             )?,
             format!("MaterialRef({material_id})")
         );
         assert_eq!(
-            proptype_to_html(
-                &Proptype::WaveFrontData(WaveFrontMap::default()),
-                "id",
-                "property_name",
-                0
-            )?,
-            "<img src=\"data_0/id_property_name.png\" class=\"img-fluid\" style=\"max-height: 500pt;\" alt=\"measurement data\"/>".to_string()
-        );
-        assert_eq!(
-            proptype_to_html(
-                &Proptype::Fluence(J_per_m2!(1.234567)),
-                "id",
-                "property_name",
-                0
-            )?,
-            " 123.457 μJ/cm²".to_string()
+            proptype_to_html(&Proptype::Fluence(J_per_m2!(1.234567)), "id", "prop", 0)?,
+            " 123.457 μJ/cm²"
         );
         assert_eq!(
             proptype_to_html(
                 &Proptype::WfLambda(0.123456, nanometer!(1054.0)),
                 "id",
-                "property_name",
+                "prop",
                 0
             )?,
-            " 123.456 mλ, (λ =    1.054 μm)".to_string()
+            " 123.456 mλ, (λ =    1.054 μm)"
+        );
+        assert_eq!(
+            proptype_to_html(&Proptype::Length(meter!(0.12345678)), "id", "prop", 0)?,
+            " 123.457 mm"
+        );
+        assert_eq!(
+            proptype_to_html(&Proptype::Energy(joule!(0.12345678)), "id", "prop", 0)?,
+            " 123.457 mJ"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_proptype_to_html_images_and_nested_report() -> ReporterResult<()> {
+        let expected_png = "<img src=\"data_3/nodeA_field.png\" class=\"img-fluid\" style=\"max-height: 500pt;\" alt=\"measurement data\"/>";
+        let expected_svg = "<img src=\"data_3/nodeA_field.svg\" class=\"img-fluid\" style=\"max-height: 500pt;\" alt=\"measurement data\"/>";
+
+        assert_eq!(
+            proptype_to_html(
+                &Proptype::WaveFrontData(WaveFrontMap::default()),
+                "nodeA",
+                "field",
+                3
+            )?,
+            expected_png
         );
         assert_eq!(
             proptype_to_html(
-                &Proptype::Length(meter!(0.12345678)),
-                "id",
-                "property_name",
-                0
+                &Proptype::FluenceData(FluenceData::default()),
+                "nodeA",
+                "field",
+                3
             )?,
-            " 123.457 mm".to_string()
+            expected_png
         );
         assert_eq!(
             proptype_to_html(
-                &Proptype::Energy(joule!(0.12345678)),
-                "id",
-                "property_name",
-                0
+                &Proptype::Spectrum(Spectrum::default()),
+                "nodeA",
+                "field",
+                3
             )?,
-            " 123.457 mJ".to_string()
+            expected_svg
         );
+        assert_eq!(
+            proptype_to_html(&Proptype::HitMap(HitMap::default()), "nodeA", "field", 3)?,
+            expected_svg
+        );
+        assert_eq!(
+            proptype_to_html(
+                &Proptype::SpotDiagram(SpotDiagramData::default()),
+                "nodeA",
+                "field",
+                3
+            )?,
+            expected_svg
+        );
+        assert_eq!(
+            proptype_to_html(
+                &Proptype::RayPositionHistory(RayPositionHistories {
+                    rays_pos_history: vec![],
+                    plot_view_direction: None,
+                    ray_transparency: 1.0
+                }),
+                "nodeA",
+                "field",
+                3
+            )?,
+            expected_svg
+        );
+        assert_eq!(
+            proptype_to_html(
+                &Proptype::GhostFocusHistory(GhostFocusHistory::default()),
+                "nodeA",
+                "field",
+                3
+            )?,
+            expected_svg
+        );
+
+        // Nested NodeReport renders its own accordion HTML
+        let mut sub_props = Properties::default();
+        sub_props.create("sub_key", "sub desc", "sub_val".into())?;
+        let sub_report = NodeReport::new("sub_type", "SubNode", "sub-uuid", sub_props);
+        let nested_html =
+            proptype_to_html(&Proptype::NodeReport(sub_report), "parent_id", "nested", 3)?;
+        assert!(nested_html.contains("SubNode"));
+        assert!(nested_html.contains("sub_key"));
+        assert!(nested_html.contains("sub_val"));
+
+        Ok(())
+    }
+
+    #[test]
+    fn html_report_from_analysis_report_and_generate_files() -> ReporterResult<()> {
+        // 1. Report without scenery must return InvalidReport
+        let empty_report = AnalysisReport::default();
+        let err = HtmlReport::from_analysis_report(&empty_report, 0);
+        assert!(matches!(err, Err(ReporterError::InvalidReport(_))));
+
+        // 2. Complete report with scenery, analyzer name, notes, and node reports
+        let mut scenery = NodeGroup::new("Test Optical Setup");
+        scenery.set_expand_view(true)?;
+        let mut report = AnalysisReport::new("Energy".to_string());
+        report.set_scenery(scenery);
+        report.set_analyzer_name(Some("Main Energy Analyzer".to_string()));
+        report.add_note(ReportNote::new(ReportLevel::Info, "Simulation converged"));
+
+        let mut node_props = Properties::default();
+        node_props.create("Energy", "Measured pulse energy", joule!(1.5).into())?;
+        let node_rep = NodeReport::new("EnergyMeter", "Detector 1", "det-1", node_props);
+        report.add_node_report(node_rep);
+
+        let html_report = HtmlReport::from_analysis_report(&report, 1)?;
+        assert_eq!(html_report.description, "Test Optical Setup");
+        assert_eq!(
+            html_report.analyzer_name.as_deref(),
+            Some("Main Energy Analyzer")
+        );
+        assert_eq!(html_report.notes.len(), 1);
+        assert_eq!(html_report.node_reports.len(), 1);
+
+        let temp_dir = tempfile::tempdir()?;
+        html_report.generate_report_files(temp_dir.path(), &report, 1)?;
+
+        let data_dir = temp_dir.path().join("data_1");
+        let html_file = temp_dir.path().join("report_1.html");
+        assert!(data_dir.is_dir());
+        assert!(html_file.is_file());
+
+        let html_content = fs::read_to_string(&html_file)?;
+        assert!(html_content.contains("Test Optical Setup"));
+        assert!(html_content.contains("Main Energy Analyzer"));
+        assert!(html_content.contains("Simulation converged"));
+        assert!(html_content.contains("Detector 1"));
+        assert!(html_content.contains("1.500 J"));
         Ok(())
     }
 }

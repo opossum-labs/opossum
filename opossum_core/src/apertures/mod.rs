@@ -25,7 +25,7 @@
 //! ```
 mod circle;
 mod gaussian;
-mod optic_shape;
+pub mod optic_shape;
 mod polygon;
 mod rectangle;
 mod stack;

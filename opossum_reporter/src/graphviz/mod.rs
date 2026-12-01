@@ -202,6 +202,7 @@ mod tests {
     use super::*;
     use num_traits::Zero;
     use opossum_core::{
+        core_optics::OpticNode,
         nodes::{Dummy, EnergyMeter, SourcePort},
         opm_document::OpmDocument,
     };
@@ -231,8 +232,10 @@ mod tests {
             "input_1",
             uom::si::f64::Length::zero(),
         )?;
+        // Empty or unknown rankdir must fall back to "TB"
         let dot = scenery_to_dot(&scenery, "")?;
         assert!(dot.contains("digraph {"));
+        assert!(dot.contains("rankdir = \"TB\";"));
         assert!(dot.contains("subgraph i"));
         Ok(())
     }
@@ -242,8 +245,10 @@ mod tests {
         let document =
             OpmDocument::from_file(Path::new("./files_for_testing/opm/opticscenery.opm"))?;
         let temp_dir = tempfile::tempdir()?;
-        create_scenery_svg(document.scenery(), temp_dir.path())?;
-        let svg_file = temp_dir.path().join("scenery.svg");
+        // Also test automatic creation of a non-existent subdirectory
+        let nested_out_dir = temp_dir.path().join("nested_diagrams");
+        create_scenery_svg(document.scenery(), &nested_out_dir)?;
+        let svg_file = nested_out_dir.join("scenery.svg");
         assert!(svg_file.is_file());
         let svg_content = fs::read_to_string(&svg_file)?;
         assert!(svg_content.contains("<svg"));
@@ -269,6 +274,46 @@ mod tests {
         )?;
         let dot = scenery_to_dot(&scenery, "TB")?;
         assert!(dot.contains(&format!(":\"{uuid_port_name}\"")));
+        Ok(())
+    }
+
+    #[test]
+    fn test_dot_to_svg_invalid_syntax() {
+        let res = dot_to_svg("this is not valid dot syntax {{{");
+        assert!(matches!(res, Err(ReporterError::Graphviz(_))));
+    }
+
+    #[test]
+    fn test_resolve_port_endpoint_errors_and_inverted_group() -> ReporterResult<()> {
+        let mut scenery = NodeGroup::new("Error & Inversion Test");
+        let unknown_uuid = Uuid::new_v4();
+        let err_missing_node =
+            resolve_port_endpoint(&scenery, unknown_uuid, "input_1", PortType::Input);
+        assert!(matches!(err_missing_node, Err(ReporterError::Other(_))));
+
+        // Expanded group without mapped port -> error
+        let mut unmapped_group = NodeGroup::new("unmapped");
+        unmapped_group.set_expand_view(true)?;
+        let unmapped_id = scenery.add_node(unmapped_group)?;
+        let err_unmapped =
+            resolve_port_endpoint(&scenery, unmapped_id, "missing_port", PortType::Input);
+        assert!(matches!(err_unmapped, Err(ReporterError::Other(_))));
+
+        // Inverted expanded group swaps input/output port map lookup
+        let mut inv_group = NodeGroup::new("inverted_group");
+        inv_group.set_expand_view(true)?;
+        let inner_dummy = inv_group.add_node(Dummy::new("inner"))?;
+        inv_group.map_input_port(inner_dummy, "input_1", "mapped_in")?;
+        inv_group.map_output_port(inner_dummy, "output_1", "mapped_out")?;
+        inv_group.set_inverted(true)?;
+        let inv_group_id = scenery.add_node(inv_group)?;
+
+        let resolved =
+            resolve_port_endpoint(&scenery, inv_group_id, "mapped_out", PortType::Input)?;
+        assert_eq!(
+            resolved,
+            format!("i{}:\"output_1\"", inner_dummy.as_simple())
+        );
         Ok(())
     }
 }
