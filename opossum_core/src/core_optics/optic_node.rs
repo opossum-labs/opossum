@@ -50,8 +50,7 @@ pub trait OpticNodeAny {
 pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
     /// Sets the apodization warning on nodes that have that attribute.
     ///
-    /// Only detectors report it; every other node ignores it, so that generic code may set it on
-    /// any node that lost light.
+    /// Only detectors report it; every other node ignores it.
     fn set_apodization_warning(&mut self, _apodized: bool) {}
 
     /// Hook to store light data during analysis.

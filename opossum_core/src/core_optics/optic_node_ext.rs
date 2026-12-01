@@ -359,8 +359,7 @@ pub trait OpticNodeExt {
         bundles: &mut [Rays],
         strategy: &dyn PropagationStrategy,
     ) -> OpmResult<()>;
-    /// Warn about the light of the beam lost at a surface of this node, once for each cause, and
-    /// set its apodization warning if any was lost.
+    /// Warn about the light of the beam lost at a surface of this node, once for each cause.
     ///
     /// It is how the user learns which node and which surface lose light, so as to know where to
     /// change the setup. A warning reads e.g. `12 of 1000 rays (3.100e-3 J of 4.000e-1 J) reaching
@@ -370,7 +369,7 @@ pub trait OpticNodeExt {
     ///
     /// * `port` - the port whose surface the light reached.
     /// * `lost` - how much light arrived there and how much of it was lost.
-    fn warn_about_lost_light(&mut self, port: &str, lost: &LostLight);
+    fn warn_about_lost_light(&self, port: &str, lost: &LostLight);
 }
 
 /// Return the names of the one input and the one output port of `node`.
@@ -830,7 +829,7 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
         Ok(())
     }
 
-    fn warn_about_lost_light(&mut self, port: &str, lost: &LostLight) {
+    fn warn_about_lost_light(&self, port: &str, lost: &LostLight) {
         let arrived = lost.arrived();
         for (cause, amount) in lost.lost() {
             log::warn!(
@@ -842,9 +841,6 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
                 self.name(),
                 self.node_type()
             );
-        }
-        if lost.lost().next().is_some() {
-            self.set_apodization_warning(true);
         }
     }
 }
