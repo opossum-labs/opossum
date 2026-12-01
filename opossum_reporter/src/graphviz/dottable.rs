@@ -132,7 +132,11 @@ pub trait Dottable {
         let node_name_chars = node_name.len().to_f64().unwrap_or(0.0);
         let min_width_from_ports = 16 * (max_ports * 2 + 1);
         // Courier at 10pt has an exact advance width of 6.0pt per character; add 16pt horizontal padding.
-        let min_width_from_name = (node_name_chars * 6.0 + 16.0).ceil().to_usize().unwrap_or(80);
+        let min_width_from_name = node_name_chars
+            .mul_add(6.0, 16.0)
+            .ceil()
+            .to_usize()
+            .unwrap_or(80);
         let required_body_width = min_width_from_ports.max(min_width_from_name).max(80);
         let single_cell_size = required_body_width.div_ceil(body_cells);
         let node_cell_size = single_cell_size * body_cells;
