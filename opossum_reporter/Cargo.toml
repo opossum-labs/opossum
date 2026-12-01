@@ -28,7 +28,7 @@ num-traits = "0.2"
 plotters = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 colorous = "1"
-tinytemplate = "1"
+askama = "0.16.1"
 graphviz-pure = { version = "1.2", default-features = false }
 
 [dev-dependencies]

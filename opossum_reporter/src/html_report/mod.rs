@@ -1,13 +1,6 @@
-//! Module for generating html reports from analysis results.
-
+//! Module for generating HTML reports from analysis results using `askama`.
+use askama::Template;
 use log::{info, warn};
-use serde::Serialize;
-use std::{cell::RefCell, fs, path::Path};
-use tinytemplate::TinyTemplate;
-use uom::si::{
-    Unit, energy::joule, f64::Length, length::meter, radiant_exposure::joule_per_square_centimeter,
-};
-
 use opossum_core::{
     core_optics::node_attr::HasNodeAttr,
     nodes::WavefrontDecomposition,
@@ -22,92 +15,86 @@ use opossum_core::{
     },
     utils::file_utils::sanitize_filename,
 };
+use std::{fs, path::Path};
+use uom::si::{
+    Unit, energy::joule, f64::Length, length::meter, radiant_exposure::joule_per_square_centimeter,
+};
 
 use crate::{
     error::{ReporterError, ReporterResult},
     plotting::export_node_report_plots,
 };
 
-static HTML_PROP_SIMPLE: &str = include_str!("../html/prop_simple.html");
-static HTML_PROP_IMAGE: &str = include_str!("../html/prop_image.html");
-static HTML_PROP_GROUP: &str = include_str!("../html/node_report.html");
-static HTML_PROP_DECOMPOSITION: &str = include_str!("../html/prop_decomposition.html");
-static HTML_REPORT: &str = include_str!("../html/html_report.html");
-static HTML_NODE_REPORT: &str = include_str!("../html/node_report.html");
-
-thread_local! {
-    static THREAD_TEMPLATES: RefCell<TinyTemplate<'static>> = RefCell::new({
-        let mut tt = TinyTemplate::new();
-        tt.add_template("simple", HTML_PROP_SIMPLE)
-            .expect("Failed to add simple template");
-        tt.add_template("image", HTML_PROP_IMAGE)
-            .expect("Failed to add image template");
-        tt.add_template("group", HTML_PROP_GROUP)
-            .expect("Failed to add group template");
-        tt.add_template("decomposition", HTML_PROP_DECOMPOSITION)
-            .expect("Failed to add decomposition template");
-        tt
-    });
+/// Escapes special HTML characters in plain text strings.
+fn escape_html(input: &str) -> String {
+    let mut escaped = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#x27;"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
 }
 
-#[derive(Serialize)]
+#[derive(Template)]
+#[template(path = "prop_image.html")]
+struct HtmlImageTemplate<'a> {
+    src: &'a str,
+}
+
 struct HtmlDecompMeta {
     key: String,
     val: String,
 }
 
-#[derive(Serialize)]
 struct HtmlDecompMode {
     label: String,
     coeff_lambda: String,
     coeff_physical: String,
 }
 
-#[derive(Serialize)]
-struct HtmlDecompContext {
+#[derive(Template)]
+#[template(path = "prop_decomposition.html")]
+struct HtmlDecompTemplate {
     basis_name: String,
     residual_rms: String,
     metadata: Vec<HtmlDecompMeta>,
     modes: Vec<HtmlDecompMode>,
 }
 
-fn render_decomposition_html(
-    decomp_data: &WavefrontDecomposition,
-    template_engine: &TinyTemplate<'_>,
-) -> Result<String, tinytemplate::error::Error> {
+fn render_decomposition_html(decomp_data: &WavefrontDecomposition) -> askama::Result<String> {
     const NOISE_THRESHOLD_LAMBDA: f64 = 1e-6;
     let wvl = decomp_data.wavelength;
-
     let residual_rms_val = if decomp_data.decomposition.residual_rms.abs() < NOISE_THRESHOLD_LAMBDA
     {
         0.0
     } else {
         decomp_data.decomposition.residual_rms
     };
-
     let mut modes = Vec::new();
     for mode in &decomp_data.decomposition.modes {
         if mode.is_piston {
             continue;
         }
-
         let coeff = if mode.coefficient.abs() < NOISE_THRESHOLD_LAMBDA {
             0.0
         } else {
             mode.coefficient
         };
-
         let coeff_lambda_str = format!("{}λ", format_value_with_prefix(coeff));
         let physical_val = coeff * wvl.value;
         let coeff_phys_str = format_quantity(meter, Length::new::<meter>(physical_val));
-
         modes.push(HtmlDecompMode {
             label: mode.label.clone(),
             coeff_lambda: coeff_lambda_str,
             coeff_physical: coeff_phys_str,
         });
     }
-
     let metadata = decomp_data
         .decomposition
         .metadata
@@ -117,15 +104,13 @@ fn render_decomposition_html(
             val: v.clone(),
         })
         .collect();
-
-    let ctx = HtmlDecompContext {
+    let template = HtmlDecompTemplate {
         basis_name: decomp_data.decomposition.basis_name.clone(),
         residual_rms: format!("{}λ", format_value_with_prefix(residual_rms_val)),
         metadata,
         modes,
     };
-
-    template_engine.render("decomposition", &ctx)
+    template.render()
 }
 
 /// Convert a [`Proptype`] into an HTML string representation.
@@ -138,76 +123,56 @@ pub fn proptype_to_html(
     property_name: &str,
     report_number: usize,
 ) -> ReporterResult<String> {
-    THREAD_TEMPLATES.with(|template_refcell| {
-        let template_engine = template_refcell.borrow();
-        let string_value = match prop {
-            Proptype::String(value) => template_engine.render("simple", value),
-            Proptype::I32(value) => template_engine.render("simple", &format!("{value}")),
-            Proptype::F64(value) => template_engine.render("simple", &format!("{value:.6}")),
-            Proptype::Bool(value) => template_engine.render("simple", &format!("{value}")),
-            Proptype::SpectrometerType(value) => {
-                template_engine.render("simple", &value.to_string())
-            }
-            Proptype::MeterType(value) => template_engine.render("simple", &value.to_string()),
-            Proptype::Spectrum(_)
-            | Proptype::HitMap(_)
-            | Proptype::SpotDiagram(_)
-            | Proptype::RayPositionHistory(_)
-            | Proptype::GhostFocusHistory(_) => template_engine.render(
-                "image",
-                &format!("data_{report_number}/{id}_{property_name}.svg"),
-            ),
-            Proptype::WaveFrontData(_) | Proptype::FluenceData(_) => template_engine.render(
-                "image",
-                &format!("data_{report_number}/{id}_{property_name}.png"),
-            ),
-            Proptype::NodeReport(report) => {
-                let html_node_report = HtmlNodeReport::from_node_report(report, report_number);
-                template_engine.render("group", &html_node_report)
-            }
-            Proptype::WavefrontDecomposition(decomp) => {
-                render_decomposition_html(decomp, &template_engine)
-            }
-            Proptype::Fluence(value) => template_engine.render(
-                "simple",
-                &format!(
-                    "{}{}",
-                    format_value_with_prefix(value.get::<joule_per_square_centimeter>()),
-                    joule_per_square_centimeter::abbreviation()
-                ),
-            ),
-            Proptype::FluenceEstimator(estimator) => {
-                template_engine.render("simple", &estimator.to_string())
-            }
-            Proptype::WfLambda(value, wvl) => template_engine.render(
-                "simple",
-                &format!(
-                    "{}λ, (λ = {})",
-                    format_value_with_prefix(*value),
-                    format_quantity(meter, *wvl)
-                ),
-            ),
-            Proptype::Length(value) => {
-                template_engine.render("simple", &format_quantity(meter, *value))
-            }
-            Proptype::Energy(value) => {
-                template_engine.render("simple", &format_quantity(joule, *value))
-            }
-            Proptype::OpticShape(optic_shape) => {
-                template_engine.render("simple", &optic_shape.to_string())
-            }
-            Proptype::Material(AssetRef::Inline(mat)) => {
-                template_engine.render("simple", &format!("{} (v{})", mat.name(), mat.version()))
-            }
-            Proptype::Material(AssetRef::Id(mat_id)) => {
-                template_engine.render("simple", &format!("MaterialRef({mat_id})"))
-            }
-            _ => Err(tinytemplate::error::Error::GenericError {
-                msg: "proptype not supported for html rendering".into(),
-            }),
-        };
-        string_value.map_err(|e| ReporterError::Html(format!("Template rendering error: {e}")))
-    })
+    match prop {
+        Proptype::String(value) => Ok(escape_html(value)),
+        Proptype::I32(value) => Ok(value.to_string()),
+        Proptype::F64(value) => Ok(format!("{value:.6}")),
+        Proptype::Bool(value) => Ok(value.to_string()),
+        Proptype::SpectrometerType(value) => Ok(escape_html(&value.to_string())),
+        Proptype::MeterType(value) => Ok(escape_html(&value.to_string())),
+        Proptype::Spectrum(_)
+        | Proptype::HitMap(_)
+        | Proptype::SpotDiagram(_)
+        | Proptype::RayPositionHistory(_)
+        | Proptype::GhostFocusHistory(_) => {
+            let src = format!("data_{report_number}/{id}_{property_name}.svg");
+            HtmlImageTemplate { src: &src }
+                .render()
+                .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}")))
+        }
+        Proptype::WaveFrontData(_) | Proptype::FluenceData(_) => {
+            let src = format!("data_{report_number}/{id}_{property_name}.png");
+            HtmlImageTemplate { src: &src }
+                .render()
+                .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}")))
+        }
+        Proptype::NodeReport(report) => HtmlNodeReport::from_node_report(report, report_number)
+            .render()
+            .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}"))),
+        Proptype::WavefrontDecomposition(decomp) => render_decomposition_html(decomp)
+            .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}"))),
+        Proptype::Fluence(value) => Ok(format!(
+            "{}{}",
+            format_value_with_prefix(value.get::<joule_per_square_centimeter>()),
+            joule_per_square_centimeter::abbreviation()
+        )),
+        Proptype::FluenceEstimator(estimator) => Ok(escape_html(&estimator.to_string())),
+        Proptype::WfLambda(value, wvl) => Ok(format!(
+            "{}λ, (λ = {})",
+            format_value_with_prefix(*value),
+            format_quantity(meter, *wvl)
+        )),
+        Proptype::Length(value) => Ok(format_quantity(meter, *value)),
+        Proptype::Energy(value) => Ok(format_quantity(joule, *value)),
+        Proptype::OpticShape(optic_shape) => Ok(escape_html(&optic_shape.to_string())),
+        Proptype::Material(AssetRef::Inline(mat)) => {
+            Ok(escape_html(&format!("{} (v{})", mat.name(), mat.version())))
+        }
+        Proptype::Material(AssetRef::Id(mat_id)) => Ok(format!("MaterialRef({mat_id})")),
+        _ => Err(ReporterError::Html(
+            "proptype not supported for html rendering".into(),
+        )),
+    }
 }
 
 /// Convert a node's [`Properties`] into a list of [`HtmlProperty`].
@@ -232,9 +197,11 @@ pub fn format_html_props(
     html_props
 }
 
-#[derive(Serialize)]
+/// Representation of a diagnostic note within an HTML report.
 pub struct HtmlReportNote {
+    /// Note text message.
     pub message: String,
+    /// Bootstrap alert CSS class corresponding to the severity level.
     pub css_class: String,
 }
 
@@ -252,18 +219,22 @@ impl From<ReportNote> for HtmlReportNote {
     }
 }
 
-#[derive(Serialize)]
+/// Top-level HTML report template model.
+#[derive(Template)]
+#[template(path = "html_report.html")]
 pub struct HtmlReport {
     opossum_version: String,
     analysis_timestamp: String,
     analysis_type: String,
     description: String,
+    /// Optional name of the analyzer that produced this report.
     pub analyzer_name: Option<String>,
     node_reports: Vec<HtmlNodeReport>,
     notes: Vec<HtmlReportNote>,
 }
 
 impl HtmlReport {
+    /// Creates a new [`HtmlReport`] instance from pre-formatted components.
     #[must_use]
     pub const fn new(
         opossum_version: String,
@@ -301,7 +272,6 @@ impl HtmlReport {
             .iter()
             .map(|node_report| HtmlNodeReport::from_node_report(node_report, report_number))
             .collect();
-
         Ok(Self::new(
             report.opossum_version().to_string(),
             report
@@ -337,17 +307,8 @@ impl HtmlReport {
         for node_report in analysis_report.node_reports() {
             export_node_report_plots(node_report, &data_dir)?;
         }
-
-        // 2. Render and write the main HTML file
-        let mut tt = TinyTemplate::new();
-        tt.add_template("report", HTML_REPORT).map_err(|e| {
-            ReporterError::Html(format!("Error adding html `report` template: {e}"))
-        })?;
-        tt.add_template("node_report", HTML_NODE_REPORT)
-            .map_err(|e| {
-                ReporterError::Html(format!("Error adding html `node_report` template: {e}"))
-            })?;
-        let rendered = tt.render("report", &self).map_err(|e| {
+        // 2. Render and write the main HTML file via compile-time askama template
+        let rendered = self.render().map_err(|e| {
             ReporterError::Html(format!("Error rendering html `report` template: {e}"))
         })?;
         let html_path = report_path.join(format!("report_{report_number}.html"));
@@ -357,20 +318,21 @@ impl HtmlReport {
     }
 }
 
-/// Structure for storing a node report during html conversion.
-#[derive(Serialize)]
+/// Structure for storing a node report during HTML conversion.
+#[derive(Template)]
+#[template(path = "node_report.html")]
 pub struct HtmlNodeReport {
-    /// node name
+    /// Node name.
     pub node_name: String,
-    /// node type
+    /// Node type.
     pub node_type: String,
-    /// properties of the node
+    /// Properties of the node.
     pub props: Vec<HtmlProperty>,
-    /// uuid of the node (needed for constructing filenames)
+    /// UUID of the node (needed for constructing accordion target IDs).
     pub uuid: String,
-    /// show or hide item in report by default
+    /// Show or hide item in report by default.
     pub show_item: bool,
-    /// notes regarding the node
+    /// Notes regarding the node.
     pub notes: Vec<HtmlReportNote>,
 }
 
@@ -391,12 +353,21 @@ impl HtmlNodeReport {
                 .collect(),
         }
     }
+
+    /// Renders this node report into an HTML string, returning an empty string on failure.
+    #[must_use]
+    pub fn render_html(&self) -> String {
+        self.render().unwrap_or_default()
+    }
 }
 
-#[derive(Serialize)]
+/// Single formatted property entry inside an [`HtmlNodeReport`].
 pub struct HtmlProperty {
+    /// Property name.
     pub name: String,
+    /// Property tooltip description.
     pub description: String,
+    /// Pre-rendered HTML value string.
     pub prop_value: String,
 }
 
@@ -426,7 +397,6 @@ mod test {
         assert!(!html_report.show_item);
         assert!(html_report.notes.is_empty());
         let html_props = html_report.props;
-
         assert_eq!(html_props[0].name, "test1");
         assert_eq!(html_props[0].description, "desc1");
         assert_eq!(html_props[0].prop_value, "1.000000");
