@@ -24,44 +24,45 @@
       </div>
       <div class="row">
         <div class="col">
-          <h1 class="text-center">{analysis_type} Report</h1>
+          <h1 class="text-center">{{ analysis_type }} Report</h1>
         </div>
       </div>
       <div class="row">
         <div class="col-md-6 text-start">
-          <span class="small">OPOSSUM version: {opossum_version}</span>
+          <span class="small">OPOSSUM version: {{ opossum_version }}</span>
         </div>
         <div class="col-md-6 text-end">
-          <span class="small">Analysis date: {analysis_timestamp}</span>
+          <span class="small">Analysis date: {{ analysis_timestamp }}</span>
         </div>
       </div>
       <hr />
       <div class="row">
         <div class="col">
-          <h3>{description}</h3>
+          <h3>{{ description }}</h3>
           <div class="text-center">
             <img src="scenery.svg" class="img-fluid" style="max-height: 600pt; break-after:all;"
               alt="Optical scene diagram" />
           </div>
-          {{ if analyzer_name }}
+          {% if let Some(name) = analyzer_name %}
           <div class="text-center my-3">
-            <h4 class="text-secondary">{analyzer_name}</h4>
+            <h4 class="text-secondary">{{ name }}</h4>
           </div>
-          {{ endif }}
-          {{ for note in notes }}
-          <div class="alert {note.css_class}" role="alert">
-            {note.message}
+          {% endif %}
+          {% for note in notes %}
+          <div class="alert {{ note.css_class }}" role="alert">
+            {{ note.message }}
           </div>
-          {{ endfor }}
+          {% endfor %}
         </div>
       </div>
       <div class="accordion" id="nodeAccordion">
-        {{ for node_report in node_reports}}{{ call node_report with node_report }}{{ endfor }}
+        {% for node_report in node_reports %}
+        {{ node_report|safe }}
+        {% endfor %}
       </div>
     </div>
   </main>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-
 </body>
 
 </html>

@@ -881,7 +881,7 @@ async fn simulate(data: web::Data<AppState>, report_dir: String) -> impl Respond
             Ok(report_dir) => {
                 info!("Creating report directory: {}", report_dir.display());
                 info!("Creating diagram files");
-                opossum_reporter::create_dot_file(document.scenery(), &report_dir)
+                opossum_reporter::create_scenery_svg(document.scenery(), &report_dir)
                     .unwrap_or_else(|e| warn!("{e}"));
                 info!("Starting analysis");
                 let analysis_reports = document.analyze();

@@ -18,7 +18,7 @@ use crate::{
 
 /// A regular grid of points with a fluence at each: the points lie evenly from one end of each
 /// range to the other, both included. Triangles drawn onto it add up where they overlap.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq, JsonSchema)]
 pub struct FluenceGrid {
     /// the range of the points along x
     #[schemars(with = "Range<SiScalarSchema>")]

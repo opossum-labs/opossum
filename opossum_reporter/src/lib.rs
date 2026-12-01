@@ -12,7 +12,7 @@ pub mod html_report;
 pub mod plotting;
 
 pub use error::{ReporterError, ReporterResult};
-pub use graphviz::create_dot_file;
+pub use graphviz::create_scenery_svg;
 pub use html_report::{HtmlNodeReport, HtmlProperty, HtmlReport, HtmlReportNote};
 
 use opossum_core::reporting::AnalysisReport;

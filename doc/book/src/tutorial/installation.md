@@ -13,10 +13,6 @@ For the easiest installation, download the latest installer for your operating s
 
 Run the installer following the standard procedure for your operating system.
 
-> **Recommendation:** To utilize the full potential of OPOSSUM, we strongly recommend installing **[Graphviz](https://graphviz.org)**.
->
-> This tool is used to generate graphical representations of the optical graph model. OPOSSUM is fully functional without it, but analysis reports will not include diagrams.
-
 ## 2. Build from Source
 
 To build OPOSSUM, you must have the **Rust** programming language installed. If you have not installed Rust yet, please follow the instructions on the [official Rust installation page](https://www.rust-lang.org/tools/install).

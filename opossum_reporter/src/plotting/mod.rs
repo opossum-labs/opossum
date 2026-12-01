@@ -2588,6 +2588,7 @@ pub enum PlotArgs {
 mod test {
     use super::*;
     use approx::{assert_relative_eq, relative_eq};
+    use opossum_core::properties::Properties;
     use tempfile::NamedTempFile;
 
     fn check_logs(level: log::Level, expected_warnings: Vec<&str>) {
@@ -3701,6 +3702,169 @@ mod test {
         PlotType::ColorMesh(plt_params.clone()).plot(&vec![plt_series_colormesh])?;
         PlotType::Scatter2D(plt_params.clone()).plot(&vec![plt_series_dim2])?;
         PlotType::TriangulatedSurface(plt_params.clone()).plot(&vec![plt_series_surf_triangle])?;
+        Ok(())
+    }
+    #[test]
+    fn plot_data_constructors_validation() -> OpmResult<()> {
+        // Empty inputs must fail
+        assert!(PlotData::new_dim2(MatrixXx2::zeros(0)).is_err());
+        assert!(PlotData::new_dim3(MatrixXx3::zeros(0)).is_err());
+        assert!(PlotData::new_multi_dim2(vec![]).is_err());
+        assert!(PlotData::new_multi_dim3(vec![]).is_err());
+
+        let x = DVector::from_vec(vec![0.0, 1.0, 2.0]);
+        let y = DVector::from_vec(vec![0.0, 1.0]);
+        assert!(
+            PlotData::new_colormesh(DVector::zeros(0), y.clone(), DMatrix::zeros(2, 0)).is_err()
+        );
+        assert!(
+            PlotData::new_colormesh(x.clone(), DVector::zeros(0), DMatrix::zeros(0, 3)).is_err()
+        );
+        assert!(PlotData::new_colormesh(x.clone(), y.clone(), DMatrix::zeros(0, 0)).is_err());
+        // Mismatched shape: z must be (y.len(), x.len()) = (2, 3)
+        assert!(PlotData::new_colormesh(x.clone(), y.clone(), DMatrix::zeros(3, 2)).is_err());
+        assert!(PlotData::new_colormesh(x, y, DMatrix::zeros(2, 3)).is_ok());
+
+        // TriangulatedSurface validation
+        assert!(PlotData::new_triangulatedsurface(&MatrixXx3::zeros(0), None, None).is_err());
+        let xyz = MatrixXx3::from_row_slice(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        // Out-of-bounds vertex index (3 >= 3 points)
+        let bad_idx = MatrixXx3::from_row_slice(&[0, 1, 3]);
+        assert!(PlotData::new_triangulatedsurface(&xyz, Some(&bad_idx), None).is_err());
+        // Mismatched normals row count
+        let good_idx = MatrixXx3::from_row_slice(&[0, 1, 2]);
+        let bad_normals = MatrixXx3::zeros(2);
+        assert!(
+            PlotData::new_triangulatedsurface(&xyz, Some(&good_idx), Some(&bad_normals)).is_err()
+        );
+        // Valid explicit indices without normals computes unit normal along +z
+        let surf = PlotData::new_triangulatedsurface(&xyz, Some(&good_idx), None)?;
+        if let PlotData::TriangulatedSurface {
+            triangle_face_normals,
+            ..
+        } = surf
+        {
+            assert_relative_eq!(triangle_face_normals[(0, 0)], 0.0);
+            assert_relative_eq!(triangle_face_normals[(0, 1)], 0.0);
+            assert_relative_eq!(triangle_face_normals[(0, 2)], 1.0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn multi_dim_axes_min_max_values() -> OpmResult<()> {
+        let m2_a = MatrixXx2::from_row_slice(&[-2.0, 10.0, 3.0, 5.0]);
+        let m2_b = MatrixXx2::from_row_slice(&[1.0, -4.0, 8.0, 12.0]);
+        let multi2 = PlotData::new_multi_dim2(vec![m2_a, m2_b])?;
+        let bounds2 = multi2.get_axes_min_max_values();
+        assert_eq!(bounds2.len(), 2);
+        assert_relative_eq!(bounds2[0].unwrap().0, -2.0);
+        assert_relative_eq!(bounds2[0].unwrap().1, 8.0);
+        assert_relative_eq!(bounds2[1].unwrap().0, -4.0);
+        assert_relative_eq!(bounds2[1].unwrap().1, 12.0);
+
+        let m3_a = MatrixXx3::from_row_slice(&[0.0, 1.0, -5.0, 2.0, 3.0, 4.0]);
+        let m3_b = MatrixXx3::from_row_slice(&[-1.0, 6.0, 2.0, 5.0, 0.0, 9.0]);
+        let multi3 = PlotData::new_multi_dim3(vec![m3_a, m3_b])?;
+        let bounds3 = multi3.get_axes_min_max_values();
+        assert_eq!(bounds3.len(), 3);
+        assert_relative_eq!(bounds3[0].unwrap().0, -1.0);
+        assert_relative_eq!(bounds3[0].unwrap().1, 5.0);
+        assert_relative_eq!(bounds3[1].unwrap().0, 0.0);
+        assert_relative_eq!(bounds3[1].unwrap().1, 6.0);
+        assert_relative_eq!(bounds3[2].unwrap().0, -5.0);
+        assert_relative_eq!(bounds3[2].unwrap().1, 9.0);
+        Ok(())
+    }
+
+    #[test]
+    fn plot_auto_size_and_axis_equal() -> OpmResult<()> {
+        // Wide data (x range 10, y range 2) adjusts plot_height
+        let mut params = PlotParameters::default();
+        params
+            .set(&PlotArgs::XLim(AxLims::new(0.0, 10.0)))?
+            .set(&PlotArgs::YLim(AxLims::new(0.0, 2.0)))?
+            .set(&PlotArgs::PlotSize((1000, 1000)))?;
+        let mut wide_plot = Plot::try_from(&params)?;
+        wide_plot.auto_size();
+        assert_eq!(wide_plot.fig_size.0, 1000);
+        assert!(wide_plot.fig_size.1 < 1000 && wide_plot.fig_size.1 >= 300);
+
+        // Tall data (x range 2, y range 10) adjusts plot_width
+        params
+            .set(&PlotArgs::XLim(AxLims::new(0.0, 2.0)))?
+            .set(&PlotArgs::YLim(AxLims::new(0.0, 10.0)))?
+            .set(&PlotArgs::PlotSize((1000, 1000)))?;
+        let mut tall_plot = Plot::try_from(&params)?;
+        tall_plot.auto_size();
+        assert!(tall_plot.fig_size.0 < 1000 && tall_plot.fig_size.0 >= 300);
+        assert_eq!(tall_plot.fig_size.1, 1000);
+
+        // Extreme aspect ratio (> 10x) leaves axes unequal to prevent distortion
+        params
+            .set(&PlotArgs::XLim(AxLims::new(0.0, 100.0)))?
+            .set(&PlotArgs::YLim(AxLims::new(0.0, 1.0)))?;
+        let mut distorted_plot = Plot::try_from(&params)?;
+        distorted_plot.set_xy_axes_ranges_equal();
+        assert_relative_eq!(distorted_plot.bounds.get_x_range().unwrap(), 100.0);
+        assert_relative_eq!(distorted_plot.bounds.get_y_range().unwrap(), 1.0);
+        Ok(())
+    }
+
+    #[test]
+    fn create_histogram_and_multiline_plots_buffer() -> OpmResult<()> {
+        let mut plt_params = PlotParameters::default();
+        plt_params.set(&PlotArgs::Backend(PltBackEnd::Buf))?;
+
+        // Histogram2D with legend
+        let hist_mat = MatrixXx2::from_row_slice(&[400.0, 0.2, 410.0, 0.9, 420.0, 0.4]);
+        let hist_series = PlotSeries::new(
+            &PlotData::new_dim2(hist_mat)?,
+            RGBAColor(200, 0, 0, 1.0),
+            Some("Spectrum".into()),
+        );
+        let hist_img = PlotType::Histogram2D(plt_params.clone()).plot(&vec![hist_series])?;
+        assert!(hist_img.is_some());
+
+        // MultiLine2D with > 5 series and ZLim triggers colorbar split
+        let mut multi_params = plt_params;
+        multi_params.set(&PlotArgs::ZLim(AxLims::new(500.0, 600.0)))?;
+        let mut series_vec = Vec::new();
+        for i in 0..6 {
+            let offset = f64::from(i);
+            let line = MatrixXx2::from_row_slice(&[0.0, offset, 10.0, offset + 1.0]);
+            series_vec.push(PlotSeries::new(
+                &PlotData::new_multi_dim2(vec![line])?,
+                RGBAColor(0, 100, 200, 1.0),
+                Some(format!("Series {i}")),
+            ));
+        }
+        let multi_img = PlotType::MultiLine2D(multi_params).plot(&series_vec)?;
+        assert!(multi_img.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn export_node_report_plots_writes_files() -> ReporterResult<()> {
+        let mut spec = opossum_core::light::Spectrum::new(
+            opossum_core::nanometer!(500.0)..opossum_core::nanometer!(510.0),
+            opossum_core::nanometer!(1.0),
+        )?;
+        spec.add_lorentzian_peak(
+            opossum_core::nanometer!(505.0),
+            opossum_core::nanometer!(1.0),
+            1.0,
+        )?;
+
+        let mut props = Properties::default();
+        props.create("Spectrum", "Measured spectrum", Proptype::Spectrum(spec))?;
+        props.create("IgnoredString", "Non-plottable", "text".into())?;
+
+        let report = NodeReport::new("Spectrometer", "Spec1", "uuid-spec", props);
+        let temp_dir = tempfile::tempdir()?;
+        export_node_report_plots(&report, temp_dir.path())?;
+
+        assert!(temp_dir.path().join("uuid-spec_Spectrum.svg").is_file());
         Ok(())
     }
 }

@@ -123,41 +123,33 @@ pub trait Dottable {
         output_port_num: usize,
     ) -> NodeLayout {
         let max_ports = input_port_num.max(output_port_num);
-
         let (num_cells, row_col_span) = if max_ports > 1 {
             ((max_ports + 1) * 2 + 1, max_ports * 2 + 1)
         } else {
             (7, 5)
         };
-
-        let node_name_chars = node_name.len().to_f64().unwrap();
+        let body_cells = num_cells - 2;
+        let node_name_chars = node_name.len().to_f64().unwrap_or(0.0);
         let min_width_from_ports = 16 * (max_ports * 2 + 1);
-        let min_width_from_name = (node_name_chars * 6.5).ceil().to_usize().unwrap();
-
-        let mut single_cell_size = if min_width_from_ports > min_width_from_name {
-            (min_width_from_ports + 20) / num_cells
-        } else {
-            (min_width_from_name + 20) / num_cells
-        };
-
-        if single_cell_size < 80 / (num_cells - 2) {
-            single_cell_size = 80 / (num_cells - 2);
-        }
-
-        let node_cell_size = single_cell_size * (num_cells - 2);
-
+        // Courier at 10pt has an exact advance width of 6.0pt per character; add 16pt horizontal padding.
+        let min_width_from_name = node_name_chars
+            .mul_add(6.0, 16.0)
+            .ceil()
+            .to_usize()
+            .unwrap_or(80);
+        let required_body_width = min_width_from_ports.max(min_width_from_name).max(80);
+        let single_cell_size = required_body_width.div_ceil(body_cells);
+        let node_cell_size = single_cell_size * body_cells;
         let input_port_start = if num_cells > 7 || max_ports > 1 {
             max_ports - input_port_num + 2
         } else {
             3
         };
-
         let output_port_start = if num_cells > 7 || max_ports > 1 {
             max_ports - output_port_num + 2
         } else {
             3
         };
-
         NodeLayout {
             node_cell_size,
             num_cells,
@@ -198,7 +190,6 @@ pub trait Dottable {
             (row == 0 || row == layout.num_cells - 1) && (col == 1 || col == layout.num_cells - 2);
         let is_side_middle =
             (col == 0 || col == layout.num_cells - 1) && (row == 1 || row == layout.num_cells - 2);
-
         if is_corner || is_side_middle {
             let size = (layout.node_cell_size - (layout.num_cells - 4) * 16) / 2;
             let (width, height) = if rankdir == "LR" {
@@ -214,10 +205,9 @@ pub trait Dottable {
                 )
             };
             return format!(
-                "<TD FIXEDSIZE=\"TRUE\" ALIGN=\"CENTER\" WIDTH=\"{width}\" HEIGHT=\"{height}\"> </TD>\n"
+                "<TD FIXEDSIZE=\"TRUE\" ALIGN=\"CENTER\" WIDTH=\"{width}\" HEIGHT=\"{height}\"></TD>\n"
             );
         }
-
         // Default inner spacer
         let (width, height) = if rankdir == "LR" {
             ("16", "16")
@@ -225,7 +215,7 @@ pub trait Dottable {
             ("16", "1")
         };
         format!(
-            "<TD FIXEDSIZE=\"TRUE\" ALIGN=\"CENTER\" WIDTH=\"{width}\" HEIGHT=\"{height}\"> </TD>\n"
+            "<TD FIXEDSIZE=\"TRUE\" ALIGN=\"CENTER\" WIDTH=\"{width}\" HEIGHT=\"{height}\"></TD>\n"
         )
     }
     /// Creates the respective table cell of the optical node, depending on the number of ports and orientation of the node
@@ -409,64 +399,137 @@ pub fn format_node_to_dot(
 
 #[cfg(test)]
 mod test {
+    use super::*;
+    use crate::{
+        error::ReporterResult,
+        graphviz::{dot_to_svg, scenery_to_dot},
+    };
     use num_traits::Zero;
     use opossum_core::{
         coatings::SplittingConfigBuilder,
-        error::{OpmResult, OpossumError},
+        core_optics::{OpticPorts, PortType},
+        error::OpmResult,
         nodes::{BeamSplitter, Dummy, EnergyMeter, Metertype, NodeGroup, SourcePort},
     };
-    use std::{fs::File, io::Read};
     use uom::si::f64::Length;
 
-    fn get_file_content(f_path: &str) -> OpmResult<String> {
-        let file_content = &mut "".to_owned();
-        let _ = File::open(f_path)
-            .map_err(|e| OpossumError::Other(format!("could not open file: {e}")))?
-            .read_to_string(file_content);
-        Ok(file_content.to_string())
+    #[test]
+    fn calculate_layout_single_and_multi_port() {
+        let renderer = NodeDotRenderer::new("lightgray");
+
+        // Short name, 1 input / 1 output -> minimum body width 80, 7 cells, span 5
+        let layout_single = renderer.calculate_layout("Test", 1, 1);
+        assert_eq!(layout_single.num_cells, 7);
+        assert_eq!(layout_single.row_col_span, 5);
+        assert_eq!(layout_single.node_cell_size, 80);
+        assert_eq!(layout_single.input_port_start, 3);
+        assert_eq!(layout_single.output_port_start, 3);
+
+        // Long name (20 chars -> 20 * 6.0 + 16.0 = 136pt), body_cells = 5 -> ceil(136/5)*5 = 140
+        let layout_long_name = renderer.calculate_layout("TwentyCharactersLong", 1, 1);
+        assert_eq!(layout_long_name.node_cell_size, 140);
+
+        // Multi-port node: 1 input, 3 outputs -> max_ports = 3 -> num_cells = 9, span = 7
+        // min_width_from_ports = 16 * 7 = 112, body_cells = 7 -> ceil(112/7)*7 = 112
+        let layout_multi = renderer.calculate_layout("Splitter", 1, 3);
+        assert_eq!(layout_multi.num_cells, 9);
+        assert_eq!(layout_multi.row_col_span, 7);
+        assert_eq!(layout_multi.node_cell_size, 112);
+        assert_eq!(layout_multi.input_port_start, 4);
+        assert_eq!(layout_multi.output_port_start, 2);
     }
 
     #[test]
-    fn to_dot_empty() -> OpmResult<()> {
-        let file_content_tb = get_file_content("./files_for_testing/dot/to_dot_empty_TB.dot")?;
-        let file_content_lr = get_file_content("./files_for_testing/dot/to_dot_empty_LR.dot")?;
+    fn create_port_cell_str_formats_input_and_output() {
+        let renderer = NodeDotRenderer::new("lightgray");
 
+        let in_cell = renderer.create_port_cell_str("input_1", true, 1);
+        assert!(in_cell.contains("PORT=\"input_1\""));
+        assert!(in_cell.contains("BGCOLOR=\"lightgreen\""));
+        assert!(in_cell.contains("TOOLTIP=\"Input port 1: input_1\""));
+        assert!(in_cell.contains("FIXEDSIZE=\"TRUE\""));
+        assert!(in_cell.contains(">1</TD>"));
+
+        let out_cell = renderer.create_port_cell_str("output_2", false, 2);
+        assert!(out_cell.contains("PORT=\"output_2\""));
+        assert!(out_cell.contains("BGCOLOR=\"lightblue\""));
+        assert!(out_cell.contains("TOOLTIP=\"Output port 2: output_2\""));
+        assert!(out_cell.contains(">2</TD>"));
+    }
+
+    #[test]
+    fn create_html_like_container_handles_invalid_name() {
+        let renderer = NodeDotRenderer::new("lightgray");
+        let mut indent = 1;
+        let invalid = renderer.create_html_like_container("unknown", &mut indent, true, 1);
+        assert_eq!(invalid, "\tInvalid container string!\n");
+        assert_eq!(indent, 2);
+    }
+
+    #[test]
+    fn format_node_to_dot_inverted_and_orientations() -> OpmResult<()> {
+        let mut ports = OpticPorts::default();
+        ports.add(&PortType::Input, "in1")?;
+        ports.add(&PortType::Output, "out1")?;
+
+        // "MyLens (inv)" has 12 chars -> 12 * 6.0 + 16.0 = 88 -> rounded up to multiple of 5 = 90
+        let dot_lr = format_node_to_dot("abc123", "MyLens", true, &ports, "LR", "lightblue")?;
+        assert!(dot_lr.starts_with("\tiabc123 [\n\t\tshape=plaintext\n"));
+        assert!(dot_lr.contains("BGCOLOR=\"lightblue\""));
+        assert!(dot_lr.contains("WIDTH=\"90\" HEIGHT=\"90\""));
+        assert!(dot_lr.contains(">MyLens (inv)</TD>"));
+        assert!(dot_lr.ends_with("\t\t>];\n"));
+
+        // "MyLens" has 6 chars -> 6 * 6.0 + 16.0 = 52 -> clamped to min body width 80
+        let dot_tb = format_node_to_dot("abc123", "MyLens", false, &ports, "TB", "lightblue")?;
+        assert!(dot_tb.contains("WIDTH=\"80\" HEIGHT=\"20\""));
+        assert!(dot_tb.contains(">MyLens</TD>"));
+        assert!(!dot_tb.contains("(inv)"));
+        Ok(())
+    }
+
+    #[test]
+    fn to_dot_empty() -> ReporterResult<()> {
         let scenery = NodeGroup::new("Test");
 
-        let scenery_dot_str_tb = crate::graphviz::scenery_to_dot(&scenery, "TB")
-            .map_err(|e| OpossumError::Other(e.to_string()))?;
-        let scenery_dot_str_lr = crate::graphviz::scenery_to_dot(&scenery, "LR")
-            .map_err(|e| OpossumError::Other(e.to_string()))?;
+        let dot_tb = scenery_to_dot(&scenery, "TB")?;
+        assert!(dot_tb.starts_with("digraph {\n"));
+        assert!(dot_tb.contains("rankdir = \"TB\";"));
+        assert!(dot_tb.contains("fontname=\"Courier\""));
+        assert!(!dot_tb.contains("shape=plaintext"));
+        assert!(!dot_tb.contains("->"));
+        assert!(dot_to_svg(&dot_tb)?.contains("<svg"));
 
-        assert_eq!(file_content_tb, scenery_dot_str_tb);
-        assert_eq!(file_content_lr, scenery_dot_str_lr);
+        let dot_lr = scenery_to_dot(&scenery, "LR")?;
+        assert!(dot_lr.contains("rankdir = \"LR\";"));
+        assert!(dot_to_svg(&dot_lr)?.contains("<svg"));
         Ok(())
     }
-    #[test]
-    #[ignore]
-    fn to_dot_with_node() -> OpmResult<()> {
-        let file_content_tb = get_file_content("./files_for_testing/dot/to_dot_w_node_TB.dot")?;
-        let file_content_lr = get_file_content("./files_for_testing/dot/to_dot_w_node_LR.dot")?;
 
+    #[test]
+    fn to_dot_with_node() -> ReporterResult<()> {
         let mut scenery = NodeGroup::default();
-        scenery.add_node(Dummy::new("Test"))?;
-        let scenery_dot_str_tb = crate::graphviz::scenery_to_dot(&scenery, "TB")
-            .map_err(|e| OpossumError::Other(e.to_string()))?;
-        let scenery_dot_str_lr = crate::graphviz::scenery_to_dot(&scenery, "LR")
-            .map_err(|e| OpossumError::Other(e.to_string()))?;
+        let node_uuid = scenery.add_node(Dummy::new("TestDummy"))?;
+        let node_id = format!("i{}", node_uuid.as_simple());
 
-        assert_eq!(file_content_tb, scenery_dot_str_tb);
-        assert_eq!(file_content_lr, scenery_dot_str_lr);
+        for rankdir in ["TB", "LR"] {
+            let dot = scenery_to_dot(&scenery, rankdir)?;
+            assert!(dot.contains(&format!("rankdir = \"{rankdir}\";")));
+            assert!(dot.contains(&format!("\t{node_id} [\n\t\tshape=plaintext")));
+            assert!(dot.contains(">TestDummy</TD>"));
+            assert!(dot.contains("PORT=\"input_1\""));
+            assert!(dot.contains("PORT=\"output_1\""));
+            assert!(!dot.contains("->"));
+            assert!(dot_to_svg(&dot)?.contains("<svg"));
+        }
         Ok(())
     }
+
     #[test]
-    #[ignore]
-    fn to_dot_full() -> OpmResult<()> {
-        let file_content_tb = get_file_content("./files_for_testing/dot/to_dot_full_TB.dot")?;
-        let file_content_lr = get_file_content("./files_for_testing/dot/to_dot_full_LR.dot")?;
+    fn to_dot_full() -> ReporterResult<()> {
         let mut scenery = NodeGroup::default();
         let i_s = scenery.add_node(SourcePort::default())?;
-        let bs = BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(0.6))?;
+        let bs = BeamSplitter::new("Splitter", &SplittingConfigBuilder::FixedRatio(0.6))?;
         let i_bs = scenery.add_node(bs)?;
         let i_d1 = scenery.add_node(EnergyMeter::new(
             "Energy meter 1",
@@ -481,19 +544,36 @@ mod test {
         scenery.connect_nodes(i_bs, "out1_trans1_refl2", i_d1, "input_1", Length::zero())?;
         scenery.connect_nodes(i_bs, "out2_trans2_refl1", i_d2, "input_1", Length::zero())?;
 
-        let scenery_dot_str_tb = crate::graphviz::scenery_to_dot(&scenery, "TB")
-            .map_err(|e| OpossumError::Other(e.to_string()))?;
-        let scenery_dot_str_lr = crate::graphviz::scenery_to_dot(&scenery, "LR")
-            .map_err(|e| OpossumError::Other(e.to_string()))?;
+        let s_id = format!("i{}", i_s.as_simple());
+        let bs_id = format!("i{}", i_bs.as_simple());
+        let d1_id = format!("i{}", i_d1.as_simple());
+        let d2_id = format!("i{}", i_d2.as_simple());
 
-        assert_eq!(file_content_tb, scenery_dot_str_tb);
-        assert_eq!(file_content_lr, scenery_dot_str_lr);
+        for rankdir in ["TB", "LR"] {
+            let dot = scenery_to_dot(&scenery, rankdir)?;
+            assert!(dot.contains(&format!("rankdir = \"{rankdir}\";")));
+            assert!(dot.contains(">Splitter</TD>"));
+            assert!(dot.contains(">Energy meter 1</TD>"));
+            assert!(dot.contains(">Energy meter 2</TD>"));
+            assert!(dot.contains(&format!(
+                "{s_id}:\"output_1\" -> {bs_id}:\"input_1\" [label=\"   0.000 m\"]"
+            )));
+            assert!(dot.contains(&format!(
+                "{bs_id}:\"out1_trans1_refl2\" -> {d1_id}:\"input_1\" [label=\"   0.000 m\"]"
+            )));
+            assert!(dot.contains(&format!(
+                "{bs_id}:\"out2_trans2_refl1\" -> {d2_id}:\"input_1\" [label=\"   0.000 m\"]"
+            )));
+            assert!(dot_to_svg(&dot)?.contains("<svg"));
+        }
         Ok(())
     }
+
     #[test]
-    #[ignore]
-    fn to_dot_group() -> OpmResult<()> {
+    fn to_dot_group() -> ReporterResult<()> {
         let mut scenery = NodeGroup::default();
+
+        // Expanded group 1 containing an expanded nested subgroup
         let mut group1 = NodeGroup::new("group 1");
         group1.set_expand_view(true)?;
         let g1_n1 = group1.add_node(Dummy::new("node1"))?;
@@ -502,10 +582,9 @@ mod test {
         group1.connect_nodes(g1_n1, "output_1", g1_n2, "input_1", Length::zero())?;
 
         let mut nested_group = NodeGroup::new("group 1_1");
+        nested_group.set_expand_view(true)?;
         let nested_g_n1 = nested_group.add_node(Dummy::new("node1_1"))?;
         let nested_g_n2 = nested_group.add_node(Dummy::new("node1_2"))?;
-        nested_group.set_expand_view(true)?;
-
         nested_group.connect_nodes(
             nested_g_n1,
             "output_1",
@@ -515,7 +594,6 @@ mod test {
         )?;
         nested_group.map_input_port(nested_g_n1, "input_1", "input_1")?;
         nested_group.map_output_port(nested_g_n2, "output_1", "output_1")?;
-
         let nested_group_id = group1.add_node(nested_group)?;
         group1.connect_nodes(
             nested_group_id,
@@ -525,28 +603,47 @@ mod test {
             Length::zero(),
         )?;
 
-        let mut group2: NodeGroup = NodeGroup::new("group 2");
+        // Collapsed group 2
+        let mut group2 = NodeGroup::new("group 2");
         group2.set_expand_view(false)?;
         let g2_n1 = group2.add_node(Dummy::new("node2_1"))?;
         let g2_n2 = group2.add_node(Dummy::new("node2_2"))?;
         group2.map_input_port(g2_n1, "input_1", "input_1")?;
-
         group2.connect_nodes(g2_n1, "output_1", g2_n2, "input_1", Length::zero())?;
 
         let scene_g1 = scenery.add_node(group1)?;
         let scene_g2 = scenery.add_node(group2)?;
-
-        // set_output_port
         scenery.connect_nodes(scene_g1, "output_1", scene_g2, "input_1", Length::zero())?;
-        let file_content_tb = get_file_content("./files_for_testing/dot/group_dot_TB.dot")?;
-        let file_content_lr = get_file_content("./files_for_testing/dot/group_dot_LR.dot")?;
-        let scenery_dot_str_tb = crate::graphviz::scenery_to_dot(&scenery, "TB")
-            .map_err(|e| OpossumError::Other(e.to_string()))?;
-        let scenery_dot_str_lr = crate::graphviz::scenery_to_dot(&scenery, "LR")
-            .map_err(|e| OpossumError::Other(e.to_string()))?;
 
-        assert_eq!(file_content_tb, scenery_dot_str_tb);
-        assert_eq!(file_content_lr, scenery_dot_str_lr);
+        let g1_subgraph_id = format!("i{}", scene_g1.as_simple());
+        let nested_subgraph_id = format!("i{}", nested_group_id.as_simple());
+        let g1_n1_id = format!("i{}", g1_n1.as_simple());
+        let g1_n2_id = format!("i{}", g1_n2.as_simple());
+        let nested_n2_id = format!("i{}", nested_g_n2.as_simple());
+        let g2_collapsed_id = format!("i{}", scene_g2.as_simple());
+
+        for rankdir in ["TB", "LR"] {
+            let dot = scenery_to_dot(&scenery, rankdir)?;
+            // Expanded groups become cluster subgraphs
+            assert!(dot.contains(&format!("subgraph {g1_subgraph_id} {{")));
+            assert!(dot.contains("label=\"group 1\""));
+            assert!(dot.contains("cluster=true"));
+            assert!(dot.contains(&format!("subgraph {nested_subgraph_id} {{")));
+            assert!(dot.contains("label=\"group 1_1\""));
+            // Collapsed group is rendered as a single node without internal nodes
+            assert!(dot.contains(&format!("\t{g2_collapsed_id} [")));
+            assert!(dot.contains(">group 2</TD>"));
+            assert!(!dot.contains(">node2_1</TD>"));
+            assert!(!dot.contains(">node2_2</TD>"));
+            // Port mappings across expanded groups resolve to inner leaf nodes
+            assert!(dot.contains(&format!(
+                "{nested_n2_id}:\"output_1\" -> {g1_n1_id}:\"input_1\" [label=\"   0.000 m\"]"
+            )));
+            assert!(dot.contains(&format!(
+                "{g1_n2_id}:\"out1_trans1_refl2\" -> {g2_collapsed_id}:\"input_1\" [label=\"   0.000 m\"]"
+            )));
+            assert!(dot_to_svg(&dot)?.contains("<svg"));
+        }
         Ok(())
     }
 }
