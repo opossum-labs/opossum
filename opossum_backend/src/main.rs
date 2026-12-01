@@ -18,6 +18,8 @@ mod pump_scenarios;
 mod routes;
 mod server;
 mod sse_logger;
+#[cfg(test)]
+mod test_helpers;
 mod undo;
 
 use std::error::Error;

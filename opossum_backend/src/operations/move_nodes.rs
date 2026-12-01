@@ -19,7 +19,9 @@ use crate::{
 /// preserved across the move - a direct edge requires both endpoints to share a graph - so it's
 /// preserved instead - a fresh port mapping is created on the destination group and the connection is
 /// rerouted through it (or, if the connection's other endpoint already lives in the destination - what
-/// undoing a previous move looks like - reconnected directly). What changed is returned so the GUI can
+/// undoing a previous move looks like - reconnected directly). Port mappings created or removed this way
+/// change the ports of their groups, so the references keeping a copy of the ports are brought up to
+/// date. What changed is returned so the GUI can
 /// reflect it immediately; undo is a plain reverse move, since re-running this same logic from the
 /// document's live state is enough to correctly unwind whatever this call set up.
 #[utoipa::path(
@@ -55,6 +57,10 @@ pub async fn post_move_nodes(
         drop_group_id,
         &original_node_ids,
     )?;
+    document
+        .scenery_mut()
+        .graph_mut()
+        .refresh_reference_ports()?;
 
     let mut port_map_groups_changed = outcome.preserved.port_map_groups_changed;
     port_map_groups_changed.push(drop_group_id);
@@ -1154,5 +1160,48 @@ mod test {
                 "G → n4 must still exist at the root"
             );
         }
+    }
+
+    /// Moving a node into a group maps a new port on the group for the connection that now crosses the
+    /// group's boundary, and a reference to the group takes over that port.
+    #[actix_web::test]
+    async fn test_move_node_into_group_updates_the_ports_of_a_reference_to_it() {
+        use crate::test_helpers::{add_group_with_reference, port_names};
+        use opossum_core::{core_optics::PortType, nodes::Dummy};
+
+        let app_state = Data::new(AppState::default());
+        let (root_id, g, r, d) = {
+            let mut document = app_state.document.lock();
+            let root_id = document.scenery().node_attr().uuid();
+            let [g, _, _, r] = add_group_with_reference(&mut document);
+            let scenery = document.scenery_mut();
+            let c = scenery.add_node(Dummy::default()).unwrap();
+            let d = scenery.add_node(Dummy::default()).unwrap();
+            scenery
+                .connect_nodes(c, "output_1", d, "input_1", meter!(0.1))
+                .unwrap();
+            (root_id, g, r, d)
+        };
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_move_nodes),
+        )
+        .await;
+
+        let req = test::TestRequest::post()
+            .uri("/move_nodes")
+            .set_json(&MoveNodesRequest {
+                source_group_id: root_id,
+                target_group_id: g,
+                nodes_to_move: vec![d],
+            })
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+
+        let document = app_state.document.lock();
+        let group_inputs = port_names(&document, g, &PortType::Input);
+        assert_eq!(group_inputs.len(), 1, "the move maps one input on G");
+        assert_eq!(port_names(&document, r, &PortType::Input), group_inputs);
     }
 }

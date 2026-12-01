@@ -667,7 +667,8 @@ async fn delete_undo_history(data: web::Data<AppState>) -> impl Responder {
     HttpResponse::NoContent().finish()
 }
 /// Runs one undo or redo step: describes `command` for the GUI and computes its [`JumpTarget`], then
-/// applies it under a rollback guard, returning `(changes, jump, inverse)`.
+/// applies it under a rollback guard, returning `(changes, jump, inverse)`. A step can map or unmap a
+/// group's port, so the references keeping a copy of the ports are brought up to date afterwards.
 fn apply_history_step(
     data: &AppState,
     command: Command,
@@ -681,6 +682,10 @@ fn apply_history_step(
     } else {
         command.apply(&mut document)?
     };
+    document
+        .scenery_mut()
+        .graph_mut()
+        .refresh_reference_ports()?;
     drop(document);
     Ok((changes, jump, inverse))
 }

@@ -266,7 +266,9 @@ fn build_relocated_node_infos(
 /// ([`relocate_nodes_in_document`](crate::helper_functions::relocate_nodes_in_document)), which reroutes
 /// rather than severs boundary connections. A cut node already in `target_group_id` is only
 /// repositioned, not relocated (the common "cut and paste in the same scenery" case), but still has its
-/// external links severed the same way. Analyzers can only ever be repositioned at the scenery root. The
+/// external links severed the same way. A severed port mapping takes a port away from its group, so the
+/// references keeping a copy of the ports are brought up to date. Analyzers can only ever be repositioned
+/// at the scenery root. The
 /// whole gesture is one undo step ([`Command::Batch`]): the relocations' inverse [`Command::MoveNodes`]
 /// (move the nodes back) first, then the link restores ([`Command::AddEdge`] / [`Command::AddPortMap`],
 /// which reference the nodes back in their source group), then the reposition inverses - so undo/redo
@@ -324,6 +326,10 @@ pub(super) async fn post_cut_nodes(
         port_map_groups_changed,
         removed_port_mappings,
     } = sever_or_relocate_sources(&mut document, target_group_id, groups_by_parent)?;
+    document
+        .scenery_mut()
+        .graph_mut()
+        .refresh_reference_ports()?;
     let relocated_set: HashSet<Uuid> = relocated_pairs.iter().map(|(id, _)| *id).collect();
 
     let (repositioned, mut position_inverses) = reposition_cut_nodes(
@@ -1294,6 +1300,47 @@ mod test {
             app.call(req).await.unwrap().status(),
             StatusCode::OK,
             "cutting a reference together with its own target as siblings must still be allowed"
+        );
+    }
+
+    /// Cutting a node whose port its group maps out of the group severs the mapping and takes the port
+    /// away from a reference to the group.
+    #[actix_web::test]
+    async fn test_cut_mapped_node_out_of_group_updates_the_ports_of_a_reference_to_it() {
+        use crate::test_helpers::{add_group_with_reference, port_names};
+        use opossum_core::core_optics::PortType;
+
+        let app_state = Data::new(AppState::default());
+        let (root_id, [_, _, b, r]) = {
+            let mut document = app_state.document.lock();
+            let root_id = document.scenery().node_attr().uuid();
+            (root_id, add_group_with_reference(&mut document))
+        };
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_copy_nodes)
+                .service(post_cut_nodes),
+        )
+        .await;
+
+        let req = test::TestRequest::post()
+            .uri("/copy_nodes")
+            .set_json(HashSet::from([b]))
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        let req = test::TestRequest::post()
+            .uri("/cut_nodes")
+            .set_json((root_id, (500.0, 500.0)))
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+
+        assert_eq!(
+            port_names(&app_state.document.lock(), r, &PortType::Output),
+            vec!["out_1"]
         );
     }
 }

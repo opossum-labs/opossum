@@ -5,7 +5,6 @@ use std::{
     sync::Arc,
 };
 
-use log::warn;
 use opossum_core::{
     error::OpmResult,
     opm_document::{OpmDocument, PositioningRun},
@@ -40,9 +39,7 @@ impl LiveDocument {
     ///
     /// The guard, which reads the document freely and raises its revision on mutable access.
     pub fn lock(&self) -> DocumentGuard<'_> {
-        let revised = self.0.lock();
-        let revision_at_lock = revised.revision;
-        DocumentGuard(revised, revision_at_lock)
+        DocumentGuard(self.0.lock())
     }
 }
 
@@ -54,10 +51,7 @@ impl Clone for LiveDocument {
 }
 
 /// Access to the locked live document, see [`LiveDocument`].
-///
-/// Holds the revision the document had when it was locked, so that dropping the guard can tell
-/// whether the document was changed through it.
-pub struct DocumentGuard<'a>(MutexGuard<'a, Revised>, u64);
+pub struct DocumentGuard<'a>(MutexGuard<'a, Revised>);
 
 impl DocumentGuard<'_> {
     /// Returns the positioning run of the document, made once per revision (see
@@ -90,26 +84,6 @@ impl DerefMut for DocumentGuard<'_> {
     fn deref_mut(&mut self) -> &mut OpmDocument {
         self.0.revision += 1;
         &mut self.0.document
-    }
-}
-
-impl Drop for DocumentGuard<'_> {
-    /// Updates the copy of its target's ports that every reference keeps, if the document was
-    /// changed through this guard: a change of a group's port mapping does not reach those copies by
-    /// itself (see `OpticGraph::refresh_reference_ports`). Does not count as a change.
-    fn drop(&mut self) {
-        if self.0.revision == self.1 {
-            return;
-        }
-        if let Err(e) = self
-            .0
-            .document
-            .scenery_mut()
-            .graph_mut()
-            .refresh_reference_ports()
-        {
-            warn!("Could not update the ports of the references: {e}");
-        }
     }
 }
 
