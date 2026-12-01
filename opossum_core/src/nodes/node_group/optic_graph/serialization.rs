@@ -184,6 +184,35 @@ impl OpticGraph {
         Ok(())
     }
 
+    /// Copies the ports of each referenced node into the references to it, in this graph and all
+    /// nested subgroups.
+    ///
+    /// A reference keeps a copy of the ports of the node it refers to. Mapping a port of a group changes
+    /// the group's ports but not that copy, so whoever edits a model calls this on its root afterwards.
+    /// A reference whose target is not found keeps the ports it has.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if a reference collected from the graph cannot be found again.
+    pub fn refresh_reference_ports(&mut self) -> OpmResult<()> {
+        let mut references = Vec::new();
+        self.collect_reference_node_ids(&mut references)?;
+        for (ref_uuid, target_uuid) in references {
+            let Ok(target) = self.node_recursive_mut(target_uuid) else {
+                continue;
+            };
+            let ports = target.ports();
+            if let Some(reference) = self
+                .node_recursive_mut(ref_uuid)?
+                .as_any_mut()
+                .downcast_mut::<NodeReference>()
+            {
+                reference.set_ports(ports);
+            }
+        }
+        Ok(())
+    }
+
     /// Collects the UUID and referenced UUID of every reference node in this graph and, recursively,
     /// in all nested subgroups.
     fn collect_reference_node_ids(&self, out: &mut Vec<(Uuid, Uuid)>) -> OpmResult<()> {
@@ -328,6 +357,56 @@ mod test {
         };
         assert_eq!(input_names, vec!["input_1".to_string()]);
         assert_eq!(output_names, vec!["output_1".to_string()]);
+        Ok(())
+    }
+
+    /// Regression test for issue #1375: a reference to a group did not take over a port mapped on the
+    /// group after the reference was made. Builds `graph { G { A, B }, H { ref -> G } }` with only
+    /// `A.output_1` mapped as `out_1`, maps `B.output_1` as `out_2`, and asserts that the refresh hands
+    /// the reference in the sibling group H both ports.
+    #[test]
+    fn refresh_reference_ports_takes_over_a_newly_mapped_port() -> OpmResult<()> {
+        let mut g = NodeGroup::new("G");
+        let a = g.add_node(Dummy::default())?;
+        let b = g.add_node(Dummy::default())?;
+        g.map_output_port(a, "output_1", "out_1")?;
+        let mut graph = OpticGraph::default();
+        let g_id = graph.add_node(g)?;
+        let mut h = NodeGroup::new("H");
+        let r = h.add_node(NodeReference::from_node(&graph.node(g_id)?)?)?;
+        graph.add_node(h)?;
+
+        graph
+            .node_recursive_mut(g_id)?
+            .as_any_mut()
+            .downcast_mut::<NodeGroup>()
+            .ok_or_else(|| OpossumError::Other("G is not a group".into()))?
+            .map_output_port(b, "output_1", "out_2")?;
+        graph.refresh_reference_ports()?;
+
+        let mut outputs = graph
+            .node_recursive(r, Uuid::nil())?
+            .0
+            .ports()
+            .names(&PortType::Output);
+        outputs.sort();
+        assert_eq!(outputs, vec!["out_1", "out_2"]);
+        Ok(())
+    }
+
+    /// A reference whose target is not in the graph keeps its ports, and the refresh does not fail.
+    #[test]
+    fn refresh_reference_ports_keeps_the_ports_of_a_dangling_reference() -> OpmResult<()> {
+        let mut graph = OpticGraph::default();
+        let missing = OpticRef::new(Box::new(Dummy::default()));
+        let r = graph.add_node(NodeReference::from_node(&missing)?)?;
+
+        graph.refresh_reference_ports()?;
+
+        assert_eq!(
+            graph.node(r)?.ports().names(&PortType::Output),
+            vec!["output_1"]
+        );
         Ok(())
     }
 }
