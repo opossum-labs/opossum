@@ -353,13 +353,16 @@ mod test {
     }
     /// A ray beyond the optic shape misses the splitter, whatever the analyzer does with it: a
     /// ray trace loses it, a ghost focus analysis lets it run on, unchanged. Only a ray that hits
-    /// is split.
+    /// is split. A ray trace warns once, naming the splitter and its port.
     #[test]
     fn rays_beyond_optic_shape_are_lost() -> OpmResult<()> {
-        let (transmitted, reflected) = ray_trace(
-            &mut placed_at_origin::<BeamSplitter>()?,
-            rays_at(&[12.4, 12.6])?,
-        )?;
+        let mut splitter = placed_at_origin::<BeamSplitter>()?;
+        testing_logger::setup();
+        let (transmitted, reflected) = ray_trace(&mut splitter, rays_at(&[12.4, 12.6])?)?;
+        crate::utils::test_helper::helper::check_logs(
+            log::Level::Warn,
+            vec![&one_of_two_rays_missed_at_input_1(&splitter)],
+        );
         assert_valid_energies(
             &transmitted,
             &[0.5],

@@ -191,22 +191,21 @@ impl AnalysisRayTrace for ThinMirror {
         };
         if let LightData::Geometric(mut rays) = data.clone() {
             let face = self.face_of_port(in_port)?;
-            let reflected = if let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() {
-                let mut reflected_rays = geometry.interact_with_rays(
-                    face,
-                    &mut rays,
-                    &Refraction(None),
-                    ReflectedPart::Main,
-                    *config.missed_surface_strategy(),
-                )?;
-                // The optical axis is placed by geometry alone; its energy does not decide where it runs.
-                if !config.is_positioning_run() {
-                    reflected_rays.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
-                }
-                reflected_rays
-            } else {
+            let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
                 return Err(OpossumError::Analysis("no surface found. Aborting".into()));
             };
+            let (mut reflected, lost) = geometry.interact_with_rays(
+                face,
+                &mut rays,
+                &Refraction(None),
+                ReflectedPart::Main,
+                *config.missed_surface_strategy(),
+            )?;
+            // The optical axis is placed by geometry alone; its energy does not decide where it runs.
+            if !config.is_positioning_run() {
+                reflected.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
+            }
+            self.warn_about_lost_light(in_port, &lost);
             let light_data = LightData::Geometric(reflected);
             let light_result = LightResult::from([(out_port.into(), light_data)]);
             Ok(light_result)

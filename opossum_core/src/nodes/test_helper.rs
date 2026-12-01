@@ -24,7 +24,10 @@ pub mod helper {
         nodes::{EnergyMeter, NodeGroup, SourcePort, ThinMirror},
         percent,
         properties::Proptype,
-        utils::geom_transformation::Isometry,
+        utils::{
+            geom_transformation::Isometry,
+            test_helper::helper::{assert_warned, check_logs},
+        },
     };
     use approx::assert_abs_diff_eq;
     use nalgebra::{Point2, Point3, Vector3};
@@ -113,9 +116,18 @@ pub mod helper {
         assert!(AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default()).is_err());
         Ok(())
     }
+    /// Return the warning a node gives when one of two rays of 1 J each reaching it at `input_1`
+    /// misses its surface.
+    pub fn one_of_two_rays_missed_at_input_1(node: &impl OpticNode) -> String {
+        format!(
+            "1 of 2 rays (1.000e0 J of 2.000e0 J) reaching '{}' ({}) at port 'input_1' missed its surface",
+            node.node_attr().name(),
+            node.node_attr().node_type()
+        )
+    }
     /// Assert that a ray inside a component's optic shape passes it and one just outside does
-    /// not: a ray trace loses it and warns about the loss, a ghost focus analysis lets it run past
-    /// unchanged.
+    /// not: a ray trace loses it, a ghost focus analysis lets it run past unchanged. Both warn,
+    /// naming the node, and a ray trace gives no other warning.
     ///
     /// The node is placed at the origin and bounded by the round default optic shape of 12.5 mm
     /// ([`default_optic_shape`]), whatever its own default. Both rays travel along z, 12.4 mm and
@@ -137,24 +149,14 @@ pub mod helper {
         let (inside, outside) = around_the_default_rim();
         let rays = || rays_along_z_from(&[inside, outside], nanometer!(1000.0));
         let mut node = make()?;
-        let warning = format!(
-            "Rays were lost at '{}' ({}): they ran outside its optic shape or fell below the energy threshold. Results might not be accurate.",
-            node.node_attr().name(),
-            node.node_attr().node_type()
-        );
+        let warning = one_of_two_rays_missed_at_input_1(&node);
         testing_logger::setup();
         let traced = AnalysisRayTrace::analyze(
             &mut node,
             LightResult::from([("input_1".into(), LightData::Geometric(rays()?))]),
             &RayTraceConfig::default(),
         )?;
-        testing_logger::validate(|logs| {
-            assert!(
-                logs.iter().any(|log| log.body == warning),
-                "a ray trace warns that it lost the ray outside: {:?}",
-                logs.iter().map(|log| &log.body).collect::<Vec<_>>()
-            );
-        });
+        check_logs(log::Level::Warn, vec![&warning]);
         let Some(LightData::Geometric(traced)) = traced.get("output_1") else {
             panic!("expected ray data at the output port");
         };
@@ -164,6 +166,7 @@ pub mod helper {
             [true, false],
             "a ray trace keeps the ray inside, loses the one outside"
         );
+        testing_logger::setup();
         let passed = AnalysisGhostFocus::analyze(
             &mut make()?,
             LightRays::from([("input_1".into(), vec![rays()?])]),
@@ -171,6 +174,7 @@ pub mod helper {
             &mut Vec::new(),
             0,
         )?;
+        assert_warned(&warning);
         let Some(beside) = passed
             .get("output_1")
             .and_then(|bundles| bundles.first())
@@ -188,7 +192,8 @@ pub mod helper {
         Ok(())
     }
     /// Assert that a reflecting component reflects a ray inside its optic shape and loses one
-    /// just outside, in a ray trace and in a ghost focus analysis alike.
+    /// just outside, in a ray trace and in a ghost focus analysis alike. A ray trace gives one
+    /// warning, naming the node.
     ///
     /// Both rays travel along z, 12.4 mm and 12.6 mm off the axis, around the default optic shape
     /// of 12.5 mm. A ray that misses a mirror or a grating has no reflected counterpart, whatever the
@@ -207,11 +212,17 @@ pub mod helper {
     >() -> OpmResult<()> {
         let (inside, outside) = around_the_default_rim();
         let rays = || rays_along_z_from(&[inside, outside], nanometer!(500.0));
+        let mut node = placed_at_origin::<T>()?;
+        testing_logger::setup();
         let traced = AnalysisRayTrace::analyze(
-            &mut placed_at_origin::<T>()?,
+            &mut node,
             LightResult::from([("input_1".into(), LightData::Geometric(rays()?))]),
             &RayTraceConfig::default(),
         )?;
+        check_logs(
+            log::Level::Warn,
+            vec![&one_of_two_rays_missed_at_input_1(&node)],
+        );
         let Some(LightData::Geometric(traced)) = traced.get("output_1") else {
             panic!("expected ray data at the output port");
         };

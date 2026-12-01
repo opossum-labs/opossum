@@ -288,7 +288,8 @@ pub trait Splitter: OpticNode {
     /// normal. On a body, the part transmitted into its material is not traced through it yet: it
     /// stops at the face. Light in the bore has to leave through the bore as well, at the face of
     /// the transmitted output; otherwise it hits the wall of the bore and stops. Either loss is
-    /// warned about if it carries energy.
+    /// warned about if it carries energy, as is light lost at the face (see
+    /// [`OpticNodeExt::warn_about_lost_light`]).
     ///
     /// # Arguments
     ///
@@ -340,7 +341,7 @@ pub trait Splitter: OpticNode {
                     .flatten()
             })
             .collect::<Vec<_>>();
-        let reflected = geometry.interact_with_rays(
+        let (reflected, lost_light) = geometry.interact_with_rays(
             face,
             &mut rays,
             &Refraction(None),
@@ -379,6 +380,7 @@ pub trait Splitter: OpticNode {
                 );
             }
         }
+        self.warn_about_lost_light(port_name, &lost_light);
         Ok((rays, reflected))
     }
     /// Splits the axis rays arriving at `port_name` on the surface for a positioning run.
@@ -429,7 +431,7 @@ pub trait Splitter: OpticNode {
                 "input optic surface not found".into(),
             ));
         };
-        let reflected = geometry.interact_with_rays(
+        let (reflected, _) = geometry.interact_with_rays(
             face,
             &mut transmitted,
             &SplittingConfig::Ratio(0.5),

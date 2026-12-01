@@ -1,4 +1,7 @@
-use uom::si::f64::{Angle, Length};
+use uom::si::{
+    energy::joule,
+    f64::{Angle, Length},
+};
 
 use crate::{
     analyzers::propagation_strategy::PropagationStrategy,
@@ -11,7 +14,7 @@ use crate::{
     },
     error::{OpmResult, OpossumError},
     geometry::{FaceIndex, Geometry, body::OPTIC_SHAPE},
-    light::{LightData, LightRays, LightResult, Rays, rays::ReflectedPart},
+    light::{LightData, LightRays, LightResult, LostLight, Rays, rays::ReflectedPart},
     material::{MATERIAL, Material},
     nodes::fluence_detector::Fluence,
     properties::{Proptype, proptype::AssetRef, validator::Validator},
@@ -356,13 +359,18 @@ pub trait OpticNodeExt {
         bundles: &mut [Rays],
         strategy: &dyn PropagationStrategy,
     ) -> OpmResult<()>;
-    /// Warn if rays were lost while passing this node and set its apodization warning.
+    /// Warn about the light of the beam lost at a surface of this node, once for each cause, and
+    /// set its apodization warning if any was lost.
+    ///
+    /// It is how the user learns which node and which surface lose light, so as to know where to
+    /// change the setup. A warning reads e.g. `12 of 1000 rays (3.100e-3 J of 4.000e-1 J) reaching
+    /// 'L1' (lens) at port 'input_1' missed its surface`.
     ///
     /// # Arguments
     ///
-    /// * `rays_before` - the number of valid rays that reached the node.
-    /// * `rays_after` - the number of valid rays that left it.
-    fn warn_about_lost_rays(&mut self, rays_before: usize, rays_after: usize);
+    /// * `port` - the port whose surface the light reached.
+    /// * `lost` - how much light arrived there and how much of it was lost.
+    fn warn_about_lost_light(&mut self, port: &str, lost: &LostLight);
 }
 
 /// Return the names of the one input and the one output port of `node`.
@@ -621,10 +629,9 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
                 "Cannot find surface: \"{optic_surf_name}\" of node: \"{node_name}\""
             )));
         };
-        let rays_before: usize = rays_bundle.iter().map(|r| r.nr_of_rays(true)).sum();
-        geometry.propagate_rays(face, rays_bundle, effect, part, backward, uuid, strategy)?;
-        let rays_after: usize = rays_bundle.iter().map(|r| r.nr_of_rays(true)).sum();
-        self.warn_about_lost_rays(rays_before, rays_after);
+        let lost =
+            geometry.propagate_rays(face, rays_bundle, effect, part, backward, uuid, strategy)?;
+        self.warn_about_lost_light(optic_surf_name, &lost);
         Ok(())
     }
 
@@ -823,14 +830,21 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
         Ok(())
     }
 
-    fn warn_about_lost_rays(&mut self, rays_before: usize, rays_after: usize) {
-        if rays_after < rays_before {
-            self.set_apodization_warning(true);
+    fn warn_about_lost_light(&mut self, port: &str, lost: &LostLight) {
+        let arrived = lost.arrived();
+        for (cause, amount) in lost.lost() {
             log::warn!(
-                "Rays were lost at '{}' ({}): they ran outside its optic shape or fell below the energy threshold. Results might not be accurate.",
+                "{} of {} rays ({:.3e} J of {:.3e} J) reaching '{}' ({}) at port '{port}' {cause}",
+                amount.rays(),
+                arrived.rays(),
+                amount.energy().get::<joule>(),
+                arrived.energy().get::<joule>(),
                 self.name(),
                 self.node_type()
             );
+        }
+        if lost.lost().next().is_some() {
+            self.set_apodization_warning(true);
         }
     }
 }

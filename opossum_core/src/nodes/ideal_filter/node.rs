@@ -217,12 +217,11 @@ impl AnalysisRayTrace for IdealFilter {
             ));
         };
         let mut rays = r.clone();
-        let rays_before = rays.nr_of_rays(true);
         let face = self.face_of_port(in_port)?;
         let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
             return Err(OpossumError::Analysis("no surface found. Aborting".into()));
         };
-        geometry.interact_with_rays(
+        let (_, lost) = geometry.interact_with_rays(
             face,
             &mut rays,
             &filter_type,
@@ -233,7 +232,7 @@ impl AnalysisRayTrace for IdealFilter {
         if !config.is_positioning_run() {
             rays.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
         }
-        self.warn_about_lost_rays(rays_before, rays.nr_of_rays(true));
+        self.warn_about_lost_light(in_port, &lost);
         let light_data = LightData::Geometric(rays);
         Ok(LightResult::from([(out_port.into(), light_data)]))
     }

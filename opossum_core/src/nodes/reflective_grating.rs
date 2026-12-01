@@ -336,13 +336,14 @@ impl AnalysisRayTrace for ReflectiveGrating {
             let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
                 return Err(OpossumError::Analysis("no surface found. Aborting".into()));
             };
-            let mut diffracted_rays = geometry.interact_with_rays(
+            let (mut diffracted_rays, lost) = geometry.interact_with_rays(
                 face,
                 &mut rays,
                 &diffraction,
                 ReflectedPart::Main,
                 *config.missed_surface_strategy(),
             )?;
+            self.warn_about_lost_light(in_port, &lost);
             if let Some(wavelength) = axis_wavelength
                 && diffracted_rays.nr_of_rays(true) == 0
             {
@@ -410,8 +411,10 @@ mod test {
     use crate::{
         analyzers::{RayTraceConfig, energy::EnergyConfig},
         core_optics::{NodeAttrExt, PortType, node_attr::NodePositioning},
-        degree, joule,
-        light::{Ray, Rays, spectrum_helper::create_he_ne_spec},
+        degree,
+        geometry::SurfaceGeometry,
+        joule,
+        light::{LightAmount, LossCause, Ray, Rays, spectrum_helper::create_he_ne_spec},
         millimeter, nanometer,
         nodes::test_helper::helper::*,
         utils::{geom_transformation::Isometry, test_helper::helper::check_logs},
@@ -684,8 +687,8 @@ mod test {
         assert_eq!(ray.position_history()[(0, 2)], millimeter!(-10.0));
         Ok(())
     }
-    /// An order the grating cannot diffract into lets no light out, and the analysis warns: at
-    /// normal incidence, 1740 lines/mm would send 1000 nm out at sin θ = 1.74.
+    /// An order the grating cannot diffract into lets no light out, and the analysis warns, naming
+    /// the grating: at normal incidence, 1740 lines/mm would send 1000 nm out at sin θ = 1.74.
     #[test]
     fn an_evanescent_order_lets_no_light_out() -> OpmResult<()> {
         let mut node = placed_at_origin::<ReflectiveGrating>()?;
@@ -693,7 +696,11 @@ mod test {
         let (_, diffracted) = diffracted_by(&mut node)?;
         check_logs(
             log::Level::Warn,
-            vec!["rays totally reflected or missed a surface"],
+            vec![&format!(
+                "1 of 1 rays (1.000e0 J of 1.000e0 J) reaching '{}' ({}) at port 'input_1' were stopped at its surface",
+                node.node_attr().name(),
+                node.node_attr().node_type()
+            )],
         );
         assert_eq!(diffracted.nr_of_rays(true), 0);
         Ok(())
@@ -712,6 +719,35 @@ mod test {
         let path = stopped[0].position_history_with_current();
         assert_eq!(path.nrows(), 2, "from its start to the grating");
         assert_relative_eq!(stopped[0].position().z.value, 0.0, epsilon = 1e-12);
+        Ok(())
+    }
+    /// The light of a ray an evanescent order stops is lost at the grating, stopped there, with
+    /// its energy on arrival: 1740 lines/mm cannot diffract 1000 nm into the first order.
+    #[test]
+    fn an_evanescent_order_stops_the_light_at_the_grating() -> OpmResult<()> {
+        let diffraction = Diffraction {
+            index: refr_index_vaccuum(),
+            grating_vector: 2. * PI * 1.74e6 * Vector3::x(),
+            order: 1,
+        };
+        let ray = Ray::new_collimated(
+            millimeter!(0.0, 0.0, -10.0),
+            nanometer!(1000.0),
+            joule!(1.0),
+        )?;
+        let mut rays = Rays::from(ray.clone());
+        let (_, lost) = Geometry::plane(None).interact_with_rays(
+            SurfaceGeometry::FACE,
+            &mut rays,
+            &diffraction,
+            ReflectedPart::Main,
+            MissedSurfaceStrategy::Stop,
+        )?;
+        assert_eq!(lost.arrived(), LightAmount::in_beam(&ray));
+        assert_eq!(
+            lost.lost().collect::<Vec<_>>(),
+            [(LossCause::Stopped, LightAmount::in_beam(&ray))]
+        );
         Ok(())
     }
 }

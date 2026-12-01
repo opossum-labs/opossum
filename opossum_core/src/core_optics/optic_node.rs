@@ -3,7 +3,6 @@
 
 use std::any::Any;
 
-use log::warn;
 use nalgebra::Point3;
 use uom::si::f64::{Angle, Length};
 use uuid::Uuid;
@@ -50,13 +49,10 @@ pub trait OpticNodeAny {
 /// This is the basic trait that must be implemented by all concrete optical components.
 pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
     /// Sets the apodization warning on nodes that have that attribute.
-    fn set_apodization_warning(&mut self, _apodized: bool) {
-        warn!(
-            "\"set_apodization_warning\" is not implemented for '{}' ({})",
-            self.name(),
-            self.node_type()
-        );
-    }
+    ///
+    /// Only detectors report it; every other node ignores it, so that generic code may set it on
+    /// any node that lost light.
+    fn set_apodization_warning(&mut self, _apodized: bool) {}
 
     /// Hook to store light data during analysis.
     ///
