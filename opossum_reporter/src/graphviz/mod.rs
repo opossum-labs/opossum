@@ -14,30 +14,28 @@ use std::{
     fs::{self, File},
     io::Write,
     path::Path,
-    process::Stdio,
 };
 use uom::si::length::meter;
 use uuid::Uuid;
 
 /// Returns the Graphviz header for the given top-level scenery.
-fn add_dot_header(scenery_name: &str, rankdir: &str) -> String {
+fn add_dot_header(rankdir: &str) -> String {
     let mut dot_string = String::from("digraph {\n\tfontsize = 10;\n");
     let _ = writeln!(dot_string, "\tcompound = true;");
     let _ = writeln!(dot_string, "\trankdir = \"{rankdir}\";");
-    let _ = writeln!(dot_string, "\tlabel=\"{scenery_name}\"");
-    let _ = writeln!(dot_string, "\tfontname=\"Courier-monospace\"");
+    let _ = writeln!(dot_string, "\tfontname=\"Courier\"");
     let _ = writeln!(
         dot_string,
-        "\tnode [fontname=\"Courier-monospace\" fontsize = 10]"
+        "\tnode [fontname=\"Courier\" fontsize = 10]"
     );
     let _ = writeln!(
         dot_string,
-        "\tedge [fontname=\"Courier-monospace\" fontsize = 10]\n"
+        "\tedge [fontname=\"Courier\" fontsize = 10]\n"
     );
     dot_string
 }
 
-/// Recursively resolves the endpoint string (`i<uuid>:"<port>"`) for a port connection.
+/// Recursively resolves the endpoint string (`i<uuid>:"<port>":<compass>`) for a port connection.
 fn resolve_port_endpoint(
     group: &NodeGroup,
     node_uuid: Uuid,
@@ -106,10 +104,18 @@ fn write_group_dot(group: &NodeGroup, rankdir: &str, out: &mut String) -> Report
         out.push_str(&dot_cell);
     }
     for conn in group.graph().connections() {
-        let src_edge_str =
-            resolve_port_endpoint(group, conn.src_id, &conn.src_port, PortType::Output)?;
-        let target_edge_str =
-            resolve_port_endpoint(group, conn.target_id, &conn.target_port, PortType::Input)?;
+        let src_edge_str = resolve_port_endpoint(
+            group,
+            conn.src_id,
+            &conn.src_port,
+            PortType::Output,
+        )?;
+        let target_edge_str = resolve_port_endpoint(
+            group,
+            conn.target_id,
+            &conn.target_port,
+            PortType::Input,
+        )?;
         let _ = writeln!(
             out,
             "  {src_edge_str} -> {target_edge_str} [label=\"{}\"]",
@@ -125,47 +131,25 @@ fn write_group_dot(group: &NodeGroup, rankdir: &str, out: &mut String) -> Report
 /// Returns an error if the graph traversal or DOT string generation fails.
 pub fn scenery_to_dot(scenery: &NodeGroup, rankdir: &str) -> ReporterResult<String> {
     let rankdir = if rankdir == "LR" { "LR" } else { "TB" };
-    let mut dot_string = add_dot_header(scenery.name(), rankdir);
+    let mut dot_string = add_dot_header(rankdir);
     write_group_dot(scenery, rankdir, &mut dot_string)?;
     dot_string.push_str("}\n");
     Ok(dot_string)
 }
 
-/// Converts a DOT string into an SVG string using the `dot` command-line utility.
+/// Converts a DOT string into an SVG string using the pure-Rust `graphviz-pure` engine.
 ///
 /// # Errors
-/// Returns an error if `dot` is not installed or execution fails.
+/// Returns an error if parsing the DOT syntax, laying out the graph, or SVG rendering fails.
 pub fn dot_to_svg(dot_string: &str) -> ReporterResult<String> {
-    let mut child = std::process::Command::new("dot")
-        .arg("-Tsvg:cairo")
-        .arg("-Kdot")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| {
-            ReporterError::Graphviz(format!(
-                "conversion to image failed: {e}. Maybe `graphviz` is not installed."
-            ))
-        })?;
+    let rendered = graphviz_pure::render_dot(dot_string, "dot", "svg")
+        .map_err(|e| ReporterError::Graphviz(format!("conversion to SVG failed: {e}")))?;
 
-    if let Some(child_stdin) = child.stdin.as_mut() {
-        child_stdin
-            .write_all(dot_string.as_bytes())
-            .map_err(|e| ReporterError::Graphviz(format!("conversion to image failed: {e}")))?;
-    } else {
-        return Err(ReporterError::Graphviz(
-            "could not set stdin for graphviz command".into(),
-        ));
+    for diag in rendered.diagnostics() {
+        log::warn!("Graphviz diagnostic: {diag:?}");
     }
 
-    let output = child
-        .wait_with_output()
-        .map_err(|e| ReporterError::Graphviz(format!("conversion to image failed: {e}")))?;
-
-    let svg_string = String::from_utf8(output.stdout)
-        .map_err(|e| ReporterError::Graphviz(format!("conversion to image failed: {e}")))?;
-    Ok(svg_string)
+    Ok(rendered.into_output())
 }
 
 /// Creates `scenery.dot` and `scenery.svg` in the specified directory.
