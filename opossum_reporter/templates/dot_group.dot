@@ -1,0 +1,15 @@
+{%- for item in items -%}
+{%- match item -%}
+{%- when DotItem::Node with (node_dot) -%}
+{{ node_dot|safe }}
+{%- when DotItem::Subgraph with (sub) -%}
+  subgraph i{{ sub.uuid }} {
+	label="{{ sub.label }}"
+	fontsize=8
+	cluster=true
+	{{ sub.content|safe }}}
+{%- endmatch -%}
+{%- endfor -%}
+{%- for edge in edges %}
+  {{ edge.src }} -> {{ edge.target }} [label="{{ edge.distance }}"]
+{%- endfor %}
