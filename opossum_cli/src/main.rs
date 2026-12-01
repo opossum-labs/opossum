@@ -33,7 +33,7 @@ fn opossum() -> Result<(), Box<dyn std::error::Error>> {
     let mut document = read_and_parse_model(&opossum_args.file_path)?;
 
     // create the dot file of the scenery (non-critical: only logs a warning on failure)
-    opossum_reporter::create_dot_file(document.scenery(), &opossum_args.report_directory)
+    opossum_reporter::create_scenery_svg(document.scenery(), &opossum_args.report_directory)
         .unwrap_or_else(|e| warn!("{e}"));
 
     let reports = document.analyze()?;

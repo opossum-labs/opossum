@@ -123,41 +123,33 @@ pub trait Dottable {
         output_port_num: usize,
     ) -> NodeLayout {
         let max_ports = input_port_num.max(output_port_num);
-
         let (num_cells, row_col_span) = if max_ports > 1 {
             ((max_ports + 1) * 2 + 1, max_ports * 2 + 1)
         } else {
             (7, 5)
         };
-
-        let node_name_chars = node_name.len().to_f64().unwrap();
+        let body_cells = num_cells - 2;
+        let node_name_chars = node_name.len().to_f64().unwrap_or(0.0);
         let min_width_from_ports = 16 * (max_ports * 2 + 1);
-        let min_width_from_name = (node_name_chars * 6.5).ceil().to_usize().unwrap();
-
-        let mut single_cell_size = if min_width_from_ports > min_width_from_name {
-            (min_width_from_ports + 20) / num_cells
-        } else {
-            (min_width_from_name + 20) / num_cells
-        };
-
-        if single_cell_size < 80 / (num_cells - 2) {
-            single_cell_size = 80 / (num_cells - 2);
-        }
-
-        let node_cell_size = single_cell_size * (num_cells - 2);
-
+        // Courier at 10pt has an exact advance width of 6.0pt per character; add 16pt horizontal padding.
+        let min_width_from_name = node_name_chars
+            .mul_add(6.0, 16.0)
+            .ceil()
+            .to_usize()
+            .unwrap_or(80);
+        let required_body_width = min_width_from_ports.max(min_width_from_name).max(80);
+        let single_cell_size = required_body_width.div_ceil(body_cells);
+        let node_cell_size = single_cell_size * body_cells;
         let input_port_start = if num_cells > 7 || max_ports > 1 {
             max_ports - input_port_num + 2
         } else {
             3
         };
-
         let output_port_start = if num_cells > 7 || max_ports > 1 {
             max_ports - output_port_num + 2
         } else {
             3
         };
-
         NodeLayout {
             node_cell_size,
             num_cells,
@@ -198,7 +190,6 @@ pub trait Dottable {
             (row == 0 || row == layout.num_cells - 1) && (col == 1 || col == layout.num_cells - 2);
         let is_side_middle =
             (col == 0 || col == layout.num_cells - 1) && (row == 1 || row == layout.num_cells - 2);
-
         if is_corner || is_side_middle {
             let size = (layout.node_cell_size - (layout.num_cells - 4) * 16) / 2;
             let (width, height) = if rankdir == "LR" {
@@ -214,10 +205,9 @@ pub trait Dottable {
                 )
             };
             return format!(
-                "<TD FIXEDSIZE=\"TRUE\" ALIGN=\"CENTER\" WIDTH=\"{width}\" HEIGHT=\"{height}\"> </TD>\n"
+                "<TD FIXEDSIZE=\"TRUE\" ALIGN=\"CENTER\" WIDTH=\"{width}\" HEIGHT=\"{height}\"></TD>\n"
             );
         }
-
         // Default inner spacer
         let (width, height) = if rankdir == "LR" {
             ("16", "16")
@@ -225,7 +215,7 @@ pub trait Dottable {
             ("16", "1")
         };
         format!(
-            "<TD FIXEDSIZE=\"TRUE\" ALIGN=\"CENTER\" WIDTH=\"{width}\" HEIGHT=\"{height}\"> </TD>\n"
+            "<TD FIXEDSIZE=\"TRUE\" ALIGN=\"CENTER\" WIDTH=\"{width}\" HEIGHT=\"{height}\"></TD>\n"
         )
     }
     /// Creates the respective table cell of the optical node, depending on the number of ports and orientation of the node
