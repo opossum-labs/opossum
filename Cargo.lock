@@ -6079,8 +6079,6 @@ dependencies = [
  "opossum_core",
  "plotters",
  "serde",
- "strum",
- "strum_macros",
  "tempfile",
  "testing_logger",
  "uom",

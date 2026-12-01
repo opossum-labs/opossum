@@ -31,7 +31,6 @@ use plotters::{
 };
 
 use std::{env::current_dir, f64::consts::PI, path::Path, path::PathBuf};
-use strum_macros::EnumIter;
 
 ///Enum to define the type of plot that should be created
 #[derive(Debug)]
@@ -2262,7 +2261,7 @@ impl From<&PlotParameters> for Plot {
 }
 
 ///Enum to hold all Arguments that are necessary to describe a plot
-#[derive(EnumIter, Debug, Clone)]
+#[derive(Debug, Clone)]
 pub enum PlotArgs {
     ///Label of the x axis. Holds a String
     XLabel(String),
