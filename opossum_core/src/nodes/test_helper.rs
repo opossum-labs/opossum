@@ -2,7 +2,7 @@
 pub mod helper {
     use crate::{
         analyzers::{
-            Analyzable, GhostFocusConfig, RayTraceConfig,
+            Analyzable, AnalyzerKind, GhostFocusConfig, RayTraceConfig,
             energy::{AnalysisEnergy, EnergyConfig},
             ghostfocus::AnalysisGhostFocus,
             raytrace::AnalysisRayTrace,
@@ -11,7 +11,8 @@ pub mod helper {
         coatings::{CoatingConstantR, CoatingType},
         core_optics::{
             NodeAttr, NodeAttrExt, OpticNode, OpticNodeExt, OpticPorts, OpticRef, PortType,
-            node_attr::NodePositioning, optic_surface::OpticSurface,
+            node_attr::NodePositioning, optic_node::APERTURE_LIMIT_NOTE,
+            optic_surface::OpticSurface,
         },
         error::{OpmResult, OpossumError},
         geometry::{
@@ -24,6 +25,7 @@ pub mod helper {
         nodes::{EnergyMeter, NodeGroup, SourcePort, ThinMirror},
         percent,
         properties::Proptype,
+        reporting::node_report::NodeReportResult,
         utils::{
             geom_transformation::Isometry,
             test_helper::helper::{assert_warned, check_logs},
@@ -255,9 +257,10 @@ pub mod helper {
     /// pass, in a ray trace and in a ghost focus analysis alike.
     ///
     /// Two rays travel along z, 5 mm and 20 mm off the axis. Within its default window, a square of
-    /// 25 mm, a detector records the one inside only and warns that the other was not recorded.
-    /// Set open, it records both. Either way both rays leave it valid, with their direction and
-    /// energy.
+    /// 25 mm, a detector records the one inside only, warns that the other was not recorded and
+    /// notes in its report of the ray trace that an optic shape limits the measurement. Set open,
+    /// it records both and notes nothing. Either way both rays leave it valid, with their direction
+    /// and energy.
     ///
     /// # Arguments
     ///
@@ -334,6 +337,19 @@ pub mod helper {
                     .any(|log| log.body.contains("were not recorded"));
                 assert_eq!(warned, bounded, "{context}: warning about unrecorded rays");
             });
+            let NodeReportResult::Report(report) =
+                detector.node_report("", AnalyzerKind::RayTrace)?
+            else {
+                panic!("{context}: the detector gives no report of the ray trace");
+            };
+            let noted = report
+                .notes()
+                .iter()
+                .any(|note| note.message == APERTURE_LIMIT_NOTE);
+            assert_eq!(
+                noted, bounded,
+                "{context}: report note about unrecorded rays"
+            );
 
             let output = AnalysisGhostFocus::analyze(
                 &mut detector,
