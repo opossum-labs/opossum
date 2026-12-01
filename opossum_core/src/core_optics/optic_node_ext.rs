@@ -1,7 +1,4 @@
-use uom::si::{
-    energy::joule,
-    f64::{Angle, Length},
-};
+use uom::si::f64::{Angle, Length};
 
 use crate::{
     analyzers::propagation_strategy::PropagationStrategy,
@@ -362,8 +359,9 @@ pub trait OpticNodeExt {
     /// Warn about the light of the beam lost at a surface of this node, once for each cause.
     ///
     /// It is how the user learns which node and which surface lose light, so as to know where to
-    /// change the setup. A warning reads e.g. `12 of 1000 rays (3.100e-3 J of 4.000e-1 J) reaching
-    /// 'L1' (lens) at port 'input_1' missed its surface`.
+    /// change the setup. A warning says what was lost (see [`LostLight::describe`]) and then where,
+    /// e.g. `12 of 1000 rays (3.100 mJ of 400.000 mJ) missed the surface at port 'input_1' of 'L1'
+    /// (lens)`.
     ///
     /// # Arguments
     ///
@@ -830,14 +828,9 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
     }
 
     fn warn_about_lost_light(&self, port: &str, lost: &LostLight) {
-        let arrived = lost.arrived();
-        for (cause, amount) in lost.lost() {
+        for what in lost.describe() {
             log::warn!(
-                "{} of {} rays ({:.3e} J of {:.3e} J) reaching '{}' ({}) at port '{port}' {cause}",
-                amount.rays(),
-                arrived.rays(),
-                amount.energy().get::<joule>(),
-                arrived.energy().get::<joule>(),
+                "{what} at port '{port}' of '{}' ({})",
                 self.name(),
                 self.node_type()
             );

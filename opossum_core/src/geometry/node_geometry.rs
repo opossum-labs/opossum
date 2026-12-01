@@ -426,7 +426,8 @@ impl Geometry {
     /// # Returns
     ///
     /// The light of the beam that arrived at the surface and how much of it was lost there, added
-    /// up over the bundles (see [`Geometry::interact_with_rays`]).
+    /// up over the bundles (see [`Geometry::interact_with_rays`]). What the analysis dropped at
+    /// the surface counts as [`LossCause::BelowThreshold`].
     ///
     /// # Errors
     ///
@@ -450,12 +451,13 @@ impl Geometry {
                 self.interact_with_rays(face, rays, effect, part, missed)?;
             lost += lost_here;
             reflected.set_node_origin_uuid(node);
-            strategy.on_surface_interaction(
+            let dropped = strategy.on_surface_interaction(
                 self.surface_of_mut(face)?,
                 rays,
                 reflected,
                 backward,
             )?;
+            lost.add_lost(LossCause::BelowThreshold, dropped);
         }
         bundles.extend_from_slice(self.surface_of_mut(face)?.get_rays_cache(backward));
         Ok(lost)
@@ -1549,6 +1551,26 @@ mod test {
             &RayTraceConfig::default(),
         )?;
         assert_lost(&lost, 3, &[(LossCause::Missed, 3)])
+    }
+    /// A coating that reflects everything leaves the transmitted ray without energy. A ray trace
+    /// drops it below its minimum energy per ray, and that light counts as lost at the surface.
+    #[test]
+    fn a_ray_trace_reports_the_light_it_drops_below_its_threshold() -> OpmResult<()> {
+        let all_reflected = CoatingConstantR::new(percent!(100.0))?.into();
+        let mut mirror = coated(Geometry::plane(None), all_reflected)?;
+        let mut bundles = vec![Rays::from(collimated_ray_along_z(nanometer!(1000.0))?)];
+        let lost = propagate(
+            &mut mirror,
+            SurfaceGeometry::FACE,
+            &mut bundles,
+            &RayTraceConfig::default(),
+        )?;
+        let found = lost
+            .lost()
+            .map(|(cause, amount)| (cause, amount.rays(), amount.energy()))
+            .collect::<Vec<_>>();
+        assert_eq!(found, [(LossCause::BelowThreshold, 1, joule!(0.0))]);
+        Ok(())
     }
     #[test]
     fn refraction_energy() -> OpmResult<()> {

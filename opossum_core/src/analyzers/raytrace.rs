@@ -9,7 +9,7 @@ use crate::{
     core_optics::{OpticNode, OpticNodeExt, node_attr::HasNodeAttr, optic_surface::OpticSurface},
     error::{OpmResult, OpossumError},
     gain::{ActiveScenario, PumpConfig, PumpScenario},
-    light::{LightResult, Rays, lightdata::ray_data_builder::RayDataBuilder},
+    light::{LightAmount, LightResult, Rays, lightdata::ray_data_builder::RayDataBuilder},
     material::Material,
     nodes::NodeGroup,
     picojoule,
@@ -317,13 +317,12 @@ impl PropagationStrategy for RayTraceConfig {
         rays: &mut Rays,
         _reflected_rays: Rays,
         _backward: bool,
-    ) -> OpmResult<()> {
+    ) -> OpmResult<LightAmount> {
         // The optical axis is placed by geometry alone; its energy does not decide where it runs.
         if self.positioning_run {
-            return Ok(());
+            return Ok(LightAmount::default());
         }
-        rays.invalidate_by_threshold_energy(self.min_energy_per_ray())?;
-        Ok(())
+        rays.invalidate_by_threshold_energy(self.min_energy_per_ray())
     }
 }
 /// Analyzer for (sequential) ray tracing

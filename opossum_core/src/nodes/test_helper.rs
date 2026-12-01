@@ -120,7 +120,7 @@ pub mod helper {
     /// misses its surface.
     pub fn one_of_two_rays_missed_at_input_1(node: &impl OpticNode) -> String {
         format!(
-            "1 of 2 rays (1.000e0 J of 2.000e0 J) reaching '{}' ({}) at port 'input_1' missed its surface",
+            "1 of 2 rays (1.000 J of 2.000 J) missed the surface at port 'input_1' of '{}' ({})",
             node.node_attr().name(),
             node.node_attr().node_type()
         )

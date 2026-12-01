@@ -5,9 +5,9 @@
 //! node can say where light of the beam was lost.
 use std::{collections::BTreeMap, fmt::Display, ops::AddAssign};
 
-use uom::si::f64::Energy;
+use uom::si::{energy::joule, f64::Energy};
 
-use crate::{joule, light::Ray};
+use crate::{joule, light::Ray, properties::proptype::format_value_with_prefix};
 
 /// How much light: a number of rays and their energy.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,16 +45,6 @@ impl LightAmount {
             energy: ray.energy(),
         }
     }
-    /// Return the number of rays.
-    #[must_use]
-    pub const fn rays(&self) -> usize {
-        self.rays
-    }
-    /// Return the energy of the rays.
-    #[must_use]
-    pub const fn energy(&self) -> Energy {
-        self.energy
-    }
 }
 
 impl AddAssign for LightAmount {
@@ -73,15 +63,18 @@ pub enum LossCause {
     TotallyReflected,
     /// The surface stopped the ray, e.g. in a diffraction order that does not exist.
     Stopped,
+    /// The ray fell below the minimum energy per ray of the analysis, which then dropped it.
+    BelowThreshold,
 }
 
 /// What happened to the rays, as the warning about them says it.
 impl Display for LossCause {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Missed => "missed its surface",
-            Self::TotallyReflected => "were totally reflected at its surface",
-            Self::Stopped => "were stopped at its surface",
+            Self::Missed => "missed the surface",
+            Self::TotallyReflected => "were totally reflected",
+            Self::Stopped => "were stopped",
+            Self::BelowThreshold => "fell below the minimum energy per ray and were dropped",
         })
     }
 }
@@ -110,8 +103,51 @@ impl LostLight {
             *self.lost.entry(cause).or_default() += amount;
         }
     }
+    /// Describe the light lost for each cause, one sentence each in the order of [`LossCause`],
+    /// without saying where, e.g. `12 of 1000 rays (3.100 mJ of 400.000 mJ) missed the surface`.
+    ///
+    /// The energy is what the rays carried on arrival. Rays dropped below the minimum energy per
+    /// ray carry almost none by then, so their sentence gives the number of rays only.
+    pub fn describe(&self) -> impl Iterator<Item = String> + '_ {
+        let text = |energy: Energy| {
+            format!(
+                "{}J",
+                format_value_with_prefix(energy.get::<joule>()).trim_start()
+            )
+        };
+        self.lost.iter().map(move |(&cause, amount)| {
+            let energy = if cause == LossCause::BelowThreshold {
+                String::new()
+            } else {
+                format!(
+                    " ({} of {})",
+                    text(amount.energy),
+                    text(self.arrived.energy)
+                )
+            };
+            format!(
+                "{} of {} rays{energy} {cause}",
+                amount.rays, self.arrived.rays
+            )
+        })
+    }
+}
+
+#[cfg(test)]
+impl LightAmount {
+    /// Return the number of rays.
+    pub const fn rays(&self) -> usize {
+        self.rays
+    }
+    /// Return the energy of the rays.
+    pub const fn energy(&self) -> Energy {
+        self.energy
+    }
+}
+
+#[cfg(test)]
+impl LostLight {
     /// Return how much light arrived at the surface.
-    #[must_use]
     pub const fn arrived(&self) -> LightAmount {
         self.arrived
     }
@@ -152,6 +188,32 @@ mod test {
                 rays: 1,
                 energy: joule!(2.0)
             }
+        );
+        Ok(())
+    }
+    /// Each cause is described in one sentence, with the energy on arrival in SI prefixes, except
+    /// for rays dropped below the minimum energy per ray, which carry almost none.
+    #[test]
+    fn each_loss_is_described_in_one_sentence() -> OpmResult<()> {
+        let tenth = LightAmount::in_beam(&ray_of(0.1)?);
+        let mut lost = LostLight::default();
+        for cause in [
+            LossCause::Missed,
+            LossCause::TotallyReflected,
+            LossCause::Stopped,
+            LossCause::BelowThreshold,
+        ] {
+            lost.add_arrived(tenth);
+            lost.add_lost(cause, tenth);
+        }
+        assert_eq!(
+            lost.describe().collect::<Vec<_>>(),
+            [
+                "1 of 4 rays (100.000 mJ of 400.000 mJ) missed the surface",
+                "1 of 4 rays (100.000 mJ of 400.000 mJ) were totally reflected",
+                "1 of 4 rays (100.000 mJ of 400.000 mJ) were stopped",
+                "1 of 4 rays fell below the minimum energy per ray and were dropped",
+            ]
         );
         Ok(())
     }

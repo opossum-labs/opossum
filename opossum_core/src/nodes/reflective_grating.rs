@@ -697,7 +697,7 @@ mod test {
         check_logs(
             log::Level::Warn,
             vec![&format!(
-                "1 of 1 rays (1.000e0 J of 1.000e0 J) reaching '{}' ({}) at port 'input_1' were stopped at its surface",
+                "1 of 1 rays (1.000 J of 1.000 J) were stopped at port 'input_1' of '{}' ({})",
                 node.node_attr().name(),
                 node.node_attr().node_type()
             )],

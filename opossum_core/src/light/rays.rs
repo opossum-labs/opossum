@@ -15,7 +15,7 @@ use crate::{
     error::{OpmResult, OpossumError},
     geometry::Rim,
     joule,
-    light::{Ray, RayMesh, RaySource, Spectrum},
+    light::{LightAmount, Ray, RayMesh, RaySource, Spectrum},
     meter, millimeter, nanometer,
     nodes::{
         fluence_detector::fluence_data::FluenceData,
@@ -881,7 +881,13 @@ impl Rays {
     }
     /// Invalidate all [`Ray`]s below a given energy threshold.
     ///
-    /// Sets all rays with an energy (per ray) below the given threshold to the `invalid` state.
+    /// Sets all valid rays with an energy (per ray) below the given threshold to the `invalid`
+    /// state.
+    ///
+    /// # Returns
+    ///
+    /// The light of the beam this dropped (see [`LightAmount::in_beam`]), so that the node can
+    /// warn about it.
     ///
     /// # Warnings
     ///
@@ -890,23 +896,29 @@ impl Rays {
     /// # Errors
     ///
     /// This function will return an error if the given energy threshold is not finite.
-    pub fn invalidate_by_threshold_energy(&mut self, min_energy_per_ray: Energy) -> OpmResult<()> {
+    pub fn invalidate_by_threshold_energy(
+        &mut self,
+        min_energy_per_ray: Energy,
+    ) -> OpmResult<LightAmount> {
+        let mut dropped = LightAmount::default();
         if min_energy_per_ray.is_sign_negative() {
             warn!("negative threshold energy given. Ray bundle unmodified.");
-            return Ok(());
+            return Ok(dropped);
         }
         if !min_energy_per_ray.is_finite() {
             return Err(OpossumError::Other(
                 "threshold energy must be finite".into(),
             ));
         }
-        let _ = self
+        for ray in self
             .ray_bundle
             .iter_mut()
-            .filter(|r| r.energy() < min_energy_per_ray)
-            .map(Ray::set_invalid)
-            .count();
-        Ok(())
+            .filter(|ray| ray.valid() && ray.energy() < min_energy_per_ray)
+        {
+            dropped += LightAmount::in_beam(ray);
+            ray.set_invalid();
+        }
+        Ok(dropped)
     }
     /// Returns the central wavelength of this [`Rays`].
     /// If the ray bundle is emtpy, `None` is returned.
@@ -1852,16 +1864,20 @@ mod test {
             vec!["negative threshold energy given. Ray bundle unmodified."],
         );
         assert!(rays.invalidate_by_threshold_energy(joule!(0.0)).is_ok());
-        let ray = Ray::new_collimated(millimeter!(0., 0., 0.), nanometer!(1053.0), joule!(1.0))?;
-        rays.add_ray(ray);
-        let ray = Ray::new_collimated(millimeter!(0., 0., 0.), nanometer!(1053.0), joule!(0.1))?;
-        rays.add_ray(ray);
-        rays.invalidate_by_threshold_energy(joule!(0.1))?;
+        let strong = Ray::new_collimated(millimeter!(0., 0., 0.), nanometer!(1053.0), joule!(1.0))?;
+        rays.add_ray(strong.clone());
+        let weak = Ray::new_collimated(millimeter!(0., 0., 0.), nanometer!(1053.0), joule!(0.1))?;
+        rays.add_ray(weak.clone());
+        // Each call returns the light it dropped; a ray dropped before is not dropped again.
+        let nothing = rays.invalidate_by_threshold_energy(joule!(0.1))?;
         assert_eq!(rays.nr_of_rays(true), 2);
-        rays.invalidate_by_threshold_energy(joule!(0.5))?;
+        assert_eq!(nothing, LightAmount::default());
+        let dropped = rays.invalidate_by_threshold_energy(joule!(0.5))?;
         assert_eq!(rays.nr_of_rays(true), 1);
-        rays.invalidate_by_threshold_energy(joule!(1.1))?;
+        assert_eq!(dropped, LightAmount::in_beam(&weak));
+        let dropped = rays.invalidate_by_threshold_energy(joule!(1.1))?;
         assert_eq!(rays.nr_of_rays(true), 0);
+        assert_eq!(dropped, LightAmount::in_beam(&strong));
         Ok(())
     }
     /// Rays outside a rim are invalidated with their energy, the others keep theirs; only a cut
