@@ -17,7 +17,7 @@ impl From<FluenceData> for Proptype {
     }
 }
 /// Struct to hold the fluence map information of a beam
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq, JsonSchema)]
 pub struct FluenceData {
     /// peak fluence of the beam
     #[schemars(with = "SiScalarSchema")]
