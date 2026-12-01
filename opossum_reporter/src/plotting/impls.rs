@@ -855,3 +855,254 @@ impl Plottable for Aperture {
         PlotType::Line2D(plt_params.clone())
     }
 }
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::plotting::PltBackEnd;
+    use nalgebra::{Point2, Vector3};
+    use opossum_core::{
+        apertures::{Aperture, ApertureType},
+        core_optics::hit_map::rays_hit_map::HitPoint,
+        distributions::position::Hexapolar,
+        joule,
+        light::{Rays, Spectrum},
+        millimeter, nanometer,
+        nodes::{
+            SpotDiagramData, WaveFrontMap,
+            ray_propagation_visualizer::{RayPositionHistories, RayPositionHistorySpectrum},
+        },
+        utils::geom_transformation::Isometry,
+    };
+    use std::path::Path;
+    use uom::si::f64::Length;
+    use uuid::Uuid;
+
+    #[test]
+    fn spectrum_plottable_renders_buffer() -> OpmResult<()> {
+        let mut spec = Spectrum::new(nanometer!(500.0)..nanometer!(520.0), nanometer!(1.0))?;
+        spec.add_lorentzian_peak(nanometer!(510.0), nanometer!(2.0), 1.0)?;
+
+        let img = spec.to_plot(Path::new("."), "unused", PltBackEnd::Buf)?;
+        assert!(img.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn aperture_plottable_all_shapes() -> OpmResult<()> {
+        let open = Aperture::default();
+        assert!(
+            open.to_plot(Path::new("."), "open", PltBackEnd::Buf)?
+                .is_none()
+        );
+
+        let circle = Aperture::new_circle(millimeter!(5.0), ApertureType::Hole, None)?;
+        assert!(
+            circle
+                .to_plot(Path::new("."), "circle", PltBackEnd::Buf)?
+                .is_some()
+        );
+
+        let rect = Aperture::new_rectangle(
+            millimeter!(4.0),
+            millimeter!(6.0),
+            ApertureType::Hole,
+            None,
+            None,
+        )?;
+        assert!(
+            rect.to_plot(Path::new("."), "rect", PltBackEnd::Buf)?
+                .is_some()
+        );
+
+        let poly = Aperture::new_polygon(
+            vec![
+                Point2::new(millimeter!(-1.0), millimeter!(-1.0)),
+                Point2::new(millimeter!(1.0), millimeter!(-1.0)),
+                Point2::new(millimeter!(0.0), millimeter!(1.0)),
+            ],
+            ApertureType::Hole,
+            None,
+            None,
+        )?;
+        assert!(
+            poly.to_plot(Path::new("."), "poly", PltBackEnd::Buf)?
+                .is_some()
+        );
+
+        let gauss = Aperture::new_gaussian(
+            (millimeter!(2.0), millimeter!(3.0)),
+            ApertureType::Hole,
+            None,
+            None,
+        )?;
+        assert!(
+            gauss
+                .to_plot(Path::new("."), "gauss", PltBackEnd::Buf)?
+                .is_some()
+        );
+
+        let stack = Aperture::new_stack(vec![circle, rect], ApertureType::Hole, None, None)?;
+        assert!(
+            stack
+                .to_plot(Path::new("."), "stack", PltBackEnd::Buf)?
+                .is_some()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn wavefront_map_plottable_0d_1d_and_2d() -> OpmResult<()> {
+        // 0D (empty) cannot be plotted -> returns Ok(None)
+        let wf_empty = WaveFrontMap::default();
+        assert!(
+            wf_empty
+                .to_plot(Path::new("."), "wf0", PltBackEnd::Buf)?
+                .is_none()
+        );
+
+        // 1D along x -> Line2D
+        let wf_1d_x = WaveFrontMap::new(
+            &MatrixXx3::from_row_slice(&[-1.0, 0.0, 0.1, 0.0, 0.0, 0.0, 1.0, 0.0, 0.1]),
+            nanometer!(1000.0),
+        )?;
+        let mut params_1d = PlotParameters::default();
+        wf_1d_x.add_plot_specific_params(&mut params_1d)?;
+        assert!(matches!(
+            wf_1d_x.get_plot_type(&params_1d),
+            PlotType::Line2D(_)
+        ));
+        assert!(
+            wf_1d_x
+                .to_plot(Path::new("."), "wf1x", PltBackEnd::Buf)?
+                .is_some()
+        );
+
+        // 1D along y -> Line2D
+        let wf_1d_y = WaveFrontMap::new(
+            &MatrixXx3::from_row_slice(&[0.0, -1.0, 0.2, 0.0, 0.0, 0.0, 0.0, 1.0, -0.2]),
+            nanometer!(1000.0),
+        )?;
+        assert!(
+            wf_1d_y
+                .to_plot(Path::new("."), "wf1y", PltBackEnd::Buf)?
+                .is_some()
+        );
+
+        // 2D grid -> ColorMesh
+        let wf_2d = WaveFrontMap::new(
+            &MatrixXx3::from_row_slice(&[
+                -1.0, -1.0, 0.0, 1.0, -1.0, 1e-4, -1.0, 1.0, -1e-4, 1.0, 1.0, 0.0,
+            ]),
+            nanometer!(1000.0),
+        )?;
+        let mut params_2d = PlotParameters::default();
+        wf_2d.add_plot_specific_params(&mut params_2d)?;
+        assert!(matches!(
+            wf_2d.get_plot_type(&params_2d),
+            PlotType::ColorMesh(_)
+        ));
+        assert!(
+            wf_2d
+                .to_plot(Path::new("."), "wf2d", PltBackEnd::Buf)?
+                .is_some()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fluence_hitmap_and_spot_diagram_plottable() -> OpmResult<()> {
+        // FluenceData
+        let mut rays = Rays::new_uniform_collimated(
+            nanometer!(1053.0),
+            joule!(1.0),
+            &Hexapolar::new(millimeter!(5.0), 3)?,
+        )?;
+        rays.attach_mesh()?;
+        let fluence = rays.calc_fluence_at_position(&Isometry::identity())?;
+        assert!(
+            fluence
+                .to_plot(Path::new("."), "fluence", PltBackEnd::Buf)?
+                .is_some()
+        );
+
+        // Empty HitMap -> None; populated HitMap -> Scatter2D image
+        let empty_hm = HitMap::default();
+        assert!(
+            empty_hm
+                .to_plot(Path::new("."), "hm_empty", PltBackEnd::Buf)?
+                .is_none()
+        );
+
+        let mut hm = HitMap::default();
+        let hit_point = HitPoint::new(
+            Point3::new(millimeter!(1.0), millimeter!(2.0), Length::default()),
+            joule!(0.5),
+        )?;
+        hm.add_to_hitmap(hit_point, 0, Uuid::new_v4(), None)?;
+        assert!(hm.to_plot(Path::new("."), "hm", PltBackEnd::Buf)?.is_some());
+
+        // Empty SpotDiagramData -> None
+        let empty_spot = SpotDiagramData::default();
+        assert!(
+            empty_spot
+                .to_plot(Path::new("."), "spot_empty", PltBackEnd::Buf)?
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ray_and_ghost_focus_histories_validation() -> OpmResult<()> {
+        // Empty histories return Ok(None)
+        let empty_ray_hist = RayPositionHistories {
+            rays_pos_history: vec![],
+            plot_view_direction: None,
+            ray_transparency: 1.0,
+        };
+        assert!(
+            empty_ray_hist
+                .to_plot(Path::new("."), "rh_empty", PltBackEnd::Buf)?
+                .is_none()
+        );
+
+        let empty_ghost = GhostFocusHistory::default();
+        assert!(
+            empty_ghost
+                .to_plot(Path::new("."), "gh_empty", PltBackEnd::Buf)?
+                .is_none()
+        );
+
+        // Non-empty RayPositionHistories without plot_view_direction must return an error
+        let ray_line = MatrixXx3::from_row_slice(&[
+            millimeter!(0.0),
+            millimeter!(0.0),
+            millimeter!(0.0),
+            millimeter!(0.0),
+            millimeter!(1.0),
+            millimeter!(10.0),
+        ]);
+        let hist =
+            RayPositionHistorySpectrum::new(vec![ray_line], nanometer!(1000.0), nanometer!(1.0))?;
+        let missing_dir = RayPositionHistories {
+            rays_pos_history: vec![hist],
+            plot_view_direction: None,
+            ray_transparency: 0.5,
+        };
+        assert!(
+            missing_dir
+                .to_plot(Path::new("."), "rh_err", PltBackEnd::Buf)
+                .is_err()
+        );
+
+        let valid_dir = RayPositionHistories {
+            plot_view_direction: Some(Vector3::new(1.0, 0.0, 0.0)),
+            ..missing_dir
+        };
+        assert!(
+            valid_dir
+                .to_plot(Path::new("."), "rh_ok", PltBackEnd::Buf)?
+                .is_some()
+        );
+        Ok(())
+    }
+}
