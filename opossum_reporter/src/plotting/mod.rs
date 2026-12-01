@@ -30,8 +30,7 @@ use plotters::{
     style::{BLACK, Color, IntoFont, RGBAColor, ShapeStyle, WHITE},
 };
 
-use std::{collections::HashMap, env::current_dir, f64::consts::PI, path::Path, path::PathBuf};
-use strum::IntoEnumIterator;
+use std::{env::current_dir, f64::consts::PI, path::Path, path::PathBuf};
 use strum_macros::EnumIter;
 
 ///Enum to define the type of plot that should be created
@@ -122,17 +121,16 @@ impl PlotType {
     /// - the plot can not be created inside the `create_plot()` method
     /// - the image buffer is too small
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn plot(&self, plt_series: &Vec<PlotSeries>) -> OpmResult<Option<RgbImage>> {
+    pub fn plot(&self, plt_series: &[PlotSeries]) -> OpmResult<Option<RgbImage>> {
         let params = self.get_plot_params();
         params.check_backend_file_ext_compatibility()?;
-        let path = params.get_fpath()?;
-        let mut plot = Plot::new(plt_series, params)?;
+        let path = params.get_fpath();
+        let mut plot = Plot::new(plt_series, params);
         if plot.auto_size {
             plot.auto_size();
         }
         plot.add_margin_to_figure_size(self);
-
-        match params.get_backend()? {
+        match params.get_backend() {
             PltBackEnd::Bitmap => {
                 let backend = BitMapBackend::new(&path, plot.fig_size).into_drawing_area();
                 self.create_plot(&backend, &mut plot);
@@ -1365,7 +1363,7 @@ pub trait Plottable {
 
         let mut plt_type = self.get_plot_type(&plt_params);
         let mut plt_series_opt =
-            self.get_plot_series(&mut plt_type, plt_params.get_legend_flag().unwrap_or(false))?;
+            self.get_plot_series(&mut plt_type, plt_params.get_legend_flag())?;
 
         if let Some(plt_series) = &mut plt_series_opt
             && plt_series.len() == 1
@@ -1664,420 +1662,221 @@ impl PlotBounds {
     }
 }
 
-/// Holds all necessary plot parameters in a Hashmap that contains a String-key and an [`PlotArgs`] argument.
+/// Holds all necessary plot parameters with strongly-typed fields and sensible defaults.
 #[derive(Debug, Clone)]
 pub struct PlotParameters {
-    params: HashMap<String, PlotArgs>,
+    backend: PltBackEnd,
+    x_label: String,
+    x_label_pos: LabelPos,
+    y_label: String,
+    y_label_pos: LabelPos,
+    cbar_label: String,
+    cbar_label_pos: LabelPos,
+    x_lim: Option<AxLims>,
+    y_lim: Option<AxLims>,
+    z_lim: Option<AxLims>,
+    axis_equal: bool,
+    plot_auto_size: bool,
+    expand_bounds: bool,
+    cmap: CGradient,
+    f_dir: PathBuf,
+    f_name: String,
+    plot_size: (u32, u32),
+    view_direction_3d: Vector3<f64>,
+    legend: bool,
 }
 
 impl Default for PlotParameters {
-    ///This method creates a new [`PlotParameters`] struct that is filled by default values
-    /// Default values are:
-    /// - `PlotArgs::Backend`: `PltBackEnd::BMP`
-    /// - `PlotArgs::XLabel`: `x`
-    /// - `PlotArgs::XLabelPos`: `LabelPos::Bottom`
-    /// - `PlotArgs::YLabel`: `y`
-    /// - `PlotArgs::YLabelPos`: `LabelPos::Left`
-    /// - `PlotArgs::CBarLabel`: `z value`
-    /// - `PlotArgs::CBarLabelPos`: `LabelPos::Right`
-    /// - `PlotArgs::XLim`: `None`
-    /// - `PlotArgs::YLim`: `None`
-    /// - `PlotArgs::ZLim`: `None`
-    /// - `PlotArgs::AxisEqual`: `true`
-    /// - `PlotArgs::ExpandBounds`: `true`
-    /// - `PlotArgs::CMap`: `colorous::TURBO`
-    /// - `PlotArgs::Color`: `RGBAColor(255, 0, 0, 1.)`
-    /// - `PlotArgs::FDir`: `current directory`
-    /// - `PlotArgs::FName`: `opossum_default_plot_{i}.png`. Here, i is chosen such that no file is overwritten, but a new file is generated
-    /// - `PlotArgs::PlotSize`: `(800, 800)`
-    /// # Returns
-    /// This method returns a new [`PlotParameters`] struct
-    /// # Panics
-    /// This method panics if the current working directory is invalid. See `std::env:current_dir()`
+    /// Creates a new [`PlotParameters`] struct filled with default values:
+    /// - `backend`: `PltBackEnd::Bitmap`
+    /// - `x_label`: `"x"` (`LabelPos::Bottom`)
+    /// - `y_label`: `"y"` (`LabelPos::Left`)
+    /// - `cbar_label`: `"z value"` (`LabelPos::Right`)
+    /// - `x_lim`, `y_lim`, `z_lim`: `None`
+    /// - `axis_equal`: `true`
+    /// - `plot_auto_size`: `false`
+    /// - `expand_bounds`: `true`
+    /// - `cmap`: `CGradient::default()` (`colorous::TURBO`)
+    /// - `f_dir`: current working directory
+    /// - `f_name`: `"opossum_default_plot_{i}.png"` (first unused index)
+    /// - `plot_size`: `(800, 800)`
+    /// - `view_direction_3d`: `Vector3::new(-1.0, -1.0, -1.0)`
+    /// - `legend`: `true`
     fn default() -> Self {
-        let mut plt_params = Self {
-            params: HashMap::new(),
-        };
-
-        //iterate over all enum variants and provide a default value for the argument of that variant
-        for plt_arg in PlotArgs::iter() {
-            match plt_arg {
-                PlotArgs::Backend(_) => plt_params
-                    .set(&PlotArgs::Backend(PltBackEnd::Bitmap))
-                    .unwrap(),
-                PlotArgs::XLabel(_) => plt_params.set(&PlotArgs::XLabel("x".into())).unwrap(),
-                PlotArgs::XLabelPos(_) => plt_params
-                    .set(&PlotArgs::XLabelPos(LabelPos::Bottom))
-                    .unwrap(),
-                PlotArgs::YLabel(_) => plt_params.set(&PlotArgs::YLabel("y".into())).unwrap(),
-                PlotArgs::YLabelPos(_) => plt_params
-                    .set(&PlotArgs::YLabelPos(LabelPos::Left))
-                    .unwrap(),
-                PlotArgs::CBarLabel(_) => plt_params
-                    .set(&PlotArgs::CBarLabel("z value".into()))
-                    .unwrap(),
-                PlotArgs::CBarLabelPos(_) => plt_params
-                    .set(&PlotArgs::CBarLabelPos(LabelPos::Right))
-                    .unwrap(),
-                PlotArgs::XLim(_) => plt_params.set(&PlotArgs::XLim(None)).unwrap(),
-                PlotArgs::YLim(_) => plt_params.set(&PlotArgs::YLim(None)).unwrap(),
-                PlotArgs::ZLim(_) => plt_params.set(&PlotArgs::ZLim(None)).unwrap(),
-                PlotArgs::AxisEqual(_) => plt_params.set(&PlotArgs::AxisEqual(true)).unwrap(),
-                PlotArgs::PlotAutoSize(_) => {
-                    plt_params.set(&PlotArgs::PlotAutoSize(false)).unwrap()
-                }
-                PlotArgs::ExpandBounds(_) => plt_params.set(&PlotArgs::ExpandBounds(true)).unwrap(),
-                PlotArgs::CMap(_) => plt_params
-                    .set(&PlotArgs::CMap(CGradient::default()))
-                    .unwrap(),
-                PlotArgs::FName(_) => {
-                    let (_, fname) = Self::create_unused_filename_dir();
-
-                    plt_params.set(&PlotArgs::FName(fname)).unwrap()
-                }
-                PlotArgs::PlotSize(_) => plt_params.set(&PlotArgs::PlotSize((800, 800))).unwrap(),
-                PlotArgs::FDir(_) => {
-                    let (current_dir, _) = Self::create_unused_filename_dir();
-
-                    plt_params.set(&PlotArgs::FDir(current_dir)).unwrap()
-                }
-                PlotArgs::ViewDirection3D(_) => plt_params
-                    .set(&PlotArgs::ViewDirection3D(Vector3::new(-1., -1., -1.)))
-                    .unwrap(),
-                PlotArgs::Legend(_) => plt_params.set(&PlotArgs::Legend(true)).unwrap(),
-            };
+        let (f_dir, f_name) = Self::create_unused_filename_dir();
+        Self {
+            backend: PltBackEnd::Bitmap,
+            x_label: "x".into(),
+            x_label_pos: LabelPos::Bottom,
+            y_label: "y".into(),
+            y_label_pos: LabelPos::Left,
+            cbar_label: "z value".into(),
+            cbar_label_pos: LabelPos::Right,
+            x_lim: None,
+            y_lim: None,
+            z_lim: None,
+            axis_equal: true,
+            plot_auto_size: false,
+            expand_bounds: true,
+            cmap: CGradient::default(),
+            f_dir,
+            f_name,
+            plot_size: (800, 800),
+            view_direction_3d: Vector3::new(-1.0, -1.0, -1.0),
+            legend: true,
         }
-
-        plt_params
     }
 }
 
 impl PlotParameters {
-    ///This method creates a new empty [`PlotParameters`] struct
-    /// # Returns
-    /// This method returns a new [`PlotParameters`] struct
-    #[must_use]
-    pub fn empty() -> Self {
-        Self {
-            params: HashMap::new(),
-        }
-    }
-
-    ///This method creates a default directory and default filename that is unused
-    /// # Returns
-    /// This method returns a (String, String) tuple with the first String being the directory and the second String being the filename
+    /// Creates a default directory and an unused default filename in the current working directory.
     fn create_unused_filename_dir() -> (PathBuf, String) {
-        let cur_dir = current_dir().unwrap().to_str().unwrap().to_owned() + "\\";
+        let cur_dir = current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let mut i = 0;
         loop {
-            let fpath = cur_dir.clone() + format!("opossum_default_plot_{i}.png").as_str();
-            let path = Path::new(&fpath);
-            if !path.exists() {
-                break;
+            let fname = format!("opossum_default_plot_{i}.png");
+            if !cur_dir.join(&fname).exists() {
+                return (cur_dir, fname);
             }
             i += 1;
         }
-        (
-            current_dir().unwrap(),
-            format!("opossum_default_plot_{i}.png"),
-        )
     }
 
-    ///This method creates a new [`PlotParameters`] struct and inserts the passed [`PlotArgs`]. The other [`PlotArgs`] are set to default
-    /// # Attributes
-    /// - `plt_args`: Vector of Plot Arguments
-    /// # Returns
-    /// This method returns a new [`PlotParameters`] struct
-    #[must_use]
-    pub fn new(plt_args: Vec<PlotArgs>) -> Self {
+    /// Creates a new [`PlotParameters`] struct and applies the passed [`PlotArgs`].
+    /// Other parameters remain at their default values.
+    ///
+    /// # Errors
+    /// Returns an error if any provided [`PlotArgs`] fails validation.
+    pub fn new(plt_args: &[PlotArgs]) -> OpmResult<Self> {
         let mut plt_params = Self::default();
-
         for plt_arg in plt_args {
-            plt_params.insert(&plt_arg);
+            plt_params.set(plt_arg)?;
         }
-        plt_params
+        Ok(plt_params)
     }
 
-    ///This method gets the x label which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<String>`] containing the label of the x axis
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_x_label(&self) -> OpmResult<String> {
-        if let Some(PlotArgs::XLabel(x_label)) = self.params.get("xlabel") {
-            Ok(x_label.clone())
-        } else {
-            Err(OpossumError::Other("xlabel argument not found!".into()))
-        }
+    /// Returns the x-axis label.
+    #[must_use]
+    pub fn get_x_label(&self) -> &str {
+        &self.x_label
     }
 
-    ///This method gets the y label which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<String>`] containing the label of the y axis
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_y_label(&self) -> OpmResult<String> {
-        if let Some(PlotArgs::YLabel(y_label)) = self.params.get("ylabel") {
-            Ok(y_label.clone())
-        } else {
-            Err(OpossumError::Other("ylabel argument not found!".into()))
-        }
+    /// Returns the y-axis label.
+    #[must_use]
+    pub fn get_y_label(&self) -> &str {
+        &self.y_label
     }
 
-    ///This method gets the position of the x label which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<LabelPos>`] containing the [`LabelPos`] of the x axis
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_3d_view(&self) -> OpmResult<Vector3<f64>> {
-        if let Some(PlotArgs::ViewDirection3D(view_vec)) = self.params.get("view3d") {
-            Ok(*view_vec)
-        } else {
-            Err(OpossumError::Other("view3d argument not found!".into()))
-        }
+    /// Returns the 3D view direction vector.
+    #[must_use]
+    pub const fn get_3d_view(&self) -> Vector3<f64> {
+        self.view_direction_3d
     }
 
-    ///This method gets the 3d view of a 3d plot which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<LabelPos>`] containing the [`LabelPos`] of the x axis
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_y_label_pos(&self) -> OpmResult<LabelPos> {
-        if let Some(PlotArgs::YLabelPos(y_label_pos)) = self.params.get("ylabelpos") {
-            Ok(*y_label_pos)
-        } else {
-            Err(OpossumError::Other("ylabelpos argument not found!".into()))
-        }
+    /// Returns the position of the y-axis label.
+    #[must_use]
+    pub const fn get_y_label_pos(&self) -> LabelPos {
+        self.y_label_pos
     }
 
-    ///This method gets the position of the y label which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<LabelPos>`] containing the [`LabelPos`] of the y axis
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_x_label_pos(&self) -> OpmResult<LabelPos> {
-        if let Some(PlotArgs::XLabelPos(x_label_pos)) = self.params.get("xlabelpos") {
-            Ok(*x_label_pos)
-        } else {
-            Err(OpossumError::Other("xlabelpos argument not found!".into()))
-        }
+    /// Returns the position of the x-axis label.
+    #[must_use]
+    pub const fn get_x_label_pos(&self) -> LabelPos {
+        self.x_label_pos
     }
 
-    ///This method gets the [`PltBackEnd`] which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<PltBackEnd>`] containing the variant of the backend struct
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_backend(&self) -> OpmResult<PltBackEnd> {
-        if let Some(PlotArgs::Backend(backend)) = self.params.get("backend") {
-            Ok(backend.clone())
-        } else {
-            Err(OpossumError::Other("backend argument not found!".into()))
-        }
+    /// Returns the configured [`PltBackEnd`].
+    #[must_use]
+    pub const fn get_backend(&self) -> &PltBackEnd {
+        &self.backend
     }
 
-    ///This method gets the [`CGradient`] which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<CGradient>`] containing the colorbar gradient information
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_cmap(&self) -> OpmResult<CGradient> {
-        if let Some(PlotArgs::CMap(cmap)) = self.params.get("cmap") {
-            Ok(*cmap)
-        } else {
-            Err(OpossumError::Other("cmap argument not found!".into()))
-        }
+    /// Returns the colorbar gradient [`CGradient`].
+    #[must_use]
+    pub const fn get_cmap(&self) -> CGradient {
+        self.cmap
     }
 
-    ///This method gets the label of the colorbar label which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<String>`] containing the colorbar label
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_cbar_label(&self) -> OpmResult<String> {
-        if let Some(PlotArgs::CBarLabel(cbar_label)) = self.params.get("cbarlabel") {
-            Ok(cbar_label.clone())
-        } else {
-            Err(OpossumError::Other("cbarlabel argument not found!".into()))
-        }
+    /// Returns the colorbar label.
+    #[must_use]
+    pub fn get_cbar_label(&self) -> &str {
+        &self.cbar_label
     }
 
-    ///This method gets the position of the colorbar which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<LabelPos>`] containing the [`LabelPos`]
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_cbar_label_pos(&self) -> OpmResult<LabelPos> {
-        if let Some(PlotArgs::CBarLabelPos(cbar_label_pos)) = self.params.get("cbarlabelpos") {
-            Ok(*cbar_label_pos)
-        } else {
-            Err(OpossumError::Other(
-                "cbarlabelpos argument not found!".into(),
-            ))
-        }
+    /// Returns the position of the colorbar label.
+    #[must_use]
+    pub const fn get_cbar_label_pos(&self) -> LabelPos {
+        self.cbar_label_pos
     }
 
-    ///This method gets the file name which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<String>`] containing the file name
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_fname(&self) -> OpmResult<String> {
-        if let Some(PlotArgs::FName(fname)) = self.params.get("fname") {
-            Ok(fname.clone())
-        } else {
-            Err(OpossumError::Other("fpath argument not found!".into()))
-        }
+    /// Returns the output file name.
+    #[must_use]
+    pub fn get_fname(&self) -> &str {
+        &self.f_name
     }
 
-    ///This method gets the file path which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<String>`] containing the file path
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    /// # Panics
-    /// This method panics if the path cannot be casted to a str
-    pub fn get_fpath(&self) -> OpmResult<PathBuf> {
-        let fdir = self.get_fdir()?;
-        let fname = self.get_fname()?;
-
-        Ok(fdir.join(fname))
+    /// Returns the full output file path (`f_dir.join(f_name)`).
+    #[must_use]
+    pub fn get_fpath(&self) -> PathBuf {
+        self.f_dir.join(&self.f_name)
     }
 
-    ///This method gets the file directory which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<String>`] containing the file directory
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_fdir(&self) -> OpmResult<PathBuf> {
-        if let Some(PlotArgs::FDir(fdir)) = self.params.get("fdir") {
-            Ok(fdir.clone())
-        } else {
-            Err(OpossumError::Other("fdir argument not found!".into()))
-        }
+    /// Returns the output directory.
+    #[must_use]
+    pub fn get_fdir(&self) -> &Path {
+        &self.f_dir
     }
 
-    ///This method gets the x limit which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<Option<AxLims>>`] with the min and max of the x values as f64
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_xlim(&self) -> OpmResult<Option<AxLims>> {
-        if let Some(PlotArgs::XLim(xlim)) = self.params.get("xlim") {
-            Ok(*xlim)
-        } else {
-            Err(OpossumError::Other("xlim argument not found!".into()))
-        }
+    /// Returns the x-axis limits.
+    #[must_use]
+    pub const fn get_xlim(&self) -> Option<AxLims> {
+        self.x_lim
     }
 
-    ///This method gets the y limit which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<Option<AxLims>>`] with the min and max of the y values as f64
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_ylim(&self) -> OpmResult<Option<AxLims>> {
-        if let Some(PlotArgs::YLim(ylim)) = self.params.get("ylim") {
-            Ok(*ylim)
-        } else {
-            Err(OpossumError::Other("ylim argument not found!".into()))
-        }
+    /// Returns the y-axis limits.
+    #[must_use]
+    pub const fn get_ylim(&self) -> Option<AxLims> {
+        self.y_lim
     }
 
-    ///This method gets the z limit which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<Option<AxLims>>`] with the min and max of the z values as f64
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_zlim(&self) -> OpmResult<Option<AxLims>> {
-        if let Some(PlotArgs::ZLim(zlim)) = self.params.get("zlim") {
-            Ok(*zlim)
-        } else {
-            Err(OpossumError::Other("zlim argument not found!".into()))
-        }
+    /// Returns the z-axis limits.
+    #[must_use]
+    pub const fn get_zlim(&self) -> Option<AxLims> {
+        self.z_lim
     }
 
-    ///This method gets the flag which defines whether the plot axis should have the same range
-    /// # Returns
-    /// This method returns an [`OpmResult<bool>`] with the min and max of the z values as f64
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_axis_equal_flag(&self) -> OpmResult<bool> {
-        if let Some(PlotArgs::AxisEqual(equal)) = self.params.get("axisequal") {
-            Ok(*equal)
-        } else {
-            Err(OpossumError::Other("axisequal argument not found!".into()))
-        }
+    /// Returns whether equal axis scaling is enabled.
+    #[must_use]
+    pub const fn get_axis_equal_flag(&self) -> bool {
+        self.axis_equal
     }
 
-    ///This method gets the flag which defines whether the plot size should be set automatically
-    /// # Returns
-    /// This method returns an [`OpmResult<bool>`] with the min and max of the z values as f64
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_auto_size_flag(&self) -> OpmResult<bool> {
-        if let Some(PlotArgs::PlotAutoSize(equal)) = self.params.get("plotautosize") {
-            Ok(*equal)
-        } else {
-            Err(OpossumError::Other(
-                "plotautosize argument not found!".into(),
-            ))
-        }
+    /// Returns whether automatic plot sizing is enabled.
+    #[must_use]
+    pub const fn get_auto_size_flag(&self) -> bool {
+        self.plot_auto_size
     }
 
-    ///This method gets the flag which defines whether the plot axis should expand, such that the values do not lie on the boundary
-    /// # Returns
-    /// This method returns an [`OpmResult<bool>`] with the min and max of the z values as f64
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_expand_bounds_flag(&self) -> OpmResult<bool> {
-        if let Some(PlotArgs::ExpandBounds(expand)) = self.params.get("expandbounds") {
-            Ok(*expand)
-        } else {
-            Err(OpossumError::Other(
-                "expandbounds argument not found!".into(),
-            ))
-        }
+    /// Returns whether axis limits should be expanded by a margin.
+    #[must_use]
+    pub const fn get_expand_bounds_flag(&self) -> bool {
+        self.expand_bounds
     }
 
-    ///This method gets the image size which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<(u32, u32)>`] with the width and height in number of pixels as u32 of the actual plot area
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_plotsize(&self) -> OpmResult<(u32, u32)> {
-        if let Some(PlotArgs::PlotSize(plotsize)) = self.params.get("plotsize") {
-            Ok(*plotsize)
-        } else {
-            Err(OpossumError::Other("plotsize argument not found!".into()))
-        }
+    /// Returns the plot dimensions `(width, height)` in pixels.
+    #[must_use]
+    pub const fn get_plotsize(&self) -> (u32, u32) {
+        self.plot_size
     }
 
-    ///This method gets the legend flag which is stored in the [`PlotParameters`]
-    /// # Returns
-    /// This method returns an [`OpmResult<bool>`] with the legend flag that decides if the legend is shown or not
-    /// # Errors
-    /// This method throws an error if the argument is not found
-    pub fn get_legend_flag(&self) -> OpmResult<bool> {
-        if let Some(PlotArgs::Legend(legend)) = self.params.get("legend") {
-            Ok(*legend)
-        } else {
-            Err(OpossumError::Other("legend argument not found!".into()))
-        }
-    }
-
-    fn check_if_set(&self, plt_arg: &PlotArgs) -> bool {
-        let mut found = false;
-        for param_val in self.params.values() {
-            if std::mem::discriminant(param_val) == std::mem::discriminant(plt_arg) {
-                found = true;
-                break;
-            }
-        }
-        found
+    /// Returns whether the legend should be displayed.
+    #[must_use]
+    pub const fn get_legend_flag(&self) -> bool {
+        self.legend
     }
 
     fn check_ax_lim_validity(ax_lim_opt: Option<&AxLims>) -> bool {
-        ax_lim_opt.as_ref().is_none_or(|lim| lim.check_validity())
+        ax_lim_opt.is_none_or(|args| AxLims::check_validity(*args))
     }
 
     fn check_plot_arg_validity(plt_arg: &PlotArgs) -> bool {
@@ -2091,149 +1890,82 @@ impl PlotParameters {
             PlotArgs::XLim(lim_opt) | PlotArgs::YLim(lim_opt) | PlotArgs::ZLim(lim_opt) => {
                 Self::check_ax_lim_validity(lim_opt.as_ref())
             }
-            PlotArgs::PlotSize(plotsize) => !(plotsize.0 == 0 || plotsize.1 == 0),
-            PlotArgs::FDir(fdir) => Path::new(fdir).exists(),
+            PlotArgs::PlotSize(plotsize) => plotsize.0 > 0 && plotsize.1 > 0,
+            PlotArgs::FDir(fdir) => fdir.exists(),
             PlotArgs::FName(fname) => {
-                Self::check_file_ext_validity(fname, vec!["jpg", "png", "bmp", "svg"])
+                Self::check_file_ext_validity(fname, &["jpg", "png", "bmp", "svg"])
             }
-            // labels, color and gradient are irrelevant to check.
-            //cross check of backend and full file path is done later, as a change would otherwise always result in an error.
             _ => true,
         }
     }
 
-    fn check_file_ext_validity(fname: &str, valid_exts: Vec<&str>) -> bool {
-        let mut valid = false;
-        for valid_ext in valid_exts {
-            if std::path::Path::new(fname)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case(valid_ext))
-            {
-                valid = true;
-                break;
-            }
-        }
-        valid
+    fn check_file_ext_validity(fname: &str, valid_exts: &[&str]) -> bool {
+        Path::new(fname)
+            .extension()
+            .is_some_and(|ext| valid_exts.iter().any(|v| ext.eq_ignore_ascii_case(v)))
     }
 
-    fn get_plt_arg_key(plt_arg: &PlotArgs) -> String {
-        match plt_arg {
-            PlotArgs::XLabel(_) => "xlabel".to_owned(),
-            PlotArgs::YLabel(_) => "ylabel".to_owned(),
-            PlotArgs::XLabelPos(_) => "xlabelpos".to_owned(),
-            PlotArgs::YLabelPos(_) => "ylabelpos".to_owned(),
-            PlotArgs::CMap(_) => "cmap".to_owned(),
-            PlotArgs::XLim(_) => "xlim".to_owned(),
-            PlotArgs::YLim(_) => "ylim".to_owned(),
-            PlotArgs::ZLim(_) => "zlim".to_owned(),
-            PlotArgs::AxisEqual(_) => "axisequal".to_owned(),
-            PlotArgs::PlotAutoSize(_) => "plotautosize".to_owned(),
-            PlotArgs::ExpandBounds(_) => "expandbounds".to_owned(),
-            PlotArgs::PlotSize(_) => "plotsize".to_owned(),
-            PlotArgs::CBarLabelPos(_) => "cbarlabelpos".to_owned(),
-            PlotArgs::CBarLabel(_) => "cbarlabel".to_owned(),
-            PlotArgs::FDir(_) => "fdir".to_owned(),
-            PlotArgs::FName(_) => "fname".to_owned(),
-            PlotArgs::Backend(_) => "backend".to_owned(),
-            PlotArgs::ViewDirection3D(_) => "view3d".to_owned(),
-            PlotArgs::Legend(_) => "legend".to_owned(),
-        }
-    }
-
-    ///This method sets a plot argument ([`PlotArgs`]) to [`PlotParameters`]
-    /// # Attributes
-    /// - `plt_arg`: plot argument [`PlotArgs`]
+    /// Validates and sets a [`PlotArgs`] value on this [`PlotParameters`] instance.
+    ///
     /// # Errors
-    /// This function errors if the plot argument is not valid
-    /// # Returns
-    /// This method returns a mutable reference to the changed [`PlotParameters`]
+    /// Returns an error if the argument value fails validation.
     pub fn set(&mut self, plt_arg: &PlotArgs) -> OpmResult<&mut Self> {
-        let key = Self::get_plt_arg_key(plt_arg);
-        if Self::check_plot_arg_validity(plt_arg) {
-            if self.check_if_set(plt_arg) {
-                self.params.remove_entry(&key);
-            }
-            self.insert(plt_arg);
-            Ok(self)
-        } else {
-            Err(OpossumError::Other(format!(
+        if !Self::check_plot_arg_validity(plt_arg) {
+            return Err(OpossumError::Other(format!(
                 "Parameter of plot argument \"{plt_arg:?}\" is invalid and could not be set!"
-            )))
+            )));
         }
+        match plt_arg {
+            PlotArgs::XLabel(v) => v.clone_into(&mut self.x_label),
+            PlotArgs::YLabel(v) => v.clone_into(&mut self.y_label),
+            PlotArgs::XLabelPos(v) => self.x_label_pos = *v,
+            PlotArgs::YLabelPos(v) => self.y_label_pos = *v,
+            PlotArgs::CMap(v) => self.cmap = *v,
+            PlotArgs::XLim(v) => self.x_lim = *v,
+            PlotArgs::YLim(v) => self.y_lim = *v,
+            PlotArgs::ZLim(v) => self.z_lim = *v,
+            PlotArgs::AxisEqual(v) => self.axis_equal = *v,
+            PlotArgs::PlotAutoSize(v) => self.plot_auto_size = *v,
+            PlotArgs::ExpandBounds(v) => self.expand_bounds = *v,
+            PlotArgs::PlotSize(v) => self.plot_size = *v,
+            PlotArgs::CBarLabelPos(v) => self.cbar_label_pos = *v,
+            PlotArgs::CBarLabel(v) => v.clone_into(&mut self.cbar_label),
+            PlotArgs::FDir(v) => v.clone_into(&mut self.f_dir),
+            PlotArgs::FName(v) => v.clone_into(&mut self.f_name),
+            PlotArgs::Backend(v) => self.backend = v.clone(),
+            PlotArgs::ViewDirection3D(v) => self.view_direction_3d = *v,
+            PlotArgs::Legend(v) => self.legend = *v,
+        }
+        Ok(self)
     }
-    /// This method checks if compatibility between the chosen [`PltBackEnd`] and the file extension
-    /// # Attributes
-    /// - `path_fname`: name of the file
-    /// - `backend`: backend to plot with. See [`PltBackEnd`]
-    /// # Returns
-    /// Returns a tuple consisting of a boolean and a potential error message
-    /// The boolean is true if the backend and fname are compatible. False if not
+
+    /// Checks compatibility between the chosen [`PltBackEnd`] and the configured file extension.
+    ///
+    /// # Errors
+    /// Returns an error if the file extension does not match the selected backend.
     #[cfg(not(target_arch = "wasm32"))]
     fn check_backend_file_ext_compatibility(&self) -> OpmResult<()> {
-        let backend = self.get_backend()?;
-        let path_fname = self.get_fname()?;
-
-        match backend {
+        match self.backend {
             PltBackEnd::Bitmap => {
-                if std::path::Path::new(&path_fname)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
-                    || std::path::Path::new(&path_fname)
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("bmp"))
-                    || std::path::Path::new(&path_fname)
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("jpg"))
-                {
+                if Self::check_file_ext_validity(&self.f_name, &["png", "bmp", "jpg"]) {
                     Ok(())
                 } else {
-                    Err(OpossumError::Other("Incompatible file extension for DrawingBackend: BitmapBackend! Choose \".jpg\", \".bmp\" or \".png\" for this type of backend!".into()))
+                    Err(OpossumError::Other(
+                        "Incompatible file extension for DrawingBackend: BitmapBackend! Choose \".jpg\", \".bmp\" or \".png\" for this type of backend!".into(),
+                    ))
                 }
             }
             PltBackEnd::SVG => {
-                if std::path::Path::new(&path_fname)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
-                {
+                if Self::check_file_ext_validity(&self.f_name, &["svg"]) {
                     Ok(())
                 } else {
-                    Err(OpossumError::Other("Incompatible file extension for DrawingBackend: SVGBackend! Choose \".svg\"for this type of backend!".into()))
+                    Err(OpossumError::Other(
+                        "Incompatible file extension for DrawingBackend: SVGBackend! Choose \".svg\" for this type of backend!".into(),
+                    ))
                 }
             }
             PltBackEnd::Buf => Ok(()),
         }
-    }
-
-    fn insert(&mut self, plt_arg: &PlotArgs) {
-        match plt_arg {
-            PlotArgs::XLabel(_) => self.params.insert("xlabel".to_owned(), plt_arg.clone()),
-            PlotArgs::YLabel(_) => self.params.insert("ylabel".to_owned(), plt_arg.clone()),
-            PlotArgs::XLabelPos(_) => self.params.insert("xlabelpos".to_owned(), plt_arg.clone()),
-            PlotArgs::YLabelPos(_) => self.params.insert("ylabelpos".to_owned(), plt_arg.clone()),
-            PlotArgs::CMap(_) => self.params.insert("cmap".to_owned(), plt_arg.clone()),
-            PlotArgs::XLim(_) => self.params.insert("xlim".to_owned(), plt_arg.clone()),
-            PlotArgs::YLim(_) => self.params.insert("ylim".to_owned(), plt_arg.clone()),
-            PlotArgs::ZLim(_) => self.params.insert("zlim".to_owned(), plt_arg.clone()),
-            PlotArgs::AxisEqual(_) => self.params.insert("axisequal".to_owned(), plt_arg.clone()),
-            PlotArgs::PlotAutoSize(_) => self
-                .params
-                .insert("plotautosize".to_owned(), plt_arg.clone()),
-            PlotArgs::ExpandBounds(_) => self
-                .params
-                .insert("expandbounds".to_owned(), plt_arg.clone()),
-            PlotArgs::PlotSize(_) => self.params.insert("plotsize".to_owned(), plt_arg.clone()),
-            PlotArgs::CBarLabelPos(_) => self
-                .params
-                .insert("cbarlabelpos".to_owned(), plt_arg.clone()),
-            PlotArgs::CBarLabel(_) => self.params.insert("cbarlabel".to_owned(), plt_arg.clone()),
-            PlotArgs::FDir(_) => self.params.insert("fdir".to_owned(), plt_arg.clone()),
-            PlotArgs::FName(_) => self.params.insert("fname".to_owned(), plt_arg.clone()),
-            PlotArgs::Backend(_) => self.params.insert("backend".to_owned(), plt_arg.clone()),
-            PlotArgs::ViewDirection3D(_) => {
-                self.params.insert("view3d".to_owned(), plt_arg.clone())
-            }
-            PlotArgs::Legend(_) => self.params.insert("legend".to_owned(), plt_arg.clone()),
-        };
     }
 }
 
@@ -2325,10 +2057,11 @@ impl Plot {
     /// This function returns a [`Plot`] struct
     /// # Errors
     /// This method returns an error the [`Plot`] can not be created from [`PlotParameters`].
-    pub fn new(plt_series: &Vec<PlotSeries>, plt_params: &PlotParameters) -> OpmResult<Self> {
-        let mut plot = Self::try_from(plt_params)?;
+    #[must_use]
+    pub fn new(plt_series: &[PlotSeries], plt_params: &PlotParameters) -> Self {
+        let mut plot = Self::from(plt_params);
         plot.add_plot_series(plt_series, false);
-        Ok(plot)
+        plot
     }
 
     fn add_margin_to_figure_size(&mut self, plt_type: &PlotType) {
@@ -2369,17 +2102,17 @@ impl Plot {
     /// # Attributes
     /// - `plt_series_vec`: Vector of [`PlotSeries`] structs that should be added
     /// - `define_bounds`: flag to define if the plot boundaries should be updated according to the new plots series data. true to re-evaluate, false otherwise
-    pub fn add_plot_series(&mut self, plt_series_vec: &Vec<PlotSeries>, join_bounds: bool) {
+    pub fn add_plot_series(&mut self, plt_series: &[PlotSeries], join_bounds: bool) {
         if let Some(stored_plt_series) = &mut self.pl_series {
-            for plt_series in plt_series_vec {
+            for plt_series in plt_series {
                 stored_plt_series.push(plt_series.clone());
             }
         } else {
-            self.pl_series = Some(plt_series_vec.clone());
+            self.pl_series = Some(plt_series.to_vec());
         }
 
         let mut bounds = PlotBounds::default();
-        for plt_series in plt_series_vec {
+        for plt_series in plt_series {
             bounds.join(&plt_series.define_data_based_axes_bounds(self.expand_bounds));
         }
         if join_bounds {
@@ -2498,46 +2231,33 @@ impl Plot {
     }
 }
 
-impl TryFrom<&PlotParameters> for Plot {
-    type Error = OpossumError;
-    fn try_from(plt_params: &PlotParameters) -> OpmResult<Self> {
-        let cmap_gradient = plt_params.get_cmap()?;
-        let cbar_label_str = plt_params.get_cbar_label()?;
-        let cbar_label_pos = plt_params.get_cbar_label_pos()?;
-        let plot_size = plt_params.get_plotsize()?;
-        let x_lim = plt_params.get_xlim()?;
-        let y_lim = plt_params.get_ylim()?;
-        let z_lim = plt_params.get_zlim()?;
-        let ax_equal = plt_params.get_axis_equal_flag()?;
-        let auto_size = plt_params.get_auto_size_flag()?;
-        let expand_bounds = plt_params.get_expand_bounds_flag()?;
-        let x_label_str = plt_params.get_x_label()?;
-        let y_label_str = plt_params.get_y_label()?;
-        let x_label_pos = plt_params.get_x_label_pos()?;
-        let y_label_pos = plt_params.get_y_label_pos()?;
-        let view_3d = plt_params.get_3d_view()?;
-
-        let x_label = LabelDescription::new(&x_label_str, x_label_pos);
-        let y_label = LabelDescription::new(&y_label_str, y_label_pos);
-        let cbarlabel = LabelDescription::new(&cbar_label_str, cbar_label_pos);
-
-        let cbar = ColorBar {
-            cmap: cmap_gradient.get_gradient(),
-            label: cbarlabel,
-        };
-
-        Ok(Self {
-            label: [x_label, y_label],
-            cbar,
-            bounds: PlotBounds::new(x_lim, y_lim, z_lim),
-            ax_equal,
-            auto_size,
-            expand_bounds,
-            size: plot_size,
-            fig_size: plot_size,
+impl From<&PlotParameters> for Plot {
+    fn from(plt_params: &PlotParameters) -> Self {
+        Self {
+            label: [
+                LabelDescription::new(plt_params.get_x_label(), plt_params.get_x_label_pos()),
+                LabelDescription::new(plt_params.get_y_label(), plt_params.get_y_label_pos()),
+            ],
+            cbar: ColorBar {
+                cmap: plt_params.get_cmap().get_gradient(),
+                label: LabelDescription::new(
+                    plt_params.get_cbar_label(),
+                    plt_params.get_cbar_label_pos(),
+                ),
+            },
+            bounds: PlotBounds::new(
+                plt_params.get_xlim(),
+                plt_params.get_ylim(),
+                plt_params.get_zlim(),
+            ),
+            ax_equal: plt_params.get_axis_equal_flag(),
+            auto_size: plt_params.get_auto_size_flag(),
+            expand_bounds: plt_params.get_expand_bounds_flag(),
+            size: plt_params.get_plotsize(),
+            fig_size: plt_params.get_plotsize(),
             pl_series: None,
-            _view_3d: view_3d,
-        })
+            _view_3d: plt_params.get_3d_view(),
+        }
     }
 }
 
@@ -2612,7 +2332,7 @@ mod test {
     }
     #[test]
     fn add_plot_series() -> OpmResult<()> {
-        let mut plt = Plot::try_from(&PlotParameters::default())?;
+        let mut plt = Plot::from(&PlotParameters::default());
         let data1 = &PlotData::Dim2 {
             xy_data: MatrixXx2::from_vec(vec![0., 1., 2., 3., 4., 5.]),
         };
@@ -2871,47 +2591,28 @@ mod test {
         assert_relative_eq!(plt_bounds1.z.unwrap().max, 2.);
     }
     #[test]
-    fn empty_plot_params() {
-        let plt_params = PlotParameters::empty();
-
-        assert!(plt_params.get_backend().is_err());
-        assert!(plt_params.get_x_label().is_err());
-        assert!(plt_params.get_x_label_pos().is_err());
-        assert!(plt_params.get_y_label().is_err());
-        assert!(plt_params.get_y_label_pos().is_err());
-        assert!(plt_params.get_cbar_label().is_err());
-        assert!(plt_params.get_cbar_label_pos().is_err());
-        assert!(plt_params.get_xlim().is_err());
-        assert!(plt_params.get_ylim().is_err());
-        assert!(plt_params.get_zlim().is_err());
-        assert!(plt_params.get_fdir().is_err());
-        assert!(plt_params.get_fname().is_err());
-        assert!(plt_params.get_cmap().is_err());
-        assert!(plt_params.get_plotsize().is_err());
-    }
-    #[test]
     fn default_plot_params() -> OpmResult<()> {
         let plt_params = PlotParameters::default();
-        assert_eq!(plt_params.get_backend()?, PltBackEnd::Bitmap);
-        assert_eq!(plt_params.get_x_label()?, "x".to_owned());
-        assert_eq!(plt_params.get_x_label_pos()?, LabelPos::Bottom);
-        assert_eq!(plt_params.get_y_label()?, "y".to_owned());
-        assert_eq!(plt_params.get_y_label_pos()?, LabelPos::Left);
-        assert_eq!(plt_params.get_cbar_label()?, "z value".to_owned());
-        assert_eq!(plt_params.get_cbar_label_pos()?, LabelPos::Right);
-        assert_eq!(plt_params.get_xlim()?, None);
-        assert_eq!(plt_params.get_ylim()?, None);
-        assert_eq!(plt_params.get_zlim()?, None);
+        assert_eq!(plt_params.get_backend(), &PltBackEnd::Bitmap);
+        assert_eq!(plt_params.get_x_label(), "x".to_owned());
+        assert_eq!(plt_params.get_x_label_pos(), LabelPos::Bottom);
+        assert_eq!(plt_params.get_y_label(), "y".to_owned());
+        assert_eq!(plt_params.get_y_label_pos(), LabelPos::Left);
+        assert_eq!(plt_params.get_cbar_label(), "z value".to_owned());
+        assert_eq!(plt_params.get_cbar_label_pos(), LabelPos::Right);
+        assert_eq!(plt_params.get_xlim(), None);
+        assert_eq!(plt_params.get_ylim(), None);
+        assert_eq!(plt_params.get_zlim(), None);
         assert_eq!(
-            format!("{:?}", plt_params.get_cmap()?.get_gradient()),
+            format!("{:?}", plt_params.get_cmap().get_gradient()),
             "Gradient(Turbo)".to_owned()
         );
-        assert_eq!(plt_params.get_fdir()?, current_dir().unwrap());
+        assert_eq!(plt_params.get_fdir(), current_dir().unwrap());
         assert_eq!(
-            plt_params.get_fname()?,
+            plt_params.get_fname(),
             "opossum_default_plot_0.png".to_string()
         );
-        assert_eq!(plt_params.get_plotsize()?, (800, 800));
+        assert_eq!(plt_params.get_plotsize(), (800, 800));
         Ok(())
     }
     #[test]
@@ -2921,10 +2622,10 @@ mod test {
             PlotArgs::XLabelPos(LabelPos::Top),
         ];
 
-        let plt_params = PlotParameters::new(plt_args);
+        let plt_params = PlotParameters::new(&plt_args)?;
 
-        assert_eq!(plt_params.get_x_label()?, "new x test".to_owned());
-        assert_eq!(plt_params.get_x_label_pos()?, LabelPos::Top);
+        assert_eq!(plt_params.get_x_label(), "new x test".to_owned());
+        assert_eq!(plt_params.get_x_label_pos(), LabelPos::Top);
         Ok(())
     }
     #[test]
@@ -2940,49 +2641,49 @@ mod test {
     fn plot_params_backend() -> OpmResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::Backend(PltBackEnd::Buf))?;
-        assert_eq!(plt_params.get_backend()?, PltBackEnd::Buf);
+        assert_eq!(plt_params.get_backend(), &PltBackEnd::Buf);
         Ok(())
     }
     #[test]
     fn plot_params_xlabel() -> OpmResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::XLabel("x test".into()))?;
-        assert_eq!(plt_params.get_x_label()?, "x test".to_owned());
+        assert_eq!(plt_params.get_x_label(), "x test".to_owned());
         Ok(())
     }
     #[test]
     fn plot_params_xlabelpos() -> OpmResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::XLabelPos(LabelPos::Top))?;
-        assert_eq!(plt_params.get_x_label_pos()?, LabelPos::Top);
+        assert_eq!(plt_params.get_x_label_pos(), LabelPos::Top);
         Ok(())
     }
     #[test]
     fn plot_params_ylabel() -> OpmResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::YLabel("y test".into()))?;
-        assert_eq!(plt_params.get_y_label()?, "y test".to_owned());
+        assert_eq!(plt_params.get_y_label(), "y test".to_owned());
         Ok(())
     }
     #[test]
     fn plot_params_ylabelpos() -> OpmResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::YLabelPos(LabelPos::Right))?;
-        assert_eq!(plt_params.get_y_label_pos()?, LabelPos::Right);
+        assert_eq!(plt_params.get_y_label_pos(), LabelPos::Right);
         Ok(())
     }
     #[test]
     fn plot_params_cbarlabel() -> OpmResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::CBarLabel("cbar test".into()))?;
-        assert_eq!(plt_params.get_cbar_label()?, "cbar test".to_owned());
+        assert_eq!(plt_params.get_cbar_label(), "cbar test".to_owned());
         Ok(())
     }
     #[test]
     fn plot_params_cbarlabelpos() -> OpmResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::CBarLabelPos(LabelPos::Left))?;
-        assert_eq!(plt_params.get_cbar_label_pos()?, LabelPos::Left);
+        assert_eq!(plt_params.get_cbar_label_pos(), LabelPos::Left);
         Ok(())
     }
     #[test]
@@ -2992,7 +2693,7 @@ mod test {
             gradient: colorous::TURBO,
         }))?;
         assert_eq!(
-            format!("{:?}", plt_params.get_cmap()?.get_gradient()),
+            format!("{:?}", plt_params.get_cmap().get_gradient()),
             "Gradient(Turbo)".to_owned()
         );
         Ok(())
@@ -3001,19 +2702,19 @@ mod test {
     fn plot_params_ax_lims() -> OpmResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::XLim(Some(AxLims { min: 0., max: 1. })))?;
-        assert_eq!(plt_params.get_xlim()?.unwrap(), AxLims { min: 0., max: 1. });
+        assert_eq!(plt_params.get_xlim(), Some(AxLims { min: 0., max: 1. }));
         plt_params.set(&PlotArgs::XLim(None))?;
-        assert_eq!(plt_params.get_xlim()?, None);
+        assert_eq!(plt_params.get_xlim(), None);
 
         plt_params.set(&PlotArgs::YLim(Some(AxLims { min: 0., max: 1. })))?;
-        assert_eq!(plt_params.get_ylim()?.unwrap(), AxLims { min: 0., max: 1. });
+        assert_eq!(plt_params.get_ylim(), Some(AxLims { min: 0., max: 1. }));
         plt_params.set(&PlotArgs::YLim(None))?;
-        assert_eq!(plt_params.get_ylim().unwrap(), None);
+        assert_eq!(plt_params.get_ylim(), None);
 
         plt_params.set(&PlotArgs::ZLim(Some(AxLims { min: 0., max: 1. })))?;
-        assert_eq!(plt_params.get_zlim()?.unwrap(), AxLims { min: 0., max: 1. });
+        assert_eq!(plt_params.get_zlim(), Some(AxLims { min: 0., max: 1. }));
         plt_params.set(&PlotArgs::ZLim(None))?;
-        assert_eq!(plt_params.get_zlim()?, None);
+        assert_eq!(plt_params.get_zlim(), None);
         Ok(())
     }
     #[test]
@@ -3021,23 +2722,23 @@ mod test {
         let mut plt_params = PlotParameters::default();
         let current_dir = current_dir().unwrap();
         plt_params.set(&PlotArgs::FDir(current_dir.clone()))?;
-        assert_eq!(plt_params.get_fdir()?, current_dir);
+        assert_eq!(plt_params.get_fdir(), current_dir);
         Ok(())
     }
     #[test]
     fn plot_params_fname() -> OpmResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::FName("test_name.png".to_owned()))?;
-        assert_eq!(plt_params.get_fname()?, "test_name.png".to_owned());
+        assert_eq!(plt_params.get_fname(), "test_name.png".to_owned());
         Ok(())
     }
     #[test]
     fn plot_params_fpath() -> OpmResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::FName("test_name.png".to_owned()))?;
-        let path = plt_params.get_fdir()?.join(plt_params.get_fname()?);
+        let path = plt_params.get_fdir().join(plt_params.get_fname());
 
-        assert_eq!(plt_params.get_fpath()?, path);
+        assert_eq!(plt_params.get_fpath(), path);
         Ok(())
     }
     #[test]
@@ -3063,29 +2764,29 @@ mod test {
 
         plt_type.set_plot_param(&PlotArgs::Backend(PltBackEnd::Buf))?;
 
-        assert_eq!(plt_type.get_plot_params().get_backend()?, PltBackEnd::Buf);
+        assert_eq!(plt_type.get_plot_params().get_backend(), &PltBackEnd::Buf);
         Ok(())
     }
     #[test]
     fn plot_from_plotparams() -> OpmResult<()> {
         let plt_params = PlotParameters::default();
-        let plot = Plot::try_from(&plt_params)?;
+        let plot = Plot::from(&plt_params);
 
-        assert_eq!(plot.bounds.x, plt_params.get_xlim()?);
-        assert_eq!(plot.bounds.y, plt_params.get_ylim()?);
-        assert_eq!(plot.bounds.z, plt_params.get_zlim()?);
-        assert_eq!(plot.label[0].label, plt_params.get_x_label()?);
-        assert_eq!(plot.label[1].label, plt_params.get_y_label()?);
-        assert_eq!(plot.label[0].label_pos, plt_params.get_x_label_pos()?);
-        assert_eq!(plot.label[1].label_pos, plt_params.get_y_label_pos()?);
+        assert_eq!(plot.bounds.x, plt_params.get_xlim());
+        assert_eq!(plot.bounds.y, plt_params.get_ylim());
+        assert_eq!(plot.bounds.z, plt_params.get_zlim());
+        assert_eq!(plot.label[0].label, plt_params.get_x_label());
+        assert_eq!(plot.label[1].label, plt_params.get_y_label());
+        assert_eq!(plot.label[0].label_pos, plt_params.get_x_label_pos());
+        assert_eq!(plot.label[1].label_pos, plt_params.get_y_label_pos());
         assert!(plot.pl_series.is_none());
         assert_eq!(
             format!("{:?}", plot.cbar.cmap),
-            format!("{:?}", plt_params.get_cmap()?.get_gradient())
+            format!("{:?}", plt_params.get_cmap().get_gradient())
         );
-        assert_eq!(plot.cbar.label.label, plt_params.get_cbar_label()?);
-        assert_eq!(plot.cbar.label.label_pos, plt_params.get_cbar_label_pos()?);
-        assert_eq!(plot.size, plt_params.get_plotsize()?);
+        assert_eq!(plot.cbar.label.label, plt_params.get_cbar_label());
+        assert_eq!(plot.cbar.label.label_pos, plt_params.get_cbar_label_pos());
+        assert_eq!(plot.size, plt_params.get_plotsize());
         Ok(())
     }
 
@@ -3225,7 +2926,7 @@ mod test {
             None,
         );
 
-        let plot = Plot::new(&vec![plt_series_dim2], &plt_params)?;
+        let plot = Plot::new(&vec![plt_series_dim2], &plt_params);
         assert!(plot.get_plot_series_vec().is_some());
 
         if let Some(vec) = plot.get_plot_series_vec()
@@ -3442,14 +3143,14 @@ mod test {
             None,
         );
 
-        let mut plot = Plot::try_from(&PlotParameters::default())?;
+        let mut plot = Plot::from(&PlotParameters::default());
         testing_logger::setup();
         plot.define_axes_bounds();
         check_logs(
             log::Level::Warn,
             vec!["No plot series defined! Cannot define axes bounds!"],
         );
-        let mut plot = Plot::new(&vec![plt_series_dim2], &PlotParameters::default())?;
+        let mut plot = Plot::new(&vec![plt_series_dim2], &PlotParameters::default());
         plot.define_axes_bounds();
         assert_relative_eq!(plot.bounds.x.unwrap().min, -0.1);
         assert_relative_eq!(plot.bounds.x.unwrap().max, 2.1);
@@ -3457,7 +3158,7 @@ mod test {
         assert_relative_eq!(plot.bounds.y.unwrap().max, 2.1);
         assert!(plot.bounds.z.is_none());
 
-        let mut plot = Plot::new(&vec![plt_series_dim3], &PlotParameters::default())?;
+        let mut plot = Plot::new(&vec![plt_series_dim3], &PlotParameters::default());
         plot.define_axes_bounds();
         assert_relative_eq!(plot.bounds.x.unwrap().min, -0.1);
         assert_relative_eq!(plot.bounds.x.unwrap().max, 2.1);
@@ -3466,7 +3167,7 @@ mod test {
         assert_relative_eq!(plot.bounds.z.unwrap().min, 1.9);
         assert_relative_eq!(plot.bounds.z.unwrap().max, 4.1);
 
-        let mut plot = Plot::new(&vec![plt_series_colormesh], &PlotParameters::default())?;
+        let mut plot = Plot::new(&vec![plt_series_colormesh], &PlotParameters::default());
         plot.define_axes_bounds();
         assert_relative_eq!(plot.bounds.x.unwrap().min, -0.1);
         assert_relative_eq!(plot.bounds.x.unwrap().max, 2.1);
@@ -3475,7 +3176,7 @@ mod test {
         assert_relative_eq!(plot.bounds.z.unwrap().min, -0.2);
         assert_relative_eq!(plot.bounds.z.unwrap().max, 4.2);
 
-        let mut plot = Plot::new(&vec![plt_series_surf_triangle], &PlotParameters::default())?;
+        let mut plot = Plot::new(&vec![plt_series_surf_triangle], &PlotParameters::default());
         plot.define_axes_bounds();
         assert_relative_eq!(plot.bounds.x.unwrap().min, -0.1);
         assert_relative_eq!(plot.bounds.x.unwrap().max, 2.1);
@@ -3785,7 +3486,7 @@ mod test {
             .set(&PlotArgs::XLim(AxLims::new(0.0, 10.0)))?
             .set(&PlotArgs::YLim(AxLims::new(0.0, 2.0)))?
             .set(&PlotArgs::PlotSize((1000, 1000)))?;
-        let mut wide_plot = Plot::try_from(&params)?;
+        let mut wide_plot = Plot::from(&params);
         wide_plot.auto_size();
         assert_eq!(wide_plot.fig_size.0, 1000);
         assert!(wide_plot.fig_size.1 < 1000 && wide_plot.fig_size.1 >= 300);
@@ -3795,7 +3496,7 @@ mod test {
             .set(&PlotArgs::XLim(AxLims::new(0.0, 2.0)))?
             .set(&PlotArgs::YLim(AxLims::new(0.0, 10.0)))?
             .set(&PlotArgs::PlotSize((1000, 1000)))?;
-        let mut tall_plot = Plot::try_from(&params)?;
+        let mut tall_plot = Plot::from(&params);
         tall_plot.auto_size();
         assert!(tall_plot.fig_size.0 < 1000 && tall_plot.fig_size.0 >= 300);
         assert_eq!(tall_plot.fig_size.1, 1000);
@@ -3804,7 +3505,7 @@ mod test {
         params
             .set(&PlotArgs::XLim(AxLims::new(0.0, 100.0)))?
             .set(&PlotArgs::YLim(AxLims::new(0.0, 1.0)))?;
-        let mut distorted_plot = Plot::try_from(&params)?;
+        let mut distorted_plot = Plot::from(&params);
         distorted_plot.set_xy_axes_ranges_equal();
         assert_relative_eq!(distorted_plot.bounds.get_x_range().unwrap(), 100.0);
         assert_relative_eq!(distorted_plot.bounds.get_y_range().unwrap(), 1.0);

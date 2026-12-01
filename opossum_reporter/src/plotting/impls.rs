@@ -255,7 +255,7 @@ impl Plottable for WaveFrontMap {
 
         if range_x > eps && range_y > eps {
             let mut plt_type = PlotType::ColorMesh(plt_params.clone());
-            let legend = plt_params.get_legend_flag().unwrap_or(false);
+            let legend = plt_params.get_legend_flag();
 
             if let Some(plt_series) = &self.get_plot_series(&mut plt_type, legend).unwrap_or(None)
                 && !plt_series.is_empty()
