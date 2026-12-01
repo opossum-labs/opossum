@@ -1,34 +1,57 @@
 //! Graphviz DOT and SVG graph generation for optical systems.
-
 pub mod dottable;
 pub use dottable::{Dottable, NodeDotRenderer, NodeLayout, format_node_to_dot};
 
 use crate::error::{ReporterError, ReporterResult};
+use askama::Template;
 use opossum_core::{
     core_optics::{NodeAttrExt, PortType},
     nodes::NodeGroup,
     properties::proptype::format_quantity,
 };
-use std::{
-    fmt::Write as _,
-    fs::{self},
-    path::Path,
-};
+use std::{fs, path::Path};
 use uom::si::length::meter;
 use uuid::Uuid;
 
-/// Returns the Graphviz header for the given top-level scenery.
-fn add_dot_header(rankdir: &str) -> String {
-    let mut dot_string = String::from("digraph {\n\tfontsize = 10;\n");
-    let _ = writeln!(dot_string, "\tcompound = true;");
-    let _ = writeln!(dot_string, "\trankdir = \"{rankdir}\";");
-    let _ = writeln!(dot_string, "\tfontname=\"Courier\"");
-    let _ = writeln!(dot_string, "\tnode [fontname=\"Courier\" fontsize = 10]");
-    let _ = writeln!(dot_string, "\tedge [fontname=\"Courier\" fontsize = 10]\n");
-    dot_string
+/// Represents an item inside a DOT group: either a rendered leaf node or an expanded subgraph.
+enum DotItem {
+    /// Pre-formatted DOT block for a single optical node (including its HTML-like table label).
+    Node(String),
+    /// Expanded child `NodeGroup` rendered as a Graphviz cluster subgraph.
+    Subgraph(DotSubgraph),
 }
 
-/// Recursively resolves the endpoint string (`i<uuid>:"<port>":<compass>`) for a port connection.
+/// Template data for an expanded `NodeGroup` cluster subgraph.
+struct DotSubgraph {
+    uuid: String,
+    label: String,
+    content: String,
+}
+
+/// Template data for a directed port-to-port connection in DOT syntax.
+struct DotEdge {
+    src: String,
+    target: String,
+    distance: String,
+}
+
+/// Askama template for rendering the nodes and edges of a single [`NodeGroup`].
+#[derive(Template)]
+#[template(path = "dot_group.dot", escape = "none")]
+struct DotGroupTemplate {
+    items: Vec<DotItem>,
+    edges: Vec<DotEdge>,
+}
+
+/// Askama template for the top-level Graphviz `digraph` document.
+#[derive(Template)]
+#[template(path = "scenery.dot", escape = "none")]
+struct SceneryDotTemplate<'a> {
+    rankdir: &'a str,
+    root_group: String,
+}
+
+/// Recursively resolves the endpoint string (`i<uuid>:"<port>"`) for a port connection.
 fn resolve_port_endpoint(
     group: &NodeGroup,
     node_uuid: Uuid,
@@ -65,27 +88,31 @@ fn resolve_port_endpoint(
     Ok(format!("{node_id}:\"{escaped_port_name}\""))
 }
 
-/// Writes all nodes and connections of a `NodeGroup` to the DOT output string.
-fn write_group_dot(group: &NodeGroup, rankdir: &str, out: &mut String) -> ReporterResult<()> {
+/// Builds and renders the DOT body for a `NodeGroup` using [`DotGroupTemplate`].
+fn render_group_dot(group: &NodeGroup, rankdir: &str) -> ReporterResult<String> {
     let sorted = group.graph().topologically_sorted()?;
+    let mut items = Vec::with_capacity(sorted.len());
+
     for idx in &sorted {
         let node_ref = group.graph().node_by_idx(*idx)?;
         let uuid = node_ref.node_attr().uuid().as_simple().to_string();
         let node_name = node_ref.name();
         let inverted = node_ref.inverted();
         let ports = node_ref.ports();
+
         if let Some(subgroup) = node_ref.as_any().downcast_ref::<NodeGroup>()
             && subgroup.expand_view()?
         {
             let inv_str = if inverted { " (inv)" } else { "" };
-            let _ = writeln!(
-                out,
-                "  subgraph i{uuid} {{\n\tlabel=\"{node_name}{inv_str}\"\n\tfontsize=8\n\tcluster=true\n\t"
-            );
-            write_group_dot(subgroup, rankdir, out)?;
-            out.push_str("}\n");
+            let content = render_group_dot(subgroup, rankdir)?;
+            items.push(DotItem::Subgraph(DotSubgraph {
+                uuid,
+                label: format!("{node_name}{inv_str}"),
+                content,
+            }));
             continue;
         }
+
         let dot_cell = format_node_to_dot(
             &uuid,
             node_name,
@@ -94,32 +121,42 @@ fn write_group_dot(group: &NodeGroup, rankdir: &str, out: &mut String) -> Report
             rankdir,
             node_ref.node_color(),
         )?;
-        out.push_str(&dot_cell);
+        items.push(DotItem::Node(dot_cell));
     }
-    for conn in group.graph().connections() {
-        let src_edge_str =
-            resolve_port_endpoint(group, conn.src_id, &conn.src_port, PortType::Output)?;
-        let target_edge_str =
+
+    let connections = group.graph().connections();
+    let mut edges = Vec::with_capacity(connections.len());
+    for conn in connections {
+        let src = resolve_port_endpoint(group, conn.src_id, &conn.src_port, PortType::Output)?;
+        let target =
             resolve_port_endpoint(group, conn.target_id, &conn.target_port, PortType::Input)?;
-        let _ = writeln!(
-            out,
-            "  {src_edge_str} -> {target_edge_str} [label=\"{}\"]",
-            format_quantity(meter, conn.distance)
-        );
+        edges.push(DotEdge {
+            src,
+            target,
+            distance: format_quantity(meter, conn.distance),
+        });
     }
-    Ok(())
+
+    let group_template = DotGroupTemplate { items, edges };
+    group_template
+        .render()
+        .map_err(|e| ReporterError::Template(format!("Failed to render DOT group template: {e}")))
 }
 
 /// Generates a Graphviz DOT representation of the given optical scenery.
 ///
 /// # Errors
-/// Returns an error if the graph traversal or DOT string generation fails.
+/// Returns an error if the graph traversal or DOT template rendering fails.
 pub fn scenery_to_dot(scenery: &NodeGroup, rankdir: &str) -> ReporterResult<String> {
     let rankdir = if rankdir == "LR" { "LR" } else { "TB" };
-    let mut dot_string = add_dot_header(rankdir);
-    write_group_dot(scenery, rankdir, &mut dot_string)?;
-    dot_string.push_str("}\n");
-    Ok(dot_string)
+    let root_group = render_group_dot(scenery, rankdir)?;
+    let template = SceneryDotTemplate {
+        rankdir,
+        root_group,
+    };
+    template
+        .render()
+        .map_err(|e| ReporterError::Template(format!("Failed to render scenery DOT template: {e}")))
 }
 
 /// Converts a DOT string into an SVG string using the pure-Rust `graphviz-pure` engine.
@@ -129,18 +166,12 @@ pub fn scenery_to_dot(scenery: &NodeGroup, rankdir: &str) -> ReporterResult<Stri
 pub fn dot_to_svg(dot_string: &str) -> ReporterResult<String> {
     let rendered = graphviz_pure::render_dot(dot_string, "dot", "svg")
         .map_err(|e| ReporterError::Graphviz(format!("conversion to SVG failed: {e}")))?;
-
     for diag in rendered.diagnostics() {
         log::warn!("Graphviz diagnostic: {diag:?}");
     }
-
     Ok(rendered.into_output())
 }
 
-/// Creates `scenery.dot` and `scenery.svg` in the specified directory.
-///
-/// # Errors
-/// Returns an error if writing files or Graphviz execution fails.
 /// Creates `scenery.svg` in the specified directory.
 ///
 /// # Errors
