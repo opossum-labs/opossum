@@ -10,7 +10,11 @@
 
 ## Ports
 
-The ports of a reference node correspond to the ports of the node it refers to.
+The ports of a reference node correspond to the ports of the node it refers to. When that node gains or loses a
+port, for example because a port of a group is mapped or unmapped, the reference gains or loses it as well.
+
+Whether the referenced node is `inverted` does not matter. Light passes the referenced node in the direction the
+reference's own `inverted` property sets, so only that property swaps the inputs and outputs of the reference.
 
 ## Properties
 
