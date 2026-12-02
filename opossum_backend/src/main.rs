@@ -3,14 +3,17 @@
 mod analyzers;
 mod app_state;
 mod document;
+mod drawn_light;
 mod error;
 mod general;
 mod helper_functions;
+mod live_document;
 mod nodes;
 mod operations;
 mod optimization;
 mod pages;
 mod payload_logger;
+mod positioning;
 mod pump_scenarios;
 mod routes;
 mod server;

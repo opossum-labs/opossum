@@ -263,7 +263,9 @@ pub fn App() -> Element {
             }
         }
         AppCommand::Refresh => {
-            node_editor_command_handler.call(Some(NodeEditorCommand::Refresh));
+            node_editor_command_handler.call(Some(NodeEditorCommand::Refresh {
+                preserve_undo: false,
+            }));
             backend_status_future.restart();
         }
         AppCommand::Settings => {
@@ -575,7 +577,7 @@ pub fn App() -> Element {
         SettingsDialog { open: show_settings }
         MaterialCatalog { open: show_material_catalog }
         CatalogSynchronizer { open: show_catalog_synchronizer }
-        // OptimizationModal { open: show_optimization }
+        OptimizationModal { open: show_optimization, node_editor_command_handler }
         // Invisible master sprite containing all icon definitions
         div {
             style: "position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none;",
@@ -585,7 +587,7 @@ pub fn App() -> Element {
 
     #[cfg(not(feature = "desktop"))]
     rsx! {
-        div { class: "app-container", tabindex: 0,
+        div { class: "app-container", tabindex: 0, "data-theme": "dark",
             CommonAppLayout {
                 cxt_command_handler: EventHandler::new(move |cxt_cmd_opt: Option<CxtCommand>| {
                     cxt_command.set(cxt_cmd_opt);
@@ -608,7 +610,12 @@ pub fn App() -> Element {
         }
         SettingsDialog { open: show_settings }
         CatalogSynchronizer { open: show_catalog_synchronizer }
-        // OptimizationModal { open: show_optimization }
+        OptimizationModal { open: show_optimization, node_editor_command_handler }
+        // Invisible master sprite containing all icon definitions
+        div {
+            style: "position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none;",
+            dangerous_inner_html: include_str!("../../assets/icons/NodeIcons.svg"),
+        }
     }
 }
 
@@ -640,6 +647,7 @@ fn CommonAppLayout(
     on_alert_cancel: EventHandler<MouseEvent>,
 ) -> Element {
     debug!("🔄 Render: App::CommonAppLayout");
+    crate::components::positioning::use_positioning();
     // --- GUI Layout Drag Logic ---
     let mut root_tab_open = use_signal(|| true);
     let root_tab_open_handler = EventHandler::<bool>::new(move |b| root_tab_open.set(b));

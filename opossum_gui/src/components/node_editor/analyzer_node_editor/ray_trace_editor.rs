@@ -1,14 +1,12 @@
 use crate::OPOSSUM_UI_LOGS;
-use crate::components::node_editor::analyzer_node_editor::light_data_editor::default_ray_data_source;
+use crate::components::node_editor::analyzer_node_editor::light_data_editor::default_ray_data_builder;
 use crate::components::{
     inputs::material_selector::MaterialSelector,
     node_editor::{
         accordion::StaticSection,
         analyzer_node_editor::source_port_card::SourcePortCard,
         inputs::{
-            input_components::{
-                FlushableTextInput, LabeledSelect, NodeConfigUnitInput, UnitHandling,
-            },
+            input_components::{LabeledSelect, NodeConfigUnitInput, UnitHandling},
             select_options_from_enum_iterator,
         },
         node_config_editor::{NodeChangeAction, NodeChangeEvent},
@@ -29,30 +27,6 @@ pub fn RayTraceEditor(
     available_sources: Vec<SourcePortDto>,
 ) -> Element {
     debug!("🔄 Render: RayTraceEditor");
-
-    // Stable callback for updating max refractions via reactive signal handle
-    let on_save_max_refractions = use_callback(move |val: String| {
-        if let Ok(max_refractions) = val.parse::<usize>() {
-            let mut local_config = ray_trace_config.peek().clone();
-            local_config.set_max_number_of_refractions(max_refractions);
-            on_change.call(NodeChangeEvent {
-                node_id,
-                action: NodeChangeAction::AnalyzerType(AnalyzerType::RayTrace(local_config)),
-            });
-        }
-    });
-
-    // Stable callback for updating max bounces via reactive signal handle
-    let on_save_max_bounces = use_callback(move |val: String| {
-        if let Ok(max_bounces) = val.parse::<usize>() {
-            let mut local_config = ray_trace_config.peek().clone();
-            local_config.set_max_number_of_bounces(max_bounces);
-            on_change.call(NodeChangeEvent {
-                node_id,
-                action: NodeChangeAction::AnalyzerType(AnalyzerType::RayTrace(local_config)),
-            });
-        }
-    });
 
     // Stable callback for updating minimum ray energy via reactive signal handle
     let on_change_min_energy = use_callback(move |val: f64| {
@@ -98,30 +72,6 @@ pub fn RayTraceEditor(
 
     rsx! {
         StaticSection { header: "Ray Tracing",
-            FlushableTextInput {
-                id: "rayTraceMaxRefr".to_string(),
-                label: "Max refractions".to_string(),
-                value: format!("{}", current_config.max_number_of_refractions()),
-                r#type: "number",
-                step: "1",
-                min: "0",
-                container_class: "form-floating border-start".to_string(),
-                input_class: "form-control bg-dark text-light form-control-sm noselect".to_string(),
-                label_class: "form-label text-secondary".to_string(),
-                on_save: on_save_max_refractions,
-            }
-            FlushableTextInput {
-                id: "rayTraceMaxBounces".to_string(),
-                label: "Max bounces".to_string(),
-                value: format!("{}", current_config.max_number_of_bounces()),
-                r#type: "number",
-                step: "1",
-                min: "0",
-                container_class: "form-floating border-start".to_string(),
-                input_class: "form-control bg-dark text-light form-control-sm noselect".to_string(),
-                label_class: "form-label text-secondary".to_string(),
-                on_save: on_save_max_bounces,
-            }
             NodeConfigUnitInput {
                 id: "rayTraceMinEnergy".to_string(),
                 label: "Minimum ray energy".to_string(),
@@ -150,23 +100,20 @@ pub fn RayTraceEditor(
             if available_sources.is_empty() {
                 div { class: "text-muted small italic", "No Source Ports found." }
             }
-
             {
                 available_sources
                     .into_iter()
                     .map(|port| {
                         let port_uuid = port.uuid;
-                        let source = current_config
+                        let ray_data_builder = current_config
                             .get_source(&port_uuid)
-                            .map_or_else(
-                                || {
-                                    let default_wvl = crate::APP_CONFIG
-                                        .read()
-                                        .default_wavelength();
-                                    default_ray_data_source(default_wvl)
-                                },
-                                |b| b.source().clone(),
-                            );
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                let default_wvl = crate::APP_CONFIG
+                                    .read()
+                                    .default_wavelength();
+                                default_ray_data_builder(default_wvl)
+                            });
                         let on_save_source = move |updated_builder| {
                             let mut updated_config = ray_trace_config.peek().clone();
                             updated_config.map_source(port_uuid, updated_builder);
@@ -183,7 +130,7 @@ pub fn RayTraceEditor(
                                 key: "{port_uuid}",
                                 analyzer_id: node_id,
                                 port,
-                                source,
+                                ray_data_builder,
                                 on_save: on_save_source,
                             }
                         }

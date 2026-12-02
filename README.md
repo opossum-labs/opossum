@@ -31,7 +31,7 @@ The project is broken down into several key components:
 
 > **This project is in an early design and development phase.**
 >
-> It should not be used in a productive environment. APIs, core functions, file formats, and concepts are subject to change without notice.
+> It should not yet be used in a productive environment. APIs, core functions, file formats, and concepts are subject to change without notice.
 
 ## 🛠️ Building from Source
 
@@ -57,7 +57,7 @@ The project is broken down into several key components:
    cargo run
    ```
 
-5. Build and start the GUI:Open a **new terminal** (keep the backend from step 4 running in the first one). 
+5. Build and start the GUI:Open a **new terminal** (keep the backend from step 4 running in the first one).
 
    First we have to install `dioxus-cli`.
 
@@ -72,6 +72,7 @@ The project is broken down into several key components:
    cd opossum_gui # in a new terminal
    dx serve
    ```
+
 ## Generating the Handbook
 
 Follow these steps to generate and preview the handbook.
@@ -82,13 +83,21 @@ Follow these steps to generate and preview the handbook.
    cd ..
    ```
 
-2. Install mdBook if it is not already installed.
+2. Install mdBook and its KaTeX preprocessor, which renders the formulas, if they are not already
+   installed. Without `mdbook-katex`, the build stops with an error.
 
    ```bash
    cargo install mdbook
+   cargo install mdbook-katex
    ```
 
    If prompted during the installation, select `Yes`.
+
+   On Windows with the MSVC toolchain, the default build of `mdbook-katex` needs GCC. Instead,
+   download `x86_64-pc-windows-gnu.zip` from its
+   [releases](https://github.com/lzanini/mdbook-katex/releases) and put `mdbook-katex.exe` on the
+   `PATH`, or build it with `cargo install mdbook-katex --no-default-features --features duktape`,
+   which renders everything the handbook uses but no matrices.
 
 3. Navigate to the handbook directory.
 
@@ -109,8 +118,6 @@ Follow these steps to generate and preview the handbook.
    ```
 
 6. Open the URL in a web browser to view the handbook.
-
-
 
 ## 🤝 Contributing
 

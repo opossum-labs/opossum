@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use dioxus::prelude::*;
 use dioxus_glb_viewer::{
-    GlbObject, GlbViewer, OverlayBlending, PickEvent, ViewerEvent, ViewerOptions,
+    GlbObject, GlbViewer, OverlayBlending, PickEvent, Projection, ViewerEvent, ViewerOptions,
     use_glb_viewer_handle,
 };
 use opossum_core::types::api_types::{
@@ -18,30 +18,17 @@ use crate::{
     components::{
         context_menu::cx_menu::CxMenu,
         scene_view::{
-            AXIS_OBJECT_ID, RAYS_OBJECT_ID, SceneShortcut, SceneViewRequest, action_for_pick,
-            apply_node_selection, is_ray_object, objects_of, ray_object, set_environment,
-            table_ground,
+            AXIS_OBJECT_ID, RAYS_OBJECT_ID, SceneShortcut, SceneViewControls, SceneViewRequest,
+            action_for_pick, apply_node_selection, is_ray_object, objects_of, ray_object,
+            set_environment, table_ground,
         },
         scenery_editor::{
             GraphStateStoreExt, GraphsWorkspaceAction, GraphsWorkspaceState,
             GraphsWorkspaceStateStoreExt,
         },
     },
+    utils::debounce,
 };
-
-/// How long the view waits for the edits to stop before asking for the model again.
-///
-/// Long enough that holding a spinner or dragging a value through a range costs one fetch rather
-/// than dozens, short enough that a single deliberate edit still feels immediate.
-const SETTLE: std::time::Duration = std::time::Duration::from_millis(100);
-
-/// Wait out [`SETTLE`], on whichever platform this is.
-async fn debounce() {
-    #[cfg(feature = "desktop")]
-    tokio::time::sleep(SETTLE).await;
-    #[cfg(not(feature = "desktop"))]
-    gloo_timers::future::sleep(SETTLE).await;
-}
 
 /// Show the model's components in three dimensions.
 ///
@@ -59,8 +46,8 @@ pub fn SceneView() -> Element {
     let mut skipped = use_signal(Vec::<SkippedSceneNode>::new);
     // Why nothing of the model can be drawn, as the last fetch said; `None` while it can be.
     let mut notice = use_signal(|| None::<String>);
-    // The analyzer the last fetch was placed after. The axis and the rays follow the same one, and
-    // the status line names it.
+    // The analyzer whose light the last fetch drew; the status line names it. The placement is the
+    // setup's own, whichever analyzer this is.
     let mut drawn_after = use_signal(|| None::<SceneAnalyzer>);
     // The false colors that analyzer's light is drawn in, for the legend; `None` for one wavelength.
     let mut spectrum = use_signal(|| None::<SceneSpectrum>);
@@ -167,7 +154,7 @@ pub fn SceneView() -> Element {
                     if let Some(axis) = &fetched.axis {
                         list.push(ray_object(
                             AXIS_OBJECT_ID,
-                            api::scene_axis_url(&base_url, axis, analyzer),
+                            api::scene_axis_url(&base_url, axis),
                             controls.beam_axis,
                             // Always solid, whatever the rays are set to: the axis is the single
                             // line the whole setup is built on, and it is one line per source
@@ -213,6 +200,13 @@ pub fn SceneView() -> Element {
         } else {
             OverlayBlending::Ordered
         };
+        wanted.projection = if controls.orthographic {
+            Projection::Orthographic
+        } else {
+            Projection::Perspective
+        };
+        wanted.view_grid = controls.view_grid;
+        wanted.rulers = controls.rulers;
         set_environment(&mut wanted, controls.hdr_environment);
         if *options.peek() != wanted {
             options.set(wanted);
@@ -281,12 +275,25 @@ pub fn SceneView() -> Element {
             )
         });
 
+    // The projection switch over the canvas names the projection that is on and, in its tooltip, the
+    // one a click switches to; while the orientation gizmo is shown, it sits above it.
+    let SceneViewControls {
+        orthographic, axes, ..
+    } = SCENE_VIEW_CONTROLS();
+    let (projection, other_projection) = if orthographic {
+        ("Ortho", "perspective")
+    } else {
+        ("Persp", "orthographic")
+    };
+    let projection_key = SceneShortcut::Projection.key_hint();
+
     rsx! {
         div {
             class: "scene-view",
-            // The view's keyboard shortcuts - Fit, Reset, and the four visibility toggles - act only
-            // while this container is focused, so it is made focusable and refocused on every click
-            // into it: a click to orbit is enough to be "in" the view. They are kept off the global
+            // The view's keyboard shortcuts - Fit, Reset, the visibility toggles and the
+            // projection - act only while this container is focused, so it is made focusable and
+            // refocused on every click into it: a click to orbit is enough to be "in" the view. They
+            // are kept off the global
             // shortcut listener on purpose - those bare letters must stay free for whatever panel
             // holds focus elsewhere.
             tabindex: 0,
@@ -337,6 +344,24 @@ pub fn SceneView() -> Element {
                             let mut controls = SCENE_VIEW_CONTROLS.write();
                             controls.rays = !controls.rays;
                         }
+                        SceneShortcut::Projection => {
+                            let mut controls = SCENE_VIEW_CONTROLS.write();
+                            controls.orthographic = !controls.orthographic;
+                        }
+                        // Like their menu entries, these two act only where they show: in
+                        // orthographic projection.
+                        SceneShortcut::Grid => {
+                            let mut controls = SCENE_VIEW_CONTROLS.write();
+                            if controls.orthographic {
+                                controls.view_grid = !controls.view_grid;
+                            }
+                        }
+                        SceneShortcut::Rulers => {
+                            let mut controls = SCENE_VIEW_CONTROLS.write();
+                            if controls.orthographic {
+                                controls.rulers = !controls.rulers;
+                            }
+                        }
                     }
                 }
             },
@@ -348,7 +373,7 @@ pub fn SceneView() -> Element {
                 if let Some(analyzer) = drawn_after() {
                     span {
                         class: "scene-view-analyzer",
-                        title: "The analyzer the 3D view is drawn after. Click to follow another.",
+                        title: "The analyzer whose light the 3D view draws. Click to draw another's.",
                         onclick: move |event: MouseEvent| {
                             let (x, y) = (event.page_coordinates().x, event.page_coordinates().y);
                             spawn(async move {
@@ -465,6 +490,16 @@ pub fn SceneView() -> Element {
                         _ => {}
                     }
                 },
+            }
+            // Next to the viewer, never around it: the canvas must keep its static shape.
+            button {
+                class: if axes { "scene-view-projection above-gizmo" } else { "scene-view-projection" },
+                title: "Switch to {other_projection} projection ({projection_key})",
+                onclick: move |_| {
+                    let mut controls = SCENE_VIEW_CONTROLS.write();
+                    controls.orthographic = !controls.orthographic;
+                },
+                "{projection}"
             }
         }
     }

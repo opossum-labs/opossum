@@ -13,10 +13,6 @@ For the easiest installation, download the latest installer for your operating s
 
 Run the installer following the standard procedure for your operating system.
 
-> **Recommendation:** To utilize the full potential of OPOSSUM, we strongly recommend installing **[Graphviz](https://graphviz.org)**.
->
-> This tool is used to generate graphical representations of the optical graph model. OPOSSUM is fully functional without it, but analysis reports will not include diagrams.
-
 ## 2. Build from Source
 
 To build OPOSSUM, you must have the **Rust** programming language installed. If you have not installed Rust yet, please follow the instructions on the [official Rust installation page](https://www.rust-lang.org/tools/install).
@@ -103,11 +99,14 @@ The **OPOSSUM suite** has three main sources of documentation:
 
 The book is built using [`mdBook`](https://rust-lang.github.io/mdBook/). This system compiles the Markdown source files into a static, readable website.
 
-1. **Install `mdBook`:**
+1. **Install `mdBook` and `mdbook-katex`:**
 
    ```bash
    cargo binstall mdbook
+   cargo install mdbook-katex
    ```
+
+   `mdbook-katex` renders the formulas; without it, the build stops with an error. On Windows with the MSVC toolchain, its default build needs GCC. Instead, download `x86_64-pc-windows-gnu.zip` from its [releases](https://github.com/lzanini/mdbook-katex/releases) and put `mdbook-katex.exe` on the `PATH`, or build it with `cargo install mdbook-katex --no-default-features --features duktape`, which renders everything the handbook uses but no matrices.
 
 2. **Navigate and Build:**
 

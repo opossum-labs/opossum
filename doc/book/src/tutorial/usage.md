@@ -62,7 +62,9 @@ For example, if a light source or signal needs to be split into multiple paths, 
 
 Each connection displays a numeric value representing the spatial separation between the connected nodes (the distance along the optical axis). For a detailed discussion on element placement, please refer to the [Concepts](../concepts/concepts.md) section. For this example, set the distance between the sourceport and the first lens to **10 mm**, and the distance between the two lenses to **200 mm**.
 
-A connection into a reference node usually shows no distance: the reference takes the placement of the node it refers to, so a distance would change nothing. The field appears only where the distance does place something — when the light reaches the reference before the node it refers to, or when a source with an automatic position stands in front of it (see [Geometry → Multi-pass and Reference Nodes](../concepts/geometry.md#multi-pass-and-reference-nodes)).
+A connection into a reference node usually shows no distance: the reference takes the placement of the node it refers to, so a distance would change nothing. The field appears only where the distance does place something — when the light reaches the reference before the node it refers to, or when a source with an automatic position stands in front of it (see [Geometry → Multi-pass and Reference Nodes](../concepts/geometry.md#multi-pass-and-reference-nodes)). Whether it does depends on the whole model, so the editor takes the answer from the placement OPOSSUM makes after every change, with or without a 3D view (see [Geometry → Placing While You Edit](../concepts/geometry.md#placing-while-you-edit)). The fields follow a moment after an edit; until the model you loaded has been placed, every connection into a reference shows its distance.
+
+While you connect nodes, the graph also shows where the placement goes wrong: the node where it stops is framed red, the nodes it does not place amber, and so are the groups and tabs holding them. A node not yet connected to a source is framed amber too, until it is.
 
 Numeric values can be entered manually, with units, and unit prefixes are supported. For example, distances can be specified from millimeters (mm) to kilometers (km), including metric system prefixes from quecto (q) to quetta (Q). The system automatically reads these prefixes and converts the values into a standard internal unit.
 
@@ -71,6 +73,8 @@ You can easily delete a node by selecting it and pressing the 'Delete' key on th
 You can also tidy up the node arrangement using the auto-layout function: Select `Auto Layout` from the `Layout` menu or press `Ctrl + Shift + A`. The result should look like this:
 
 ![fourth step](../images/opossum_gui_first_steps_4.PNG)
+
+Auto Layout places the analyzers at the top, unconnected nodes below them, and the connected setup at the bottom, from left to right along the light. A setup too long for the editor is broken into several lines: of all line lengths, Auto Layout takes the one that shows the whole setup at the largest zoom, then zooms to fit. A narrower or taller editor pane therefore gives more and shorter lines, and the same pane size always gives the same result. A connection that continues on the next line leaves its node to the right, runs back through the gap below its line and enters the next node from the left. The gap grows as needed, so that the connection and its distance field stay clear of the nodes. Where parallel branches, such as the two arms behind a beam splitter, are broken at the same place, their connections can share a short piece of their way.
 
 
 ### Configuring Nodes
@@ -114,7 +118,7 @@ Almost every editing action in the GUI can be undone and redone:
 - The history holds the last 100 steps and is cleared when a file is loaded or a new document is created. Undo and redo count as modifications, so the document is marked as unsaved afterwards.
 - The reflective grating's Littrow alignment aids (reference wavelength, incident/diffracted mode) are entry helpers, not stored with the model, so they are not undoable — only the resulting alignment is.
 - The RayTrace analyzer's spectral-distribution laser-line list and the Energy analyzer's laser-line list work the same way: the wavelength/intensity (or wavelength/energy) fields for the line currently being entered are not sent to the backend until "Add laser line" is pressed, so only adding or deleting a line is undoable, not the individual field edits leading up to it.
-- The bore of a bored mirror's `optic shape` follows the same pattern: the shape, offset, rotation and tilt fields of the bore are not sent to the backend until "Update bore" is pressed. Each update of the bore is its own undo step, but the field edits leading up to it are not individually undoable. Choosing another kind of edge starts a fresh edge of that kind and keeps the bore; one undo brings back the previous edge. An edit of the edge that OPOSSUM refuses, such as a polygon that crosses itself while its corners are being entered, stays in the editor but is not sent to the backend; the edge is saved once it is valid again.
+- The bore of a bored mirror's `optic shape` is edited like its edge: each field of the bore (shape, offset, rotation, tilt) is sent to the backend as soon as it is applied, on Enter or when it loses focus, and each is its own undo step. Choosing another kind of edge starts a fresh edge of that kind and keeps the bore; one undo brings back the previous edge. An edit of the edge or the bore that OPOSSUM refuses, such as a polygon that crosses itself while its corners are being entered or a bore moved beyond the edge, stays in the editor but is not sent to the backend; it is saved once it is valid again.
 
 # Groups
 

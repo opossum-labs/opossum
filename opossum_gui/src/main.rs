@@ -21,8 +21,11 @@ use dioxus::{
     prelude::*,
     signals::{GlobalSignal, Signal},
 };
-use opossum_core::types::api_types::NodeEditorPanel;
-use std::collections::HashSet;
+use opossum_core::{
+    types::api_types::{NodeEditorPanel, NodeMark},
+    utils::geom_transformation::Isometry,
+};
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 const MAIN_CSS: Asset = asset!("/assets/main.css");
@@ -129,8 +132,8 @@ static SCENE_VIEW_OPEN: GlobalSignal<bool> = Signal::global(|| false);
 /// at its default the next time it is opened.
 static SCENE_VIEW_CONTROLS: GlobalSignal<SceneViewControls> =
     Signal::global(SceneViewControls::default);
-/// The analyzer the user chose for the 3D view to follow, or `None` for the one the model is drawn
-/// after by default.
+/// The analyzer whose light the user chose for the 3D view to draw, or `None` for the one drawn by
+/// default. Where the setup stands does not depend on it.
 ///
 /// Global so that the choice outlives a closed view, like [`SCENE_VIEW_CONTROLS`], but a signal of
 /// its own: the view fetches the model again when it changes, and toggling the table must not.
@@ -142,6 +145,26 @@ static SCENE_VIEW_ANALYZER: GlobalSignal<Option<Uuid>> = Signal::global(|| None)
 /// only the view itself holds, its model resource or its viewer handle, so a caller outside can do no
 /// more than ask. `None` whenever nothing has been asked for, which is nearly always.
 static SCENE_VIEW_REQUEST: GlobalSignal<Option<SceneViewRequest>> = Signal::global(|| None);
+/// The connections whose distance placed a node when the model was last positioned, as pairs of
+/// source node and source port, or `None` while the model cannot be positioned - it has no source
+/// port yet - or its positioning has not been fetched.
+///
+/// Whether the distance of a connection into a reference places anything depends on the whole
+/// model, so only a positioning run can tell. The backend runs one per change of the model, and
+/// [`use_positioning`](crate::components::positioning::use_positioning) fetches what it found:
+/// while there is no answer, every connection into a reference offers its distance.
+static CONNECTIONS_PLACING_BY_DISTANCE: GlobalSignal<Option<HashSet<(Uuid, String)>>> =
+    Signal::global(|| None);
+/// Where the last positioning of the model placed each node it placed, without the node's
+/// alignment; fetched by [`use_positioning`](crate::components::positioning::use_positioning).
+///
+/// A node switched to an absolute position starts from here, so it stays where it stands instead
+/// of jumping to the origin.
+static NODE_PLACEMENTS: GlobalSignal<HashMap<Uuid, Isometry>> = Signal::global(HashMap::new);
+/// What the last positioning of the model left wrong at a node or group - where it lost the
+/// optical axis and why, what it did not place - for the canvas and the tabs to highlight; fetched
+/// by [`use_positioning`](crate::components::positioning::use_positioning).
+static POSITIONING_MARKS: GlobalSignal<HashMap<Uuid, NodeMark>> = Signal::global(HashMap::new);
 /// Set right before a `RevealNode` action whose `bring_to_front` is `false` changes `active_tab`
 /// (a 3D view pick), so `GraphEditor`'s effect that otherwise brings a graph's tab to the front
 /// whenever `active_tab` changes can skip that step this one time - where the graph would cover the

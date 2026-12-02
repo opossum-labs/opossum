@@ -1,8 +1,9 @@
-use crate::components::app::SIDEBAR_SWITCHER_WIDTH;
-use crate::components::scene_view::SceneView;
 use crate::components::{
+    app::SIDEBAR_SWITCHER_WIDTH,
     context_menu::cx_menu::CxMenu,
-    node_editor::{NodeConfigEditor, PumpScenarioEditor},
+    node_editor::{NodeConfigEditor, PumpScenarioEditor, SetupEditor},
+    positioning::PositioningBadge,
+    scene_view::SceneView,
     scenery_editor::{
         DragStatus, NodeEditorCommand, SelectedNode,
         graph_editor::{
@@ -50,7 +51,12 @@ pub fn GraphEditor(
 
     let graph_editor_container_class = use_memo(move || match *workspace.drag_status().read() {
         DragStatus::Graph => "col px-0 graph-editor-container dragging".to_string(),
-        _ => "col px-0 graph-editor-container".to_string(),
+        DragStatus::ArmedSelection(_)
+        | DragStatus::SelectionBox(_)
+        | DragStatus::NodeInit
+        | DragStatus::Nodes
+        | DragStatus::Edge(_) => "col px-0 graph-editor-container canvas-dragging".to_string(),
+        DragStatus::None => "col px-0 graph-editor-container".to_string(),
     });
 
     let workspace_processor = use_workspace_processor(
@@ -306,8 +312,7 @@ pub fn GraphEditor(
         TabKey::Graph(id) => workspace
             .tabs()
             .get(id)
-            .map(|graph| graph.graph_info().read().name.clone())
-            .unwrap_or_default(),
+            .map_or_default(|graph| graph.graph_info().read().name.clone()),
         TabKey::Scene => "3D View".to_owned(),
     };
 
@@ -386,6 +391,9 @@ pub fn GraphEditor(
                             SidebarView::PumpScenarios => rsx! {
                                 PumpScenarioEditor {}
                             },
+                            SidebarView::Setup => rsx! {
+                                SetupEditor {}
+                            },
                         }
                     }
                 }
@@ -449,7 +457,7 @@ pub fn GraphEditor(
                                     key: "{side:?}",
                                     class: "editor-tabs",
                                     style: "grid-column: {side.grid_column()};",
-                                    value: front.map(TabKey::value).unwrap_or_default(),
+                                    value: front.map_or_default(TabKey::value),
                                     on_value_change: move |value: String| {
                                         if let Some(tab) = TabKey::parse(&value) {
                                             // Directly as well as through the active graph: clicking
@@ -462,7 +470,7 @@ pub fn GraphEditor(
                                         }
                                     },
                                     TabList { class: "editor-tab-list",
-                                        for (index, key) in pane_tabs.into_iter().enumerate() {
+                                        for (index , key) in pane_tabs.into_iter().enumerate() {
                                             TabTrigger {
                                                 key: "{key.value()}",
                                                 value: key.value(),
@@ -500,6 +508,7 @@ pub fn GraphEditor(
                                                     match key {
                                                         TabKey::Graph(id) => rsx! {
                                                             span { {tab_label(key)} }
+                                                            PositioningBadge { graph_id: id }
                                                             if id != root_graph_id() {
                                                                 button {
                                                                     class: "tab-close",
@@ -637,7 +646,7 @@ pub fn GraphEditor(
                 // of a row the row's full width, which would stretch the label across the window.
                 TabDragGhost {
                     drag: tab_drag,
-                    label: dragged_tab().map(tab_label).unwrap_or_default(),
+                    label: dragged_tab().map_or_default(tab_label),
                 }
             }
         }
@@ -665,14 +674,18 @@ fn TabDragGhost(drag: ReadSignal<Option<TabDrag>>, label: String) -> Element {
 const NODE_CONFIG_ICON: Asset = asset!("/assets/icons/node_config_icon.png");
 #[allow(clippy::volatile_composites)]
 const AMPLIFIER_ICON: Asset = asset!("/assets/icons/amplifier_menu_icon.png");
+#[allow(clippy::volatile_composites)]
+const SETUP_ICON: Asset = asset!("/assets/icons/setup_icon.svg");
 
-/// Which of the sidebar's two views is showing.
+/// Which of the sidebar's views is showing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SidebarView {
     /// The existing selection-bound node/analyzer configuration.
     NodeProperties,
     /// The document-wide editor for pump scenarios (operating points / amplifiers).
     PumpScenarios,
+    /// What belongs to the setup as a whole, such as the medium it is aligned in.
+    Setup,
 }
 impl SidebarView {
     /// Icon and tooltip of this view's button in the switcher bar.
@@ -680,6 +693,7 @@ impl SidebarView {
         match self {
             Self::NodeProperties => (NODE_CONFIG_ICON, "Node properties"),
             Self::PumpScenarios => (AMPLIFIER_ICON, "Pump scenarios"),
+            Self::Setup => (SETUP_ICON, "Setup"),
         }
     }
 }
@@ -698,7 +712,7 @@ fn SidebarViewSwitcher() -> Element {
             // Width comes from Rust because the resize drag has to know the collapsed sidebar's
             // total width; see `COLLAPSED_SIDEBAR_WIDTH`.
             style: "width: {SIDEBAR_SWITCHER_WIDTH}px;",
-            for entry in [SidebarView::NodeProperties, SidebarView::PumpScenarios] {
+            for entry in [SidebarView::NodeProperties, SidebarView::PumpScenarios, SidebarView::Setup] {
                 {
                     let (icon, title) = entry.icon_and_title();
                     let is_open = SIDEBAR_VIEW() == entry && !SIDEBAR_COLLAPSED();

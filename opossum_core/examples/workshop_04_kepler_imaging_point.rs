@@ -32,6 +32,8 @@
 //!   unit macros, and document types
 //! - `opossum_core::core_optics::NodeAttrExt` provides the extension trait
 //!   for optical node attributes and properties
+//! - `opossum_core::core_optics::OpticNodeExt` provides the extension trait
+//!   that sets a lens's optic shape
 //! - `opossum_core::apertures::CircleShape` provides the shape of a lens's
 //!   optic shape
 //! - `opossum_core::distributions::*` provides spatial, energy, and
@@ -40,9 +42,8 @@
 //!   and save the generated `.opm` file
 
 use opossum_core::apertures::CircleShape;
-use opossum_core::core_optics::NodeAttrExt;
+use opossum_core::core_optics::{NodeAttrExt, OpticNodeExt};
 use opossum_core::distributions::{energy::UniformDist, position::Hexapolar, spectral::LaserLines};
-use opossum_core::geometry::body::OPTIC_SHAPE;
 use opossum_core::prelude::*;
 use std::env;
 use std::path::Path;
@@ -71,10 +72,7 @@ fn main() -> OpmResult<()> {
         millimeter!(10.0),
         &refr_index_hzf52,
     )?;
-    lens1.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(25.0))?).into(),
-    )?;
+    lens1.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
     let i_pl1 = scenery.add_node(lens1)?;
     // 4. Define the second lens: 50 mm focal length, 10 mm thickness and the same size as the
     // first.
@@ -85,10 +83,7 @@ fn main() -> OpmResult<()> {
         millimeter!(10.0),
         &refr_index_hzf52,
     )?;
-    lens2.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(25.0))?).into(),
-    )?;
+    lens2.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
     let i_pl2 = scenery.add_node(lens2)?;
     // 5. Define the ray propagation visualizer.
     let mut ray_prop_vis = RayPropagationVisualizer::new("propagation", None)?;

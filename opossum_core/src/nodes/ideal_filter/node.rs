@@ -5,7 +5,6 @@ use crate::{
     analyzers::{
         energy::{AnalysisEnergy, EnergyConfig},
         ghostfocus::AnalysisGhostFocus,
-        propagation_strategy::PropagationStrategy,
         raytrace::AnalysisRayTrace,
     },
     core_optics::{NodeAttr, OpticNodeExt, SurfacePorts, node_attr::HasNodeAttr},
@@ -217,23 +216,18 @@ impl AnalysisRayTrace for IdealFilter {
             ));
         };
         let mut rays = r.clone();
-        let rays_before = rays.nr_of_rays(true);
         let face = self.face_of_port(in_port)?;
         let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
             return Err(OpossumError::Analysis("no surface found. Aborting".into()));
         };
-        geometry.interact_with_rays(
+        let (_, lost) = geometry.interact_with_rays(
             face,
             &mut rays,
             &filter_type,
             ReflectedPart::Ghost,
             *config.missed_surface_strategy(),
         )?;
-        // The optical axis is placed by geometry alone; its energy does not decide where it runs.
-        if !config.is_positioning_run() {
-            rays.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
-        }
-        self.warn_about_lost_rays(rays_before, rays.nr_of_rays(true));
+        self.drop_weak_rays(in_port, &mut rays, lost, config)?;
         let light_data = LightData::Geometric(rays);
         Ok(LightResult::from([(out_port.into(), light_data)]))
     }
@@ -254,6 +248,7 @@ mod test {
         },
         percent,
         prelude::{BandFilter, Isometry},
+        utils::test_helper::helper::check_logs,
     };
     use approx::assert_abs_diff_eq;
     use uom::si::energy::joule;
@@ -449,6 +444,28 @@ mod test {
     #[test]
     fn rays_beyond_optic_shape_are_lost() -> OpmResult<()> {
         test_rays_beyond_optic_shape_are_lost::<IdealFilter>()
+    }
+    /// A filter that transmits nothing leaves a ray below the minimum energy per ray of a ray
+    /// trace, and warns about the light it drops, naming itself.
+    #[test]
+    fn a_blocking_filter_warns_about_the_light_it_drops() -> OpmResult<()> {
+        let mut node = placed_at_origin::<IdealFilter>()?;
+        node.set_transmission(percent!(0.0))?;
+        testing_logger::setup();
+        AnalysisRayTrace::analyze(
+            &mut node,
+            LightResult::from([("input_1".into(), LightData::Geometric(rays_at(&[0.0])?))]),
+            &RayTraceConfig::default(),
+        )?;
+        check_logs(
+            log::Level::Warn,
+            vec![&format!(
+                "1 of 1 rays fell below the minimum energy per ray and were dropped at port 'input_1' of '{}' ({})",
+                node.name(),
+                node.node_type()
+            )],
+        );
+        Ok(())
     }
     /// A filter of 30 % at the origin.
     fn placed_filter() -> OpmResult<IdealFilter> {

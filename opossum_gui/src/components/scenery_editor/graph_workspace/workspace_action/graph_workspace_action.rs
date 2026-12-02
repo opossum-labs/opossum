@@ -1,7 +1,11 @@
 use crate::components::scenery_editor::{DragStatus, edges::edges_component::EdgeCreation};
-use dioxus::html::geometry::euclid::default::{Point2D, Rect};
+use dioxus::{
+    html::geometry::euclid::default::{Point2D, Rect},
+    signals::Signal,
+};
 use opossum_core::{
     gain::{GainModel, PumpSource},
+    material::Material,
     prelude::{AnalyzerType, PortType},
     types::api_types::{ConnectInfo, NewRefNode},
 };
@@ -47,7 +51,10 @@ pub enum GraphsWorkspaceAction {
         node_id: Uuid,
     },
     /// Resynchronizes frontend state with backend state.
-    Refresh,
+    Refresh {
+        /// If `true`, keeps undo/redo available (e.g. after an optimization run).
+        preserve_undo: bool,
+    },
     /// Adds a node to the current selection.
     AddToNodeSelection {
         /// The ID of the graph.
@@ -260,6 +267,7 @@ pub enum GraphsWorkspaceAction {
         connection: ConnectInfo,
         /// The ID of the graph containing the edge.
         graph_id: Uuid,
+        reset_trigger: Signal<usize>,
     },
 
     /// Deletes a specific edge from the graph.
@@ -401,6 +409,10 @@ pub enum GraphsWorkspaceAction {
         /// Whether the node is an amplifier candidate from now on.
         is_amplifier: bool,
     },
+
+    /// Replaces the medium the setup is aligned in - what the Setup view sends. The model is placed
+    /// in it, so it moves the setup wherever the medium bends the optical axis differently.
+    SetAmbientMaterial(Material),
 
     /// Brings a node into view: makes its graph the active tab (opening it first if needed) and
     /// selects it. Used by the amplifier overview to take the user to a listed node, and by a 3D

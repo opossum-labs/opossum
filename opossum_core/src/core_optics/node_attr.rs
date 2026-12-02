@@ -5,6 +5,7 @@
 //! These attributes are shared across different types of optical nodes in the system.
 
 use nalgebra::Point2;
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uom::si::f64::Length;
 use uuid::Uuid;
@@ -16,7 +17,6 @@ use crate::{
     properties::{Properties, Proptype, validator::Validator},
     utils::{file_utils::sanitize_filename, geom_transformation::Isometry},
 };
-
 fn deserialize_name<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -26,7 +26,7 @@ where
 }
 
 /// Defines the 3D positioning strategy of an optical node.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, JsonSchema)]
 pub enum NodePositioning {
     /// Fixed, user-defined absolute position in 3D space.
     Absolute(Isometry),

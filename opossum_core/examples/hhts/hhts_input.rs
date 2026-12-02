@@ -1,6 +1,4 @@
-use opossum_core::{
-    apertures::CircleShape, core_optics::NodeAttrExt, geometry::body::OPTIC_SHAPE, prelude::*,
-};
+use opossum_core::{apertures::CircleShape, core_optics::OpticNodeExt, prelude::*};
 use std::path::Path;
 
 pub fn hhts_input() -> OpmResult<NodeGroup> {
@@ -18,21 +16,21 @@ pub fn hhts_input() -> OpmResult<NodeGroup> {
     let mut group = NodeGroup::new("HHTS Input");
     let d1 = group.add_node(Dummy::new("d1"))?;
     let mut node = BeamSplitter::new("MM15", &dichroic_mirror)?;
-    node.set_property(OPTIC_SHAPE, input_optics.clone().into())?;
+    node.set_optic_shape(input_optics.clone())?;
     let mm15 = group.add_node(node)?;
     let mut node = IdealFilter::new("window", &window_filter)?;
-    node.set_property(OPTIC_SHAPE, input_optics.clone().into())?;
+    node.set_optic_shape(input_optics.clone())?;
     let window = group.add_node(node)?;
     let mut node = BeamSplitter::new("HHTS_T1_CM", &dichroic_mirror)?;
-    node.set_property(OPTIC_SHAPE, input_optics.clone().into())?;
+    node.set_optic_shape(input_optics.clone())?;
     let hhts_t1_cm = group.add_node(node)?;
     // The beam dump takes the full beam, as the input optics do.
     let mut meter = EnergyMeter::new("Beamdump", Metertype::IdealEnergyMeter)?;
-    meter.set_property(OPTIC_SHAPE, input_optics.clone().into())?;
+    meter.set_optic_shape(input_optics.clone())?;
     let beam_dump = group.add_node(meter)?;
 
     let mut node = BeamSplitter::new("HHTS_T1_PM", &double_mirror)?;
-    node.set_property(OPTIC_SHAPE, input_optics.into())?;
+    node.set_optic_shape(input_optics)?;
     let hhts_t1_pm = group.add_node(node)?;
 
     group.connect_nodes(d1, "output_1", mm15, "input_1", millimeter!(500.0))?;

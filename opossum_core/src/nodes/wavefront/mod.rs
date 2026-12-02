@@ -27,7 +27,10 @@ use crate::{
         wavefront::zernike::{WavefrontDecomposition, ZernikeNoll},
     },
     properties::{Properties, Proptype, validator::Validator},
-    reporting::node_report::{NodeReport, NodeReportResult},
+    reporting::{
+        node_report::{NodeReport, NodeReportResult},
+        report_note::{ReportLevel, ReportNote},
+    },
     utils::{geom_transformation::Isometry, to_f64},
 };
 use log::warn;
@@ -284,14 +287,6 @@ impl OpticNode for WaveFront {
                         )?;
                     }
                 }
-
-                if self.apodization_warning {
-                    props.create(
-                        "Warning",
-                        "warning during analysis",
-                        APERTURE_LIMIT_NOTE.into(),
-                    )?;
-                }
             } else {
                 props.create(
                     "Warning",
@@ -301,12 +296,11 @@ impl OpticNode for WaveFront {
             }
         }
 
-        Ok(NodeReportResult::Report(NodeReport::new(
-            self.node_type(),
-            self.name(),
-            uuid,
-            props,
-        )))
+        let mut report = NodeReport::new(self.node_type(), self.name(), uuid, props);
+        if self.apodization_warning {
+            report.add_note(ReportNote::new(ReportLevel::Warning, APERTURE_LIMIT_NOTE));
+        }
+        Ok(NodeReportResult::Report(report))
     }
     fn set_light_data(&mut self, ld: Option<LightData>) {
         self.light_data = ld;
@@ -451,7 +445,7 @@ impl OpticNode for WaveFront {
                 let centered_opds = opds.iter().map(|&val| (val - mean) * wvl_factor).collect();
                 Some(centered_opds)
             }
-            _ => self.read_observable(metric_name).map(|v| vec![v]),
+            _ => None,
         }
     }
 }

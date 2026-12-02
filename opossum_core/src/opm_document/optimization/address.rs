@@ -1,8 +1,11 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt::{self, Display, Formatter};
 use uuid::Uuid;
+
+use crate::utils::geom_transformation::AlignmentAxis;
 /// Unique address identifying a tunable variable in the optical model.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub enum ParameterAddress {
     /// A scalar property located on a node (e.g., radius of curvature, thickness, tilt) in SI base units.
     NodeProperty {
@@ -29,6 +32,13 @@ pub enum ParameterAddress {
         /// Output port name of the source node this connection belongs to.
         src_port: String,
     },
+    /// A local alignment degree of freedom on a node (translation in `[m]`, rotation in `[rad]`).
+    NodeAlignment {
+        /// Unique ID of the target optical node.
+        node_id: Uuid,
+        /// Local translation or rotation axis.
+        axis: AlignmentAxis,
+    },
 }
 impl Display for ParameterAddress {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -48,11 +58,14 @@ impl Display for ParameterAddress {
             Self::ConnectionDistance { src_id, src_port } => {
                 write!(f, "Distance({src_id}:{src_port})")
             }
+            Self::NodeAlignment { node_id, axis } => {
+                write!(f, "{node_id}.alignment.{axis}")
+            }
         }
     }
 }
 /// Unique address identifying an observable output metric produced by a detector during analysis.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct ObservableAddress {
     /// Unique ID of the analyzer producing the evaluation.
     pub analyzer_id: Uuid,
@@ -71,7 +84,7 @@ impl Display for ObservableAddress {
     }
 }
 /// Unified source for scalar quantities evaluated by optimization operands.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub enum MetricSource {
     /// A physics metric recorded by a detector during analysis.
     Observable(ObservableAddress),

@@ -1,5 +1,5 @@
+#![allow(clippy::empty_enums)]
 //! Dioxus component [`GlbViewer`] and the associated [`ViewerHandle`].
-
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dioxus::document::{self, Eval};
@@ -19,10 +19,19 @@ const VIEWER_JS: Asset = asset!("/assets/viewer.js");
 /// CSS for `.dxglb-root` and `.dxglb-canvas`.
 #[allow(clippy::volatile_composites)]
 const VIEWER_CSS: Asset = asset!("/assets/viewer.css");
-/// Base directory path of the folder asset containing three.js (unhashed, structure-preserving).
-/// Used as the base for importmap URLs.
+/// Single ES module entry point bundling Three.js and all required addons once.
 #[allow(clippy::volatile_composites)]
-const THREE_DIR: Asset = asset!("/assets/three");
+const THREE_BUNDLE: Asset = asset!("/assets/three_entry.js");
+/// The folder holding three.js and its add-ons, which [`THREE_BUNDLE`] imports by relative path.
+///
+/// No Rust code reads it, so `#[used]` keeps it in the bundle, and without a hash suffix it lands
+/// at `assets/three/`, where those relative imports look for it.
+#[used]
+#[allow(clippy::volatile_composites)]
+static THREE_DIR: Asset = asset!(
+    "/assets/three",
+    AssetOptions::folder().with_hash_suffix(false)
+);
 
 // ─── Instance counter ─────────────────────────────────────────────────────────
 
@@ -87,10 +96,11 @@ pub fn use_glb_viewer_handle() -> ViewerHandle {
 ///
 /// # Static canvas shape (maintenance constraint)
 ///
-/// The RSX template has exactly one `div.dxglb-root` with one `canvas#dxglb-<N>`. No
-/// `if`, no `key`, no interpolation around that node — Dioxus may only patch canvas
-/// attributes, never replace the node. Any reconstruction of the canvas destroys the
-/// WebGL context and the camera.
+/// The RSX template has exactly one `div.dxglb-root` with two canvases: the scene's
+/// `canvas#dxglb-<N>` and the 2D overlay `canvas#dxglb-<N>-overlay` over it. No `if`, no
+/// `key`, no interpolation around them — Dioxus may only patch canvas attributes, never
+/// replace the nodes. Any reconstruction of the scene canvas destroys the WebGL context and
+/// the camera.
 ///
 /// # Arguments
 ///
@@ -257,10 +267,11 @@ pub fn GlbViewer(
         document::Stylesheet { href: VIEWER_CSS }
         // STATIC SHAPE: no `if`, no `key`, no interpolation around this div/canvas.
         // Any reconstruction of the canvas destroys the WebGL context and the camera.
-        div {
-            class: "dxglb-root",
-            ..attributes,
+        div { class: "dxglb-root", ..attributes,
             canvas { id: "{canvas_id}", class: "dxglb-canvas" }
+            // The grid and the rulers, drawn in 2D by viewer.js over the scene; the pointer
+            // passes through it to the scene canvas.
+            canvas { id: "{canvas_id}-overlay", class: "dxglb-overlay" }
         }
     }
 }
@@ -293,19 +304,15 @@ fn asset_url(asset: Asset) -> String {
 /// calls `dioxus.close()` — after that all further `eval.send()` calls fail.
 fn build_boot_script(canvas_id: &str, opts: &ViewerOptions) -> String {
     let viewer_url = asset_url(VIEWER_JS);
-    let three_base = asset_url(THREE_DIR);
+    let three_url = asset_url(THREE_BUNDLE);
     let canvas_id_j = serde_json::to_string(canvas_id).expect("canvas_id is ASCII");
     let opts_j = serde_json::to_string(opts).expect("ViewerOptions is serialisable");
     let viewer_url_j = serde_json::to_string(&viewer_url).expect("viewer_url is a string");
-    let three_base_j = serde_json::to_string(&three_base).expect("three_base is a string");
+    let three_url_j = serde_json::to_string(&three_url).expect("three_url is a string");
 
-    // All interpolations are serde_json::to_string() results → syntactically valid JS literals.
-    // Nothing from canvas IDs, paths, or colour values can break out of the string.
     format!(
         r"
 // 1. Load the viewer module (module registry caches it; multiple instances share the namespace).
-//    No importmap needed: the three.js addons use relative imports within their directory,
-//    and viewer.js receives threeBase as an explicit parameter.
 let mod_ = null;
 try {{
     mod_ = await import({viewer_url_j});
@@ -313,11 +320,11 @@ try {{
     dioxus.send({{ event: 'error', message: 'Could not load viewer module: ' + String(e) }});
 }}
 
-// 2. Create a viewer instance for this canvas.
+// 2. Create a viewer instance for this canvas using the unified Three.js bundle URL.
 let viewer_ = null;
 if (mod_) {{
     try {{
-        viewer_ = await mod_.createViewer({canvas_id_j}, {opts_j}, (m) => dioxus.send(m), {three_base_j});
+        viewer_ = await mod_.createViewer({canvas_id_j}, {opts_j}, (m) => dioxus.send(m), {three_url_j});
         dioxus.send({{ event: 'ready' }});
     }} catch (e) {{
         dioxus.send({{ event: 'error', message: String((e && e.stack) || e) }});
@@ -330,9 +337,9 @@ for (;;) {{
     const op_ = await dioxus.recv();
     if (op_.op === 'destroy') {{
         if (viewer_) viewer_.dispose();
-        break;   // leaves the loop; the promise resolves; the channel is closed.
+        break;
     }}
-    if (!viewer_) continue;   // fatal init error: ignore ops.
+    if (!viewer_) continue;
     try {{
         viewer_.apply(op_);
     }} catch (e) {{

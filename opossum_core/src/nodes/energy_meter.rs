@@ -4,6 +4,7 @@
 use std::fmt::{Debug, Display};
 
 use opm_macros_lib::OpmNode;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uom::si::f64::Energy;
 
@@ -14,7 +15,6 @@ use crate::{
     },
     core_optics::{
         NodeAttr, NodeAttrExt, OpticNode, OpticNodeExt, SurfacePorts,
-        node_attr::HasNodeAttr,
         observable::{MetricDimension, ObservableDescriptor},
         optic_node::APERTURE_LIMIT_NOTE,
     },
@@ -34,7 +34,7 @@ use crate::{
 };
 
 #[non_exhaustive]
-#[derive(Debug, Default, Eq, PartialEq, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Default, Eq, PartialEq, Clone, Copy, Serialize, Deserialize, JsonSchema)]
 /// Type of the [`EnergyMeter`]. This is currently not used.
 pub enum Metertype {
     /// An ideal energy meter measuring integrated pulse energy.
@@ -63,7 +63,7 @@ impl Display for Metertype {
 
 impl From<Metertype> for Proptype {
     fn from(value: Metertype) -> Self {
-        Self::Metertype(value)
+        Self::MeterType(value)
     }
 }
 
@@ -158,7 +158,7 @@ impl EnergyMeter {
             .get_property("meter type")
             .ok()
             .and_then(|prop| match prop {
-                Proptype::Metertype(meter_type) => Some(*meter_type),
+                Proptype::MeterType(meter_type) => Some(*meter_type),
                 _ => None,
             })
             .unwrap_or_default()
@@ -213,19 +213,6 @@ impl OpticNode for EnergyMeter {
     }
     fn surface_ports(&self) -> SurfacePorts {
         SurfacePorts::SINGLE_SURFACE
-    }
-
-    fn reset_data(&mut self) {
-        self.set_light_data(None);
-        self.apodization_warning = false;
-        self.reset_optic_surfaces();
-        if let Some(body) = self
-            .node_attr_mut()
-            .runtime_geometry_mut()
-            .and_then(|geometry| geometry.kind_mut().as_body_mut())
-        {
-            *body.inversion_mut() = None;
-        }
     }
 
     fn node_report(&self, uuid: &str, _analyzer: AnalyzerKind) -> OpmResult<NodeReportResult> {
@@ -457,7 +444,7 @@ mod test {
         } else {
             panic!("could not read Energy property");
         }
-        if let Ok(Proptype::Metertype(t)) = report.properties().get("Model") {
+        if let Ok(Proptype::MeterType(t)) = report.properties().get("Model") {
             assert_eq!(t, &Metertype::IdealEnergyMeter);
         } else {
             panic!("could not read Model property");

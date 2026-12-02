@@ -27,17 +27,20 @@ use uuid::Uuid;
 use crate::{
     NODE_DETAILS_REFRESH, OPOSSUM_UI_LOGS, PENDING_PANEL_OPEN, PENDING_SOURCE_CARD_OPEN,
     api::{self, delete_document, eval_action_run},
-    components::scenery_editor::{
-        DragStatus, NodeType, SidebarView,
-        constants::{MIN_NODE_DISTANCE_RADIUS, NODE_PLACEMENT_MAX_ITERATIONS, NODE_WIDTH},
-        graph_workspace::{
-            EditorStateStoreExt, GraphStateStoreExt, GraphStoreStoreExt, GraphsWorkspaceState,
-            GraphsWorkspaceStateStoreExt, GraphsWorkspaceStateStoreImplExt,
-            WorkSpaceSignalHandlers,
-            workspace_action::GraphsWorkspaceAction,
-            workspace_state::{GraphInfo, optimize_layout},
+    components::{
+        positioning::forget_positioning,
+        scenery_editor::{
+            DragStatus, NodeType, SidebarView,
+            constants::{MIN_NODE_DISTANCE_RADIUS, NODE_PLACEMENT_MAX_ITERATIONS, NODE_WIDTH},
+            graph_workspace::{
+                EditorStateStoreExt, GraphStateStoreExt, GraphStoreStoreExt, GraphsWorkspaceState,
+                GraphsWorkspaceStateStoreExt, GraphsWorkspaceStateStoreImplExt,
+                WorkSpaceSignalHandlers,
+                workspace_action::GraphsWorkspaceAction,
+                workspace_state::{GraphInfo, optimize_layout},
+            },
+            node::DEFAULT_NODE_HEIGHT,
         },
-        node::DEFAULT_NODE_HEIGHT,
     },
 };
 #[allow(clippy::too_many_lines)]
@@ -93,8 +96,11 @@ pub fn use_workspace_processor(
                         *crate::UNDO_REDO_STATUS.write() = (false, false);
                         *crate::AMP_LIST_REFRESH.write() += 1;
                         *crate::PUMP_SCENARIO_LIST_REFRESH.write() += 1;
-                        // A different document altogether - whatever the 3D view shows is gone.
+                        // A different document altogether - whatever the 3D view shows is gone,
+                        // and the positioning of the old one stops applying until the new one's
+                        // is fetched.
                         *crate::SCENE_REVISION.write() += 1;
+                        forget_positioning();
                     }
                     GraphsWorkspaceAction::SaveToFile(path) => {
                         process_save_root_scenery_to_file(
@@ -124,8 +130,11 @@ pub fn use_workspace_processor(
                         *crate::UNDO_REDO_STATUS.write() = (false, false);
                         *crate::AMP_LIST_REFRESH.write() += 1;
                         *crate::PUMP_SCENARIO_LIST_REFRESH.write() += 1;
-                        // A different document altogether - whatever the 3D view shows is gone.
+                        // A different document altogether - whatever the 3D view shows is gone,
+                        // and the positioning of the old one stops applying until the new one's
+                        // is fetched.
                         *crate::SCENE_REVISION.write() += 1;
+                        forget_positioning();
                     }
                     GraphsWorkspaceAction::ResetAndInitializeRootScenery { name } => {
                         // 1. Abort any running optimization/simulation session first
@@ -139,9 +148,17 @@ pub fn use_workspace_processor(
                         .await;
                         // Clear undo/redo history on initial startup/reset
                         *crate::UNDO_REDO_STATUS.write() = (false, false);
+                        // The positioning of the new document has not been fetched yet.
+                        forget_positioning();
                     }
-                    GraphsWorkspaceAction::Refresh => {
-                        process_refresh(workspace, root_graph_id, workspace_handlers).await;
+                    GraphsWorkspaceAction::Refresh { preserve_undo } => {
+                        process_refresh(
+                            workspace,
+                            root_graph_id,
+                            workspace_handlers,
+                            preserve_undo,
+                        )
+                        .await;
                     }
                     GraphsWorkspaceAction::AddRootSceneryTab { name } => {
                         process_add_root_scenery_tab(workspace, workspace_handlers, name).await;
@@ -227,8 +244,15 @@ pub fn use_workspace_processor(
                     GraphsWorkspaceAction::UpdateEdge {
                         connection,
                         graph_id,
+                        reset_trigger,
                     } => {
-                        process_update_edge(connection, workspace_handlers, graph_id).await;
+                        process_update_edge(
+                            connection,
+                            workspace_handlers,
+                            graph_id,
+                            reset_trigger,
+                        )
+                        .await;
                     }
                     GraphsWorkspaceAction::DeleteEdge {
                         connection,
@@ -528,6 +552,12 @@ pub fn use_workspace_processor(
                         )
                         .await;
                     }
+                    GraphsWorkspaceAction::SetAmbientMaterial(material) => {
+                        eval_action_run(
+                            api::patch_ambient_material(material).await,
+                            Some(move |()| workspace_handlers.workspace.set_needs_saving(true)),
+                        );
+                    }
                     GraphsWorkspaceAction::RevealNode {
                         node_id,
                         graph_id,
@@ -669,7 +699,6 @@ const fn is_document_edit_action(action: &GraphsWorkspaceAction) -> bool {
             | GraphsWorkspaceAction::AddOpticReference { .. }
             | GraphsWorkspaceAction::AddAnalyzer { .. }
             | GraphsWorkspaceAction::OptimizeLayout { .. }
-            | GraphsWorkspaceAction::UpdateEdge { .. }
             | GraphsWorkspaceAction::DeleteEdge { .. }
             | GraphsWorkspaceAction::PasteNode { .. }
             | GraphsWorkspaceAction::AddEdge { .. }
@@ -682,6 +711,7 @@ const fn is_document_edit_action(action: &GraphsWorkspaceAction) -> bool {
             | GraphsWorkspaceAction::SetScenarioGainModel { .. }
             | GraphsWorkspaceAction::SetScenarioPumpSource { .. }
             | GraphsWorkspaceAction::SetAmplifierCandidate { .. }
+            | GraphsWorkspaceAction::SetAmbientMaterial(_)
     )
 }
 
@@ -1113,6 +1143,9 @@ async fn apply_document_changes(
                 // reasoning `PumpScenarioAdded` above follows.
                 *crate::PUMP_SCENARIO_LIST_REFRESH.write() += 1;
             }
+            // Nothing to replay here: the undo/redo raised `SCENE_REVISION`, on which the Setup
+            // view and the 3D view fetch the medium and the placement again.
+            DocumentChange::AmbientMaterialChanged => {}
             DocumentChange::ViewportChanged {
                 graph_id,
                 zoom,
@@ -1635,24 +1668,32 @@ async fn process_update_edge(
     connect_info: ConnectInfo,
     ws_handler: WorkSpaceSignalHandlers,
     graph_id: Uuid,
+    mut reset_trigger: Signal<usize>,
 ) {
     let update_connection_request = UpdateConnectionRequest {
         src_uuid: connect_info.src_uuid(),
         src_port: connect_info.src_port().to_string(),
         distance: connect_info.distance(),
     };
-    eval_action_run(
-        api::update_distance(update_connection_request, graph_id).await,
-        Some(move |()| ws_handler.edges.update_edge(connect_info, graph_id)),
-    );
+    match api::update_distance(update_connection_request, graph_id).await {
+        Ok(()) => {
+            ws_handler.edges.update_edge(connect_info, graph_id);
+            *crate::UNDO_REDO_STATUS.write() = (true, false);
+            *crate::SCENE_REVISION.write() += 1;
+        }
+        Err(err_str) => {
+            OPOSSUM_UI_LOGS.write().add_log(&err_str);
+            *reset_trigger.write() += 1;
+        }
+    }
 }
 async fn process_optimize_layout(
     workspace: ReadStore<GraphsWorkspaceState>,
     ws_handler: WorkSpaceSignalHandlers,
     graph_id: Uuid,
 ) {
-    // --- READ PHASE: Fetch nodes and edges ---
-    let (nodes, edges) = {
+    // --- READ PHASE: Fetch nodes, edges, mapped ports and the size of the view ---
+    let (nodes, edges, mapped_ports, view) = {
         let graph = workspace.tabs().get(graph_id);
         let Some(graph) = graph else {
             OPOSSUM_UI_LOGS.write().add_log(&format!(
@@ -1668,11 +1709,16 @@ async fn process_optimize_layout(
         // Extract inner ConnectInfo instances from EdgeElements for layout calculation
         let connect_infos: Vec<ConnectInfo> = raw_edges.iter().map(|e| e.info().clone()).collect();
 
-        (store.nodes().read().clone(), connect_infos)
+        (
+            store.nodes().read().clone(),
+            connect_infos,
+            store.mapped_ports().read().clone(),
+            workspace.get_view_port_size(graph_id),
+        )
     };
 
     // --- CALCULATION PHASE: Determine new positions (Pure) ---
-    let new_positions = optimize_layout(&nodes, &edges);
+    let new_positions = optimize_layout(&nodes, &edges, &mapped_ports, view);
 
     // --- ASYNC PHASE: sync with backend, batched into a single undo step ---
     let updates: Vec<PositionUpdate> = new_positions
@@ -1918,10 +1964,7 @@ async fn ensure_group_tab_exists(
         return;
     }
     if let Ok(hierarchy) = api::get_group_hierarchy(group_id).await {
-        let name = hierarchy
-            .last()
-            .map(|(_, name)| name.clone())
-            .unwrap_or_default();
+        let name = hierarchy.last().map_or_default(|(_, name)| name.clone());
         ws_handler.workspace.ensure_group_tab(GraphInfo {
             name,
             id: group_id,
@@ -2409,11 +2452,11 @@ async fn process_refresh(
     workspace: ReadStore<GraphsWorkspaceState>,
     root_scenery_id: Memo<Uuid>,
     ws_handler: WorkSpaceSignalHandlers,
+    preserve_undo: bool,
 ) {
     match api::get_document_root_uuid().await {
         Ok(id) => {
             let tab_exists = workspace.tabs().read().contains_key(&id);
-
             if tab_exists {
                 // 1. Update scenery display name and hierarchy in case it changed on the backend
                 if let Ok(hierarchy) = api::get_group_hierarchy(id).await {
@@ -2422,17 +2465,26 @@ async fn process_refresh(
                         .map_or_else(|| "Root Scenery".to_string(), |(_, n)| n.clone());
                     ws_handler.nodes.set_node_name(name, id, id, false);
                 }
-
-                // 2. Clear only graph store elements (nodes, edges, analyzers)
-                // This keeps EditorState (pan & zoom) completely intact and prevents GraphViewEditor from remounting.
-                ws_handler.nodes.clear_graph_store(id);
+                // 2. Clear and refill all currently open tabs (root + any open group tabs)
+                // while keeping EditorState (pan & zoom) intact.
+                let open_tab_ids: Vec<Uuid> = workspace.tabs().read().keys().copied().collect();
+                for tab_id in open_tab_ids {
+                    ws_handler.nodes.clear_graph_store(tab_id);
+                    process_fill_graph_of_group(
+                        root_scenery_id.into(),
+                        tab_id,
+                        ws_handler,
+                        false,
+                        workspace,
+                    )
+                    .await;
+                }
             } else {
                 // Fallback: If the root scenery tab does not exist yet, initialize it cleanly
                 let saved_editor_area = *workspace.editor_area().read();
                 ws_handler.workspace.clear_workspace();
                 ws_handler.workspace.set_root_scenery_id(id);
                 ws_handler.workspace.set_editor_area(saved_editor_area);
-
                 if let Ok(hierarchy) = api::get_group_hierarchy(id).await {
                     let name = hierarchy
                         .last()
@@ -2444,18 +2496,24 @@ async fn process_refresh(
                     });
                 }
                 process_get_editor_area(ws_handler, id).await;
-            }
-
-            // 3. Refill the graph from backend; never recenter if the tab already existed
-            process_fill_graph_of_group(root_scenery_id.into(), id, ws_handler, false, workspace)
+                process_fill_graph_of_group(
+                    root_scenery_id.into(),
+                    id,
+                    ws_handler,
+                    false,
+                    workspace,
+                )
                 .await;
-
-            // 4. Sync document-wide caches (candidates and gain models) with backend state
+            }
+            // 3. Sync document-wide caches (candidates and gain models) with backend state
             refresh_amplifier_candidates(ws_handler).await;
             refresh_active_scenario_gain_models(ws_handler).await;
-
             ws_handler.workspace.set_needs_saving(true);
-            *crate::UNDO_REDO_STATUS.write() = (false, false);
+            *crate::NODE_DETAILS_REFRESH.write() += 1;
+            *crate::SCENE_REVISION.write() += 1;
+            if !preserve_undo {
+                *crate::UNDO_REDO_STATUS.write() = (false, false);
+            }
         }
         Err(err_str) => {
             OPOSSUM_UI_LOGS

@@ -63,10 +63,10 @@ mod test {
     use opossum_core::{
         analyzers::Analyzable,
         apertures::{Bore, CircleShape, OpticShape, Outline, OutlineShape},
-        core_optics::{NodeAttrExt, OpticNode, node_attr::NodePositioning},
+        core_optics::{NodeAttrExt, OpticNode, OpticNodeExt, node_attr::NodePositioning},
         degree,
         error::OpossumError,
-        geometry::{Extruded, FaceIndex, SurfaceGeometry, body::OPTIC_SHAPE},
+        geometry::{Extruded, FaceIndex, SurfaceGeometry},
         millimeter,
         nodes::{
             BoredMirror, Dummy, Lens, ParabolicMirror, ThinMirror, create_node_ref, node_types,
@@ -140,7 +140,10 @@ mod test {
         let mut mirror = ThinMirror::default();
         mirror.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         let radius = 100.0_f64;
-        mirror.set_property("curvature", Proptype::Curvature(millimeter!(radius)))?;
+        mirror.set_property(
+            "radius of curvature",
+            Proptype::RadiusOfCurvature(millimeter!(radius)),
+        )?;
         let mesh = surface_mesh(&mirror, 32)?;
         let rise = mesh
             .points()
@@ -179,9 +182,9 @@ mod test {
         Ok(())
     }
     /// A bored mirror with a round bore of 4 mm through the center of its 12.5 mm disc, tilted by
-    /// the given angles.
-    fn bored_mirror(about_x: f64, about_y: f64) -> OpmResult<BoredMirror> {
-        let ring = OpticShape::Bounded(Outline::new(
+    /// the given angle towards the given direction, both in degrees.
+    fn bored_mirror(direction: f64, angle: f64) -> OpmResult<BoredMirror> {
+        let ring = Outline::new(
             CircleShape::new(millimeter!(12.5))?,
             Some(
                 Bore::new(
@@ -189,11 +192,11 @@ mod test {
                     millimeter!(0., 0.),
                     degree!(0.),
                 )
-                .with_tilt(degree!(about_x), degree!(about_y)),
+                .with_tilt(degree!(direction), degree!(angle)),
             ),
-        )?);
+        )?;
         let mut mirror = BoredMirror::default();
-        mirror.set_property(OPTIC_SHAPE, ring.into())?;
+        mirror.set_optic_shape(ring)?;
         mirror.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         Ok(mirror)
     }
@@ -227,9 +230,7 @@ mod test {
     fn the_mesh_of_an_off_axis_parabola_lies_on_the_mirror() -> OpmResult<()> {
         let mut parabola =
             ParabolicMirror::new_with_off_axis_x("oap", millimeter!(100.0), true, degree!(90.0))?;
-        let optic_shape =
-            OpticShape::Bounded(Outline::new(CircleShape::new(millimeter!(25.0))?, None)?);
-        parabola.set_property(OPTIC_SHAPE, optic_shape.into())?;
+        parabola.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
         let mesh = surface_mesh(&parabola, 32)?;
         let geometry = parabola
             .create_geometry()?
@@ -261,7 +262,7 @@ mod test {
     #[test]
     fn a_hemisphere_lens_can_be_meshed() -> OpmResult<()> {
         let hemisphere_radius = millimeter!(25.0);
-        let aperture: Proptype = OpticShape::from(CircleShape::new(hemisphere_radius)?).into();
+        let aperture: OpticShape = CircleShape::new(hemisphere_radius)?.into();
 
         // Plano-convex: one flat face, one exact hemisphere - the centre thickness has to reach
         // that one sag (25 mm) or the hemisphere's rim would poke out past the flat face.
@@ -272,7 +273,7 @@ mod test {
             hemisphere_radius,
             RefrIndexConst::new(1.5)?,
         )?;
-        plano_convex.set_property(OPTIC_SHAPE, aperture.clone())?;
+        plano_convex.set_optic_shape(aperture.clone())?;
         node_patches(&plano_convex, 64)?;
 
         // Bi-convex: both faces an exact hemisphere, so the centre thickness must reach both sags
@@ -284,7 +285,7 @@ mod test {
             millimeter!(50.0),
             RefrIndexConst::new(1.5)?,
         )?;
-        bi_convex.set_property(OPTIC_SHAPE, aperture)?;
+        bi_convex.set_optic_shape(aperture)?;
         node_patches(&bi_convex, 64)?;
         Ok(())
     }

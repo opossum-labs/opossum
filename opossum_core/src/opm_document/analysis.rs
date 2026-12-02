@@ -1,15 +1,10 @@
 //! Execution and orchestration of optical analyses for [`OpmDocument`].
 
-use super::{AnalyzerInfo, OpmDocument};
+use super::{AnalyzerInfo, OpmDocument, PositioningRun};
 use crate::{
-    analyzers::{
-        AnalyzerKind, AnalyzerRegistration, AnalyzerType, RayTraceConfig,
-        raytrace::AnalysisRayTrace,
-    },
+    analyzers::{AnalyzerKind, AnalyzerRegistration, AnalyzerType, RayTraceConfig},
     core_optics::OpticNode,
     error::{OpmResult, OpossumError},
-    light::{Rays, light_result::LightResult},
-    nodes::{ConnectionInfo, NodeGroup},
     reporting::analysis_report::AnalysisReport,
 };
 use log::info;
@@ -42,6 +37,7 @@ impl OpmDocument {
         self.metric_store.clear();
         self.vector_metric_store.clear();
         let runs = self.analysis_runs()?;
+        self.reposition_for_ray_tracing(&runs)?;
         for AnalysisRun {
             analyzer_id,
             analyzer_type,
@@ -83,14 +79,15 @@ impl OpmDocument {
     }
     /// Performs an analysis run of this [`OpmDocument`].
     ///
-    /// Executes the defined analyzers in the order they were registered.
+    /// Executes the defined analyzers in the order they were registered, all on the same
+    /// placement of the model.
     /// An analyzer referring to [`PumpScenario`](crate::gain::PumpScenario)s runs once per scenario;
     /// an analyzer with no scenario specified runs once on the passive model.
     ///
     /// # Errors
     ///
-    /// Returns an error if an analyzer refers to a non-existent pump scenario or if
-    /// an individual analyzer execution fails.
+    /// Returns an error if an analyzer refers to a non-existent pump scenario, if the model cannot
+    /// be placed for an analysis that traces rays, or if an individual analyzer execution fails.
     pub fn analyze(&mut self) -> OpmResult<Vec<AnalysisReport>> {
         if self.analyzers.is_empty() {
             info!("No analyzer defined in document. Stopping here.");
@@ -98,6 +95,7 @@ impl OpmDocument {
         }
 
         let runs = self.analysis_runs()?;
+        self.reposition_for_ray_tracing(&runs)?;
         let mut reports = Vec::new();
 
         for AnalysisRun {
@@ -136,7 +134,7 @@ impl OpmDocument {
         Ok(reports)
     }
 
-    /// Return a copy of this model's scenery whose nodes have been placed in space.
+    /// Runs the positioning run on a copy of this model's scenery.
     ///
     /// A model states what is connected to what and how far apart, not where anything is: a node
     /// only learns its own placement from a positioning run, which traces the optical axis from a
@@ -147,170 +145,92 @@ impl OpmDocument {
     /// node itself and saved with the document, and a later run leaves an already placed node
     /// alone; running one on the live document would therefore freeze whatever the drawing happened
     /// to be asked for into the model itself. The copy is a plain [`Clone`] of the scenery, which
-    /// copies every node; the rest of the document places nothing and is not copied.
+    /// copies every node; the rest of the document places nothing and is not copied. It is
+    /// positioned exactly as an analysis positions the model (see [`NodeGroup::reposition`]).
     ///
-    /// Which source the axis starts from comes from an analyzer, because that is where source data
-    /// lives; see [`AnalyzerType::positioning_config`]. Unless one is named, it is the first
-    /// analyzer whose light is rays, or else the first of all. Without a source port, or without an
-    /// analyzer to define its light, there is nothing to start the axis from.
-    ///
-    /// # Arguments
-    ///
-    /// - `analyzer_id`: the analyzer to take the sources from, or `None` to follow the one chosen
-    ///   as above
+    /// The placement is the setup's own, the same whichever analyzer examines it: see
+    /// [`positioning_config`](Self::positioning_config). Without a source port there is nothing
+    /// to start the optical axis from.
     ///
     /// # Returns
     ///
-    /// An independent copy of this model's scenery with its nodes placed.
+    /// The run: the copy with its nodes placed, the optical axis, and the connections whose
+    /// distance placed a node. A run that stopped part way - or could not start, as a node could
+    /// not rebuild its surfaces - is returned as well; its copy and axis then give the error it
+    /// stopped with.
     ///
     /// # Errors
     ///
-    /// This function returns an error if the model has no source port or no analyzer, if the
-    /// named analyzer does not exist, or if the positioning run itself fails.
-    pub fn placed_scenery(&self, analyzer_id: Option<Uuid>) -> OpmResult<NodeGroup> {
-        let (mut scenery, run) = self.placing_run(&self.placing_config(analyzer_id)?)?;
-        run?;
-        scenery.reset_data();
-        Ok(scenery)
-    }
-
-    /// Returns the paths the optical axis takes through this model when it is placed.
-    ///
-    /// The positioning run behind [`placed_scenery`](OpmDocument::placed_scenery) follows one
-    /// ray per source — the optical axis — through the setup and places every component where
-    /// that ray meets it. The ray bundles that leave the model through an open output port carry
-    /// the whole path back to their source, which shows how the setup is built up. The run happens
-    /// on a copy for the same reason as there, so the model itself is left untouched.
-    ///
-    /// # Arguments
-    ///
-    /// - `analyzer_id`: the analyzer to take the sources from, or `None` to follow the one chosen
-    ///   exactly as for [`placed_scenery`](OpmDocument::placed_scenery)
-    ///
-    /// # Returns
-    ///
-    /// One bundle per open output port the axis reaches, each ray carrying its position history in
-    /// global coordinates. Light that ends in a component without any output port is missing.
-    ///
-    /// # Errors
-    ///
-    /// This function returns an error in the same cases as
-    /// [`placed_scenery`](OpmDocument::placed_scenery).
-    pub fn positioning_rays(&self, analyzer_id: Option<Uuid>) -> OpmResult<Vec<Rays>> {
-        let mut config = self.placing_config(analyzer_id)?;
+    /// This function returns an error if the model has no source port or if the source ports
+    /// cannot be found.
+    pub fn run_positioning(&self) -> OpmResult<PositioningRun> {
+        if self.scenery.find_source_ports()?.is_empty() {
+            return Err(OpossumError::OpmDocument(
+                "placing a model needs a source port to start the optical axis from, and this \
+                 model has no source port"
+                    .into(),
+            ));
+        }
+        let mut config = self.positioning_config();
         // Only copies collect ray ends, so the scenery the copy came from holds none.
         config.set_collect_ray_ends(true);
-        let (scenery, run) = self.placing_run(&config)?;
-        run?;
-        Ok(scenery.ray_ends().into_iter().cloned().collect())
-    }
-
-    /// Returns the connections of a group of this model whose distance places a node when the
-    /// model is placed.
-    ///
-    /// A distance places a node when the node it leads to is placed along it, or when the node it
-    /// comes from stands in front of where it leads. A distance into a node placed absolutely, or
-    /// into a reference taking the placement of the node it refers to, places nothing. The model
-    /// is placed on a copy, as for [`placed_scenery`](OpmDocument::placed_scenery). A placement
-    /// that stops part way still lists the distances that placed a node before it stopped; why it
-    /// stopped is what [`placed_scenery`](OpmDocument::placed_scenery) answers.
-    ///
-    /// # Arguments
-    ///
-    /// - `analyzer_id`: the analyzer to take the sources from, or `None` to follow the one chosen
-    ///   as for [`placed_scenery`](OpmDocument::placed_scenery)
-    /// - `group_id`: the group whose connections to look at; the scenery itself is a group too
-    ///
-    /// # Returns
-    ///
-    /// The connections of that group, not of the groups nested in it, whose distance places a
-    /// node.
-    ///
-    /// # Errors
-    ///
-    /// This function returns an error if the model has no source port or no analyzer, if the
-    /// named analyzer does not exist, if a node cannot rebuild its surfaces, or if the model has
-    /// no group `group_id`.
-    pub fn placing_connections(
-        &self,
-        analyzer_id: Option<Uuid>,
-        group_id: Uuid,
-    ) -> OpmResult<Vec<ConnectionInfo>> {
-        let (scenery, _) = self.placing_run(&self.placing_config(analyzer_id)?)?;
-        scenery.with_group_node(group_id, |group| group.graph().placing_connections())
-    }
-
-    /// Runs a positioning run on a copy of this model's scenery.
-    ///
-    /// An edit writes a position or a property into a node without the node rebuilding its
-    /// surfaces, so the copy rebuilds them first, as a ray trace does: a source then sends its axis
-    /// from where it stands now.
-    ///
-    /// # Arguments
-    ///
-    /// - `config`: the configuration of the positioning run
-    ///
-    /// # Returns
-    ///
-    /// The copy, placed as far as the run got and with the data the run left on it, and what the
-    /// run gave: an error if it stopped part way.
-    ///
-    /// # Errors
-    ///
-    /// This function returns an error if a node cannot rebuild its surfaces.
-    fn placing_run(
-        &self,
-        config: &RayTraceConfig,
-    ) -> OpmResult<(NodeGroup, OpmResult<LightResult>)> {
         let mut scenery = self.scenery.clone();
-        scenery.rebuild_surfaces()?;
-        let run =
-            AnalysisRayTrace::calc_node_positions(&mut scenery, LightResult::default(), config);
-        Ok((scenery, run))
+        let outcome = scenery.reposition(&config);
+        Ok(PositioningRun::new(scenery, outcome))
     }
 
-    /// Returns the configuration a positioning run of this model starts from.
+    /// Positions the model before `runs` analyze it, if any of them traces rays: the system is
+    /// fixed, so it is placed once, after [`positioning_config`](Self::positioning_config), and
+    /// every analysis examines that same placement. An energy analysis needs no placement and runs
+    /// on a model that cannot be placed all the same.
+    ///
+    /// It is needed because a ray trace places nothing itself but traces through the nodes where
+    /// they stand, and an edit may have moved them since the model was last placed.
     ///
     /// # Arguments
     ///
-    /// - `analyzer_id`: the analyzer to take the sources from, or `None` to follow the one chosen
-    ///   as for [`placed_scenery`](OpmDocument::placed_scenery)
-    ///
-    /// # Returns
-    ///
-    /// The ray-trace configuration whose sources the positioning run follows.
+    /// - `runs`: the analysis runs about to be performed; they only decide whether the model is
+    ///   placed, not where
     ///
     /// # Errors
     ///
-    /// This function returns an error if the model has no source port or no analyzer, saying which
-    /// it lacks, if the named analyzer does not exist, or if the source ports cannot be found.
-    fn placing_config(&self, analyzer_id: Option<Uuid>) -> OpmResult<RayTraceConfig> {
-        let analyzer = self.drawing_analyzer(analyzer_id)?;
-        let has_source_port = !self.scenery.find_source_ports()?.is_empty();
-        let lacks = match (has_source_port, analyzer) {
-            (true, Some((_, analyzer))) => {
-                return Ok(analyzer.analyzer_type().positioning_config());
-            }
-            (false, Some(_)) => "no source port",
-            (true, None) => "no analyzer",
-            (false, None) => "neither",
-        };
-        Err(OpossumError::OpmDocument(format!(
-            "placing a model needs a source port and an analyzer defining its light, and this \
-             model has {lacks}"
-        )))
+    /// This function returns an error if the model cannot be placed.
+    fn reposition_for_ray_tracing(&mut self, runs: &[AnalysisRun]) -> OpmResult<()> {
+        if runs.iter().any(|run| run.analyzer_type.has_ray_sources()) {
+            let config = self.positioning_config();
+            info!("Calculate node positions of the model.");
+            self.scenery.reposition(&config)?;
+        }
+        Ok(())
     }
 
-    /// Returns the analyzer a drawing of this model follows.
+    /// Returns the configuration this model is placed with.
     ///
-    /// Two analyses can place the same model differently — another source, another alignment
-    /// wavelength — so a drawing follows the one named. Without a name it follows the first
-    /// analysis whose light is rays, as that one can show its light as well, and the first of all
-    /// only when none has rays.
+    /// The system is fixed and the analyzers examine it, so the placement depends on the setup
+    /// alone: each source port sends the optical axis at its own alignment wavelength (see
+    /// [`SourcePort`](crate::nodes::SourcePort)), through the medium the setup is aligned in (see
+    /// [`set_ambient_material`](Self::set_ambient_material)). The light and the medium an analyzer
+    /// defines play no part.
+    ///
+    /// # Returns
+    ///
+    /// The configuration for the positioning run.
+    #[must_use]
+    pub fn positioning_config(&self) -> RayTraceConfig {
+        let mut config = RayTraceConfig::default();
+        config.set_ambient_material_ref(self.ambient_material.clone());
+        config.for_positioning()
+    }
+
+    /// Returns the analyzer whose light a drawing of this model shows.
+    ///
+    /// Where the setup stands is its own, whichever analyzer examines it; which light is drawn
+    /// through it is the named analyzer's. Without a name it is the first analysis whose light is
+    /// rays, as that one has light to show, and the first of all only when none has rays.
     ///
     /// # Arguments
     ///
-    /// - `analyzer_id`: the analyzer to follow, or `None` to choose one as above
+    /// - `analyzer_id`: the analyzer whose light to draw, or `None` to choose one as above
     ///
     /// # Returns
     ///
@@ -395,12 +315,10 @@ impl OpmDocument {
 mod tests {
     use super::*;
     use crate::{
-        analyzers::{AnalyzerType, energy::EnergyConfig},
-        core_optics::{
-            OpticNode,
-            node_attr::{HasNodeAttr, NodePositioning},
-        },
+        analyzers::{AnalyzerType, RayTraceConfig, energy::EnergyConfig},
+        core_optics::{Alignable, OpticNode, OpticRef, node_attr::NodePositioning},
         degree,
+        distributions::{energy::UniformDist, position::Hexapolar, spectral::LaserLines},
         gain::{ConstGain, GainModel},
         joule,
         light::{
@@ -410,11 +328,19 @@ mod tests {
                 ray_data_builder::RayDataBuilder,
             },
         },
+        material::Material,
         millimeter, nanometer,
-        nodes::{Dummy, EnergyMeter, Lens, NodeGroup, NodeReference, SourcePort},
+        nodes::{
+            Dummy, EnergyMeter, Lens, NodeGroup, NodeReference, ReflectiveGrating, SourcePort,
+        },
+        prelude::{CollimatedSrc, RayDataSource},
+        refractive_index::RefrIndexConst,
         utils::{geom_transformation::Isometry, test_helper::helper::metered_energy},
     };
     use approx::assert_relative_eq;
+    use nalgebra::Point3;
+    use num_traits::Zero;
+    use uom::si::f64::Length;
     use uuid::Uuid;
 
     /// Helper to assemble a minimal document with one source, one meter, and an energy analyzer.
@@ -589,7 +515,8 @@ mod tests {
         config.map_source(source, RayDataBuilder::default());
         document.add_analyzer(AnalyzerType::RayTrace(config));
 
-        let axes = document.positioning_rays(None)?;
+        let run = document.run_positioning()?;
+        let axes = run.optical_axis();
         assert_eq!(axes.len(), 1, "one open output, so one end");
         assert_eq!(axes[0].nr_of_rays(true), 1, "the axis is a single ray");
         let path = axes[0]
@@ -598,7 +525,7 @@ mod tests {
             .map(Ray::position_history_with_current)
             .ok_or_else(|| OpossumError::Other("no axis ray".into()))?;
 
-        let placed = document.placed_scenery(None)?;
+        let placed = run.positioned_scenery()?;
         for lens in [first, second] {
             let position = placed
                 .with_node_attr(lens, |attr| {
@@ -639,8 +566,9 @@ mod tests {
             attr.set_positioning(NodePositioning::Absolute(moved));
         })?;
 
-        let lens_at = document
-            .placed_scenery(None)?
+        let run = document.run_positioning()?;
+        let lens_at = run
+            .positioned_scenery()?
             .with_node_attr(lens, |attr| {
                 attr.effective_position().map(Isometry::translation)
             })?
@@ -648,7 +576,7 @@ mod tests {
         assert_relative_eq!(lens_at.y.value, 0.010, epsilon = 1e-12);
         assert_relative_eq!(lens_at.z.value, 0.100, epsilon = 1e-12);
 
-        let axes = document.positioning_rays(None)?;
+        let axes = run.optical_axis();
         let path = axes
             .first()
             .and_then(|axis| axis.iter().next())
@@ -658,11 +586,245 @@ mod tests {
         Ok(())
     }
 
-    /// A model asked for the connections of one of its groups whose distance places a node, when
-    /// the model is placed: here the one into the lens and the one into a reference to it, which
-    /// an automatic source stands in front of. A group it does not have is an error.
+    /// A source port aligned at `port_wavelength`, `turning` 100 mm after it and a screen 100 mm
+    /// after that, analyzed by a ray trace whose light shines at `light_wavelength`, enters
+    /// shifted and tilted by `shift` (in millimeters and degrees) and runs through `medium`.
+    /// Returns the document and the screen.
+    fn a_setup_analyzed_with(
+        turning: OpticRef,
+        port_wavelength: Length,
+        light_wavelength: Length,
+        shift: f64,
+        medium: Option<Material>,
+    ) -> OpmResult<(OpmDocument, Uuid)> {
+        let mut scenery = NodeGroup::default();
+        let source =
+            scenery.add_node(SourcePort::default().with_alignment_wavelength(port_wavelength)?)?;
+        let turning = scenery.add_node_ref(turning)?;
+        let screen = scenery.add_node(Dummy::new("screen"))?;
+        scenery.connect_nodes(source, "output_1", turning, "input_1", millimeter!(100.0))?;
+        scenery.connect_nodes(turning, "output_1", screen, "input_1", millimeter!(100.0))?;
+        let mut document = OpmDocument::new(scenery);
+        let mut light = RayDataBuilder::from(RayDataSource::Collimated(CollimatedSrc::new(
+            Hexapolar::new(millimeter!(1.0), 1)?.into(),
+            UniformDist::new(joule!(1.0))?.into(),
+            LaserLines::new(vec![(light_wavelength, 1.0)])?.into(),
+        )));
+        light.set_isometry(Some(Isometry::new(
+            millimeter!(shift, 0.0, 0.0),
+            degree!(0.0, shift, 0.0),
+        )?));
+        let mut config = RayTraceConfig::default();
+        config.map_source(source, light);
+        if let Some(medium) = medium {
+            config.set_ambient_material(medium);
+        }
+        document.add_analyzer(AnalyzerType::RayTrace(config));
+        Ok((document, screen))
+    }
+
+    /// A grating turned for 1053 nm: it sends the axis off by wavelength.
+    fn grating() -> OpmResult<OpticRef> {
+        Ok(OpticRef::new(Box::new(
+            ReflectiveGrating::default()
+                .with_rot_from_littrow(nanometer!(1053.0), degree!(10.0))?,
+        )))
+    }
+
+    /// A lens 10 mm off the axis, within its clear aperture: it sends the axis off by the medium
+    /// around it.
+    fn decentered_lens() -> OpmResult<OpticRef> {
+        Ok(OpticRef::new(Box::new(Lens::default().with_decenter(
+            Point3::new(Length::zero(), millimeter!(10.0), Length::zero()),
+        )?)))
+    }
+
+    /// A medium of constant refractive index 1.33.
+    fn water() -> OpmResult<Material> {
+        Ok(Material::new_draft(
+            "water",
+            None,
+            None,
+            RefrIndexConst::new(1.33)?.into(),
+        ))
+    }
+
+    /// Where the screen stands, in meters, once the model is placed.
+    fn screen_placed(document: &OpmDocument, screen: Uuid) -> OpmResult<[f64; 3]> {
+        let at = document
+            .run_positioning()?
+            .positioned_scenery()?
+            .with_node_attr(screen, |attr| attr.effective_position().copied())?
+            .ok_or_else(|| OpossumError::Other("the screen was not placed".into()))?
+            .translation();
+        Ok([at.x.value, at.y.value, at.z.value])
+    }
+
+    /// The distance between two points given in meters.
+    fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+        a.iter()
+            .zip(b)
+            .map(|(a, b)| (a - b).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    }
+
+    /// The system is fixed and the analyzers examine it: analyses whose light differs in
+    /// wavelength and in where it enters place the setup alike.
     #[test]
-    fn a_model_tells_which_distances_of_a_group_place_a_node() -> OpmResult<()> {
+    fn analyses_with_different_light_place_the_setup_alike() -> OpmResult<()> {
+        let at_1053 = nanometer!(1053.0);
+        let (first, screen) = a_setup_analyzed_with(grating()?, at_1053, at_1053, 0.0, None)?;
+        let (second, other_screen) =
+            a_setup_analyzed_with(grating()?, at_1053, nanometer!(1000.0), 5.0, None)?;
+        assert_relative_eq!(
+            distance(
+                screen_placed(&first, screen)?,
+                screen_placed(&second, other_screen)?
+            ),
+            0.0,
+            epsilon = 1e-12
+        );
+        Ok(())
+    }
+
+    /// The alignment wavelength of the source port is what decides where a grating sends the
+    /// axis, and so where the setup behind it stands.
+    #[test]
+    fn the_alignment_wavelength_of_the_port_places_the_setup() -> OpmResult<()> {
+        let light = nanometer!(1053.0);
+        let (at_1053, screen) = a_setup_analyzed_with(grating()?, light, light, 0.0, None)?;
+        let (at_1000, other_screen) =
+            a_setup_analyzed_with(grating()?, nanometer!(1000.0), light, 0.0, None)?;
+        let screen_at_1053 = screen_placed(&at_1053, screen)?;
+        assert!(
+            distance(screen_at_1053, screen_placed(&at_1000, other_screen)?) > 1e-3,
+            "the screen stands at {screen_at_1053:?} either way"
+        );
+        Ok(())
+    }
+
+    /// The medium the setup is aligned in decides how a lens bends the axis, and so where the
+    /// setup behind it stands.
+    #[test]
+    fn the_medium_of_the_setup_places_it() -> OpmResult<()> {
+        let at = nanometer!(1053.0);
+        let (in_vacuum, screen) = a_setup_analyzed_with(decentered_lens()?, at, at, 0.0, None)?;
+        let (mut in_water, other_screen) =
+            a_setup_analyzed_with(decentered_lens()?, at, at, 0.0, None)?;
+        in_water.set_ambient_material(water()?);
+        let screen_in_vacuum = screen_placed(&in_vacuum, screen)?;
+        assert!(
+            distance(screen_in_vacuum, screen_placed(&in_water, other_screen)?) > 1e-4,
+            "the screen stands at {screen_in_vacuum:?} either way"
+        );
+        Ok(())
+    }
+
+    /// The medium an analysis traces its light through is that analysis's own: it does not move
+    /// the setup.
+    #[test]
+    fn the_medium_of_an_analysis_does_not_place_the_setup() -> OpmResult<()> {
+        let at = nanometer!(1053.0);
+        let (plain, screen) = a_setup_analyzed_with(decentered_lens()?, at, at, 0.0, None)?;
+        let (in_water, other_screen) =
+            a_setup_analyzed_with(decentered_lens()?, at, at, 0.0, Some(water()?))?;
+        assert_relative_eq!(
+            distance(
+                screen_placed(&plain, screen)?,
+                screen_placed(&in_water, other_screen)?
+            ),
+            0.0,
+            epsilon = 1e-12
+        );
+        Ok(())
+    }
+
+    /// An analysis places the model as its drawing does: in the medium the setup is aligned in,
+    /// not in the one the analysis traces its light through.
+    #[test]
+    fn an_analysis_places_the_model_as_its_drawing_does() -> OpmResult<()> {
+        let at = nanometer!(1053.0);
+        let (mut document, screen) =
+            a_setup_analyzed_with(decentered_lens()?, at, at, 0.0, Some(water()?))?;
+        let drawn = screen_placed(&document, screen)?;
+
+        document.analyze()?;
+
+        let analyzed = document
+            .scenery()
+            .with_node_attr(screen, |attr| attr.effective_position().copied())?
+            .ok_or_else(|| OpossumError::Other("the analysis did not place the screen".into()))?
+            .translation();
+        assert_relative_eq!(
+            distance(
+                drawn,
+                [analyzed.x.value, analyzed.y.value, analyzed.z.value]
+            ),
+            0.0,
+            epsilon = 1e-12
+        );
+        Ok(())
+    }
+
+    /// An analysis places the model anew each time it runs: the second of two analyses follows a
+    /// distance changed between them.
+    #[test]
+    fn consecutive_analyses_follow_a_changed_distance() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let dummy = scenery.add_node(Dummy::default())?;
+        scenery.connect_nodes(source, "output_1", dummy, "input_1", millimeter!(50.0))?;
+        let mut document = OpmDocument::new(scenery);
+        let mut config = RayTraceConfig::default();
+        config.map_source(source, RayDataBuilder::default());
+        document.add_analyzer(AnalyzerType::RayTrace(config));
+        let dummy_at = |document: &OpmDocument| -> OpmResult<f64> {
+            document
+                .scenery()
+                .with_node_attr(dummy, |attr| {
+                    attr.effective_position()
+                        .map(|iso| iso.translation().z.value)
+                })?
+                .ok_or_else(|| OpossumError::Other("the dummy was not placed".into()))
+        };
+
+        document.analyze()?;
+        assert_relative_eq!(dummy_at(&document)?, 0.050, epsilon = 1e-9);
+
+        document.scenery_mut().update_connection_distance(
+            source,
+            "output_1",
+            millimeter!(120.0),
+        )?;
+        document.analyze()?;
+        assert_relative_eq!(dummy_at(&document)?, 0.120, epsilon = 1e-9);
+        Ok(())
+    }
+
+    /// The medium of the setup is written to file and read back.
+    #[test]
+    fn the_medium_of_the_setup_survives_the_file() -> OpmResult<()> {
+        let at = nanometer!(1053.0);
+        let (mut document, screen) = a_setup_analyzed_with(decentered_lens()?, at, at, 0.0, None)?;
+        document.set_ambient_material(water()?);
+        let read_back = OpmDocument::from_string(&document.to_opm_file_string()?)?;
+        assert_relative_eq!(
+            distance(
+                screen_placed(&document, screen)?,
+                screen_placed(&read_back, screen)?
+            ),
+            0.0,
+            epsilon = 1e-12
+        );
+        Ok(())
+    }
+
+    /// A positioning run tells which connections placed a node by their distance: here the one
+    /// into the lens and the one into a reference to it, which an automatic source stands in front
+    /// of.
+    #[test]
+    fn a_positioning_run_tells_which_distances_place_a_node() -> OpmResult<()> {
         let mut scenery = NodeGroup::default();
         let first = scenery.add_node(SourcePort::default())?;
         let lens = scenery.add_node(Lens::default())?;
@@ -672,7 +834,6 @@ mod tests {
         let second = scenery.add_node(second)?;
         scenery.connect_nodes(first, "output_1", lens, "input_1", millimeter!(100.0))?;
         scenery.connect_nodes(second, "output_1", reference, "input_1", millimeter!(50.0))?;
-        let root = scenery.node_attr().uuid();
         let mut document = OpmDocument::new(scenery);
         let mut config = RayTraceConfig::default();
         for source in [first, second] {
@@ -680,22 +841,70 @@ mod tests {
         }
         document.add_analyzer(AnalyzerType::RayTrace(config));
 
-        let mut placing: Vec<(Uuid, Uuid)> = document
-            .placing_connections(None, root)?
-            .into_iter()
-            .map(|connection| (connection.src_id, connection.target_id))
-            .collect();
+        let mut placing = placing_by_distance(&document.run_positioning()?);
         placing.sort();
         let mut expected = vec![(first, lens), (second, reference)];
         expected.sort();
         assert_eq!(placing, expected);
-        assert!(document.placing_connections(None, Uuid::new_v4()).is_err());
+        Ok(())
+    }
+
+    /// The source and target of every connection the positioning `run` lists as placing a node.
+    fn placing_by_distance(run: &PositioningRun) -> Vec<(Uuid, Uuid)> {
+        run.connections_placing_by_distance()
+            .into_iter()
+            .map(|connection| (connection.src_id, connection.target_id))
+            .collect()
+    }
+
+    /// A source feeding a group whose input leads to a first dummy, connected on to a second one
+    /// whose output is left open inside the group.
+    ///
+    /// Returns `(document, first, second)`.
+    fn source_into_a_group() -> OpmResult<(OpmDocument, Uuid, Uuid)> {
+        let mut group = NodeGroup::new("inner");
+        let first = group.add_node(Dummy::new("first"))?;
+        let second = group.add_node(Dummy::new("second"))?;
+        group.connect_nodes(first, "output_1", second, "input_1", millimeter!(20.0))?;
+        group.map_input_port(first, "input_1", "input_1")?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let group = scenery.add_node(group)?;
+        scenery.connect_nodes(source, "output_1", group, "input_1", millimeter!(100.0))?;
+        let mut document = OpmDocument::new(scenery);
+        let mut config = RayTraceConfig::default();
+        config.map_source(source, RayDataBuilder::default());
+        document.add_analyzer(AnalyzerType::RayTrace(config));
+        Ok((document, first, second))
+    }
+
+    /// The connections placing a node are listed for the groups nested in the model as well.
+    #[test]
+    fn the_distances_placing_a_node_inside_a_group_are_listed() -> OpmResult<()> {
+        let (document, first, second) = source_into_a_group()?;
+        let placing = placing_by_distance(&document.run_positioning()?);
+        assert!(placing.contains(&(first, second)), "{placing:?}");
+        Ok(())
+    }
+
+    /// The axis ends collected by the run, nested groups included, are handed out as the optical
+    /// axis and taken out of the copy, so a trace on the copy starts without them.
+    #[test]
+    fn the_optical_axis_is_taken_out_of_the_positioned_copy() -> OpmResult<()> {
+        let (document, _, _) = source_into_a_group()?;
+        let run = document.run_positioning()?;
+        assert_eq!(
+            run.optical_axis().len(),
+            1,
+            "the open output inside the group"
+        );
+        assert!(run.positioned_scenery()?.ray_ends().is_empty());
         Ok(())
     }
 
     /// A placement that stops part way still tells which distances placed a node before it
-    /// stopped: here the one into a forward reference, ahead of a component passed twice in a
-    /// row, which no ray can follow.
+    /// stopped - here the one into a forward reference, ahead of a component passed twice in a
+    /// row, which no ray can follow - and hands out the optical axis up to where it stopped.
     #[test]
     fn the_distances_placing_a_node_before_a_failure_are_still_listed() -> OpmResult<()> {
         let mut scenery = NodeGroup::default();
@@ -709,22 +918,98 @@ mod tests {
         scenery.connect_nodes(ahead, "output_1", window, "input_1", millimeter!(50.0))?;
         scenery.connect_nodes(window, "output_1", again, "input_1", millimeter!(10.0))?;
         scenery.connect_nodes(again, "output_1", screen, "input_1", millimeter!(10.0))?;
-        let root = scenery.node_attr().uuid();
         let mut document = OpmDocument::new(scenery);
         let mut config = RayTraceConfig::default();
         config.map_source(source, RayDataBuilder::default());
         document.add_analyzer(AnalyzerType::RayTrace(config));
+        let run = document.run_positioning()?;
+        assert!(run.positioned_scenery().is_err(), "the placement fails");
+        // The axis ends at the second pass, 160 mm along, where the run stopped.
+        let ends: Vec<f64> = run
+            .optical_axis()
+            .iter()
+            .filter_map(|axis| axis.iter().next())
+            .map(|ray| ray.position().z.value)
+            .collect();
+        assert_eq!(ends.len(), 1, "{ends:?}");
+        assert_relative_eq!(ends[0], 0.16, epsilon = 1e-9);
+
+        let placing = placing_by_distance(&run);
+        assert!(placing.contains(&(source, ahead)), "{placing:?}");
+        Ok(())
+    }
+
+    /// Where a run placed `node`, along the axis, in meters; `None` if it did not place it.
+    fn z_placed(run: &PositioningRun, node: Uuid) -> OpmResult<Option<f64>> {
+        run.placements()
+            .into_iter()
+            .find(|(id, _)| *id == node)
+            .map(|(_, placement)| placement.map(|iso| iso.translation().z.value))
+            .ok_or_else(|| OpossumError::Other(format!("node {node} is not listed")))
+    }
+
+    /// A run tells where it placed every node of the model, those inside a group included.
+    #[test]
+    fn a_positioning_run_tells_where_it_placed_every_node() -> OpmResult<()> {
+        let (document, first, second) = source_into_a_group()?;
+        let run = document.run_positioning()?;
+        assert_eq!(
+            run.placements().len(),
+            4,
+            "the source, the group and its two nodes"
+        );
+        assert_relative_eq!(z_placed(&run, first)?.unwrap_or(-1.0), 0.10, epsilon = 1e-9);
+        assert_relative_eq!(
+            z_placed(&run, second)?.unwrap_or(-1.0),
+            0.12,
+            epsilon = 1e-9
+        );
+        Ok(())
+    }
+
+    /// The placement told is the node's own, without its alignment: what an absolute position of
+    /// the node would state. A lens shifted off the axis is placed on it all the same.
+    #[test]
+    fn a_placement_leaves_out_the_alignment_of_the_node() -> OpmResult<()> {
+        let at = nanometer!(1053.0);
+        let (document, _) = a_setup_analyzed_with(decentered_lens()?, at, at, 0.0, None)?;
+        let run = document.run_positioning()?;
+        let lens = run
+            .placements()
+            .into_iter()
+            .nth(1)
+            .and_then(|(_, placement)| placement)
+            .ok_or_else(|| OpossumError::Other("the lens was not placed".into()))?;
+        assert_relative_eq!(lens.translation().y.value, 0.0, epsilon = 1e-12);
+        Ok(())
+    }
+
+    /// A run that stops part way still tells the placements it made before it stopped, and leaves
+    /// the nodes after the stop without one; so does a node no axis reaches.
+    #[test]
+    fn a_stopped_run_tells_the_placements_it_made() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let window = scenery.add_node(Dummy::new("window"))?;
+        let again = scenery.add_node(NodeReference::from_node(&scenery.node(window)?)?)?;
+        let screen = scenery.add_node(Dummy::new("screen"))?;
+        let aside = scenery.add_node(Dummy::new("aside"))?;
+        scenery.connect_nodes(source, "output_1", window, "input_1", millimeter!(50.0))?;
+        scenery.connect_nodes(window, "output_1", again, "input_1", millimeter!(10.0))?;
+        scenery.connect_nodes(again, "output_1", screen, "input_1", millimeter!(10.0))?;
+        let run = OpmDocument::new(scenery).run_positioning()?;
         assert!(
-            document.placed_scenery(None).is_err(),
-            "the placement fails"
+            run.positioned_scenery().is_err(),
+            "the window is passed twice in a row"
         );
 
-        let placing: Vec<(Uuid, Uuid)> = document
-            .placing_connections(None, root)?
-            .into_iter()
-            .map(|connection| (connection.src_id, connection.target_id))
-            .collect();
-        assert!(placing.contains(&(source, ahead)), "{placing:?}");
+        assert_relative_eq!(
+            z_placed(&run, window)?.unwrap_or(-1.0),
+            0.05,
+            epsilon = 1e-9
+        );
+        assert_eq!(z_placed(&run, screen)?, None);
+        assert_eq!(z_placed(&run, aside)?, None);
         Ok(())
     }
 }

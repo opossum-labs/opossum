@@ -1,18 +1,22 @@
 use super::{
+    dialogs::{AddOperandDialog, AddVariableDialog, CouplingDialog},
     live_monitor_panel::LiveMonitorPanel,
-    merit_designer_panel::{AddOperandDialog, MeritDesignerPanel},
+    merit_designer_panel::MeritDesignerPanel,
     state::{OptimizationModel, ValidationSeverity},
-    variables_panel::{AddVariableDialog, CouplingDialog, VariablesPanel},
-};
-use crate::api::{
-    eval_action_run, get_optimization_schema, post_abort_optimization,
-    post_save_optimization_config, post_start_optimization, subscribe_optimization_events,
-    undo_document,
+    variables_panel::VariablesPanel,
 };
 use crate::components::primitives::{
     alert_dialog::{AlertDialog, AlertDialogActions, AlertDialogCancel, AlertDialogDescription},
     button::{Button, ButtonSize, ButtonVariant},
     card::{Card, CardAction, CardContent, CardHeader, CardTitle},
+};
+use crate::{
+    api::{
+        eval_action_run, get_optimization_schema, post_abort_optimization,
+        post_save_optimization_config, post_start_optimization, subscribe_optimization_events,
+        undo_document,
+    },
+    components::scenery_editor::NodeEditorCommand,
 };
 use dioxus::prelude::*;
 use dioxus_free_icons::{
@@ -22,10 +26,16 @@ use dioxus_free_icons::{
         FaWandMagicSparkles,
     },
 };
-use opossum_optimization::{ModelOptimizationSchema, OptimizationProgressEvent};
+use opossum_core::opm_document::optimization::{
+    ModelOptimizationSchema, OptimizationProgressEvent,
+};
 
 #[component]
-pub fn OptimizationModal(open: Signal<bool>) -> Element {
+#[component]
+pub fn OptimizationModal(
+    open: Signal<bool>,
+    node_editor_command_handler: EventHandler<Option<NodeEditorCommand>>,
+) -> Element {
     let mut model = use_signal(OptimizationModel::default);
     let mut is_running = use_signal(|| false);
     let mut current_iteration = use_signal(|| 0_u64);
@@ -35,6 +45,13 @@ pub fn OptimizationModal(open: Signal<bool>) -> Element {
     let mut show_assistants = use_signal(|| false);
     let mut steps_without_improvement = use_signal(|| 0_u64);
     let mut best_cost = use_signal(|| f64::INFINITY);
+    let mut reset_run_progress = move || {
+        current_iteration.set(0);
+        current_cost.set(0.0);
+        initial_cost.set(0.0);
+        steps_without_improvement.set(0);
+        best_cost.set(f64::INFINITY);
+    };
 
     // Dialog state signals managed at the root level to prevent table stacking context clipping
     let mut show_add_var_dialog = use_signal(|| false);
@@ -44,6 +61,7 @@ pub fn OptimizationModal(open: Signal<bool>) -> Element {
     // Initial schema retrieval when the modal dialog is opened
     use_effect(move || {
         if open() {
+            reset_run_progress();
             spawn(async move {
                 let res = get_optimization_schema().await;
                 eval_action_run(
@@ -72,8 +90,7 @@ pub fn OptimizationModal(open: Signal<bool>) -> Element {
         show_coupling_dialog.set(false);
         show_add_operand_dialog.set(false);
 
-        steps_without_improvement.set(0);
-        best_cost.set(f64::INFINITY);
+        reset_run_progress();
         is_running.set(true);
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<OptimizationProgressEvent>();
@@ -82,9 +99,7 @@ pub fn OptimizationModal(open: Signal<bool>) -> Element {
         spawn(async move {
             while let Some(event) = rx.recv().await {
                 match event {
-                    OptimizationProgressEvent::Started {
-                        initial_cost: cost, ..
-                    } => {
+                    OptimizationProgressEvent::Started { initial_cost: cost } => {
                         initial_cost.set(cost);
                         current_cost.set(cost);
                         best_cost.set(cost);
@@ -93,7 +108,6 @@ pub fn OptimizationModal(open: Signal<bool>) -> Element {
                     OptimizationProgressEvent::Iteration {
                         iteration,
                         best_cost: new_best,
-                        ..
                     } => {
                         current_iteration.set(iteration);
                         current_cost.set(new_best);
@@ -109,17 +123,18 @@ pub fn OptimizationModal(open: Signal<bool>) -> Element {
                     OptimizationProgressEvent::Finished {
                         final_cost,
                         optimized_parameters,
-                        ..
                     } => {
                         current_cost.set(final_cost);
                         is_running.set(false);
                         model.write().update_values(&optimized_parameters);
-                        *crate::NODE_DETAILS_REFRESH.write() += 1;
+                        *crate::UNDO_REDO_STATUS.write() = (true, false);
+                        node_editor_command_handler.call(Some(NodeEditorCommand::Refresh {
+                            preserve_undo: true,
+                        }));
                     }
                     OptimizationProgressEvent::Aborted {
                         last_cost,
                         best_parameters,
-                        ..
                     } => {
                         if !last_cost.is_nan() {
                             current_cost.set(last_cost);
@@ -127,8 +142,11 @@ pub fn OptimizationModal(open: Signal<bool>) -> Element {
                         is_running.set(false);
                         if !best_parameters.is_empty() {
                             model.write().update_values(&best_parameters);
+                            *crate::UNDO_REDO_STATUS.write() = (true, false);
                         }
-                        *crate::NODE_DETAILS_REFRESH.write() += 1;
+                        node_editor_command_handler.call(Some(NodeEditorCommand::Refresh {
+                            preserve_undo: true,
+                        }));
                     }
                     OptimizationProgressEvent::Failed { error } => {
                         log::error!("Optimization failed: {error}");
@@ -188,8 +206,11 @@ pub fn OptimizationModal(open: Signal<bool>) -> Element {
             let res = undo_document().await;
             eval_action_run(
                 res,
-                Some(|_| {
-                    *crate::NODE_DETAILS_REFRESH.write() += 1;
+                Some(move |r: opossum_core::types::api_types::UndoRedoResponse| {
+                    *crate::UNDO_REDO_STATUS.write() = (r.can_undo, r.can_redo);
+                    node_editor_command_handler.call(Some(NodeEditorCommand::Refresh {
+                        preserve_undo: true,
+                    }));
                 }),
             );
             let schema_res = get_optimization_schema().await;

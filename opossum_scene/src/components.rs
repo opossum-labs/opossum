@@ -34,7 +34,7 @@ const RIM_SEGMENTS: usize = 64;
 /// scene, so one unusual lens does not cost the view of the rest of the setup.
 ///
 /// The model has to be placed already — a component only learns where it is from a positioning run,
-/// see [`OpmDocument::placed_scenery`](opossum_core::opm_document::OpmDocument::placed_scenery).
+/// see [`OpmDocument::run_positioning`](opossum_core::opm_document::OpmDocument::run_positioning).
 /// Placing it is kept out of here on purpose: that half needs the live document while this one,
 /// the longer of the two, does not, so a caller holding a lock on it can let go before the meshing
 /// starts.
@@ -191,10 +191,12 @@ impl<'a> Drawn<'a> {
 ///
 /// Which components a 3D view shows is one decision, and it is made here rather than twice: the
 /// scene and the manifest that lists it have to agree on the set, or a viewer would be told about
-/// components it can never fetch. A component whose type is not drawn is passed over. A component
-/// that cannot be drawn, including one whose type has no look at all (see
-/// [`Appearance::of_node_type`]), is reported and skipped rather than failing the whole walk, so one
-/// unusual component does not cost the view of the rest of the setup.
+/// components it can never fetch. A component whose type is not drawn is passed over, and so is one
+/// the positioning left without a place - one no optical axis reaches, or one behind where the
+/// positioning stopped: the editor marks it already. A component that cannot be drawn, including
+/// one whose type has no look at all (see [`Appearance::of_node_type`]), is reported and skipped
+/// rather than failing the whole walk, so one unusual component does not cost the view of the rest
+/// of the setup.
 ///
 /// # Arguments
 ///
@@ -220,17 +222,7 @@ where
         let Some(appearance) = Appearance::of_node_type(node_ref.node_type()).transpose() else {
             continue;
         };
-        let left_out = |reason: String| -> OpmResult<SkippedSceneNode> {
-            Ok(SkippedSceneNode {
-                uid: node_ref.uuid(),
-                group: placed.parent_group_id_or_self(node_ref.uuid())?,
-                name: node_ref.name().to_string(),
-                reason,
-            })
-        };
         let Some(placement) = node_ref.effective_node_iso() else {
-            warn!("{node_ref} has no place in the setup and is left out of the scene");
-            skipped.push(left_out("has no place in the setup".to_string())?);
             continue;
         };
         let drawn = appearance
@@ -238,7 +230,12 @@ where
             .and_then(|drawn| draw(drawn, placement.get_transform()));
         if let Err(e) = drawn {
             warn!("{node_ref} cannot be drawn and is left out of the scene: {e}");
-            skipped.push(left_out(e.to_string())?);
+            skipped.push(SkippedSceneNode {
+                uid: node_ref.uuid(),
+                group: placed.parent_group_id_or_self(node_ref.uuid())?,
+                name: node_ref.name().to_string(),
+                reason: e.to_string(),
+            });
         }
     }
     Ok(skipped)
@@ -363,7 +360,7 @@ mod test {
     fn drawing_a_model_leaves_it_alone() -> OpmResult<()> {
         let document = a_bit_of_everything()?;
         let before = document.to_opm_file_string()?;
-        scene_glb(&document.placed_scenery(None)?)?;
+        scene_glb(document.run_positioning()?.positioned_scenery()?)?;
         assert_eq!(document.to_opm_file_string()?, before);
         Ok(())
     }
@@ -389,7 +386,7 @@ mod test {
     ///
     /// The trap this pins down: a property is patched straight onto the live document without
     /// rebuilding the node's surfaces. A shape read off those surfaces would therefore be the *old*
-    /// one, while the manifest - built from a `placed_scenery` - reports a new hash. The viewer
+    /// one, while the manifest - built from a positioned copy - reports a new hash. The viewer
     /// would then refetch and get the old mesh back, and changing a lens thickness would appear to
     /// do nothing at all.
     #[test]
@@ -425,14 +422,17 @@ mod test {
             .scenery()
             .collect_all_nodes_recursive()
             .into_iter()
-            .find(|node| node.properties().get("curvature").is_ok())
+            .find(|node| node.properties().get("radius of curvature").is_ok())
             .expect("the model has a mirror")
             .node_attr()
             .uuid();
         let before = served_geometry_of(&document, mirror)?;
 
         document.scenery_mut().with_node_attr_mut(mirror, |attr| {
-            attr.set_property("curvature", Proptype::Curvature(millimeter!(100.0)))
+            attr.set_property(
+                "radius of curvature",
+                Proptype::RadiusOfCurvature(millimeter!(100.0)),
+            )
         })??;
 
         assert_ne!(
@@ -461,8 +461,8 @@ mod test {
             .node_attr()
             .uuid();
 
-        let placed = document.placed_scenery(None)?;
-        let from_placed = glb_of_node(&*placed.node_recursive(lens)?.0)?;
+        let run = document.run_positioning()?;
+        let from_placed = glb_of_node(&*run.positioned_scenery()?.node_recursive(lens)?.0)?;
 
         assert_eq!(
             from_placed,
@@ -482,8 +482,9 @@ mod test {
     #[test]
     fn a_components_own_file_holds_it_at_the_origin() -> OpmResult<()> {
         let document = two_lenses(millimeter!(100.0))?;
-        let placed = document.placed_scenery(None)?;
-        let far = placed
+        let run = document.run_positioning()?;
+        let far = run
+            .positioned_scenery()?
             .collect_all_nodes_recursive()
             .into_iter()
             .filter_map(|node| glb_of_node(&*node).transpose())

@@ -20,58 +20,16 @@ fn has_skip(attrs: &[syn::Attribute]) -> bool {
         }
     })
 }
-/// Derive macro `EnsureValidated`.
+/// Generates the `EnsureValidated` implementation of the struct or enum `input`, or the
+/// compile errors for what it leaves unvalidated (see `derive_ensure_validated` in the crate root).
 ///
-/// This macro:
-/// - Can be applied to structs and enums.
-/// - Generates a marker constant `_ENSURE_VALIDATED_MARKER` inside an `impl`
-///   block for the type. Other types can reference this marker to enforce
-///   that nested types are also validated.
-/// - Checks that all fields or enum variants are either:
-///   - `Validated<_>`
-///   - `ValidatedVec<_>`
-///   - Or a type that also derives `EnsureValidated`.
-/// - Fields or variants marked with `#[validate(skip)]` are ignored.
+/// # Arguments
 ///
-/// ## Example
+/// - `input`: the tokens of the type the derive is applied to
 ///
-/// ```
-/// use opm_macros_lib::EnsureValidated;
-/// use opossum_core::generic_validators::{ValidateTrait, AllNotEmpty, Validated, ValidatedVec, AllPositive};
+/// # Returns
 ///
-/// #[derive(EnsureValidated)]
-/// struct Address {
-///     street: Validated<String, AllNotEmpty>,
-///     city: Validated<String, AllNotEmpty>,
-/// }
-///
-/// #[derive(EnsureValidated)]
-/// enum Contact {
-///     Email(Validated<String, AllNotEmpty>),
-///     Phone(Validated<String, AllNotEmpty>),
-///
-///     // Unit variant, automatically ignored.
-///     Unknown,
-///
-///     // Explicitly skipped variant.
-///     #[validate(skip)]
-///     Temporary,
-/// }
-///
-/// #[derive(EnsureValidated)]
-/// struct User {
-///     name: Validated<String, AllNotEmpty>,
-///     address: Address,               // Nested type with its own EnsureValidated
-///     contact: Contact,               // Nested type
-///     misc_data: ValidatedVec<i32, AllPositive, AllNotEmpty>, // Custom validated vector
-///
-///     #[validate(skip)]
-///     cached_value: Option<String>,   // Skipped from validation
-/// }
-/// ```
-///
-/// If a field or variant fails the validation rules (e.g., plain `String` without validation),
-/// a **compile-time error** will be raised, ensuring validation consistency.
+/// The tokens of the implementation and of the checks.
 pub fn impl_derive_ensure_validated(input: TokenStream) -> TokenStream {
     // Parse the input tokens into a Rust syntax tree
     let input = parse_macro_input!(input as DeriveInput);

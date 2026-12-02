@@ -1,25 +1,27 @@
 #![warn(missing_docs)]
 //! Analyzer for sequential ray tracing
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
+use super::AnalyzerRegistration;
 use super::{Analyzer, AnalyzerType};
 use crate::{
     analyzers::propagation_strategy::{MissedSurfaceStrategy, PropagationStrategy},
     core_optics::{OpticNode, OpticNodeExt, node_attr::HasNodeAttr, optic_surface::OpticSurface},
     error::{OpmResult, OpossumError},
     gain::{ActiveScenario, PumpConfig, PumpScenario},
-    light::{LightResult, Rays, lightdata::ray_data_builder::RayDataBuilder},
+    light::{LightAmount, LightResult, Rays, lightdata::ray_data_builder::RayDataBuilder},
     material::Material,
     nodes::NodeGroup,
     picojoule,
+    properties::proptype::AssetRef,
     reporting::analysis_report::AnalysisReport,
     utils::geom_transformation::Isometry,
 };
 use log::info;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use uom::si::f64::Energy;
 use uuid::Uuid;
-
-use super::AnalyzerRegistration;
 
 inventory::submit! {
     AnalyzerRegistration::new(
@@ -27,55 +29,77 @@ inventory::submit! {
         |at| if let AnalyzerType::RayTrace(config) = at { Some(Box::new(RayTracingAnalyzer::new(config.clone()))) } else { None }
     )
 }
-use uom::si::f64::Energy;
 
-#[derive(PartialEq, Debug, Clone, Serialize, Deserialize)]
+/// The ambient medium of an analysis or a setup that names none: vacuum. Reading a file fills it
+/// in where the medium is left out.
+pub(crate) fn default_ambient_material() -> AssetRef<Material> {
+    AssetRef::Inline(Material::vacuum())
+}
+
+/// Whether `asset` is the default ambient medium, vacuum, which is not written to file.
+pub(crate) const fn is_default_vacuum(asset: &AssetRef<Material>) -> bool {
+    match asset {
+        AssetRef::Inline(mat) => mat.id().is_nil(),
+        AssetRef::Id(id) => id.is_nil(),
+    }
+}
+
 /// Configuration data for a rays tracing analysis.
 ///
 /// The config contains the following info
 ///  - minimum energy / ray
-///  - maximum number of bounces (reflections) / ray
-///  - maximum number of refractions / ray
 ///  - map of `SourcePort` nodes to their respective light definition
+#[derive(PartialEq, Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct RayTraceConfig {
+    #[schemars(with = "f64")]
     min_energy_per_ray: Energy,
-    max_number_of_bounces: usize,
-    max_number_of_refractions: usize,
     missed_surface_strategy: MissedSurfaceStrategy,
-    source_map: HashMap<Uuid, RayDataBuilder>,
-    ambient_material: Material,
-    /// The operating point of the run currently being performed - see [`ActiveScenario`]. Not part
-    /// of the configuration a user edits and not written to file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    source_map: BTreeMap<Uuid, RayDataBuilder>,
+    #[serde(
+        default = "default_ambient_material",
+        skip_serializing_if = "is_default_vacuum"
+    )]
+    ambient_material: AssetRef<Material>,
     #[serde(skip)]
     active_pump_scenario: ActiveScenario,
-    /// `true` when this config drives [`AnalysisRayTrace::calc_node_positions`]: the medium has
-    /// not been prepared yet and gain models must skip amplification. Not saved to file.
     #[serde(skip)]
     positioning_run: bool,
-    /// When set, [`NodeGroup`] instances keep the ray bundles that exit through unconnected,
-    /// unmapped output ports (see [`NodeGroup::ray_ends`]). Used only by visualization on
-    /// throwaway copies; not saved to disk.
     #[serde(skip)]
     collect_ray_ends: bool,
+    /// What the light of the run is traced for, which decides how much its sources prepare it. Set
+    /// for the run by [`RayTracingAnalyzer::trace_positioned`]; not saved to file.
+    #[serde(skip)]
+    purpose: TracePurpose,
+}
+/// What the light of a ray trace is traced for, which decides how much its sources prepare it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TracePurpose {
+    /// An analysis: the sources spread the energy they sample over the area each ray stands for,
+    /// and span ray tubes if a fluence map follows them.
+    Analysis {
+        /// Whether the sources span ray tubes (see [`RayMesh`](crate::light::RayMesh)).
+        ray_tubes: bool,
+    },
+    /// Drawing the light, as the 3D view does: the sources send it out as they build it.
+    #[default]
+    Drawing,
 }
 impl Default for RayTraceConfig {
     /// Create a default config for a ray tracing analysis with the following parameters:
     ///  - mininum energy / ray: `1 pJ`
-    ///  - maximum number of bounces / ray: `1000`
-    ///  - maximum number of refractions / ray: `1000`
     ///  - missed surface strategy: ray is stopped
     ///  - empty source map
     fn default() -> Self {
         Self {
             min_energy_per_ray: picojoule!(1.0),
-            max_number_of_bounces: 1000,
-            max_number_of_refractions: 1000,
             missed_surface_strategy: MissedSurfaceStrategy::Stop,
-            source_map: HashMap::new(),
-            ambient_material: Material::vacuum(),
+            source_map: BTreeMap::new(),
+            ambient_material: AssetRef::Inline(Material::vacuum()),
             active_pump_scenario: ActiveScenario::default(),
             positioning_run: false,
             collect_ray_ends: false,
+            purpose: TracePurpose::Drawing,
         }
     }
 }
@@ -99,23 +123,26 @@ impl RayTraceConfig {
         self.min_energy_per_ray = min_energy_per_ray;
         Ok(())
     }
-    /// Returns the maximum number of bounces of this [`RayTraceConfig`].
-    #[must_use]
-    pub const fn max_number_of_bounces(&self) -> usize {
-        self.max_number_of_bounces
-    }
-    /// Sets the max number of bounces of this [`RayTraceConfig`].
-    pub const fn set_max_number_of_bounces(&mut self, max_number_of_bounces: usize) {
-        self.max_number_of_bounces = max_number_of_bounces;
-    }
-    /// Sets the max number of refractions of this [`RayTraceConfig`].
-    pub const fn set_max_number_of_refractions(&mut self, max_number_of_refractions: usize) {
-        self.max_number_of_refractions = max_number_of_refractions;
-    }
-    /// Returns the max number of refractions of this [`RayTraceConfig`].
-    #[must_use]
-    pub const fn max_number_of_refractions(&self) -> usize {
-        self.max_number_of_refractions
+    /// Drops the rays of a bundle below the minimum energy per ray (see
+    /// [`Rays::invalidate_by_threshold_energy`]), as nodes do with the light they send on. A
+    /// positioning run drops none: the optical axis is placed by geometry alone.
+    ///
+    /// # Arguments
+    ///
+    /// * `rays` - the bundle.
+    ///
+    /// # Returns
+    ///
+    /// The light of the beam this dropped, so that the node can warn about it.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the minimum energy per ray is not finite.
+    pub fn drop_weak_rays(&self, rays: &mut Rays) -> OpmResult<LightAmount> {
+        if self.positioning_run {
+            return Ok(LightAmount::default());
+        }
+        rays.invalidate_by_threshold_energy(self.min_energy_per_ray)
     }
     /// Returns a reference to the `missed surface strategy` of this [`RayTraceConfig`].
     #[must_use]
@@ -138,7 +165,7 @@ impl RayTraceConfig {
     }
     /// Returns the ray data builders of all sources, keyed by the UUID of their source port.
     #[must_use]
-    pub const fn source_map(&self) -> &HashMap<Uuid, RayDataBuilder> {
+    pub const fn source_map(&self) -> &BTreeMap<Uuid, RayDataBuilder> {
         &self.source_map
     }
     /// Returns a reference to the ray data builder mapped to the given source UUID, if any.
@@ -176,17 +203,34 @@ impl RayTraceConfig {
     /// Sets the entire source map of this [`RayTraceConfig`].
     ///
     /// This will overwrite any existing mappings. Use with care.
-    pub fn set_source_map(&mut self, source_map: HashMap<Uuid, RayDataBuilder>) {
+    pub fn set_source_map(&mut self, source_map: BTreeMap<Uuid, RayDataBuilder>) {
         self.source_map = source_map;
     }
-    /// Returns a reference to the ambient material of this analysis
+    /// Returns a reference to the ambient material of this analysis.
     #[must_use]
-    pub const fn ambient_material(&self) -> &Material {
+    pub fn ambient_material(&self) -> &Material {
+        self.ambient_material.unwrap_inline()
+    }
+
+    /// Sets the ambient material for this analysis.
+    pub fn set_ambient_material(&mut self, material: Material) {
+        self.ambient_material = AssetRef::Inline(material);
+    }
+
+    /// Returns a reference to the raw [`AssetRef`] for serialization/resolution.
+    #[must_use]
+    pub const fn ambient_material_ref(&self) -> &AssetRef<Material> {
         &self.ambient_material
     }
-    /// Sets the ambient material for this analysis
-    pub fn set_ambient_material(&mut self, material: Material) {
-        self.ambient_material = material;
+
+    /// Sets the raw [`AssetRef`] for serialization/resolution.
+    pub fn set_ambient_material_ref(&mut self, asset: AssetRef<Material>) {
+        self.ambient_material = asset;
+    }
+    /// Returns the raw [`AssetRef`] of the ambient material, so reading or writing a file can
+    /// resolve or embed it in place.
+    pub(crate) const fn ambient_material_mut(&mut self) -> &mut AssetRef<Material> {
+        &mut self.ambient_material
     }
     /// Mark this config as driving the geometry-positioning run.
     ///
@@ -227,14 +271,13 @@ impl RayTraceConfig {
     pub fn for_positioning(&self) -> Self {
         Self {
             min_energy_per_ray: self.min_energy_per_ray,
-            max_number_of_bounces: self.max_number_of_bounces,
-            max_number_of_refractions: self.max_number_of_refractions,
             missed_surface_strategy: MissedSurfaceStrategy::Stop,
             source_map: self.source_map.clone(),
             active_pump_scenario: ActiveScenario::default(),
-            ambient_material: self.ambient_material().clone(),
+            ambient_material: self.ambient_material_ref().clone(),
             positioning_run: true,
             collect_ray_ends: false,
+            purpose: TracePurpose::Drawing,
         }
     }
 }
@@ -252,19 +295,23 @@ impl PropagationStrategy for RayTraceConfig {
     fn is_positioning_run(&self) -> bool {
         self.positioning_run
     }
+    /// Set for the run by [`RayTracingAnalyzer::trace_positioned`]; positioning never spans them.
+    fn needs_ray_tubes(&self) -> bool {
+        matches!(self.purpose, TracePurpose::Analysis { ray_tubes: true })
+    }
+    /// Set for the run by [`RayTracingAnalyzer::trace_positioned`]: in an analysis, not when the
+    /// light is drawn or the nodes are positioned.
+    fn spreads_energy_over_cells(&self) -> bool {
+        matches!(self.purpose, TracePurpose::Analysis { .. })
+    }
     fn on_surface_interaction(
         &self,
         _surf: &mut OpticSurface,
         rays: &mut Rays,
         _reflected_rays: Rays,
         _backward: bool,
-    ) -> OpmResult<()> {
-        // The optical axis is placed by geometry alone; its energy does not decide where it runs.
-        if self.positioning_run {
-            return Ok(());
-        }
-        rays.invalidate_by_threshold_energy(self.min_energy_per_ray())?;
-        Ok(())
+    ) -> OpmResult<LightAmount> {
+        self.drop_weak_rays(rays)
     }
 }
 /// Analyzer for (sequential) ray tracing
@@ -278,6 +325,36 @@ impl RayTracingAnalyzer {
     pub const fn new(config: RayTraceConfig) -> Self {
         Self { config }
     }
+    /// Traces the light of the sources through a scenery whose nodes are positioned already,
+    /// without positioning them again, as [`analyze`](Analyzer::analyze) does for an analysis.
+    ///
+    /// A copy positioned by
+    /// [`OpmDocument::run_positioning`](crate::opm_document::OpmDocument::run_positioning) is
+    /// traced where its nodes stand.
+    ///
+    /// # Arguments
+    ///
+    /// - `scenery`: the positioned scenery to trace, which keeps the light it receives
+    /// - `purpose`: what the light is traced for: an analysis, whose sources span ray tubes if
+    ///   [`OpticNode::needs_ray_tubes`] of the scenery says so, or drawing the light
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if a node cannot prepare its medium or the trace fails.
+    pub fn trace_positioned(
+        &self,
+        scenery: &mut NodeGroup,
+        purpose: TracePurpose,
+    ) -> OpmResult<()> {
+        let config = RayTraceConfig {
+            purpose,
+            ..self.config.clone()
+        };
+        scenery.reset_data();
+        scenery.prepare_volume(&config)?;
+        AnalysisRayTrace::analyze(scenery, LightResult::default(), &config)?;
+        Ok(())
+    }
 }
 impl Analyzer for RayTracingAnalyzer {
     fn analyze(&self, scenery: &mut NodeGroup) -> OpmResult<()> {
@@ -287,23 +364,9 @@ impl Analyzer for RayTracingAnalyzer {
             format!(" '{}'", scenery.node_attr().name())
         };
 
-        // Invalidate cached automatic positions so that modified connection
-        // distances and properties are recalculated from scratch along the optical axis.
-        scenery.clear_cached_positions();
-        scenery.rebuild_surfaces()?;
-
-        info!("Calculate node positions of scenery{scenery_name}.");
-        AnalysisRayTrace::calc_node_positions(
-            scenery,
-            LightResult::default(),
-            &self.config.for_positioning(),
-        )?;
-        scenery.reset_data();
-        scenery.prepare_volume(&self.config)?;
-
         info!("Performing ray tracing analysis of scenery{scenery_name}.");
-        AnalysisRayTrace::analyze(scenery, LightResult::default(), &self.config)?;
-        Ok(())
+        let ray_tubes = scenery.needs_ray_tubes();
+        self.trace_positioned(scenery, TracePurpose::Analysis { ray_tubes })
     }
     fn report(&self, scenery: &NodeGroup) -> OpmResult<AnalysisReport> {
         let mut report = scenery.toplevel_report(super::AnalyzerKind::RayTrace)?;
@@ -348,7 +411,8 @@ pub trait AnalysisRayTrace: OpticNode {
     /// enters along local +z through the local origin, so `L` is the identity and `F = W`. A node
     /// whose inputs do not share that convention overrides this — see
     /// [`BeamSplitter`](crate::nodes::BeamSplitter), whose second input arrives mirrored on the
-    /// splitting plane.
+    /// splitting plane, and [`BoredMirror`](crate::nodes::BoredMirror), whose rear input arrives
+    /// along its bore.
     ///
     /// # Arguments
     ///
@@ -357,9 +421,13 @@ pub trait AnalysisRayTrace: OpticNode {
     /// # Returns
     ///
     /// The local entrance frame; the identity for every ordinary node.
-    fn axis_entrance_frame(&self, port_name: &str) -> Isometry {
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the node cannot tell where the axis enters the port.
+    fn axis_entrance_frame(&self, port_name: &str) -> OpmResult<Isometry> {
         let _ = port_name;
-        Isometry::identity()
+        Ok(Isometry::identity())
     }
 }
 
@@ -367,29 +435,31 @@ pub trait AnalysisRayTrace: OpticNode {
 mod test {
     use super::*;
     use crate::{
+        core_optics::hit_map::fluence_estimator::FluenceEstimator,
         joule, millimeter,
         nodes::{
-            Dummy, ParaxialSurface, SourcePort, round_collimated_ray_builder,
+            Dummy, EnergyMeter, FluenceDetector, ParaxialSurface, SourcePort,
+            round_collimated_ray_builder,
             test_helper::helper::{
-                rays_recorded_by_meter, scenery_with_a_mirror_changed_behind_its_back,
+                rays_at_meter, rays_recorded_by_meter,
+                scenery_with_a_mirror_changed_behind_its_back,
                 scenery_with_a_mirror_shrunk_behind_its_back,
             },
         },
         properties::Proptype,
         reporting::node_report::NodeReportResult,
-        utils::test_helper::helper::check_logs,
+        utils::test_helper::helper::{check_logs, reposition_in_vacuum},
     };
+    use approx::assert_relative_eq;
     #[test]
     fn config_default() {
         let rt_conf = RayTraceConfig::default();
-        assert_eq!(rt_conf.max_number_of_bounces(), 1000);
-        assert_eq!(rt_conf.max_number_of_refractions(), 1000);
         assert_eq!(rt_conf.min_energy_per_ray(), picojoule!(1.0));
     }
     /// A property can change without its node rebuilding its surfaces: the backend writes it into
-    /// the node's attributes directly. A ray trace rebuilds them first, so it traces a component
-    /// as its properties state it now: an absolutely placed mirror shrunk to a radius of 5 mm no
-    /// longer reflects the rays 8 mm off its axis, only the one on it.
+    /// the node's attributes directly. Placing the model rebuilds them first, so a ray trace
+    /// traces a component as its properties state it now: an absolutely placed mirror shrunk to a
+    /// radius of 5 mm no longer reflects the rays 8 mm off its axis, only the one on it.
     #[test]
     fn a_ray_trace_sees_a_component_as_its_properties_state_it_now() -> OpmResult<()> {
         let (mut scenery, source, meter) = scenery_with_a_mirror_shrunk_behind_its_back()?;
@@ -398,8 +468,50 @@ mod test {
             source,
             round_collimated_ray_builder(millimeter!(8.0), joule!(1.0), 1)?,
         );
+        reposition_in_vacuum(&mut scenery)?;
         RayTracingAnalyzer::new(config).analyze(&mut scenery)?;
         assert_eq!(rays_recorded_by_meter(&scenery, meter)?, 1);
+        Ok(())
+    }
+    /// A positioned scenery is traced where its nodes stand, without positioning it again: a
+    /// distance changed after the positioning moves nothing, in a drawing or in an analysis, until
+    /// the model is positioned anew.
+    #[test]
+    fn a_positioned_scenery_is_traced_where_its_nodes_stand() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let dummy = scenery.add_node(Dummy::default())?;
+        scenery.connect_nodes(source, "output_1", dummy, "input_1", millimeter!(50.0))?;
+        let mut config = RayTraceConfig::default();
+        config.map_source(
+            source,
+            round_collimated_ray_builder(millimeter!(1.0), joule!(1.0), 0)?,
+        );
+        config.set_collect_ray_ends(true);
+        AnalysisRayTrace::calc_node_positions(
+            &mut scenery,
+            LightResult::default(),
+            &config.for_positioning(),
+        )?;
+        scenery.update_connection_distance(source, "output_1", millimeter!(80.0))?;
+        let analyzer = RayTracingAnalyzer::new(config);
+        // Where the light leaves the open output of the dummy, along the axis.
+        let end_of = |scenery: &mut NodeGroup| -> OpmResult<f64> {
+            let ends = scenery.take_ray_ends();
+            let ray = ends.first().and_then(|end| end.iter().next());
+            ray.map(|ray| ray.position().z.value)
+                .ok_or_else(|| OpossumError::Other("no light left the dummy".into()))
+        };
+
+        analyzer.trace_positioned(&mut scenery, TracePurpose::Drawing)?;
+        assert_relative_eq!(end_of(&mut scenery)?, 0.05, epsilon = 1e-9);
+
+        analyzer.analyze(&mut scenery)?;
+        assert_relative_eq!(end_of(&mut scenery)?, 0.05, epsilon = 1e-9);
+
+        reposition_in_vacuum(&mut scenery)?;
+        analyzer.analyze(&mut scenery)?;
+        assert_relative_eq!(end_of(&mut scenery)?, 0.08, epsilon = 1e-9);
         Ok(())
     }
     /// A change that leaves a component without a valid shape stops the ray trace instead of
@@ -408,8 +520,8 @@ mod test {
     #[test]
     fn a_ray_trace_stops_at_a_component_changed_into_no_valid_shape() -> OpmResult<()> {
         let (mut scenery, source, _) = scenery_with_a_mirror_changed_behind_its_back(
-            "curvature",
-            Proptype::Curvature(millimeter!(-10.0)),
+            "radius of curvature",
+            Proptype::RadiusOfCurvature(millimeter!(-10.0)),
         )?;
         let mut config = RayTraceConfig::default();
         config.map_source(
@@ -435,6 +547,60 @@ mod test {
         );
         assert!(positioning.is_positioning_run());
     }
+    /// The positioning run sends out the optical axis alone, so its sources span no ray tubes even
+    /// where the run it precedes has them span some.
+    #[test]
+    fn the_positioning_run_spans_no_ray_tubes() {
+        let mut rt_conf = RayTraceConfig::default();
+        rt_conf.purpose = TracePurpose::Analysis { ray_tubes: true };
+        assert!(rt_conf.needs_ray_tubes());
+        assert!(!rt_conf.for_positioning().needs_ray_tubes());
+    }
+    /// Whether the rays a meter behind a source receives stand in ray tubes, with a fluence
+    /// detector of the given estimator between them, or with none.
+    fn rays_reach_the_meter_in_tubes(estimator: Option<FluenceEstimator>) -> OpmResult<bool> {
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let meter = scenery.add_node(EnergyMeter::default())?;
+        if let Some(estimator) = estimator {
+            let mut detector = FluenceDetector::default();
+            detector
+                .node_attr_mut()
+                .set_property("fluence estimator", estimator.into())?;
+            let detector = scenery.add_node(detector)?;
+            scenery.connect_nodes(source, "output_1", detector, "input_1", millimeter!(10.0))?;
+            scenery.connect_nodes(detector, "output_1", meter, "input_1", millimeter!(10.0))?;
+        } else {
+            scenery.connect_nodes(source, "output_1", meter, "input_1", millimeter!(10.0))?;
+        }
+        let mut config = RayTraceConfig::default();
+        config.map_source(
+            source,
+            round_collimated_ray_builder(millimeter!(1.0), joule!(1.0), 1)?,
+        );
+        RayTracingAnalyzer::new(config).analyze(&mut scenery)?;
+        let rays = rays_at_meter(&scenery, meter)?;
+        let in_tubes = rays.iter().all(|ray| ray.source().is_some());
+        assert_eq!(
+            in_tubes,
+            rays.iter().any(|ray| ray.source().is_some()),
+            "all rays or none stand in tubes"
+        );
+        Ok(in_tubes)
+    }
+    /// The sources of a ray trace span ray tubes for a model with a fluence map that follows them,
+    /// and only then.
+    #[test]
+    fn sources_span_ray_tubes_only_for_a_fluence_map_that_follows_them() -> OpmResult<()> {
+        assert!(rays_reach_the_meter_in_tubes(Some(
+            FluenceEstimator::Voronoi
+        ))?);
+        assert!(!rays_reach_the_meter_in_tubes(Some(
+            FluenceEstimator::Binning
+        ))?);
+        assert!(!rays_reach_the_meter_in_tubes(None)?);
+        Ok(())
+    }
     #[test]
     fn config_set_min_energy() {
         let mut rt_conf = RayTraceConfig::default();
@@ -454,26 +620,19 @@ mod test {
         assert_eq!(rt_conf.min_energy_per_ray, picojoule!(20.0));
     }
     #[test]
-    fn config_setters() {
-        let mut rt_conf = RayTraceConfig::default();
-        rt_conf.set_max_number_of_bounces(123);
-        rt_conf.set_max_number_of_refractions(456);
-        assert_eq!(rt_conf.max_number_of_bounces, 123);
-        assert_eq!(rt_conf.max_number_of_refractions, 456);
-    }
-    #[test]
     fn config_debug() {
         assert_eq!(
             format!("{:?}", RayTraceConfig::default()),
-            "RayTraceConfig { min_energy_per_ray: 1e-12 m^2 kg^1 s^-2, max_number_of_bounces: 1000, max_number_of_refractions: 1000, missed_surface_strategy: Stop, source_map: {}, ambient_material: Material { header: AssetHeader { schema_version: 1, id: 00000000-0000-0000-0000-000000000000, version: 0, name: \"vacuum\", manufacturer: None, description: None }, optical: OpticalProperties { refractive_index: Const(RefrIndexConst { refractive_index: Validated { value: 1.0, validator: AndValidator { v1: AllFinite, v2: StaticInRange { _marker: PhantomData<(f64, opossum_core::refractive_index::refr_index_const::RefIndBounds)> }, _marker: PhantomData<f64> } } }), absorption: None }, thermal: None, mechanical: None }, active_pump_scenario: ActiveScenario(None), positioning_run: false, collect_ray_ends: false }"
+            "RayTraceConfig { min_energy_per_ray: 1e-12 m^2 kg^1 s^-2, missed_surface_strategy: Stop, source_map: {}, ambient_material: Inline(Material { header: AssetHeader { schema_version: 1, id: 00000000-0000-0000-0000-000000000000, version: 0, name: \"vacuum\", manufacturer: None, description: None }, optical: OpticalProperties { refractive_index: Const(RefrIndexConst { refractive_index: Validated { value: 1.0, validator: AndValidator { v1: AllFinite, v2: StaticInRange { _marker: PhantomData<(f64, opossum_core::refractive_index::refr_index_const::RefIndBounds)> }, _marker: PhantomData<f64> } } }), absorption: None }, thermal: None, mechanical: None }), active_pump_scenario: ActiveScenario(None), positioning_run: false, collect_ray_ends: false, purpose: Drawing }"
         );
     }
     #[test]
-    fn new() {
+    fn new() -> OpmResult<()> {
         let mut config = RayTraceConfig::default();
-        config.set_max_number_of_bounces(123);
+        config.set_min_energy_per_ray(picojoule!(123.0))?;
         let analyzer = RayTracingAnalyzer::new(config);
-        assert_eq!(analyzer.config.max_number_of_bounces(), 123);
+        assert_eq!(analyzer.config.min_energy_per_ray(), picojoule!(123.0));
+        Ok(())
     }
     #[test]
     fn analyze_info() -> OpmResult<()> {
@@ -483,10 +642,7 @@ mod test {
         analyzer.analyze(&mut scenery)?;
         check_logs(
             log::Level::Info,
-            vec![
-                "Calculate node positions of scenery 'test'.",
-                "Performing ray tracing analysis of scenery 'test'.",
-            ],
+            vec!["Performing ray tracing analysis of scenery 'test'."],
         );
         let mut scenery = NodeGroup::new("");
         let analyzer = RayTracingAnalyzer::default();
@@ -494,10 +650,7 @@ mod test {
         analyzer.analyze(&mut scenery)?;
         check_logs(
             log::Level::Info,
-            vec![
-                "Calculate node positions of scenery.",
-                "Performing ray tracing analysis of scenery.",
-            ],
+            vec!["Performing ray tracing analysis of scenery."],
         );
         Ok(())
     }
@@ -545,6 +698,7 @@ mod test {
             round_collimated_ray_builder(millimeter!(10.0), joule!(1.0), 3)?,
         );
         let analyzer = RayTracingAnalyzer::new(config);
+        reposition_in_vacuum(&mut group)?;
         assert!(analyzer.analyze(&mut group).is_ok());
         let node_ref = group.graph().node(i_det)?;
         let NodeReportResult::Report(report) =
@@ -630,16 +784,15 @@ mod test {
         Ok(())
     }
     /// Neither dummy is placed: no axis reaches either, and nothing either feeds is placed. Both
-    /// are put back and, placed back to front, still have nothing to stand in front of.
+    /// are deferred and, placed back to front, still have nothing to stand in front of.
     #[test]
     fn test_no_optical_axis_warning() -> OpmResult<()> {
         let mut scenery = NodeGroup::new("OpticScenery demo");
         let node1 = scenery.add_node(Dummy::new("dummy1"))?;
         let node2 = scenery.add_node(Dummy::new("dummy2"))?;
         scenery.connect_nodes(node1, "output_1", node2, "input_1", millimeter!(0.0))?;
-        let analyzer = RayTracingAnalyzer::default();
         testing_logger::setup();
-        analyzer.analyze(&mut scenery)?;
+        reposition_in_vacuum(&mut scenery)?;
         check_logs(
             log::Level::Warn,
             vec![
@@ -647,54 +800,6 @@ mod test {
                 "'dummy2' (dummy) cannot be placed: no optical axis reaches it, and it stands in front of nothing it feeds. Skipping.",
             ],
         );
-        Ok(())
-    }
-    #[test]
-    fn consecutive_raytrace_analyses_update_positions_on_distance_change() -> OpmResult<()> {
-        let mut scenery = NodeGroup::default();
-        let source = scenery.add_node(SourcePort::default())?;
-        let dummy = scenery.add_node(Dummy::default())?;
-
-        // Initial connection: 50 mm
-        scenery.connect_nodes(source, "output_1", dummy, "input_1", millimeter!(50.0))?;
-
-        let mut config = RayTraceConfig::default();
-        config.map_source(
-            source,
-            round_collimated_ray_builder(millimeter!(5.0), joule!(1.0), 1)?,
-        );
-        let analyzer = RayTracingAnalyzer::new(config);
-
-        // 1. First run: node must be placed at z = 50 mm
-        analyzer.analyze(&mut scenery)?;
-        let z_first = scenery
-            .node(dummy)?
-            .effective_position()
-            .expect("dummy must be placed")
-            .translation()
-            .z
-            .value;
-        approx::assert_relative_eq!(z_first, 0.050, epsilon = 1e-9);
-
-        // 2. Change distance to 120 mm
-        let connection_updated =
-            scenery.update_connection_distance(source, "output_1", millimeter!(120.0));
-        assert!(
-            connection_updated.is_ok(),
-            "connection distance should be updated"
-        );
-
-        // 3. Second run on the same live scenery: position must update to z = 120 mm
-        analyzer.analyze(&mut scenery)?;
-        let z_second = scenery
-            .node(dummy)?
-            .effective_position()
-            .expect("dummy must be placed")
-            .translation()
-            .z
-            .value;
-        approx::assert_relative_eq!(z_second, 0.120, epsilon = 1e-9);
-
         Ok(())
     }
 }

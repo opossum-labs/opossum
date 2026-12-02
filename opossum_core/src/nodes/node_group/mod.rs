@@ -4,23 +4,28 @@
 //! A node group is a special type of optical node that can contain other optical nodes (including other groups) and connections between them. It allows to build up complex optical systems in a hierarchical way. The internal structure of a node group can be hidden or shown in the dot format by setting the `expand view` property of the group node. To use a node group from the outside, internal nodes / ports must be mapped to be visible (see [`map_input_port`](NodeGroup::map_input_port()) & [`map_output_port`](NodeGroup::map_output_port()) functions).
 
 use opm_macros_lib::OpmNode;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 mod analysis_energy;
 mod analysis_ghostfocus;
 mod analysis_raytrace;
 pub mod optic_graph;
 pub mod port_map;
+mod positioning_stop;
 mod undo;
 
 use crate::{
-    analyzers::{AnalyzerKind, propagation_strategy::PropagationStrategy},
+    analyzers::{
+        AnalyzerKind, RayTraceConfig, propagation_strategy::PropagationStrategy,
+        raytrace::AnalysisRayTrace,
+    },
     core_optics::{
         NodeAttr, NodeAttrExt, OpticNode, OpticPorts, OpticRef, PortType, SurfacePorts,
-        node_attr::HasNodeAttr,
+        node_attr::HasNodeAttr, optic_ref::DeserializedNode,
     },
     error::{OpmResult, OpossumError},
     geometry::Geometry,
     light::{
-        Rays,
+        LightResult, Rays,
         lightdata::{LightData, light_data_builder::LightDataBuilder},
     },
     nodes::{
@@ -33,10 +38,16 @@ use crate::{
         node_report::{NodeReport, NodeReportResult},
         report_note::{ReportLevel, ReportNote},
     },
+    types::api_types::{NodeMark, PositioningMark},
+    utils::geom_transformation::Isometry,
 };
 pub use optic_graph::{ConnectionInfo, OpticGraph};
+pub use positioning_stop::PositioningStop;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
+};
 use uom::si::f64::Length;
 use uuid::Uuid;
 
@@ -44,22 +55,18 @@ inventory::submit! {
     NodeRegistration::new::<NodeGroup>("group", "group node containing other nodes or groups")
 }
 
-#[derive(OpmNode, Debug, Clone, Serialize, Deserialize)]
+#[derive(OpmNode, Debug, Clone)]
 #[opm_node("yellow")]
 #[manual_analyzable]
 /// The basic building block of an optical system. It represents a group of other optical
 /// nodes ([`OpticNode`]s) arranged in a (sub)graph.
 pub struct NodeGroup {
-    #[serde(flatten)]
     node_attr: NodeAttr,
-    #[serde(default, skip_serializing_if = "OpticGraph::is_empty")]
     graph: OpticGraph,
-    #[serde(skip)]
     input_port_distances: BTreeMap<String, Length>,
-    #[serde(skip)]
     accumulated_rays: Vec<HashMap<Uuid, Rays>>,
-    #[serde(skip)]
     ray_ends: Vec<Rays>,
+    positioning_stops: Vec<PositioningStop>,
 }
 
 impl Analyzable for NodeGroup {
@@ -84,6 +91,7 @@ impl Default for NodeGroup {
             node_attr,
             accumulated_rays: Vec::<HashMap<Uuid, Rays>>::new(),
             ray_ends: Vec::<Rays>::new(),
+            positioning_stops: Vec::new(),
         }
     }
 }
@@ -732,6 +740,150 @@ impl NodeGroup {
         result
     }
 
+    /// Takes the ray bundles collected at open output ports out of this group and the groups nested
+    /// in it, leaving them empty, so a later walk on the same copy starts without them.
+    ///
+    /// # Returns
+    ///
+    /// The bundles in the order [`ray_ends`](NodeGroup::ray_ends) lists them.
+    pub fn take_ray_ends(&mut self) -> Vec<Rays> {
+        self.take_from_every_group(|group| &mut group.ray_ends)
+    }
+
+    /// Takes the stops the positioning runs of this group and of the groups nested in it noted
+    /// (see [`OpticGraph::calc_node_positions`]) out of them, leaving them empty, so the
+    /// positioning run of a copy can hand them out (see
+    /// [`PositioningRun`](crate::opm_document::PositioningRun)).
+    ///
+    /// # Returns
+    ///
+    /// This group's stops first, followed by those of nested groups in node-index order.
+    pub fn take_positioning_stops(&mut self) -> Vec<PositioningStop> {
+        self.take_from_every_group(|group| &mut group.positioning_stops)
+    }
+
+    /// Takes what `list` names out of this group and the groups nested in it, leaving it empty:
+    /// the walk [`take_ray_ends`](Self::take_ray_ends) and
+    /// [`take_positioning_stops`](Self::take_positioning_stops) share.
+    ///
+    /// # Arguments
+    ///
+    /// - `list`: the list of a group to take out
+    ///
+    /// # Returns
+    ///
+    /// This group's entries first, followed by those of nested groups in node-index order.
+    fn take_from_every_group<T>(&mut self, list: fn(&mut Self) -> &mut Vec<T>) -> Vec<T> {
+        let mut result = std::mem::take(list(self));
+        for node in self.graph.g.node_weights_mut() {
+            if let Some(group) = node.as_any_mut().downcast_mut::<Self>() {
+                result.extend(group.take_from_every_group(list));
+            }
+        }
+        result
+    }
+
+    /// Returns the connections of this group and of the groups nested in it whose distance placed
+    /// a node in the last positioning run (see
+    /// [`OpticGraph::connections_placing_by_distance`]).
+    ///
+    /// # Returns
+    ///
+    /// This group's connections first, followed by those of nested groups in node-index order.
+    #[must_use]
+    pub fn connections_placing_by_distance(&self) -> Vec<ConnectionInfo> {
+        let mut result = self.graph.connections_placing_by_distance();
+        for node_ref in self.nodes() {
+            if let Some(group) = node_ref.as_any().downcast_ref::<Self>() {
+                result.extend(group.connections_placing_by_distance());
+            }
+        }
+        result
+    }
+
+    /// Returns where each node of this group and of the groups nested in it is placed: its
+    /// placement without its alignment - what an absolute position of the node states - or `None`
+    /// if it is not placed. A positioning run hands them out (see
+    /// [`PositioningRun::placements`](crate::opm_document::PositioningRun::placements)).
+    ///
+    /// # Returns
+    ///
+    /// One entry per node, in node-index order, the nodes of a nested group right after it.
+    #[must_use]
+    pub fn placements(&self) -> Vec<(Uuid, Option<Isometry>)> {
+        let mut result = Vec::new();
+        for node_ref in self.nodes() {
+            result.push((
+                node_ref.uuid(),
+                node_ref.positioning().effective_position().copied(),
+            ));
+            if let Some(group) = node_ref.as_any().downcast_ref::<Self>() {
+                result.extend(group.placements());
+            }
+        }
+        result
+    }
+
+    /// Returns whether every node of this group and of the groups nested in it is placed (see
+    /// [`NodeGroup::placements`]). A positioning run asks it of a group whose handling failed: if
+    /// nothing in it is left unplaced, the run goes on.
+    #[must_use]
+    pub fn every_node_placed(&self) -> bool {
+        self.placements()
+            .iter()
+            .all(|(_, placement)| placement.is_some())
+    }
+
+    /// Marks what the last positioning run left wrong in this group and the groups nested in it:
+    /// a node a stop names as stopped, with the reason of that stop, a node the run did not place
+    /// as unplaced, and a group with the worse of its own mark and those of the nodes it holds.
+    /// A stopped group takes the reason of the first stop it holds rather than its own, which only
+    /// wraps it. The editor highlights these marks (see
+    /// [`PositioningRun::marks`](crate::opm_document::PositioningRun::marks)).
+    ///
+    /// # Arguments
+    ///
+    /// - `stops`: where the run lost the optical axis, see [`NodeGroup::take_positioning_stops`]
+    /// - `marks`: receives one entry per marked node, the nodes of a nested group before it
+    ///
+    /// # Returns
+    ///
+    /// The worst mark of the nodes of this group with its reason, or `None` if the run left
+    /// nothing wrong here.
+    pub(crate) fn positioning_marks(
+        &self,
+        stops: &[PositioningStop],
+        marks: &mut Vec<NodeMark>,
+    ) -> Option<ReasonedMark> {
+        let mut worst = None;
+        for node_ref in self.nodes() {
+            let uid = node_ref.uuid();
+            let own = stops.iter().find(|stop| stop.node() == uid).map_or_else(
+                || {
+                    node_ref
+                        .positioning()
+                        .effective_position()
+                        .is_none()
+                        .then_some((PositioningMark::Unplaced, None))
+                },
+                |stop| Some((PositioningMark::Stopped, Some(stop.reason().to_string()))),
+            );
+            let held = node_ref
+                .as_any()
+                .downcast_ref::<Self>()
+                .and_then(|group| group.positioning_marks(stops, marks));
+            if let Some((mark, reason)) = worse(held, own) {
+                marks.push(NodeMark {
+                    uid,
+                    mark,
+                    reason: reason.clone(),
+                });
+                worst = worse(worst, Some((mark, reason)));
+            }
+        }
+        worst
+    }
+
     /// Returns a reference to the accumulated rays after ghost focus analysis.
     #[must_use]
     pub const fn accumulated_rays(&self) -> &Vec<HashMap<Uuid, Rays>> {
@@ -767,10 +919,44 @@ impl NodeGroup {
         self.graph.find_source_ports()
     }
     /// Clears the cached runtime isometry on all automatically positioned nodes
-    /// across this group and any nested sub-groups.
+    /// across this group and any nested sub-groups. The stops an earlier positioning run noted
+    /// are forgotten with them.
     pub fn clear_cached_positions(&mut self) {
         self.node_attr_mut().clear_cached_position();
+        self.positioning_stops.clear();
         self.graph.clear_cached_positions();
+    }
+    /// Positions this group anew along its optical axis: forgets where its automatic nodes were
+    /// placed before, rebuilds their surfaces - an edit changes a node's position or properties
+    /// without rebuilding them - and places every node from the source ports on.
+    ///
+    /// An analysis and a drawing both place the model through it, so both see the same placement.
+    ///
+    /// # Arguments
+    ///
+    /// - `config`: the configuration of the positioning run, see
+    ///   [`OpmDocument::positioning_config`](crate::opm_document::OpmDocument::positioning_config)
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if a node cannot rebuild its surfaces or the optical axis
+    /// cannot be traced through the group.
+    pub fn reposition(&mut self, config: &RayTraceConfig) -> OpmResult<()> {
+        self.clear_cached_positions();
+        self.rebuild_surfaces()?;
+        AnalysisRayTrace::calc_node_positions(self, LightResult::default(), config).map(|_| ())
+    }
+}
+
+/// A positioning mark with the reason of the stop that gave it, if a stop did (see [`NodeMark`]).
+pub(crate) type ReasonedMark = (PositioningMark, Option<String>);
+
+/// Returns the worse of two marks, `first` on a tie: of several stops, the first one gives the
+/// reason.
+fn worse(first: Option<ReasonedMark>, other: Option<ReasonedMark>) -> Option<ReasonedMark> {
+    match (first, other) {
+        (Some(first), Some(other)) if other.0 > first.0 => Some(other),
+        (first, other) => first.or(other),
     }
 }
 
@@ -826,6 +1012,14 @@ impl OpticNode for NodeGroup {
         Ok(())
     }
 
+    /// A group follows the ray tubes if one of its nodes does.
+    fn needs_ray_tubes(&self) -> bool {
+        self.graph
+            .g
+            .node_weights()
+            .any(|node| node.needs_ray_tubes())
+    }
+
     fn reset_data(&mut self) {
         for node in self.graph.g.node_weights_mut() {
             node.reset_data();
@@ -848,7 +1042,52 @@ impl OpticNode for NodeGroup {
         Ok(())
     }
 }
+impl Serialize for NodeGroup {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        crate::core_optics::optic_ref::serialize_node_flat(
+            &self.node_attr,
+            Some(&self.graph),
+            serializer,
+        )
+    }
+}
 
+impl<'de> Deserialize<'de> for NodeGroup {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = DeserializedNode::deserialize(deserializer)?;
+        if raw.node_type != "group" {
+            return Err(serde::de::Error::custom(format!(
+                "expected node_type 'group', found '{}'",
+                raw.node_type
+            )));
+        }
+        let mut group = Self::default();
+        let default_props = group.node_attr.properties().clone();
+        let (attr, graph) = raw.into_node_attr(default_props);
+        group.node_attr = attr;
+        group.graph = graph;
+        group
+            .after_deserialization_hook()
+            .map_err(|e| serde::de::Error::custom(e.to_string()))?;
+        Ok(group)
+    }
+}
+/// A group is written as the flat node every other node is written as, so it has the same schema.
+impl JsonSchema for NodeGroup {
+    fn schema_name() -> Cow<'static, str> {
+        DeserializedNode::schema_name()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        DeserializedNode::json_schema(generator)
+    }
+}
 #[cfg(test)]
 mod test {
     use super::*;
@@ -869,6 +1108,50 @@ mod test {
     };
     use num_traits::Zero;
 
+    /// A group follows the ray tubes if a node in it does, however deep the node sits.
+    #[test]
+    fn a_group_follows_the_ray_tubes_of_a_node_inside_it() -> OpmResult<()> {
+        let mut inner = NodeGroup::default();
+        inner.add_node(crate::nodes::FluenceDetector::default())?;
+        let mut outer = NodeGroup::default();
+        outer.add_node(Dummy::default())?;
+        assert!(!outer.needs_ray_tubes());
+        outer.add_node(inner)?;
+        assert!(outer.needs_ray_tubes());
+        Ok(())
+    }
+    /// The schema of a group describes what a group writes: every field it writes is in the
+    /// schema, and every field the schema requires is written.
+    #[test]
+    fn schema_describes_what_a_group_writes() -> OpmResult<()> {
+        let mut group = NodeGroup::default();
+        group.add_node(Dummy::default())?;
+        let written = serde_json::to_value(&group).unwrap();
+        let written = written.as_object().unwrap();
+        let schema = schemars::schema_for!(NodeGroup);
+        let properties = schema
+            .get("properties")
+            .and_then(serde_json::Value::as_object)
+            .unwrap();
+        for field in written.keys() {
+            assert!(
+                properties.contains_key(field),
+                "the schema lacks the written field `{field}`"
+            );
+        }
+        for field in schema
+            .get("required")
+            .and_then(serde_json::Value::as_array)
+            .unwrap()
+        {
+            let field = field.as_str().unwrap();
+            assert!(
+                written.contains_key(field),
+                "the schema requires `{field}`, which a group never writes"
+            );
+        }
+        Ok(())
+    }
     #[test]
     fn default() -> OpmResult<()> {
         let node = NodeGroup::default();

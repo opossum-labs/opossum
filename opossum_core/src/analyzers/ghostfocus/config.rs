@@ -3,25 +3,45 @@ use crate::{
     core_optics::{hit_map::fluence_estimator::FluenceEstimator, optic_surface::OpticSurface},
     error::OpmResult,
     gain::{ActiveScenario, PumpConfig, PumpScenario},
-    light::{Rays, lightdata::ray_data_builder::RayDataBuilder},
+    light::{LightAmount, Rays, lightdata::ray_data_builder::RayDataBuilder},
     material::Material,
     nodes::NodeGroup,
+    properties::proptype::AssetRef,
 };
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
-#[derive(PartialEq, Debug, Clone, Serialize, Deserialize)]
+fn default_ambient_material() -> AssetRef<Material> {
+    AssetRef::Inline(Material::vacuum())
+}
+
+const fn is_default_vacuum(asset: &AssetRef<Material>) -> bool {
+    match asset {
+        AssetRef::Inline(mat) => mat.id().is_nil(),
+        AssetRef::Id(id) => id.is_nil(),
+    }
+}
+
+#[derive(PartialEq, Debug, Clone, Serialize, Deserialize, JsonSchema)]
 /// Configuration for performing a ghost focus analysis
 pub struct GhostFocusConfig {
     max_bounces: usize,
     fluence_estimator: FluenceEstimator,
-    source_map: HashMap<Uuid, RayDataBuilder>,
-    ambient_material: Material,
-    /// The operating point of the run currently being performed - see [`ActiveScenario`]. Not part
-    /// of the configuration a user edits and not written to file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    source_map: BTreeMap<Uuid, RayDataBuilder>,
+    #[serde(
+        default = "default_ambient_material",
+        skip_serializing_if = "is_default_vacuum"
+    )]
+    ambient_material: AssetRef<Material>,
     #[serde(skip)]
     active_pump_scenario: ActiveScenario,
+    /// Whether the sources span ray tubes, because a fluence map of the run follows them. Set by
+    /// the analysis for its run; not saved to file.
+    #[serde(skip)]
+    ray_tubes: bool,
 }
 
 impl GhostFocusConfig {
@@ -42,6 +62,11 @@ impl GhostFocusConfig {
     /// Sets the fluence estimator to be considered during ghost focus analysis.
     pub const fn set_fluence_estimator(&mut self, fluence_estimator: FluenceEstimator) {
         self.fluence_estimator = fluence_estimator;
+    }
+    /// Sets whether the sources of the run span ray tubes (see
+    /// [`RayMesh`](crate::light::RayMesh)).
+    pub const fn set_ray_tubes(&mut self, ray_tubes: bool) {
+        self.ray_tubes = ray_tubes;
     }
     /// Maps an ray data builder to the given source UUID
     ///
@@ -74,7 +99,7 @@ impl GhostFocusConfig {
     }
     /// Returns a reference to the source map of this [`GhostFocusConfig`].
     #[must_use]
-    pub const fn source_map(&self) -> &HashMap<Uuid, RayDataBuilder> {
+    pub const fn source_map(&self) -> &BTreeMap<Uuid, RayDataBuilder> {
         &self.source_map
     }
     /// The first source UUID whose mapping differs from `other`'s (added, removed, or changed value), if
@@ -87,14 +112,21 @@ impl GhostFocusConfig {
             .copied()
             .find(|uuid| self.source_map.get(uuid) != other.source_map.get(uuid))
     }
-    /// Returns a reference to the ambient material of this analysis
+    /// Returns a reference to the ambient material of this analysis.
     #[must_use]
-    pub const fn ambient_material(&self) -> &Material {
-        &self.ambient_material
+    pub fn ambient_material(&self) -> &Material {
+        self.ambient_material.unwrap_inline()
     }
-    /// Sets the ambient material for this analysis
+
+    /// Sets the ambient material for this analysis.
     pub fn set_ambient_material(&mut self, material: Material) {
-        self.ambient_material = material;
+        self.ambient_material = AssetRef::Inline(material);
+    }
+
+    /// Returns the raw [`AssetRef`] of the ambient material, so reading or writing a file can
+    /// resolve or embed it in place.
+    pub(crate) const fn ambient_material_mut(&mut self) -> &mut AssetRef<Material> {
+        &mut self.ambient_material
     }
 }
 impl Default for GhostFocusConfig {
@@ -102,9 +134,10 @@ impl Default for GhostFocusConfig {
         Self {
             max_bounces: 1,
             fluence_estimator: FluenceEstimator::Voronoi,
-            source_map: HashMap::new(),
-            ambient_material: Material::vacuum(),
+            source_map: BTreeMap::new(),
+            ambient_material: AssetRef::Inline(Material::vacuum()),
             active_pump_scenario: ActiveScenario::default(),
+            ray_tubes: false,
         }
     }
 }
@@ -116,21 +149,28 @@ impl PropagationStrategy for GhostFocusConfig {
     fn pump_config(&self, node_id: Uuid) -> PumpConfig {
         self.active_pump_scenario.config(node_id)
     }
+    /// Set for the run by the analysis (see [`GhostFocusConfig::set_ray_tubes`]).
+    fn needs_ray_tubes(&self) -> bool {
+        self.ray_tubes
+    }
+    /// A ghost focus run is always an analysis.
+    fn spreads_energy_over_cells(&self) -> bool {
+        true
+    }
     fn on_surface_interaction(
         &self,
         surf: &mut OpticSurface,
         rays: &mut Rays,
         reflected_rays: Rays,
         backward: bool,
-    ) -> OpmResult<()> {
+    ) -> OpmResult<LightAmount> {
         // Ghost focus specific fluence evaluation and caching
         surf.evaluate_fluence_of_ray_bundle(rays, self.fluence_estimator())?;
         surf.add_to_rays_cache(reflected_rays, backward);
-        Ok(())
+        Ok(LightAmount::default())
     }
-
     fn ambient_refractive_index(&self) -> crate::refractive_index::RefractiveIndexType {
-        self.ambient_material.refractive_index_type().clone()
+        self.ambient_material().refractive_index_type().clone()
     }
 }
 #[cfg(test)]
@@ -155,8 +195,8 @@ mod test {
     #[test]
     fn set_fluence_estimator() {
         let mut c = GhostFocusConfig::default();
-        c.set_fluence_estimator(FluenceEstimator::HelperRays);
-        assert_eq!(c.fluence_estimator(), &FluenceEstimator::HelperRays);
+        c.set_fluence_estimator(FluenceEstimator::KDE);
+        assert_eq!(c.fluence_estimator(), &FluenceEstimator::KDE);
     }
     #[test]
     fn test_map_and_get_source() {

@@ -21,7 +21,8 @@
 //! - `prelude::*` provides optical system infrastructure, analyzers,
 //!   unit macros, and optical components
 //! - Distribution modules define spatial, spectral, and energy ray distributions
-//! - `apertures` shapes and `OPTIC_SHAPE` give the components their size
+//! - `apertures` shapes give the components their size, set through
+//!   `core_optics::OpticNodeExt`
 //! - `properties::Proptype` provides typed visualization properties
 //!
 //! External crates:
@@ -33,14 +34,12 @@
 use nalgebra::Point2;
 use nalgebra::Vector3;
 use num_traits::Zero;
-use opossum_core::core_optics::NodeAttrExt;
+use opossum_core::core_optics::{NodeAttrExt, OpticNodeExt};
 use opossum_core::material::Material;
 use opossum_core::prelude::*;
 use opossum_core::{
     apertures::{CircleShape, PolygonShape},
     distributions::{energy::UniformDist, position::Grid, spectral::LaserLines},
-    geometry::body::OPTIC_SHAPE,
-    properties::Proptype,
 };
 use std::env;
 use std::path::Path;
@@ -216,7 +215,7 @@ fn main() -> OpmResult<()> {
     // Configure ray visualization transparency
     ray_prop_vis.set_property("ray transparency", 1.0.into())?;
     // Configure visualization direction
-    ray_prop_vis.set_property("view_direction", Proptype::Vec3(Vector3::y()))?;
+    ray_prop_vis.set_property("view direction", Vector3::y().into())?;
     // Add visualizer node
     let i_sd3 = scenery.add_node(ray_prop_vis)?;
 
@@ -378,13 +377,13 @@ fn amp(name: &str, disk_material: Material) -> OpmResult<NodeGroup> {
         disk_material.clone(),
     )?
     .with_tilt(degree!(0.0, 56.0, 0.0))?;
-    disk_a.set_property(OPTIC_SHAPE, octagon.clone().into())?;
+    disk_a.set_optic_shape(octagon.clone())?;
     let i_a1 = amp.add_node(disk_a)?;
 
     // Second wedge element
     let mut disk_b = Wedge::new("disk B", millimeter!(45.0), degree!(0.0), disk_material)?
         .with_tilt(degree!(0.0, -56.0, 0.0))?;
-    disk_b.set_property(OPTIC_SHAPE, octagon.into())?;
+    disk_b.set_optic_shape(octagon)?;
     let i_a2 = amp.add_node(disk_b)?;
 
     // Connect wedge elements
@@ -403,10 +402,7 @@ fn amp(name: &str, disk_material: Material) -> OpmResult<NodeGroup> {
 ///
 /// Returns:
 /// - the component with its optic shape set
-fn with_optic_shape<T: NodeAttrExt>(mut node: T, radius: Length) -> OpmResult<T> {
-    node.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(radius)?).into(),
-    )?;
+fn with_optic_shape<T: OpticNodeExt>(mut node: T, radius: Length) -> OpmResult<T> {
+    node.set_optic_shape(CircleShape::new(radius)?)?;
     Ok(node)
 }

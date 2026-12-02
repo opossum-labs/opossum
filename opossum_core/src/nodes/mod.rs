@@ -54,7 +54,7 @@ pub use fluence_detector::FluenceDetector;
 pub use ideal_filter::{FilterType, IdealFilter};
 pub use lens::Lens;
 pub use node_group::optic_graph::delta::{GraphDeletionDelta, GraphDelta, RemovedPortMapping};
-pub use node_group::{ConnectionInfo, NodeGroup, OpticGraph};
+pub use node_group::{ConnectionInfo, NodeGroup, OpticGraph, PositioningStop};
 pub use parabolic_mirror::ParabolicMirror;
 pub use paraxial_surface::ParaxialSurface;
 pub use ray_propagation_visualizer::RayPropagationVisualizer;
@@ -63,7 +63,7 @@ pub use reflective_grating::ReflectiveGrating;
 pub use source_helper::{
     collimated_line_ray_builder, point_ray_builder, round_collimated_ray_builder,
 };
-pub use source_port::SourcePort;
+pub use source_port::{ALIGNMENT_WAVELENGTH, SourcePort};
 pub use spectrometer::{Spectrometer, SpectrometerType};
 pub use spot_diagram::{SpotDiagram, SpotDiagramData};
 pub use thin_mirror::ThinMirror;
@@ -537,30 +537,30 @@ mod test {
                 (
                     "bored mirror",
                     &[
-                        "in input_1 from (0, 0) at 0 deg: (0.000000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) not recorded",
-                        "in input_1 from (5, 0) at 10 deg: (5.000000, 8.816349, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
-                        "in input_1 from (-8, 3) at 0 deg: (-8.000000, 3.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
-                        "in input_1 from (0, 5) at 10 deg: miss",
-                        "in input_1 from (12.4, 0) at 0 deg: (12.400000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
-                        "in input_1 from (12.6, 0) at 0 deg: miss",
-                        "in input_2 from (0, 0) at 0 deg: (0.000000, 0.000000, 6.000000) n=(0.000000, 0.000000, -1.000000) not recorded",
-                        "in input_2 from (5, 0) at 10 deg: (5.000000, 9.874311, 6.000000) n=(0.000000, 0.000000, -1.000000) recorded",
-                        "in input_2 from (-8, 3) at 0 deg: (-8.000000, 3.000000, 6.000000) n=(0.000000, 0.000000, -1.000000) recorded",
-                        "in input_2 from (0, 5) at 10 deg: miss",
-                        "in input_2 from (12.4, 0) at 0 deg: (12.400000, 0.000000, 6.000000) n=(0.000000, 0.000000, -1.000000) recorded",
-                        "in input_2 from (12.6, 0) at 0 deg: miss",
-                        "out out1_trans1_refl2 from (0, 0) at 0 deg: (0.000000, 0.000000, 6.000000) n=(0.000000, 0.000000, -1.000000) not recorded",
-                        "out out1_trans1_refl2 from (5, 0) at 10 deg: (5.000000, 9.874311, 6.000000) n=(0.000000, 0.000000, -1.000000) recorded",
-                        "out out1_trans1_refl2 from (-8, 3) at 0 deg: (-8.000000, 3.000000, 6.000000) n=(0.000000, 0.000000, -1.000000) recorded",
-                        "out out1_trans1_refl2 from (0, 5) at 10 deg: miss",
-                        "out out1_trans1_refl2 from (12.4, 0) at 0 deg: (12.400000, 0.000000, 6.000000) n=(0.000000, 0.000000, -1.000000) recorded",
-                        "out out1_trans1_refl2 from (12.6, 0) at 0 deg: miss",
-                        "out out2_trans2_refl1 from (0, 0) at 0 deg: (0.000000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) not recorded",
-                        "out out2_trans2_refl1 from (5, 0) at 10 deg: (5.000000, 8.816349, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
-                        "out out2_trans2_refl1 from (-8, 3) at 0 deg: (-8.000000, 3.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
-                        "out out2_trans2_refl1 from (0, 5) at 10 deg: miss",
-                        "out out2_trans2_refl1 from (12.4, 0) at 0 deg: (12.400000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
-                        "out out2_trans2_refl1 from (12.6, 0) at 0 deg: miss",
+                        "in mirror from (0, 0) at 0 deg: (0.000000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) not recorded",
+                        "in mirror from (5, 0) at 10 deg: (5.000000, 8.816349, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "in mirror from (-8, 3) at 0 deg: (-8.000000, 3.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "in mirror from (0, 5) at 10 deg: miss",
+                        "in mirror from (12.4, 0) at 0 deg: (12.400000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "in mirror from (12.6, 0) at 0 deg: miss",
+                        "in through_bore from (0, 0) at 0 deg: (0.000000, 0.000000, 6.000000) n=(0.000000, 0.000000, -1.000000) not recorded",
+                        "in through_bore from (5, 0) at 10 deg: (5.000000, 9.874311, 6.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "in through_bore from (-8, 3) at 0 deg: (-8.000000, 3.000000, 6.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "in through_bore from (0, 5) at 10 deg: miss",
+                        "in through_bore from (12.4, 0) at 0 deg: (12.400000, 0.000000, 6.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "in through_bore from (12.6, 0) at 0 deg: miss",
+                        "out behind from (0, 0) at 0 deg: (0.000000, 0.000000, 6.000000) n=(0.000000, 0.000000, -1.000000) not recorded",
+                        "out behind from (5, 0) at 10 deg: (5.000000, 9.874311, 6.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "out behind from (-8, 3) at 0 deg: (-8.000000, 3.000000, 6.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "out behind from (0, 5) at 10 deg: miss",
+                        "out behind from (12.4, 0) at 0 deg: (12.400000, 0.000000, 6.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "out behind from (12.6, 0) at 0 deg: miss",
+                        "out in_front from (0, 0) at 0 deg: (0.000000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) not recorded",
+                        "out in_front from (5, 0) at 10 deg: (5.000000, 8.816349, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "out in_front from (-8, 3) at 0 deg: (-8.000000, 3.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "out in_front from (0, 5) at 10 deg: miss",
+                        "out in_front from (12.4, 0) at 0 deg: (12.400000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "out in_front from (12.6, 0) at 0 deg: miss",
                     ],
                 ),
                 (
@@ -1059,10 +1059,10 @@ mod test {
                 (
                     "bored mirror",
                     &[
-                        "in input_1: plane t=(0.000000, 0.000000, 0.000000) x=(1.000000, 0.000000, 0.000000) z=(0.000000, 0.000000, 1.000000) sag=(0.000000, 0.000000, 0.000000) shared=0",
-                        "in input_2: plane t=(0.000000, 0.000000, 6.000000) x=(1.000000, 0.000000, 0.000000) z=(0.000000, 0.000000, 1.000000) sag=(0.000000, 0.000000, 0.000000) shared=1",
-                        "out out1_trans1_refl2: plane t=(0.000000, 0.000000, 6.000000) x=(1.000000, 0.000000, 0.000000) z=(0.000000, 0.000000, 1.000000) sag=(0.000000, 0.000000, 0.000000) shared=1",
-                        "out out2_trans2_refl1: plane t=(0.000000, 0.000000, 0.000000) x=(1.000000, 0.000000, 0.000000) z=(0.000000, 0.000000, 1.000000) sag=(0.000000, 0.000000, 0.000000) shared=0",
+                        "in mirror: plane t=(0.000000, 0.000000, 0.000000) x=(1.000000, 0.000000, 0.000000) z=(0.000000, 0.000000, 1.000000) sag=(0.000000, 0.000000, 0.000000) shared=0",
+                        "in through_bore: plane t=(0.000000, 0.000000, 6.000000) x=(1.000000, 0.000000, 0.000000) z=(0.000000, 0.000000, 1.000000) sag=(0.000000, 0.000000, 0.000000) shared=1",
+                        "out behind: plane t=(0.000000, 0.000000, 6.000000) x=(1.000000, 0.000000, 0.000000) z=(0.000000, 0.000000, 1.000000) sag=(0.000000, 0.000000, 0.000000) shared=1",
+                        "out in_front: plane t=(0.000000, 0.000000, 0.000000) x=(1.000000, 0.000000, 0.000000) z=(0.000000, 0.000000, 1.000000) sag=(0.000000, 0.000000, 0.000000) shared=0",
                     ],
                 ),
                 (

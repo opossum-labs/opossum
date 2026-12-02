@@ -8,8 +8,10 @@ use crate::{
     core_optics::{NodeAttrExt, OpticNodeExt, OpticRef, PortType, node_attr::NodePositioning},
     error::{OpmResult, OpossumError},
     joule,
-    light::{LightData, LightResult, Ray, Rays, lightdata::ray_data_builder::RayDataBuilder},
-    millimeter, radian,
+    light::{LightData, LightResult, Ray, Rays},
+    millimeter,
+    nodes::{NodeGroup, PositioningStop, SourcePort},
+    radian,
     utils::geom_transformation::Isometry,
 };
 use log::{info, warn};
@@ -23,15 +25,6 @@ use petgraph::{
 };
 use std::collections::BTreeSet;
 use uom::si::f64::Length;
-
-fn filter_ray_limits(light_result: &mut LightResult, r_config: &RayTraceConfig) {
-    for lr in light_result {
-        if let LightData::Geometric(rays) = lr.1 {
-            rays.filter_by_nr_of_bounces(r_config.max_number_of_bounces());
-            rays.filter_by_nr_of_refractions(r_config.max_number_of_refractions());
-        }
-    }
-}
 
 impl OpticGraph {
     /// Performs ray tracing analysis through the optical graph.
@@ -72,11 +65,9 @@ impl OpticGraph {
                 let incoming_edges = guard.take_incoming(node_id, incoming_data)?;
 
                 // Evaluate node or reference proxy using shared helper
-                let mut outgoing_edges = guard.evaluate_node_or_reference(idx, |node| {
+                let outgoing_edges = guard.evaluate_node_or_reference(idx, |node| {
                     AnalysisRayTrace::analyze(&mut **node, incoming_edges, config)
                 })?;
-
-                filter_ray_limits(&mut outgoing_edges, config);
 
                 // Map outgoing ports to external group ports
                 guard.collect_group_output_ports(node_id, &outgoing_edges, &mut light_result)?;
@@ -102,13 +93,16 @@ impl OpticGraph {
         Ok(light_result)
     }
 
-    /// Positions nodes in the graph based on optical ray propagation.
+    /// Positions nodes in the graph based on optical ray propagation. A model states distances, not
+    /// positions: this is where its nodes get theirs (see [`NodeGroup::reposition`]).
     ///
     /// The nodes are visited in the order `PlacingOrder` describes. A node no axis reaches is
-    /// placed in front of what it feeds; if nothing it feeds is placed yet, it is put back. Once
-    /// every other node was visited, the nodes put back are placed back to front, each in front of
-    /// what it feeds, and then their axes are traced front to back: an axis meeting a node visited
-    /// before ends there, checked against where that node sits.
+    /// placed in front of what it feeds; if nothing it feeds is placed yet, it is deferred. Once
+    /// every other node was visited, the deferred nodes are placed back to front (see
+    /// [`place_nodes_back_to_front`](OpticGraph::place_nodes_back_to_front)).
+    ///
+    /// Where handling a node fails, the run notes a stop (see [`stop_at`](OpticGraph::stop_at)):
+    /// it ends the run if it leaves nodes unplaced, else only the optical axis through that node.
     ///
     /// # Arguments
     ///
@@ -116,16 +110,19 @@ impl OpticGraph {
     /// * `config` - the ray tracing configuration of the positioning run.
     /// * `ray_ends` - if given, collects the ray bundles leaving through output ports that are
     ///   neither connected nor mapped outward.
+    /// * `stops` - receives the stops the run notes.
     ///
     /// # Errors
     ///
-    /// This function returns an error if the node positions could not be determined (e.g. optical axis misses element
-    /// or "gets lost").
+    /// This function returns an error if the graph contains a cycle, or if handling a node fails
+    /// and leaves nodes unplaced (e.g. the optical axis misses a component with something after
+    /// it).
     pub fn calc_node_positions(
         &mut self,
         incoming_data: &LightResult,
         config: &RayTraceConfig,
         mut ray_ends: Option<&mut Vec<Rays>>,
+        stops: &mut Vec<PositioningStop>,
     ) -> OpmResult<LightResult> {
         let mut order = PlacingOrder::new(self)?;
         let mut light_result = LightResult::default();
@@ -133,65 +130,240 @@ impl OpticGraph {
             flow.set_placed_by_distance(false);
         }
 
-        while let Some(idx) = order.next() {
-            let node_id = self.g[idx].uuid();
-            if self.placement_of(idx)?.is_none()
-                && self.get_incoming(node_id, incoming_data)?.is_empty()
-            {
-                // What feeds it was put back, so it is traced after that.
-                if self.has_input_connections(node_id)? {
-                    order.put_back(self, idx);
-                    continue;
-                }
-                match self.place_in_front_of_successor(idx, config)? {
-                    InFront::Placed => {}
-                    InFront::NothingPlaced => {
-                        order.put_back(self, idx);
-                        continue;
-                    }
-                    InFront::Refused => {
-                        order.release(self, idx);
-                        continue;
-                    }
-                }
-            }
-            calculate_single_node_position(
-                self,
+        while let Some(idx) = order.next_node() {
+            let visited = self.visit_node(
                 idx,
+                &mut order,
                 incoming_data,
                 config,
                 &mut light_result,
                 ray_ends.as_deref_mut(),
-            )?;
-            order.release(self, idx);
-        }
-
-        let put_back = order.into_put_back();
-        for &idx in put_back.iter().rev() {
-            if self.placement_of(idx)?.is_none() {
-                self.place_in_front_of_successor(idx, config)?;
+            );
+            if let Err(reason) = visited {
+                self.stop_at(idx, reason, incoming_data, stops, ray_ends.as_deref_mut())?;
             }
         }
-        for &idx in &put_back {
-            if self.placement_of(idx)?.is_none() {
-                warn!(
-                    "{} cannot be placed: no optical axis reaches it, and it stands in front of nothing it feeds. Skipping.",
-                    self.g[idx]
-                );
-                continue;
-            }
-            calculate_single_node_position(
-                self,
-                idx,
-                incoming_data,
-                config,
-                &mut light_result,
-                ray_ends.as_deref_mut(),
-            )?;
-            self.end_axes_where_they_arrive(idx, &put_back, ray_ends.as_deref_mut())?;
-        }
 
+        let deferred_nodes = order.into_deferred_nodes();
+        self.place_nodes_back_to_front(
+            &deferred_nodes,
+            incoming_data,
+            config,
+            &mut light_result,
+            ray_ends,
+            stops,
+        )?;
         Ok(light_result)
+    }
+
+    /// Places the `deferred_nodes` back to front, each in front of what it feeds, and then traces
+    /// their axes front to back (see [`trace_deferred_node`](OpticGraph::trace_deferred_node)):
+    /// an axis meeting a node visited before ends there, checked against where that node sits.
+    /// Where handling a node fails, the run notes a stop (see [`stop_at`](OpticGraph::stop_at)).
+    ///
+    /// Back to front, because a deferred node can only stand in front of what it feeds once that
+    /// is placed, and what it feeds may be deferred as well.
+    ///
+    /// # Arguments
+    ///
+    /// * `deferred_nodes` - the deferred nodes, in the order they were deferred.
+    /// * `incoming_data` - the optical axis entering the graph through its external input ports.
+    /// * `config` - the ray tracing configuration of the positioning run.
+    /// * `light_result` - collects what leaves the graph through its mapped output ports.
+    /// * `ray_ends` - if given, collects the unconnected, unmapped ray bundles and the ends.
+    /// * `stops` - receives the stops the run notes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if handling a node fails and leaves nodes unplaced.
+    fn place_nodes_back_to_front(
+        &mut self,
+        deferred_nodes: &[NodeIndex],
+        incoming_data: &LightResult,
+        config: &RayTraceConfig,
+        light_result: &mut LightResult,
+        mut ray_ends: Option<&mut Vec<Rays>>,
+        stops: &mut Vec<PositioningStop>,
+    ) -> OpmResult<()> {
+        for &idx in deferred_nodes.iter().rev() {
+            let placed = self
+                .placement_of(idx)
+                .and_then(|placement| match placement {
+                    Some(_) => Ok(()),
+                    None => self.place_in_front_of_successor(idx, config).map(|_| ()),
+                });
+            if let Err(reason) = placed {
+                self.stop_at(idx, reason, incoming_data, stops, ray_ends.as_deref_mut())?;
+            }
+        }
+        for &idx in deferred_nodes {
+            let traced = self.trace_deferred_node(
+                idx,
+                deferred_nodes,
+                incoming_data,
+                config,
+                light_result,
+                ray_ends.as_deref_mut(),
+            );
+            if let Err(reason) = traced {
+                self.stop_at(idx, reason, incoming_data, stops, ray_ends.as_deref_mut())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Handles the node at `idx`, the next one `order` visits: places it on the optical axis and
+    /// passes the axis on (see [`calculate_single_node_position`]). A node no axis reaches is
+    /// placed in front of what it feeds instead, or deferred if nothing it feeds is placed yet.
+    ///
+    /// It returns its failure rather than noting it, so the run turns every failure into a stop
+    /// at one place, [`stop_at`](OpticGraph::stop_at).
+    ///
+    /// # Arguments
+    ///
+    /// * `idx` - the node.
+    /// * `order` - the order the run visits the nodes in, told what became of the node.
+    /// * `incoming_data` - the optical axis entering the graph through its external input ports.
+    /// * `config` - the ray tracing configuration of the positioning run.
+    /// * `light_result` - collects what leaves the graph through its mapped output ports.
+    /// * `ray_ends` - if given, collects the unconnected, unmapped ray bundles.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the node cannot be placed or the axis cannot be passed on through it.
+    fn visit_node(
+        &mut self,
+        idx: NodeIndex,
+        order: &mut PlacingOrder,
+        incoming_data: &LightResult,
+        config: &RayTraceConfig,
+        light_result: &mut LightResult,
+        ray_ends: Option<&mut Vec<Rays>>,
+    ) -> OpmResult<()> {
+        let node_id = self.g[idx].uuid();
+        if self.placement_of(idx)?.is_none()
+            && self.get_incoming(node_id, incoming_data)?.is_empty()
+        {
+            // What feeds it was deferred, so it is traced after that.
+            if self.has_input_connections(node_id)? {
+                order.defer_node(self, idx);
+                return Ok(());
+            }
+            match self.place_in_front_of_successor(idx, config)? {
+                InFront::Placed => {}
+                InFront::NothingPlaced => {
+                    order.defer_node(self, idx);
+                    return Ok(());
+                }
+                InFront::Refused => {
+                    order.release_successors(self, idx);
+                    return Ok(());
+                }
+            }
+        }
+        calculate_single_node_position(self, idx, incoming_data, config, light_result, ray_ends)?;
+        order.release_successors(self, idx);
+        Ok(())
+    }
+
+    /// Traces the axis of the node at `idx`, which was deferred and has been placed in front of
+    /// what it feeds since, and ends it where it meets the nodes visited before (see
+    /// [`end_axes_where_they_arrive`](OpticGraph::end_axes_where_they_arrive)). A node that could
+    /// not be placed there either is passed over with a warning.
+    ///
+    /// Like [`visit_node`](OpticGraph::visit_node), it returns its failure for
+    /// [`stop_at`](OpticGraph::stop_at) to note.
+    ///
+    /// # Arguments
+    ///
+    /// * `idx` - the node.
+    /// * `deferred_nodes` - the deferred nodes, whose axes are passed on rather than ended.
+    /// * `incoming_data` - the optical axis entering the graph through its external input ports.
+    /// * `config` - the ray tracing configuration of the positioning run.
+    /// * `light_result` - collects what leaves the graph through its mapped output ports.
+    /// * `ray_ends` - if given, collects the unconnected, unmapped ray bundles and the ends.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the axis cannot be passed on through the node or ended where it
+    /// arrives.
+    fn trace_deferred_node(
+        &mut self,
+        idx: NodeIndex,
+        deferred_nodes: &[NodeIndex],
+        incoming_data: &LightResult,
+        config: &RayTraceConfig,
+        light_result: &mut LightResult,
+        mut ray_ends: Option<&mut Vec<Rays>>,
+    ) -> OpmResult<()> {
+        if self.placement_of(idx)?.is_none() {
+            warn!(
+                "{} cannot be placed: no optical axis reaches it, and it stands in front of nothing it feeds. Skipping.",
+                self.g[idx]
+            );
+            return Ok(());
+        }
+        calculate_single_node_position(
+            self,
+            idx,
+            incoming_data,
+            config,
+            light_result,
+            ray_ends.as_deref_mut(),
+        )?;
+        self.end_axes_where_they_arrive(idx, deferred_nodes, ray_ends)
+    }
+
+    /// Notes a stop at the node at `idx`, whose handling failed for `reason`, and ends the optical
+    /// axis arriving at the node where it sits. It is the one place a failure becomes a stop, which
+    /// the editor marks and the 3D view draws the axis up to.
+    ///
+    /// A failure that leaves nothing unplaced does not end the run: the node has nothing after it
+    /// and, if it is a group, every node in it is placed. The run then goes on without the axis
+    /// through the node, which is only drawn up to it.
+    ///
+    /// # Arguments
+    ///
+    /// * `idx` - the node.
+    /// * `reason` - why handling it failed.
+    /// * `incoming_data` - the optical axis entering the graph through its external input ports.
+    /// * `stops` - receives the stop.
+    /// * `ray_ends` - if given, receives the axis arriving at the node.
+    ///
+    /// # Errors
+    ///
+    /// Returns `reason` if the failure leaves nodes unplaced, or an error if the axis arriving at
+    /// the node cannot be ended there.
+    fn stop_at(
+        &self,
+        idx: NodeIndex,
+        reason: OpossumError,
+        incoming_data: &LightResult,
+        stops: &mut Vec<PositioningStop>,
+        ray_ends: Option<&mut Vec<Rays>>,
+    ) -> OpmResult<()> {
+        let node_id = self.g[idx].uuid();
+        stops.push(PositioningStop::new(node_id, reason.clone()));
+        if let Some(ray_ends) = ray_ends {
+            let arriving = self.get_incoming(node_id, incoming_data)?;
+            for port in self.g[idx].ports().names(&PortType::Input) {
+                if let Some(light) = arriving.get(&port) {
+                    ray_ends.push(self.axis_arriving_at(node_id, &port, light)?);
+                }
+            }
+        }
+        let leaves_a_node_inside_unplaced = self.g[idx]
+            .as_any()
+            .downcast_ref::<NodeGroup>()
+            .is_some_and(|group| !group.every_node_placed());
+        if self.has_output_connections(node_id)? || leaves_a_node_inside_unplaced {
+            return Err(reason);
+        }
+        warn!(
+            "The optical axis ends at {}: {reason}. Nothing after it is left unplaced.",
+            self.g[idx]
+        );
+        Ok(())
     }
 
     /// Ends the axes the node at `idx`, traced after the nodes it feeds were visited, sent to those
@@ -369,7 +541,7 @@ impl OpticGraph {
             };
             let successor_id = self.g[successor].uuid();
             let in_front = placed
-                .append(&self.axis_entrance_frame_of(successor_id, &entrance))
+                .append(&self.axis_entrance_frame_of(successor_id, &entrance)?)
                 .append(&Isometry::new_along_z(-distance)?)
                 .append(&Isometry::new_from_transform(exit.get_inv_transform()));
             self.passed_node_mut(idx)?
@@ -425,7 +597,7 @@ impl OpticGraph {
         else {
             return Ok(None);
         };
-        let wavelength = self.feeding_wavelength(idx, config)?;
+        let wavelength = self.feeding_wavelength(idx)?;
         let inverted = self.g[idx].inverted();
         let mut probe = self.passed_node_mut(idx)?.clone();
         if probe.create_geometry()?.is_none() {
@@ -433,7 +605,7 @@ impl OpticGraph {
         }
         probe.set_inverted(inverted)?;
         probe.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
-        let frame = probe.axis_entrance_frame(&entrance);
+        let frame = probe.axis_entrance_frame(&entrance)?;
         let mut axis = Ray::new_collimated(millimeter!(0.0, 0.0, 0.0), wavelength, joule!(1.0))?;
         axis.set_refractive_index(
             config
@@ -457,22 +629,28 @@ impl OpticGraph {
             .transpose()
     }
 
-    /// Returns the wavelength of the optical axis the node at `idx` gets: the axis wavelength of
-    /// the source at the start of the connections leading to it, followed back through the first
-    /// connection into each node; the default axis wavelength if `config` defines no light there.
+    /// Returns the wavelength of the optical axis the node at `idx` gets: the alignment wavelength
+    /// of the source port at the start of the connections leading to it, followed back through
+    /// the first connection into each node; the default alignment wavelength if they start at
+    /// something else, as at an input of this group. A node no axis reaches is placed with an axis
+    /// of this wavelength (see [`axis_response`](OpticGraph::axis_response)), so it stands where
+    /// the light of its source would put it.
     ///
     /// # Errors
     ///
-    /// Returns an error if the wavelength of that light cannot be found.
-    fn feeding_wavelength(&self, idx: NodeIndex, config: &RayTraceConfig) -> OpmResult<Length> {
+    /// Returns an error if that wavelength cannot be read.
+    fn feeding_wavelength(&self, idx: NodeIndex) -> OpmResult<Length> {
         let mut start = idx;
         while let Some(edge) = self.g.edges_directed(start, Direction::Incoming).next() {
             start = edge.source();
         }
-        config.get_source(&self.g[start].uuid()).map_or_else(
-            || RayDataBuilder::default().axis_wavelength(),
-            RayDataBuilder::axis_wavelength,
-        )
+        self.g[start]
+            .as_any()
+            .downcast_ref::<SourcePort>()
+            .map_or_else(
+                SourcePort::default_alignment_wavelength,
+                SourcePort::alignment_wavelength,
+            )
     }
 
     /// Returns whether the node at `idx` is the same component as a node feeding it directly: a
@@ -521,7 +699,7 @@ enum InFront {
 /// reached directly and through a reference is thus placed by its own input, whatever order the
 /// nodes were added in; a reference only places it when the light reaches the reference first on
 /// the same path. A node no axis reaches comes last, so what it feeds is placed if anything
-/// places it, and it can stand in front of it. A node put back - nothing it feeds is placed yet,
+/// places it, and it can stand in front of it. A deferred node - nothing it feeds is placed yet,
 /// a combiner waiting for its light, say - lets the nodes after it go on without it. Ties go by
 /// node index.
 struct PlacingOrder {
@@ -531,8 +709,8 @@ struct PlacingOrder {
     waiting: Vec<usize>,
     /// The nodes ready to be visited, by rank and index.
     ready: BTreeSet<(Rank, NodeIndex)>,
-    /// The nodes put back, in the order they were.
-    put_back: Vec<NodeIndex>,
+    /// The deferred nodes, in the order they were deferred.
+    deferred_nodes: Vec<NodeIndex>,
 }
 
 impl PlacingOrder {
@@ -574,19 +752,20 @@ impl PlacingOrder {
             ranks,
             waiting,
             ready,
-            put_back: Vec::new(),
+            deferred_nodes: Vec::new(),
         })
     }
     /// Returns the next node to visit, or `None` once no node is ready any more.
-    fn next(&mut self) -> Option<NodeIndex> {
+    fn next_node(&mut self) -> Option<NodeIndex> {
         self.ready.pop_first().map(|(_, idx)| idx)
     }
-    /// Returns the nodes put back, in the order they were: a topological order of them.
-    fn into_put_back(self) -> Vec<NodeIndex> {
-        self.put_back
+    /// Consumes the order and returns the nodes it deferred, in the order they were deferred: a
+    /// topological order of them.
+    fn into_deferred_nodes(self) -> Vec<NodeIndex> {
+        self.deferred_nodes
     }
     /// Lets the nodes after the node at `idx` of `graph` stop waiting for it.
-    fn release(&mut self, graph: &OpticGraph, idx: NodeIndex) {
+    fn release_successors(&mut self, graph: &OpticGraph, idx: NodeIndex) {
         for edge in graph.g.edges_directed(idx, Direction::Outgoing) {
             let next = edge.target();
             if let Some(count) = self.waiting.get_mut(next.index()) {
@@ -598,10 +777,10 @@ impl PlacingOrder {
             }
         }
     }
-    /// Puts the node at `idx` of `graph` back: the nodes after it go on without it.
-    fn put_back(&mut self, graph: &OpticGraph, idx: NodeIndex) {
-        self.release(graph, idx);
-        self.put_back.push(idx);
+    /// Defers the node at `idx` of `graph`: the nodes after it go on without it.
+    fn defer_node(&mut self, graph: &OpticGraph, idx: NodeIndex) {
+        self.release_successors(graph, idx);
+        self.deferred_nodes.push(idx);
     }
 }
 
@@ -741,15 +920,14 @@ fn execute_node_calculation(
 /// * `graph` - The optical graph to operate on.
 /// * `node_idx` - Index of the node to place.
 /// * `incoming_data` - The optical axis entering the graph through its external input ports.
-/// * `up_direction` - Running "up" direction vector, updated by this function.
 /// * `config` - The ray tracing configuration of the positioning run.
 /// * `light_result` - Collects what leaves the graph through its mapped output ports.
 /// * `ray_ends` - Optional collector for unconnected, unmapped ray bundles.
 ///
 /// # Errors
 ///
-/// This function returns an error if the node cannot be placed, if its calculation fails while
-/// it has successors, or if its outgoing beams cannot be passed on.
+/// This function returns an error if the node cannot be placed, if its calculation fails, if no
+/// axis leaves it at one of its output ports, or if its outgoing beams cannot be passed on.
 fn calculate_single_node_position(
     graph: &mut OpticGraph,
     node_idx: NodeIndex,
@@ -770,44 +948,22 @@ fn calculate_single_node_position(
         );
         return Ok(());
     }
-    // Kept only if a failing node without successors may have to end the axis it got.
-    let arriving = ray_ends.is_some().then(|| incoming_edges.clone());
-    let output = execute_node_calculation(graph, node_idx, incoming_edges, config);
+    let outgoing_edges = execute_node_calculation(graph, node_idx, incoming_edges, config)
+        .map_err(|e| {
+            OpossumError::Analysis(format!(
+                "calculation of optical axis for node {node_info} failed: {e}"
+            ))
+        })?;
 
-    let outgoing_edges = match output {
-        Ok(edges) => edges,
-        Err(e) => {
-            if graph.has_output_connections(node_id)? {
-                return Err(OpossumError::Analysis(format!(
-                    "calculation of optical axis for node {node_info} failed: {e}"
-                )));
-            }
-            warn!(
-                "Calculation of optical axis for terminal node {node_info} failed: {e}. Ignoring as it has no successors."
-            );
-            // The axis this node was placed by ends where it sits.
-            if let (Some(ray_ends), Some(arriving)) = (ray_ends.as_deref_mut(), arriving) {
-                for port in graph.g[node_idx].ports().names(&PortType::Input) {
-                    if let Some(light) = arriving.get(&port) {
-                        ray_ends.push(graph.axis_arriving_at(node_id, &port, light)?);
-                    }
-                }
-            }
-            LightResult::default()
-        }
-    };
-
-    let has_successors = graph.has_output_connections(node_id)?;
     graph.collect_group_output_ports(node_id, &outgoing_edges, light_result)?;
     for (port, data) in outgoing_edges {
         // The first ray of a bundle carries the axis. Swallowed by the node or stopped beside it
-        // (`RayTraceConfig::for_positioning`), it gives no direction to place a successor along.
-        if has_successors
-            && matches!(&data, LightData::Geometric(rays) if rays.iter().next().is_none_or(|ray| !ray.valid()))
+        // (`RayTraceConfig::for_positioning`), it gives no direction to go on along.
+        if matches!(&data, LightData::Geometric(rays) if rays.iter().next().is_none_or(|ray| !ray.valid()))
         {
             return Err(OpossumError::Analysis(format!(
                 "no light leaves {node_info} at port '{port}' within its clear aperture: the \
-                 optical axis ends there, so the components after it cannot be placed"
+                 optical axis ends there"
             )));
         }
         let leftover = graph.set_outgoing_edge_data(node_idx, &port, data);
@@ -827,14 +983,14 @@ mod test {
         analyzers::{RayTraceConfig, raytrace::AnalysisRayTrace},
         apertures::{CircleShape, OpticShape},
         core_optics::{
-            Alignable, NodeAttrExt, OpticNode, OpticNodeExt, OpticRef, PortType,
-            node_attr::NodePositioning,
+            Alignable, OpticNode, OpticNodeExt, OpticRef, PortType, node_attr::NodePositioning,
         },
         degree,
         error::{OpmResult, OpossumError},
-        geometry::body::{OPTIC_SHAPE, default_optic_shape},
+        geometry::body::default_optic_shape,
         joule,
         light::LightResult,
+        material::Material,
         millimeter, nanometer,
         nodes::{
             BeamSplitter, Dummy, IdealFilter, Lens, NodeGroup, NodeReference, ParaxialSurface,
@@ -842,6 +998,7 @@ mod test {
             ideal_filter::{FilterConst, FilterTypeBuilder},
             round_collimated_ray_builder,
         },
+        opm_document::{OpmDocument, PositioningRun},
         percent,
         utils::{geom_transformation::Isometry, test_helper::helper::assert_warned},
     };
@@ -853,11 +1010,13 @@ mod test {
 
     /// How far the lens behind which the screen is placed is shifted off the axis, in millimeter.
     const DECENTRE: f64 = 20.0;
-    /// The focal length of the default lens in millimeter: a thick lens with R1 = -R2 = 500 mm,
-    /// d = 10 mm and n = 1.5, so 1/f = (n-1) (2/R - (n-1) d / (n R²)).
-    fn default_lens_focal_length() -> f64 {
-        let (n, radius, thickness) = (1.5, 500.0, 10.0);
-        1.0 / ((n - 1.0) * (2.0 / radius - (n - 1.0) * thickness / (n * radius * radius)))
+    /// The focal length of the default N-BK7 lens in millimeter: a thick lens with
+    /// R1 = -R2 = 500 mm and d = 10 mm, so 1/f = (n-1) (2/R - (n-1) d / (n R²)).
+    fn default_lens_focal_length() -> OpmResult<f64> {
+        let wavelength = SourcePort::default_alignment_wavelength()?;
+        let n = Material::n_bk7().refractive_index(wavelength)?;
+        let (radius, thickness) = (500.0, 10.0);
+        Ok(1.0 / ((n - 1.0) * (2.0 / radius - (n - 1.0) * thickness / (n * radius * radius))))
     }
     /// A default lens shifted [`DECENTRE`] up, so the optical axis crosses it that far below its
     /// own axis, with the given optic shape.
@@ -867,7 +1026,7 @@ mod test {
             millimeter!(DECENTRE),
             Length::zero(),
         ))?;
-        lens.set_property(OPTIC_SHAPE, optic_shape.into())?;
+        lens.set_optic_shape(optic_shape)?;
         Ok(lens)
     }
     /// Put a source in front of the given row of nodes, 100 mm apart, and position the row.
@@ -918,13 +1077,14 @@ mod test {
     }
     /// Assert that the screen was placed along the optical axis as the decentred lens bends it:
     /// towards the lens's own axis, by h / f.
-    fn assert_bent_by_the_decentred_lens(screen: &Isometry) {
+    fn assert_bent_by_the_decentred_lens(screen: &Isometry) -> OpmResult<()> {
         let direction = screen.transform_vector_f64(&Vector3::z());
         assert_relative_eq!(
             direction.y / direction.z,
-            DECENTRE / default_lens_focal_length(),
+            DECENTRE / default_lens_focal_length()?,
             max_relative = 0.01
         );
+        Ok(())
     }
     /// The optical axis has to pass every component it is connected through: running outside one,
     /// it would be bent where there is no glass. Positioning stops there and names the component.
@@ -940,7 +1100,7 @@ mod test {
         let mut scenery = NodeGroup::default();
         let large = CircleShape::new(millimeter!(50.0))?.into();
         let lens = scenery.add_node(decentred_lens(large)?)?;
-        assert_bent_by_the_decentred_lens(&place_screen_behind(scenery, &[lens])?);
+        assert_bent_by_the_decentred_lens(&place_screen_behind(scenery, &[lens])?)?;
         Ok(())
     }
     /// With nothing after it, a component the optical axis misses leaves nothing unplaced: the run
@@ -965,7 +1125,7 @@ mod test {
         let filter = scenery.add_node(blocking)?;
         let large = CircleShape::new(millimeter!(50.0))?.into();
         let lens = scenery.add_node(decentred_lens(large)?)?;
-        assert_bent_by_the_decentred_lens(&place_screen_behind(scenery, &[filter, lens])?);
+        assert_bent_by_the_decentred_lens(&place_screen_behind(scenery, &[filter, lens])?)?;
         Ok(())
     }
     /// A detector does not bend the axis, so the axis running outside its optic shape does not
@@ -979,7 +1139,7 @@ mod test {
                 millimeter!(decentre),
                 Length::zero(),
             ))?;
-            detector.set_property(OPTIC_SHAPE, default_optic_shape().into())?;
+            detector.set_optic_shape(default_optic_shape())?;
             let mut scenery = NodeGroup::default();
             let detector = scenery.add_node(detector)?;
             testing_logger::setup();
@@ -1271,7 +1431,7 @@ mod test {
     }
     /// A splitter placed by a source on its first input combines it with the light of an
     /// automatic source on its second input. The splitter waits for both sources, and the
-    /// automatic one for the splitter to be placed: it is put back, the splitter is placed by the
+    /// automatic one for the splitter to be placed: it is deferred, the splitter is placed by the
     /// first source, and then the automatic source stands in front of the second input. Its axis
     /// ends at the splitter's center, which was visited before it.
     #[test]
@@ -1408,7 +1568,7 @@ mod test {
     fn placed_by_distance(scenery: &NodeGroup) -> Vec<(Uuid, Uuid)> {
         scenery
             .graph()
-            .placing_connections()
+            .connections_placing_by_distance()
             .into_iter()
             .map(|connection| (connection.src_id, connection.target_id))
             .collect()
@@ -1527,7 +1687,7 @@ mod test {
         Vector3::new((a.x - b.x).value, (a.y - b.y).value, (a.z - b.z).value).norm()
     }
     /// A source with an automatic position feeds a lens that feeds a placed beam splitter. No axis
-    /// reaches either, so both are put back and placed back to front - the lens 50 mm in front of
+    /// reaches either, so both are deferred and placed back to front - the lens 50 mm in front of
     /// the splitter, the source 100 mm in front of the lens - and the source's axis then runs
     /// through the lens to the splitter's center, consistent with where the splitter sits. It does
     /// not matter whether the splitter is placed absolutely or by another source, nor whether the
@@ -1632,12 +1792,13 @@ mod test {
                 millimeter!(200.0),
             )?))?;
             let screen = scenery.add_node(screen)?;
-            let source = scenery.add_node(automatic_source("chain")?)?;
+            let source =
+                automatic_source("chain")?.with_alignment_wavelength(nanometer!(1053.0))?;
+            let source = scenery.add_node(source)?;
             let turning = scenery.add_node_ref(turning)?;
             scenery.connect_nodes(source, "output_1", turning, "input_1", millimeter!(100.0))?;
             scenery.connect_nodes(turning, "output_1", screen, "input_1", millimeter!(50.0))?;
-            let mut light = round_collimated_ray_builder(millimeter!(1.0), joule!(1.0), 1)?;
-            light.set_alignment_wavelength(Some(nanometer!(1053.0)));
+            let light = round_collimated_ray_builder(millimeter!(1.0), joule!(1.0), 1)?;
             let mut config = RayTraceConfig::default();
             config.map_source(source, light);
             let mut config = config.for_positioning();
@@ -1669,6 +1830,79 @@ mod test {
                 );
             });
         }
+        Ok(())
+    }
+    /// A model whose automatic source feeds `chain`, 100 mm and then 10 mm apart, the last node
+    /// feeding a screen placed absolutely 200 mm along z, 50 mm away: no axis reaches the chain,
+    /// so it is deferred and placed back to front.
+    fn chain_in_front_of_a_placed_screen(chain: &[OpticRef]) -> OpmResult<NodeGroup> {
+        let mut scenery = NodeGroup::default();
+        let mut screen = Dummy::new("screen");
+        screen.set_positioning(NodePositioning::Absolute(Isometry::new_along_z(
+            millimeter!(200.0),
+        )?))?;
+        let screen = scenery.add_node(screen)?;
+        let source = scenery.add_node(automatic_source("chain")?)?;
+        let mut upstream = (source, millimeter!(100.0));
+        for node in chain {
+            let node = scenery.add_node_ref(node.clone())?;
+            scenery.connect_nodes(upstream.0, "output_1", node, "input_1", upstream.1)?;
+            upstream = (node, millimeter!(10.0));
+        }
+        scenery.connect_nodes(upstream.0, "output_1", screen, "input_1", millimeter!(50.0))?;
+        Ok(scenery)
+    }
+    /// The nodes the stops of `run` name, with their reasons.
+    fn stops_of(run: &PositioningRun) -> Vec<(Uuid, String)> {
+        run.stops()
+            .iter()
+            .map(|stop| (stop.node(), stop.reason().to_string()))
+            .collect()
+    }
+    /// A deferred node that cannot be placed in front of what it feeds stops the run there: an
+    /// untilted grating, whose order does not propagate at the source's alignment wavelength, lets
+    /// no axis out to aim at the screen. The stop names the grating and says why.
+    #[test]
+    fn a_deferred_node_that_cannot_be_placed_is_where_the_run_stops() -> OpmResult<()> {
+        let grating = OpticRef::new(Box::new(ReflectiveGrating::default()));
+        let scenery = chain_in_front_of_a_placed_screen(std::slice::from_ref(&grating))?;
+
+        let run = OpmDocument::new(scenery).run_positioning()?;
+
+        assert!(run.positioned_scenery().is_err());
+        let stops = stops_of(&run);
+        assert_eq!(stops.len(), 1, "{stops:?}");
+        assert_eq!(stops[0].0, grating.uuid());
+        assert!(stops[0].1.contains("evanescent"), "{}", stops[0].1);
+        Ok(())
+    }
+    /// A deferred chain that passes a lens twice in a row is placed back to front - the second
+    /// pass hands the lens its place - but cannot be traced: the run stops at the second pass, says
+    /// why, and ends the axis there, 10 mm behind the lens.
+    #[test]
+    fn a_deferred_node_that_cannot_be_traced_is_where_the_run_stops() -> OpmResult<()> {
+        let lens = OpticRef::new(Box::new(Lens::default()));
+        let again = OpticRef::new(Box::new(NodeReference::from_node(&lens)?));
+        let scenery = chain_in_front_of_a_placed_screen(&[lens.clone(), again.clone()])?;
+
+        let run = OpmDocument::new(scenery).run_positioning()?;
+
+        assert!(run.positioned_scenery().is_err());
+        let stops = stops_of(&run);
+        assert_eq!(stops.len(), 1, "{stops:?}");
+        assert_eq!(stops[0].0, again.uuid());
+        assert!(stops[0].1.contains("twice in a row"), "{}", stops[0].1);
+        let rear = run
+            .scenery()
+            .node(lens.uuid())?
+            .effective_surface_iso("output_1")?
+            .translation();
+        let ends_behind_the_lens = run.optical_axis().iter().any(|end| {
+            end.iter()
+                .next()
+                .is_some_and(|ray| (distance_between(ray.position(), rear) - 0.01).abs() < 1e-9)
+        });
+        assert!(ends_behind_the_lens, "the axis ends at the second pass");
         Ok(())
     }
 }

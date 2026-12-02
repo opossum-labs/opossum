@@ -4,10 +4,11 @@ use crate::{
     undo::{Command, OptimizationUndo},
 };
 use actix_web::{HttpResponse, Responder, get, http::header, post, web};
-use opossum_core::opm_document::{OpmDocument, OptimizationConfig, optimization::ParameterAddress};
-use opossum_optimization::{
-    OpticOptimizer, OptimizationProgressEvent, ParameterApplier, SchemaExtractor,
+use opossum_core::opm_document::{
+    OpmDocument, OptimizationConfig,
+    optimization::{OptimizationProgressEvent, ParameterAddress},
 };
+use opossum_optimization::{OpticOptimizer, ParameterApplier, SchemaExtractor};
 use std::collections::HashMap;
 use std::sync::{
     Arc,
@@ -149,6 +150,17 @@ fn snapshot_blueprint_and_values(
     (doc.clone(), original_values)
 }
 
+/// Writes the optimized parameters into the live document, rebuilds its surfaces and pushes the
+/// command that restores the original values onto the undo stack.
+///
+/// The document is not analyzed: an analysis would place it, and the placement would then stay in
+/// the model (see [`OpmDocument::run_positioning`]).
+///
+/// # Arguments
+///
+/// - `app_state`: the state holding the live document and the undo stack
+/// - `optimized_parameters`: the value the optimization found for each parameter
+/// - `original_values`: each parameter's value before the optimization
 fn apply_results_and_record_undo(
     app_state: &AppState,
     optimized_parameters: &HashMap<ParameterAddress, f64>,
@@ -163,7 +175,6 @@ fn apply_results_and_record_undo(
             let _ = ParameterApplier::set_value(&mut doc, addr, *new_val);
         }
         let _ = ParameterApplier::finalize_update(&mut doc);
-        let _ = doc.analyze_headless();
     }
 
     let inverse_diff: HashMap<_, _> = diff
@@ -277,7 +288,6 @@ fn spawn_optimization_worker(
                     *app_state.optimization.status.write() = OptimizationStatus::Aborted;
                     let _ = tx.send(OptimizationProgressEvent::Aborted {
                         last_cost: summary.final_cost,
-                        iterations: summary.iterations,
                         best_parameters: summary.optimized_parameters.into_iter().collect(),
                     });
                 } else {
@@ -289,8 +299,6 @@ fn spawn_optimization_worker(
                     *app_state.optimization.status.write() = OptimizationStatus::Finished;
                     let _ = tx.send(OptimizationProgressEvent::Finished {
                         final_cost: summary.final_cost,
-                        iterations: summary.iterations,
-                        converged: summary.converged,
                         optimized_parameters: summary.optimized_parameters.into_iter().collect(),
                     });
                 }
@@ -301,7 +309,6 @@ fn spawn_optimization_worker(
                     *app_state.optimization.status.write() = OptimizationStatus::Aborted;
                     let _ = tx.send(OptimizationProgressEvent::Aborted {
                         last_cost: f64::NAN,
-                        iterations: 0,
                         best_parameters: Vec::new(),
                     });
                 } else {
@@ -361,12 +368,14 @@ mod test {
     use actix_web::{App, dev::Service, http::StatusCode, test, web::Data};
     use opossum_core::{
         distributions::{energy::UniformDist, position::Hexapolar, spectral::LaserLines},
+        error::{OpmResult, OpossumError},
         joule,
         light::lightdata::ray_data_source::{PointSrc, RayDataSource},
         millimeter, nanometer,
         nodes::{Lens, SourcePort, SpotDiagram},
         opm_document::optimization::{
-            FreeVariable, MetricOperand, ObservableAddress, OperandMode, OptimizationAlgorithm,
+            FreeVariable, MetricOperand, ModelOptimizationSchema, ObservableAddress, OperandMode,
+            OptimizationAlgorithm,
         },
         prelude::{AnalyzerType, RayTraceConfig, RefrIndexSchott},
     };
@@ -445,8 +454,7 @@ mod test {
         assert_eq!(resp.status(), StatusCode::OK);
 
         let body = test::read_body(resp).await;
-        let schema: opossum_optimization::ModelOptimizationSchema =
-            serde_json::from_slice(&body).unwrap();
+        let schema: ModelOptimizationSchema = serde_json::from_slice(&body).unwrap();
 
         assert!(
             !schema.controllable_variables.is_empty(),
@@ -557,6 +565,65 @@ mod test {
         );
     }
 
+    /// Sets the distance at `address` the way an edit does, places `doc` the way the 3D view does,
+    /// and returns the z coordinate in meters the spot `spot_id` is placed at.
+    fn spot_z_after_an_edit(
+        doc: &mut OpmDocument,
+        address: &ParameterAddress,
+        distance: f64,
+        spot_id: uuid::Uuid,
+    ) -> OpmResult<f64> {
+        ParameterApplier::set_value(doc, address, distance)?;
+        doc.run_positioning()?
+            .positioned_scenery()?
+            .with_node_attr(spot_id, |attr| {
+                attr.effective_position()
+                    .map(|placement| placement.translation().z.value)
+            })?
+            .ok_or_else(|| OpossumError::Other("the spot was not placed".into()))
+    }
+
+    /// An optimization applied to the model leaves it unplaced, so a distance edited afterwards
+    /// still moves the spot in the 3D view: 70 mm to the lens, 10 mm through it, then the edited
+    /// 80 mm, not the optimized 60 mm.
+    #[actix_web::test]
+    async fn the_drawing_follows_an_edit_made_after_an_optimization() -> OpmResult<()> {
+        let (app_state, lens_id, spot_id, _) = setup_test_app();
+        let lens_to_spot = ParameterAddress::ConnectionDistance {
+            src_id: lens_id,
+            src_port: "output_1".into(),
+        };
+        apply_results_and_record_undo(
+            &app_state,
+            &HashMap::from([(lens_to_spot.clone(), 0.06)]),
+            &HashMap::from([(lens_to_spot.clone(), 0.05)]),
+        );
+
+        let spot_z =
+            spot_z_after_an_edit(&mut app_state.document.lock(), &lens_to_spot, 0.08, spot_id)?;
+        assert!((spot_z - 0.16).abs() < 1e-12, "spot placed at z = {spot_z}");
+        Ok(())
+    }
+
+    /// Undoing or redoing an optimization leaves the model unplaced as well.
+    #[actix_web::test]
+    async fn the_drawing_follows_an_edit_made_after_undoing_an_optimization() -> OpmResult<()> {
+        let (app_state, lens_id, spot_id, _) = setup_test_app();
+        let lens_to_spot = ParameterAddress::ConnectionDistance {
+            src_id: lens_id,
+            src_port: "output_1".into(),
+        };
+        let mut doc = app_state.document.lock();
+        OptimizationUndo {
+            parameter_diff: HashMap::from([(lens_to_spot.clone(), (0.05, 0.06))]),
+        }
+        .apply_new(&mut doc)?;
+
+        let spot_z = spot_z_after_an_edit(&mut doc, &lens_to_spot, 0.08, spot_id)?;
+        assert!((spot_z - 0.16).abs() < 1e-12, "spot placed at z = {spot_z}");
+        Ok(())
+    }
+
     #[actix_web::test]
     async fn test_start_optimization_with_ron_special_floats() {
         let (app_state, lens_id, spot_id, analyzer_id) = setup_test_app();
@@ -590,7 +657,6 @@ mod test {
                 OperandMode::Equal,
                 f64::INFINITY,
             ))
-            .with_target_cost(f64::INFINITY)
             .with_algorithm(OptimizationAlgorithm::nelder_mead().with_max_iterations(1));
 
         // In JSON, Infinity or NaN is serialized to `null`, which causes deserialization
@@ -602,9 +668,8 @@ mod test {
         let ron_payload =
             ron::to_string(&config).expect("RON serialization must support Infinity/NaN");
         assert!(ron_payload.contains("inf"));
-        let deserialized_ron: OptimizationConfig =
+        let _deserialized_ron: OptimizationConfig =
             ron::from_str(&ron_payload).expect("RON deserialization must succeed");
-        assert_eq!(deserialized_ron.target_cost, f64::INFINITY);
 
         let req = test::TestRequest::post()
             .uri("/start")
@@ -632,9 +697,7 @@ mod test {
             src_port: "output_1".into(),
         };
 
-        let config = OptimizationConfig::new()
-            .with_variable(FreeVariable::new(dist_addr))
-            .with_target_cost(1e-5);
+        let config = OptimizationConfig::new().with_variable(FreeVariable::new(dist_addr));
 
         let ron_payload = ron::to_string(&config).unwrap();
 
@@ -657,8 +720,7 @@ mod test {
         let req = test::TestRequest::get().uri("/schema").to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let schema: opossum_optimization::ModelOptimizationSchema =
-            test::read_body_json(resp).await;
+        let schema: ModelOptimizationSchema = test::read_body_json(resp).await;
         assert_eq!(schema.saved_config, Some(config));
     }
 }

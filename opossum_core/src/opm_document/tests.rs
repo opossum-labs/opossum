@@ -1,10 +1,7 @@
 use super::*;
 use crate::{
-    analyzers::{
-        AnalyzerType, GhostFocusConfig, RayTraceConfig, energy::EnergyConfig,
-        raytrace::AnalysisRayTrace,
-    },
-    core_optics::{Alignable, node_attr::HasNodeAttr},
+    analyzers::{AnalyzerType, RayTraceConfig, energy::EnergyConfig, raytrace::AnalysisRayTrace},
+    core_optics::{Alignable, OpticRef, node_attr::HasNodeAttr},
     degree,
     gain::{ConstGain, GainModel},
     joule,
@@ -17,10 +14,11 @@ use crate::{
     },
     millimeter, nanometer,
     nodes::{
-        BeamSplitter, Dummy, Lens, NodeReference, ReflectiveGrating, SourcePort, ThinMirror,
-        round_collimated_ray_builder,
+        ALIGNMENT_WAVELENGTH, BeamSplitter, Dummy, Lens, NodeReference, PositioningStop,
+        ReflectiveGrating, SourcePort, ThinMirror, round_collimated_ray_builder,
     },
     opm_document::optimization::{MetricOperand, OperandMode},
+    types::api_types::PositioningMark,
 };
 use approx::assert_relative_eq;
 use uom::si::f64::Length;
@@ -108,7 +106,7 @@ fn amplifier_node_candidacy_roundtrip() -> OpmResult<()> {
 
     document.set_is_amplifier_node(lens_id, true);
     assert!(document.is_amplifier_node(lens_id));
-    assert_eq!(document.amplifier_nodes(), &HashSet::from([lens_id]));
+    assert_eq!(document.amplifier_nodes(), &BTreeSet::from([lens_id]));
 
     document.set_is_amplifier_node(lens_id, false);
     assert!(!document.is_amplifier_node(lens_id));
@@ -157,7 +155,7 @@ fn set_amplifier_nodes_replaces_the_whole_set_without_touching_scenarios() -> Op
         .expect("the scenario just added must be there")
         .set_gain_model(lens_id, gain);
 
-    document.set_amplifier_nodes(HashSet::new());
+    document.set_amplifier_nodes(BTreeSet::new());
     assert!(document.amplifier_nodes().is_empty());
     assert_eq!(
         document
@@ -167,8 +165,8 @@ fn set_amplifier_nodes_replaces_the_whole_set_without_touching_scenarios() -> Op
         "a whole-set replace must not wipe any scenario's gain model"
     );
 
-    document.set_amplifier_nodes(HashSet::from([lens_id]));
-    assert_eq!(document.amplifier_nodes(), &HashSet::from([lens_id]));
+    document.set_amplifier_nodes(BTreeSet::from([lens_id]));
+    assert_eq!(document.amplifier_nodes(), &BTreeSet::from([lens_id]));
     Ok(())
 }
 
@@ -280,33 +278,34 @@ fn is_placed(scenery: &NodeGroup, node_id: Uuid) -> OpmResult<bool> {
 /// A placement is saved with the model and a later run leaves an already placed node alone, so
 /// drawing a setup must not reach back into the document it was asked about.
 #[test]
-fn a_placed_scenery_leaves_the_document_it_came_from_alone() -> OpmResult<()> {
+fn a_positioning_run_leaves_the_document_it_came_from_alone() -> OpmResult<()> {
     let (mut document, source, first, second) = lined_up_model()?;
     let mut config = RayTraceConfig::default();
     config.map_source(source, RayDataBuilder::default());
     document.add_analyzer(AnalyzerType::RayTrace(config));
     let before = document.to_opm_file_string()?;
 
-    let placed = document.placed_scenery(None)?;
+    let run = document.run_positioning()?;
+    let placed = run.positioned_scenery()?;
 
     assert_eq!(document.to_opm_file_string()?, before);
     assert!(!is_placed(document.scenery(), first)?);
     assert!(!is_placed(document.scenery(), second)?);
     // The distances of the connections, measured from the source port in the origin.
-    assert_relative_eq!(placed_at(&placed, first)?, 0.1, epsilon = 1e-12);
-    assert_relative_eq!(placed_at(&placed, second)?, 0.15, epsilon = 1e-12);
+    assert_relative_eq!(placed_at(placed, first)?, 0.1, epsilon = 1e-12);
+    assert_relative_eq!(placed_at(placed, second)?, 0.15, epsilon = 1e-12);
     Ok(())
 }
 
-/// Placing a model needs the light an analyzer defines for its source ports. A model nobody
-/// analyzes is not placed, and the error says what is missing.
+/// The setup is placed by its source ports alone, so a model nobody analyzes yet is placed all
+/// the same.
 #[test]
-fn a_model_without_an_analyzer_is_not_placed() -> OpmResult<()> {
-    let (document, ..) = lined_up_model()?;
-    let Err(error) = document.placed_scenery(None) else {
-        panic!("a model nobody analyzes has no light to place it with");
-    };
-    assert!(error.to_string().contains("no analyzer"), "{error}");
+fn a_model_without_an_analyzer_is_placed() -> OpmResult<()> {
+    let (document, _, first, second) = lined_up_model()?;
+    let run = document.run_positioning()?;
+    let placed = run.positioned_scenery()?;
+    assert_relative_eq!(placed_at(placed, first)?, 0.1, epsilon = 1e-12);
+    assert_relative_eq!(placed_at(placed, second)?, 0.15, epsilon = 1e-12);
     Ok(())
 }
 
@@ -319,11 +318,10 @@ fn a_model_without_a_source_port_is_not_placed() -> OpmResult<()> {
     let first = scenery.add_node(Dummy::default())?;
     let second = scenery.add_node(Dummy::default())?;
     scenery.connect_nodes(first, "output_1", second, "input_1", millimeter!(50.0))?;
-    let mut document = OpmDocument::new(scenery);
-    document.add_analyzer(AnalyzerType::RayTrace(RayTraceConfig::default()));
+    let document = OpmDocument::new(scenery);
     let before = document.to_opm_file_string()?;
 
-    let Err(error) = document.placed_scenery(None) else {
+    let Err(error) = document.run_positioning() else {
         panic!("a model without a source port has nowhere to start the optical axis");
     };
 
@@ -332,49 +330,27 @@ fn a_model_without_a_source_port_is_not_placed() -> OpmResult<()> {
     Ok(())
 }
 
-/// Two analyses can place the same model differently, so a drawing follows the one named, or else
-/// the first. Named, a ghost focus analysis that defines no light for the source sends out no
-/// optical axis, so nothing after the source is placed; unnamed, the ray trace added before it
-/// places the model.
-#[test]
-fn a_model_analyzed_several_ways_is_drawn_after_its_first_analysis_unless_one_is_named()
--> OpmResult<()> {
-    let (mut document, source, first, _) = lined_up_model()?;
-    let mut config = RayTraceConfig::default();
-    config.map_source(source, RayDataBuilder::default());
-    document.add_analyzer(AnalyzerType::RayTrace(config));
-    let ghost_focus = document.add_analyzer(AnalyzerType::GhostFocus(GhostFocusConfig::default()));
-
-    let placed = document.placed_scenery(None)?;
-    assert_relative_eq!(placed_at(&placed, first)?, 0.1, epsilon = 1e-12);
-
-    let placed = document.placed_scenery(Some(ghost_focus))?;
-    assert_eq!(z_of(&placed, first)?, None);
-    Ok(())
-}
-
 /// A drawing cannot follow an analyzer the model does not have.
 #[test]
 fn a_model_is_not_drawn_after_an_analyzer_it_does_not_have() -> OpmResult<()> {
     let (document, ..) = lined_up_model()?;
-    assert!(document.placed_scenery(Some(Uuid::new_v4())).is_err());
+    assert!(document.drawing_analyzer(Some(Uuid::new_v4())).is_err());
     Ok(())
 }
 
-/// An empty model is no exception: it has neither a source port nor an analyzer, and the error
-/// says so.
+/// An empty model is no exception: it has no source port, and the error says so.
 #[test]
 fn an_empty_model_says_what_it_lacks() {
-    let Err(error) = OpmDocument::default().placed_scenery(None) else {
+    let Err(error) = OpmDocument::default().run_positioning() else {
         panic!("an empty model has nothing to place");
     };
-    assert!(error.to_string().contains("neither"), "{error}");
+    assert!(error.to_string().contains("no source port"), "{error}");
 }
 
-/// The placement a document that went through its file form arrives at: what a placement copy
-/// started from before it was a plain clone, and so the oracle the clone has to agree with.
-fn placed_through_file(document: &OpmDocument) -> OpmResult<NodeGroup> {
-    OpmDocument::from_string(&document.to_opm_file_string()?)?.placed_scenery(None)
+/// The positioning a document that went through its file form arrives at: what a positioning
+/// copy started from before it was a plain clone, and so the oracle the clone has to agree with.
+fn placed_through_file(document: &OpmDocument) -> OpmResult<PositioningRun> {
+    OpmDocument::from_string(&document.to_opm_file_string()?)?.run_positioning()
 }
 
 /// Where a node sits along the optical axis, or `None` if it was not placed.
@@ -399,7 +375,7 @@ fn a_property_changed_after_adding_the_node_reaches_the_placement() -> OpmResult
     scenery.connect_nodes(lens, "output_1", after, "input_1", millimeter!(50.0))?;
     let mut document = OpmDocument::new(scenery);
     document.add_analyzer(AnalyzerType::RayTrace(single_ray_config(source)?));
-    let default_thickness = document.placed_scenery(None)?;
+    let default_thickness = document.run_positioning()?;
 
     document
         .scenery_mut()
@@ -408,12 +384,16 @@ fn a_property_changed_after_adding_the_node_reaches_the_placement() -> OpmResult
         .node_attr_mut()
         .set_property("center thickness", millimeter!(30.0).into())?;
 
-    let placed = document.placed_scenery(None)?;
+    let run = document.run_positioning()?;
+    let placed = run.positioned_scenery()?;
     let oracle = placed_through_file(&document)?;
-    assert_eq!(z_of(&placed, after)?, z_of(&oracle, after)?);
+    assert_eq!(
+        z_of(placed, after)?,
+        z_of(oracle.positioned_scenery()?, after)?
+    );
     assert_ne!(
-        z_of(&placed, after)?,
-        z_of(&default_thickness, after)?,
+        z_of(placed, after)?,
+        z_of(default_thickness.positioned_scenery()?, after)?,
         "the thicker lens has to push the component behind it"
     );
     Ok(())
@@ -449,27 +429,30 @@ fn a_group_and_a_reference_are_placed_as_through_the_file_form() -> OpmResult<()
     document.add_analyzer(AnalyzerType::RayTrace(single_ray_config(source)?));
     let before = document.to_opm_file_string()?;
 
-    let placed = document.placed_scenery(None)?;
+    let run = document.run_positioning()?;
+    let placed = run.positioned_scenery()?;
     let oracle = placed_through_file(&document)?;
+    let oracle = oracle.positioned_scenery()?;
 
     for node_id in [source, group, inner_first, inner_second, fold, second_pass] {
-        assert_eq!(z_of(&placed, node_id)?, z_of(&oracle, node_id)?);
+        assert_eq!(z_of(placed, node_id)?, z_of(oracle, node_id)?);
     }
-    assert!(is_placed(&placed, inner_second)?);
-    assert!(is_placed(&placed, fold)?);
+    assert!(is_placed(placed, inner_second)?);
+    assert!(is_placed(placed, fold)?);
     assert_eq!(document.to_opm_file_string()?, before);
     assert!(!is_placed(document.scenery(), inner_second)?);
     Ok(())
 }
 
-/// A source port, an untilted default grating 50 mm along and, if asked for, a mirror 50 mm after
-/// that.
+/// A source port aligned at 1000 nm, an untilted default grating 50 mm along and, if asked for, a
+/// mirror 50 mm after that.
 ///
 /// Untilted, the grating's order -1 does not propagate at 1000 nm (|m·λ·g| = 1.74 > 1), so the
 /// optical axis ends at the grating.
 fn source_then_untilted_grating(mirror_after: bool) -> OpmResult<(NodeGroup, Uuid, Uuid)> {
     let mut scenery = NodeGroup::default();
-    let source = scenery.add_node(SourcePort::default())?;
+    let source =
+        scenery.add_node(SourcePort::default().with_alignment_wavelength(nanometer!(1000.0))?)?;
     let grating = scenery.add_node(ReflectiveGrating::default())?;
     scenery.connect_nodes(source, "output_1", grating, "input_1", millimeter!(50.0))?;
     if mirror_after {
@@ -498,7 +481,8 @@ fn positioning_stops_at_an_evanescent_grating_with_a_clear_error() -> OpmResult<
     let mut document = OpmDocument::new(scenery);
     document.add_analyzer(AnalyzerType::RayTrace(single_ray_config(source)?));
 
-    let Err(error) = document.placed_scenery(None) else {
+    let run = document.run_positioning()?;
+    let Err(error) = run.positioned_scenery() else {
         panic!("the mirror after the grating cannot be placed");
     };
     let error = error.to_string();
@@ -506,6 +490,144 @@ fn positioning_stops_at_an_evanescent_grating_with_a_clear_error() -> OpmResult<
     assert!(error.contains("'reflective grating'"), "{error}");
     assert!(error.contains("evanescent"), "{error}");
     assert!(error.contains("Littrow angle of -60.46°"), "{error}");
+    Ok(())
+}
+
+/// The nodes the stops of `run` name, in the order it lists them.
+fn stopped_at(run: &PositioningRun) -> Vec<Uuid> {
+    run.stops().iter().map(PositioningStop::node).collect()
+}
+
+/// A run that stops tells where and why: at the untilted grating that swallows the axis, ahead of
+/// the mirror after it.
+#[test]
+fn a_stopped_run_tells_the_node_it_stopped_at() -> OpmResult<()> {
+    let (scenery, _, grating) = source_then_untilted_grating(true)?;
+    let run = OpmDocument::new(scenery).run_positioning()?;
+    assert_eq!(stopped_at(&run), vec![grating]);
+    let reason = run.stops()[0].reason().to_string();
+    assert!(reason.contains("evanescent"), "{reason}");
+    Ok(())
+}
+
+/// A source port aligned at 1000 nm into a bench of an untilted grating and a mirror, ahead of a
+/// screen: the grating swallows the axis. The bench feeds the screen, so its failure stops the run
+/// rather than ending a terminal strand. Returns the scenery, the bench, the grating, the mirror
+/// and the screen.
+fn source_into_a_stopping_bench() -> OpmResult<(NodeGroup, Uuid, Uuid, Uuid, Uuid)> {
+    let mut bench = NodeGroup::new("bench");
+    let grating = bench.add_node(ReflectiveGrating::default())?;
+    let mirror = bench.add_node(ThinMirror::default())?;
+    bench.connect_nodes(grating, "output_1", mirror, "input_1", millimeter!(50.0))?;
+    bench.map_input_port(grating, "input_1", "input_1")?;
+    bench.map_output_port(mirror, "output_1", "output_1")?;
+    let mut scenery = NodeGroup::default();
+    let source =
+        scenery.add_node(SourcePort::default().with_alignment_wavelength(nanometer!(1000.0))?)?;
+    let bench = scenery.add_node(bench)?;
+    let screen = scenery.add_node(Dummy::new("screen"))?;
+    scenery.connect_nodes(source, "output_1", bench, "input_1", millimeter!(50.0))?;
+    scenery.connect_nodes(bench, "output_1", screen, "input_1", millimeter!(50.0))?;
+    Ok((scenery, bench, grating, mirror, screen))
+}
+
+/// A run that stops inside a group tells the group and, within it, the node it stopped at.
+#[test]
+fn a_stop_inside_a_group_names_the_group_and_the_node() -> OpmResult<()> {
+    let (scenery, bench, grating, ..) = source_into_a_stopping_bench()?;
+
+    let run = OpmDocument::new(scenery).run_positioning()?;
+
+    assert_eq!(stopped_at(&run), vec![bench, grating]);
+    Ok(())
+}
+
+/// The marks of `run` as node and mark, sorted by node.
+fn marked(run: &PositioningRun) -> Vec<(Uuid, PositioningMark)> {
+    let mut marks: Vec<_> = run.marks().iter().map(|m| (m.uid, m.mark)).collect();
+    marks.sort();
+    marks
+}
+
+/// A run that stops marks the node it stopped at and the nodes it left unplaced; every group
+/// holding them, the top-level one included, is marked with the worse, here the stop.
+#[test]
+fn a_stopped_run_marks_where_it_stopped_and_what_it_left_unplaced() -> OpmResult<()> {
+    use PositioningMark::{Stopped, Unplaced};
+    let (scenery, bench, grating, mirror, screen) = source_into_a_stopping_bench()?;
+    let root = scenery.node_attr().uuid();
+
+    let marks = marked(&OpmDocument::new(scenery).run_positioning()?);
+
+    let mut expected = vec![
+        (root, Stopped),
+        (bench, Stopped),
+        (grating, Stopped),
+        (mirror, Unplaced),
+        (screen, Unplaced),
+    ];
+    expected.sort();
+    assert_eq!(marks, expected);
+    Ok(())
+}
+
+/// A stopped node carries the reason of its stop, and so do the groups holding it: the reason
+/// the grating gives, not the bench's own, which only wraps it. An unplaced node carries none.
+#[test]
+fn a_stop_mark_carries_the_reason_of_the_node_it_stopped_at() -> OpmResult<()> {
+    let (scenery, bench, grating, mirror, _) = source_into_a_stopping_bench()?;
+    let root = scenery.node_attr().uuid();
+    let run = OpmDocument::new(scenery).run_positioning()?;
+    let grating_reason = run
+        .stops()
+        .iter()
+        .find(|stop| stop.node() == grating)
+        .map(|stop| stop.reason().to_string());
+
+    let marks = run.marks();
+
+    let reason_of = |uid: Uuid| {
+        marks
+            .iter()
+            .find(|m| m.uid == uid)
+            .map(|m| m.reason.clone())
+    };
+    assert!(
+        grating_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("evanescent")),
+        "{grating_reason:?}"
+    );
+    for stopped in [grating, bench, root] {
+        assert_eq!(reason_of(stopped), Some(grating_reason.clone()));
+    }
+    assert_eq!(reason_of(mirror), Some(None));
+    Ok(())
+}
+
+/// A run that finishes leaves no stop behind.
+#[test]
+fn a_finished_run_tells_no_stop() -> OpmResult<()> {
+    let (document, ..) = lined_up_model()?;
+    assert!(document.run_positioning()?.stops().is_empty());
+    Ok(())
+}
+
+/// Positioned again once the cause is gone, the same scenery no longer holds the stop of the run
+/// before: at 500 nm the untilted grating lets the axis through.
+#[test]
+fn a_second_run_forgets_where_the_first_stopped() -> OpmResult<()> {
+    let (mut scenery, source, _) = source_then_untilted_grating(true)?;
+    let config = OpmDocument::default().positioning_config();
+    assert!(scenery.reposition(&config).is_err());
+    assert!(!scenery.clone().take_positioning_stops().is_empty());
+
+    scenery.with_node_attr_mut(source, |attr| {
+        attr.set_property(ALIGNMENT_WAVELENGTH, nanometer!(500.0).into())
+    })??;
+    scenery.reposition(&config)?;
+
+    assert!(scenery.take_positioning_stops().is_empty());
     Ok(())
 }
 
@@ -518,9 +640,9 @@ fn a_terminal_evanescent_grating_is_still_placed() -> OpmResult<()> {
     let mut document = OpmDocument::new(scenery);
     document.add_analyzer(AnalyzerType::RayTrace(single_ray_config(source)?));
 
-    let placed = document.placed_scenery(None)?;
+    let run = document.run_positioning()?;
 
-    assert!(is_placed(&placed, grating)?);
+    assert!(is_placed(run.positioned_scenery()?, grating)?);
     Ok(())
 }
 
@@ -532,10 +654,11 @@ fn the_axis_a_terminal_grating_swallows_ends_at_the_grating() -> OpmResult<()> {
     let (scenery, source, grating) = source_then_untilted_grating(false)?;
     let mut document = OpmDocument::new(scenery);
     document.add_analyzer(AnalyzerType::RayTrace(single_ray_config(source)?));
-    let grating_at = z_of(&document.placed_scenery(None)?, grating)?
+    let run = document.run_positioning()?;
+    let grating_at = z_of(run.positioned_scenery()?, grating)?
         .ok_or_else(|| OpossumError::Other("the grating is not placed".into()))?;
 
-    let axes = document.positioning_rays(None)?;
+    let axes = run.optical_axis();
 
     assert_eq!(axes.len(), 1, "the axis ends at the grating");
     let ends: Vec<f64> = axes[0].iter().map(|ray| ray.position().z.value).collect();
@@ -581,6 +704,111 @@ fn an_empty_outgoing_bundle_at_the_last_node_stops_nothing() -> OpmResult<()> {
     Ok(())
 }
 
+/// A default lens shifted 20 mm up, so the optical axis runs past its optic shape of 12.5 mm.
+fn missed_lens() -> OpmResult<OpticRef> {
+    let lens = Lens::default().with_decenter(millimeter!(0.0, 20.0, 0.0))?;
+    Ok(OpticRef::new(Box::new(lens)))
+}
+
+/// A source port 50 mm in front of the nodes `row`, which follow each other 50 mm apart, each
+/// node's first output feeding the next one's first input.
+///
+/// # Arguments
+///
+/// - `row`: the nodes
+/// - `grouped`: whether they sit in a group with nothing after it, its input mapped to the first
+///   node's
+/// - `mapped`: whether the group also maps the last node's output outward, to an output nothing is
+///   connected to
+///
+/// # Returns
+///
+/// The scenery and the group, if there is one.
+fn behind_a_source(
+    row: Vec<OpticRef>,
+    grouped: bool,
+    mapped: bool,
+) -> OpmResult<(NodeGroup, Option<Uuid>)> {
+    let mut chain = NodeGroup::new("bench");
+    let mut ids = Vec::new();
+    for node in row {
+        ids.push(chain.add_node_ref(node)?);
+    }
+    for pair in ids.windows(2) {
+        chain.connect_nodes(pair[0], "output_1", pair[1], "input_1", millimeter!(50.0))?;
+    }
+    let (first, last) = (ids[0], ids[ids.len() - 1]);
+    let (mut scenery, entry, bench) = if grouped {
+        chain.map_input_port(first, "input_1", "input_1")?;
+        if mapped {
+            chain.map_output_port(last, "output_1", "output_1")?;
+        }
+        let mut scenery = NodeGroup::default();
+        let bench = scenery.add_node(chain)?;
+        (scenery, bench, Some(bench))
+    } else {
+        (chain, first, None)
+    };
+    let source = scenery.add_node(SourcePort::default())?;
+    scenery.connect_nodes(source, "output_1", entry, "input_1", millimeter!(50.0))?;
+    Ok((scenery, bench))
+}
+
+/// A lens the optical axis misses, with nothing after it, leaves nothing unplaced, so the run
+/// finishes; but the lens, and every group holding it, is marked as where the axis stops. The run
+/// used to pass it unnoticed, whether the lens sits in a group or not, and whether that group maps
+/// its output outward or not.
+#[test]
+fn a_missed_last_lens_is_marked_but_the_run_finishes() -> OpmResult<()> {
+    for (grouped, mapped) in [(false, false), (true, false), (true, true)] {
+        let case = format!("grouped: {grouped}, output mapped: {mapped}");
+        let lens = missed_lens()?;
+        let (scenery, bench) = behind_a_source(vec![lens.clone()], grouped, mapped)?;
+        let root = scenery.node_attr().uuid();
+
+        let run = OpmDocument::new(scenery).run_positioning()?;
+
+        assert!(run.positioned_scenery().is_ok(), "{case}");
+        let marks = marked(&run);
+        for marked in [Some(lens.uuid()), bench, Some(root)].into_iter().flatten() {
+            assert!(
+                marks.contains(&(marked, PositioningMark::Stopped)),
+                "{case}: {marks:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A lens the optical axis misses, with a screen after it, stops the run there and leaves the
+/// screen unplaced; grouped with the screen in a group with nothing after it, just as without the
+/// group. The group's failure used to be passed over as that of a node with nothing after it.
+#[test]
+fn a_missed_lens_stops_the_run_whether_grouped_or_not() -> OpmResult<()> {
+    for grouped in [false, true] {
+        let (lens, screen) = (
+            missed_lens()?,
+            OpticRef::new(Box::new(Dummy::new("screen"))),
+        );
+        let (lens_id, screen_id) = (lens.uuid(), screen.uuid());
+        let (scenery, _) = behind_a_source(vec![lens, screen], grouped, false)?;
+
+        let run = OpmDocument::new(scenery).run_positioning()?;
+
+        assert!(run.positioned_scenery().is_err(), "grouped: {grouped}");
+        let marks = marked(&run);
+        assert!(
+            marks.contains(&(lens_id, PositioningMark::Stopped)),
+            "grouped: {grouped}: {marks:?}"
+        );
+        assert!(
+            marks.contains(&(screen_id, PositioningMark::Unplaced)),
+            "grouped: {grouped}: {marks:?}"
+        );
+    }
+    Ok(())
+}
+
 /// An energy analysis whose only source shines a single laser line at `wavelength`.
 fn energy_config_at(source: Uuid, wavelength: Length) -> OpmResult<EnergyConfig> {
     let mut config = EnergyConfig::default();
@@ -594,28 +822,50 @@ fn energy_config_at(source: Uuid, wavelength: Length) -> OpmResult<EnergyConfig>
     Ok(config)
 }
 
-/// An energy analysis places a model at the wavelength of its own light. The untilted grating
-/// that swallows the optical axis at 1000 nm lets it through at 500 nm (|m·λ·g| = 0.87), so the
-/// run gets past the grating to the mirror behind it.
+/// The light of an energy analysis does not place the model either: it is drawn at the alignment
+/// wavelength of the source port. The untilted grating would let light of 500 nm through
+/// (|m·λ·g| = 0.87), but the port is aligned at 1000 nm, at which it swallows the axis.
 #[test]
-fn an_energy_analysis_places_the_model_at_the_wavelength_of_its_light() -> OpmResult<()> {
-    let (scenery, source, grating) = source_then_untilted_grating(true)?;
+fn a_model_analyzed_for_energy_is_drawn_at_the_alignment_wavelength_of_the_port() -> OpmResult<()> {
+    let (scenery, source, _) = source_then_untilted_grating(true)?;
     let mut document = OpmDocument::new(scenery);
     document.add_analyzer(AnalyzerType::Energy(energy_config_at(
         source,
         nanometer!(500.0),
     )?));
 
-    let placed = document.placed_scenery(None)?;
+    let run = document.run_positioning()?;
 
-    assert!(is_placed(&placed, grating)?);
+    let Err(error) = run.positioned_scenery() else {
+        panic!("the axis at 1000 nm ends at the grating");
+    };
+    assert!(error.to_string().contains("evanescent"), "{error}");
+    Ok(())
+}
+
+/// An energy analysis needs no placement, so it runs on a model whose optical axis ends at the
+/// untilted grating all the same; an analysis that traces rays stops there, saying why.
+#[test]
+fn only_an_analysis_that_traces_rays_needs_the_model_placed() -> OpmResult<()> {
+    let (scenery, source, _) = source_then_untilted_grating(true)?;
+    let mut document = OpmDocument::new(scenery);
+    document.add_analyzer(AnalyzerType::Energy(energy_config_at(
+        source,
+        nanometer!(500.0),
+    )?));
+    assert_eq!(document.analyze()?.len(), 1);
+
+    document.add_analyzer(AnalyzerType::RayTrace(single_ray_config(source)?));
+    let Err(error) = document.analyze() else {
+        panic!("the ray trace needs the model placed, and its axis ends at the grating");
+    };
+    assert!(error.to_string().contains("evanescent"), "{error}");
     Ok(())
 }
 
 /// An energy analysis only knows a wavelength for each source, while one whose light is rays
 /// knows how that light runs. Unless the energy analysis is named, a drawing follows the one with
-/// rays, even when it comes second: here the ray trace at 1000 nm, at which the untilted grating
-/// swallows the axis.
+/// rays, even when it comes second.
 #[test]
 fn an_energy_analysis_is_passed_over_for_one_whose_light_is_rays() -> OpmResult<()> {
     let (scenery, source, _) = source_then_untilted_grating(true)?;
@@ -624,13 +874,13 @@ fn an_energy_analysis_is_passed_over_for_one_whose_light_is_rays() -> OpmResult<
         source,
         nanometer!(500.0),
     )?));
-    document.add_analyzer(AnalyzerType::RayTrace(single_ray_config(source)?));
+    let ray_trace = document.add_analyzer(AnalyzerType::RayTrace(single_ray_config(source)?));
 
-    let Err(error) = document.placed_scenery(None) else {
-        panic!("the ray trace's axis ends at the grating");
+    let followed = |named| -> OpmResult<Option<Uuid>> {
+        Ok(document.drawing_analyzer(named)?.map(|(id, _)| id))
     };
-    assert!(error.to_string().contains("evanescent"), "{error}");
-    assert!(document.placed_scenery(Some(energy)).is_ok());
+    assert_eq!(followed(None)?, Some(ray_trace));
+    assert_eq!(followed(Some(energy))?, Some(energy));
     Ok(())
 }
 
@@ -663,11 +913,12 @@ fn a_strand_the_axis_does_not_reach_leaves_the_rest_placed() -> OpmResult<()> {
     let mut document = OpmDocument::new(scenery);
     document.add_analyzer(AnalyzerType::RayTrace(single_ray_config(source)?));
 
-    let placed = document.placed_scenery(None)?;
+    let run = document.run_positioning()?;
+    let placed = run.positioned_scenery()?;
 
-    assert!(is_placed(&placed, lens)?);
+    assert!(is_placed(placed, lens)?);
     for unreached in [loose_lens, splitter, after] {
-        assert!(!is_placed(&placed, unreached)?);
+        assert!(!is_placed(placed, unreached)?);
     }
     Ok(())
 }
@@ -687,7 +938,7 @@ fn opm_document_optimization_config_roundtrip() -> OpmResult<()> {
         node_id,
         property_name: "thickness".to_string(),
     };
-    let var = FreeVariable::new(addr.clone()).with_initial_value(0.01);
+    let var = FreeVariable::new(addr.clone());
     let coupling = ParameterCoupling {
         target: addr.clone(),
         rule: CouplingType::Identical {
@@ -700,8 +951,7 @@ fn opm_document_optimization_config_roundtrip() -> OpmResult<()> {
         .with_variable(var)
         .with_coupling(coupling)
         .with_operand(operand)
-        .with_algorithm(OptimizationAlgorithm::dls())
-        .with_target_cost(1e-6);
+        .with_algorithm(OptimizationAlgorithm::dls());
 
     doc.set_optimization_config(Some(config.clone()));
 

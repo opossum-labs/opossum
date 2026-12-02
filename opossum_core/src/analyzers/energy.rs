@@ -2,22 +2,21 @@
 #![warn(missing_docs)]
 use std::collections::HashMap;
 
-use super::{Analyzer, AnalyzerRegistration, AnalyzerType, RayTraceConfig};
+use super::{Analyzer, AnalyzerRegistration, AnalyzerType};
 use crate::{
     analyzers::propagation_strategy::{MissedSurfaceStrategy, PropagationStrategy},
     core_optics::{NodeAttrExt, OpticNode, node_attr::HasNodeAttr},
     error::{OpmResult, OpossumError},
     gain::{ActiveScenario, PumpConfig, PumpScenario},
-    light::{LightData, LightResult, lightdata::ray_data_builder::RayDataBuilder},
+    light::{LightData, LightResult},
     nodes::NodeGroup,
     prelude::EnergyDataBuilder,
     refractive_index::RefrIndexConst,
     reporting::analysis_report::AnalysisReport,
 };
-use log::{info, warn};
-use num_traits::Zero;
+use log::info;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use uom::si::f64::Length;
 use uuid::Uuid;
 
 inventory::submit! {
@@ -28,7 +27,7 @@ inventory::submit! {
 }
 
 /// Configuration for the energy flow analysis.
-#[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
 pub struct EnergyConfig {
     source_map: HashMap<Uuid, EnergyDataBuilder>,
     /// The operating point of the run currently being performed - see [`ActiveScenario`]. Not part
@@ -78,38 +77,6 @@ impl EnergyConfig {
             .copied()
             .find(|uuid| self.source_map.get(uuid) != other.source_map.get(uuid))
     }
-    /// Return the configuration a positioning run after this analysis places a model with.
-    ///
-    /// An energy analysis knows its light only as spectra. Each source is placed with default
-    /// rays aligned at the center wavelength of its own spectrum, which decides where a component
-    /// acting by wavelength - a grating, a wedge - sends the optical axis. A spectrum that cannot be
-    /// built or has no center leaves its source at the default alignment wavelength, with a
-    /// warning.
-    ///
-    /// # Returns
-    ///
-    /// The configuration for the positioning run, covering every source of this analysis.
-    #[must_use]
-    pub fn positioning_config(&self) -> RayTraceConfig {
-        let mut positioning = RayTraceConfig::default();
-        positioning.set_positioning_run(true);
-        for (source, spectrum) in &self.source_map {
-            let center = spectrum
-                .build()
-                .ok()
-                .map(|spectrum| spectrum.center_wavelength())
-                .filter(|center| center.is_finite() && *center > Length::zero());
-            if center.is_none() {
-                warn!(
-                    "the energy spectrum of source {source} has no center wavelength, so it is placed at the default alignment wavelength"
-                );
-            }
-            let mut rays = RayDataBuilder::default();
-            rays.set_alignment_wavelength(center);
-            positioning.map_source(*source, rays);
-        }
-        positioning
-    }
 }
 
 impl PropagationStrategy for EnergyConfig {
@@ -121,6 +88,14 @@ impl PropagationStrategy for EnergyConfig {
     }
     fn pump_config(&self, node_id: Uuid) -> PumpConfig {
         self.active_pump_scenario.config(node_id)
+    }
+    /// An energy analysis traces no rays.
+    fn needs_ray_tubes(&self) -> bool {
+        false
+    }
+    /// An energy analysis sends out no rays.
+    fn spreads_energy_over_cells(&self) -> bool {
+        false
     }
 }
 /// Analyzer for simulating a simple energy flow

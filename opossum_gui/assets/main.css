@@ -349,6 +349,9 @@ body {
     flex: 1;
     min-height: 0;
     min-width: 0;
+    /* The projection switch floats over the canvas, placed against this box. The canvas is its last
+       flex child, so the two share the bottom-right corner. */
+    position: relative;
 }
 
 /* What the 3D view reports about itself. It used to be a toolbar; everything it can be told moved
@@ -423,6 +426,34 @@ body {
     margin-left: auto;
     color: #9e9e9e;
     font-size: 0.75rem;
+}
+
+/* Perspective/orthographic switch over the canvas, in its bottom-right corner. Dressed like the
+   status strip, so it reads as part of the view rather than of the scene. */
+.scene-view-projection {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    padding: 0 6px;
+    border: 1px solid #252525;
+    border-radius: 3px;
+    background-color: #363636;
+    color: #d0d0d0;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    cursor: pointer;
+}
+
+.scene-view-projection:hover {
+    background-color: #4a4a4a;
+}
+
+/* Centered just above the orientation gizmo, which three.js' ViewHelper draws as a fixed 128 px
+   square in the canvas' bottom-right corner. */
+.scene-view-projection.above-gizmo {
+    right: 64px;
+    bottom: 132px;
+    transform: translateX(50%);
 }
 
 /* A labelled input among the 3D View menu's entries: label text and control side by side. No colour
@@ -1029,6 +1060,18 @@ button.material-btn:hover{
     cursor: all-scroll;
 }
 
+/* Prevent accidental text selection and hover/cursor interference on distance inputs
+   while dragging a selection box, nodes, or edges on the canvas. */
+.canvas-dragging,
+.canvas-dragging * {
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.canvas-dragging .input-with-unit,
+.canvas-dragging .edge_distance_input {
+    pointer-events: none !important;
+}
 
 .optical-node {
     background-color: rgb(85, 85, 85);
@@ -1077,6 +1120,32 @@ button.material-btn:hover{
 
 .node-selection-remove.active-node{
     box-shadow: none;
+}
+
+/* What the positioning left wrong at a node, a group or the graph of a tab: where it stops (red),
+   what it does not place (amber) - the colors of the 3D view's notice and skipped list. */
+.node.positioning-stopped {
+    border-color: #ff7b72;
+}
+
+.node.positioning-unplaced {
+    border-color: #f0a500;
+}
+
+.positioning-badge {
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    margin-left: 6px;
+    border-radius: 50%;
+}
+
+.positioning-badge.positioning-stopped {
+    background-color: #ff7b72;
+}
+
+.positioning-badge.positioning-unplaced {
+    background-color: #f0a500;
 }
 
 /* Ports styling */
@@ -1393,4 +1462,9 @@ canvas {
 /* Light Mode color override (applied when data-theme="light" is active) */
 [data-theme="light"] .node-symbol-icon {
   color: #374151;
+}
+
+/* Prevent navbar items like "3D View" from wrapping onto two lines */
+.navbar-nav .nav-link {
+    white-space: nowrap;
 }

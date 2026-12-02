@@ -1,11 +1,8 @@
-use std::collections::HashSet;
-
 use crate::{
-    SCENE_REVISION, api,
+    CONNECTIONS_PLACING_BY_DISTANCE,
     components::scenery_editor::{
         EditorStateStoreExt, GraphState,
-        constants::EDGE_BEZIER_OFFSET,
-        edges::{define_bezier_path, edge_component::EdgeComponent},
+        edges::{edge_component::EdgeComponent, edge_path},
         graph_workspace::{GraphStateStoreExt, GraphStoreStoreExt},
     },
 };
@@ -34,22 +31,16 @@ pub struct EdgeCreation {
     end_port: Option<EdgePort>,
     start: Point2D<f64>,
     end: Point2D<f64>,
-    bezier_offset: f64,
 }
 
 impl EdgeCreation {
     #[must_use]
-    pub fn new(
+    pub const fn new(
         src_node: Uuid,
         src_port: String,
         src_port_type: PortType,
         start: Point2D<f64>,
     ) -> Self {
-        let connection_factor = if src_port_type == PortType::Input {
-            -1.
-        } else {
-            1.
-        };
         Self {
             start_port: EdgePort {
                 node_id: src_node,
@@ -59,7 +50,6 @@ impl EdgeCreation {
             end_port: None,
             start,
             end: start,
-            bezier_offset: EDGE_BEZIER_OFFSET * connection_factor,
         }
     }
     pub fn shift_end(&mut self, shift: Point2D<f64>) {
@@ -91,38 +81,24 @@ impl EdgeCreation {
 }
 /// Draw the connections of the graph.
 ///
-/// Which of them place a node by their distance is asked anew on every model change, as the 3D
-/// view asks for its model: whether a distance places a node depends on the whole model, not on
-/// the connection alone. Until the answer is there, or if it cannot be had, none does.
+/// Which of them place a node by their distance is what the last positioning of the model found
+/// (see [`CONNECTIONS_PLACING_BY_DISTANCE`]): whether a distance places a node depends on the
+/// whole model, not on the connection alone. While there is no answer, every connection counts as
+/// placing one.
 #[component]
 pub fn EdgesComponent() -> Element {
     let graph_state = use_context::<ReadStore<GraphState>>();
     let graph_store = graph_state.graph_store();
-    let placing = use_resource(move || async move {
-        SCENE_REVISION();
-        let graph_id = graph_state.graph_info().read().id;
-        api::get_placing_connections(graph_id).await
-    });
-    let placing_ports = use_memo(move || {
-        placing
-            .read()
-            .as_ref()
-            .and_then(|fetched| fetched.as_ref().ok())
-            .map(|connections| {
-                connections
-                    .iter()
-                    .map(|c| (c.src_uuid(), c.src_port().to_owned()))
-                    .collect::<HashSet<_>>()
-            })
-            .unwrap_or_default()
-    });
     rsx! {
         for edge in graph_store.edges().iter() {
             EdgeComponent {
                 key: "{edge.read().src_uuid()}-{edge.read().src_port()}-{edge.read().target_uuid()}-{edge.read().target_port()}",
-                distance_places: placing_ports
+                distance_places: CONNECTIONS_PLACING_BY_DISTANCE
                     .read()
-                    .contains(&(edge.read().src_uuid(), edge.read().src_port().to_owned())),
+                    .as_ref()
+                    .is_none_or(|placing| {
+                        placing.contains(&(edge.read().src_uuid(), edge.read().src_port().to_owned()))
+                    }),
                 edge,
             }
         }
@@ -135,7 +111,12 @@ pub fn EdgeCreationComponent() -> Element {
     editor_status.edge_in_creation().read().clone().map_or_else(
         || rsx! {},
         |edge| {
-            let new_path = define_bezier_path(edge.start, edge.end, edge.bezier_offset);
+            // A drag from an input port ends at the output the connection will come from.
+            let new_path = if edge.start_port.port_type == PortType::Input {
+                edge_path(edge.end, edge.start)
+            } else {
+                edge_path(edge.start, edge.end)
+            };
             rsx! {
                 path {
                     d: new_path,

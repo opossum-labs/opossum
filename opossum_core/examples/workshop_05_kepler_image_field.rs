@@ -32,9 +32,10 @@
 //! Imports:
 //! - `opossum_core::prelude::*` provides optical components, analyzers,
 //!   unit macros, and document types
-//! - `opossum_core::core_optics::{NodeAttrExt,
+//! - `opossum_core::core_optics::{NodeAttrExt, OpticNodeExt,
 //!   hit_map::fluence_estimator::FluenceEstimator}` provides the optical node
-//!   extension and the fluence estimator used by the detectors
+//!   extensions, which set properties and a lens's optic shape, and the
+//!   fluence estimator used by the detectors
 //! - `opossum_core::apertures::CircleShape` provides the shape of a lens's
 //!   optic shape
 //! - `std::path::Path` is used to specify the input image and output
@@ -42,8 +43,7 @@
 
 use opossum_core::{
     apertures::CircleShape,
-    core_optics::{NodeAttrExt, hit_map::fluence_estimator::FluenceEstimator},
-    geometry::body::OPTIC_SHAPE,
+    core_optics::{NodeAttrExt, OpticNodeExt, hit_map::fluence_estimator::FluenceEstimator},
     prelude::*,
 };
 use std::path::Path;
@@ -79,10 +79,7 @@ fn main() -> OpmResult<()> {
         millimeter!(10.0),
         &refr_index_hzf52,
     )?;
-    lens1.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(25.0))?).into(),
-    )?;
+    lens1.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
     let i_pl1 = scenery.add_node(lens1)?;
     // 5. Define the second lens: 50 mm focal length, 10 mm thickness and the same size as the
     // first.
@@ -93,10 +90,7 @@ fn main() -> OpmResult<()> {
         millimeter!(10.0),
         &refr_index_hzf52,
     )?;
-    lens2.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(25.0))?).into(),
-    )?;
+    lens2.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
     // Add the second lens to the optical system.
     let i_pl2 = scenery.add_node(lens2)?;
     // 6. Define the fluence detector before the image plane.

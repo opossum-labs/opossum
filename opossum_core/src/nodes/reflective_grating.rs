@@ -336,13 +336,14 @@ impl AnalysisRayTrace for ReflectiveGrating {
             let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
                 return Err(OpossumError::Analysis("no surface found. Aborting".into()));
             };
-            let mut diffracted_rays = geometry.interact_with_rays(
+            let (mut diffracted_rays, lost) = geometry.interact_with_rays(
                 face,
                 &mut rays,
                 &diffraction,
                 ReflectedPart::Main,
                 *config.missed_surface_strategy(),
             )?;
+            self.drop_weak_rays(in_port, &mut diffracted_rays, lost, config)?;
             if let Some(wavelength) = axis_wavelength
                 && diffracted_rays.nr_of_rays(true) == 0
             {
@@ -351,11 +352,6 @@ impl AnalysisRayTrace for ReflectiveGrating {
                     line_density,
                     wavelength,
                 )));
-            }
-            // The optical axis is placed by geometry alone; its energy does not decide where it
-            // runs.
-            if !config.is_positioning_run() {
-                diffracted_rays.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
             }
             Ok(LightResult::from([(
                 out_port.into(),
@@ -408,11 +404,12 @@ impl OpticNode for ReflectiveGrating {
 mod test {
     use super::*;
     use crate::{
-        J_per_cm2,
         analyzers::{RayTraceConfig, energy::EnergyConfig},
         core_optics::{NodeAttrExt, PortType, node_attr::NodePositioning},
-        degree, joule,
-        light::{Ray, Rays, spectrum_helper::create_he_ne_spec},
+        degree,
+        geometry::SurfaceGeometry,
+        joule,
+        light::{LightAmount, LossCause, Ray, Rays, spectrum_helper::create_he_ne_spec},
         millimeter, nanometer,
         nodes::test_helper::helper::*,
         utils::{geom_transformation::Isometry, test_helper::helper::check_logs},
@@ -543,6 +540,10 @@ mod test {
     #[test]
     fn reflections_beyond_optic_shape_are_lost() -> OpmResult<()> {
         test_reflections_beyond_optic_shape_are_lost::<ReflectiveGrating>()
+    }
+    #[test]
+    fn weak_reflections_are_warned_about() -> OpmResult<()> {
+        test_weak_reflections_are_warned_about::<ReflectiveGrating>()
     }
     #[test]
     fn invalid_line_density() {
@@ -685,45 +686,8 @@ mod test {
         assert_eq!(ray.position_history()[(0, 2)], millimeter!(-10.0));
         Ok(())
     }
-    /// A diffracted ray takes its helper rays along: in a ghost focus analysis they leave the grating
-    /// in the direction of the ray they belong to.
-    #[test]
-    fn a_diffracted_ray_takes_its_helper_rays_along() -> OpmResult<()> {
-        let mut node =
-            ReflectiveGrating::default().with_rot_from_littrow(nanometer!(1000.), degree!(0.))?;
-        node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
-        let ray = Ray::new_collimated_w_fluence_helper(
-            millimeter!(0.0, 0.0, -10.0),
-            nanometer!(1000.0),
-            joule!(1.0),
-            J_per_cm2!(1.0),
-        )?;
-        let output = AnalysisGhostFocus::analyze(
-            &mut node,
-            LightRays::from([("input_1".into(), vec![Rays::from(ray)])]),
-            &GhostFocusConfig::default(),
-            &mut Vec::new(),
-            0,
-        )?;
-        let mut diffracted = output
-            .get("output_1")
-            .and_then(|bundles| bundles.first())
-            .and_then(|bundle| bundle.iter().next())
-            .cloned()
-            .expect("the diffracted ray at the output port");
-        let direction = diffracted.direction();
-        assert_relative_eq!(direction, vector![0.0, 0.0, -1.0], epsilon = 1e-15);
-        let helpers = diffracted
-            .helper_rays_mut()
-            .expect("the ray keeps its helper rays");
-        assert_eq!(helpers.nr_of_rays(false), 3);
-        for helper in helpers.iter() {
-            assert_relative_eq!(helper.direction(), direction, epsilon = 1e-12);
-        }
-        Ok(())
-    }
-    /// An order the grating cannot diffract into lets no light out, and the analysis warns: at
-    /// normal incidence, 1740 lines/mm would send 1000 nm out at sin θ = 1.74.
+    /// An order the grating cannot diffract into lets no light out, and the analysis warns, naming
+    /// the grating: at normal incidence, 1740 lines/mm would send 1000 nm out at sin θ = 1.74.
     #[test]
     fn an_evanescent_order_lets_no_light_out() -> OpmResult<()> {
         let mut node = placed_at_origin::<ReflectiveGrating>()?;
@@ -731,7 +695,11 @@ mod test {
         let (_, diffracted) = diffracted_by(&mut node)?;
         check_logs(
             log::Level::Warn,
-            vec!["rays totally reflected or missed a surface"],
+            vec![&format!(
+                "1 of 1 rays (1.000 J of 1.000 J) were stopped at port 'input_1' of '{}' ({})",
+                node.node_attr().name(),
+                node.node_attr().node_type()
+            )],
         );
         assert_eq!(diffracted.nr_of_rays(true), 0);
         Ok(())
@@ -750,6 +718,35 @@ mod test {
         let path = stopped[0].position_history_with_current();
         assert_eq!(path.nrows(), 2, "from its start to the grating");
         assert_relative_eq!(stopped[0].position().z.value, 0.0, epsilon = 1e-12);
+        Ok(())
+    }
+    /// The light of a ray an evanescent order stops is lost at the grating, stopped there, with
+    /// its energy on arrival: 1740 lines/mm cannot diffract 1000 nm into the first order.
+    #[test]
+    fn an_evanescent_order_stops_the_light_at_the_grating() -> OpmResult<()> {
+        let diffraction = Diffraction {
+            index: refr_index_vaccuum(),
+            grating_vector: 2. * PI * 1.74e6 * Vector3::x(),
+            order: 1,
+        };
+        let ray = Ray::new_collimated(
+            millimeter!(0.0, 0.0, -10.0),
+            nanometer!(1000.0),
+            joule!(1.0),
+        )?;
+        let mut rays = Rays::from(ray.clone());
+        let (_, lost) = Geometry::plane(None).interact_with_rays(
+            SurfaceGeometry::FACE,
+            &mut rays,
+            &diffraction,
+            ReflectedPart::Main,
+            MissedSurfaceStrategy::Stop,
+        )?;
+        assert_eq!(lost.arrived(), LightAmount::in_beam(&ray));
+        assert_eq!(
+            lost.lost().collect::<Vec<_>>(),
+            [(LossCause::Stopped, LightAmount::in_beam(&ray))]
+        );
         Ok(())
     }
 }

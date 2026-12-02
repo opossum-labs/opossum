@@ -2,11 +2,8 @@
 //! Infinitely thin mirror with spherical or flat surface
 use crate::{
     analyzers::{
-        GhostFocusConfig, RayTraceConfig,
-        energy::AnalysisEnergy,
-        ghostfocus::AnalysisGhostFocus,
-        propagation_strategy::{MissedSurfaceStrategy, PropagationStrategy},
-        raytrace::AnalysisRayTrace,
+        GhostFocusConfig, RayTraceConfig, energy::AnalysisEnergy, ghostfocus::AnalysisGhostFocus,
+        propagation_strategy::MissedSurfaceStrategy, raytrace::AnalysisRayTrace,
     },
     coatings::CoatingConstantR,
     core_optics::{
@@ -61,13 +58,12 @@ impl Default for ThinMirror {
         let mut node_attr = NodeAttr::new("mirror");
         node_attr
             .create_property_with_validator(
-                "curvature",
+                "radius of curvature",
                 "radius of curvature of the surface",
-                // and_validator(vec![numeric_is_not_zero(), numeric_is_not_nan()]),
                 Validator::AndValidator {
                     validators: vec![Validator::NumericIsNotNaN, Validator::NumericIsNotZero],
                 },
-                Proptype::Curvature(millimeter!(f64::INFINITY)),
+                Proptype::RadiusOfCurvature(millimeter!(f64::INFINITY)),
             )
             .unwrap();
         node_attr
@@ -112,15 +108,19 @@ impl ThinMirror {
     ///
     /// This function will return an error if the given radius of curvature is zero or not finite.
     pub fn with_curvature(mut self, curvature: Length) -> OpmResult<Self> {
-        self.node_attr
-            .set_property("curvature", Proptype::Curvature(curvature))?;
+        self.node_attr.set_property(
+            "radius of curvature",
+            Proptype::RadiusOfCurvature(curvature),
+        )?;
         self.update_surfaces()?;
         Ok(self)
     }
 }
 impl OpticNode for ThinMirror {
     fn create_geometry(&self) -> OpmResult<Option<Geometry>> {
-        let Ok(Proptype::Curvature(curvature)) = self.node_attr.get_property("curvature") else {
+        let Ok(Proptype::RadiusOfCurvature(curvature)) =
+            self.node_attr.get_property("radius of curvature")
+        else {
             return Err(OpossumError::Analysis("cannot read curvature".into()));
         };
         Ok(Some(Geometry::surface(
@@ -188,22 +188,17 @@ impl AnalysisRayTrace for ThinMirror {
         };
         if let LightData::Geometric(mut rays) = data.clone() {
             let face = self.face_of_port(in_port)?;
-            let reflected = if let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() {
-                let mut reflected_rays = geometry.interact_with_rays(
-                    face,
-                    &mut rays,
-                    &Refraction(None),
-                    ReflectedPart::Main,
-                    *config.missed_surface_strategy(),
-                )?;
-                // The optical axis is placed by geometry alone; its energy does not decide where it runs.
-                if !config.is_positioning_run() {
-                    reflected_rays.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
-                }
-                reflected_rays
-            } else {
+            let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
                 return Err(OpossumError::Analysis("no surface found. Aborting".into()));
             };
+            let (mut reflected, lost) = geometry.interact_with_rays(
+                face,
+                &mut rays,
+                &Refraction(None),
+                ReflectedPart::Main,
+                *config.missed_surface_strategy(),
+            )?;
+            self.drop_weak_rays(in_port, &mut reflected, lost, config)?;
             let light_data = LightData::Geometric(reflected);
             let light_result = LightResult::from([(out_port.into(), light_data)]);
             Ok(light_result)
@@ -228,11 +223,9 @@ mod test {
     use super::*;
     use crate::{
         analyzers::{RayTraceConfig, energy::EnergyConfig},
-        apertures::{CircleShape, OpticShape},
+        apertures::CircleShape,
         core_optics::{Alignable, NodeAttrExt, PortType, node_attr::NodePositioning},
-        degree,
-        geometry::body::OPTIC_SHAPE,
-        joule,
+        degree, joule,
         light::{Ray, Rays, spectrum_helper::create_he_ne_spec},
         nanometer,
         nodes::test_helper::helper::*,
@@ -247,7 +240,7 @@ mod test {
         assert_eq!(node.node_type(), "mirror");
         assert_eq!(node.node_color(), "aliceblue");
         assert!(!node.inverted());
-        if let Ok(Proptype::Curvature(r)) = node.properties().get("curvature") {
+        if let Ok(Proptype::RadiusOfCurvature(r)) = node.properties().get("radius of curvature") {
             assert_eq!(r, &millimeter!(f64::INFINITY));
         } else {
             panic!("property curvature was not a length.");
@@ -258,7 +251,7 @@ mod test {
         let m = ThinMirror::new("test");
         assert_eq!(m.name(), "test");
         assert_eq!(m.node_type(), "mirror");
-        if let Ok(Proptype::Curvature(r)) = m.properties().get("curvature") {
+        if let Ok(Proptype::RadiusOfCurvature(r)) = m.properties().get("radius of curvature") {
             assert_eq!(r, &millimeter!(f64::INFINITY));
         } else {
             panic!("property curvature was not a length.");
@@ -302,7 +295,7 @@ mod test {
                 .is_ok()
         );
         let m = ThinMirror::default().with_curvature(millimeter!(100.0))?;
-        if let Ok(Proptype::Curvature(r)) = m.properties().get("curvature") {
+        if let Ok(Proptype::RadiusOfCurvature(r)) = m.properties().get("radius of curvature") {
             assert_eq!(r, &millimeter!(100.0));
         } else {
             panic!("property curvature was not a length.");
@@ -329,6 +322,10 @@ mod test {
     #[test]
     fn reflections_beyond_optic_shape_are_lost() -> OpmResult<()> {
         test_reflections_beyond_optic_shape_are_lost::<ThinMirror>()
+    }
+    #[test]
+    fn weak_reflections_are_warned_about() -> OpmResult<()> {
+        test_weak_reflections_are_warned_about::<ThinMirror>()
     }
     /// A round mirror of 25 mm turned by 45° about x keeps its full diameter along x, but presents
     /// only 25 mm · cos 45° ≈ 17.7 mm along y to a beam along z: its optic shape is measured on
@@ -366,11 +363,7 @@ mod test {
     #[test]
     fn energy_analysis_ignores_the_optic_shape() -> OpmResult<()> {
         let mut mirror = ThinMirror::default();
-        mirror.set_property(
-            OPTIC_SHAPE,
-            OpticShape::from(CircleShape::new(millimeter!(0.1))?).into(),
-        )?;
-        mirror.update_surfaces()?;
+        mirror.set_optic_shape(CircleShape::new(millimeter!(0.1))?)?;
         let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
         let output = AnalysisEnergy::analyze(
             &mut mirror,

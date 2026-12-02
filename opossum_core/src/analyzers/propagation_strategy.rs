@@ -6,6 +6,7 @@
 //! or applying energy thresholds—directly into the propagation pipeline without modifying the optical nodes themselves.
 use std::fmt::Display;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
 
@@ -13,14 +14,16 @@ use crate::{
     core_optics::optic_surface::OpticSurface,
     error::OpmResult,
     gain::PumpConfig,
-    light::{Ray, Rays},
+    light::{LightAmount, Ray, Rays},
     refractive_index::RefractiveIndexType,
     utils::default_from_name::DefaultFromName,
 };
 use uuid::Uuid;
 
 /// Strategy to use if a [`Ray`] misses a surface
-#[derive(Default, PartialEq, Eq, Debug, Clone, Copy, Serialize, Deserialize, EnumIter)]
+#[derive(
+    Default, PartialEq, Eq, Debug, Clone, Copy, Serialize, Deserialize, EnumIter, JsonSchema,
+)]
 pub enum MissedSurfaceStrategy {
     /// The [`Ray`] it is set as invalid and does no longer propagate.
     #[default]
@@ -97,9 +100,23 @@ pub trait PropagationStrategy {
         false
     }
 
+    /// Whether the sources of this analysis span ray tubes, because a fluence map of the run
+    /// follows them (see [`RayMesh`](crate::light::RayMesh)).
+    fn needs_ray_tubes(&self) -> bool;
+
+    /// Whether the sources of this run spread the energy they sample over the area each ray
+    /// stands for (see [`Rays::spread_energy_over_cells`](crate::light::Rays::spread_energy_over_cells)):
+    /// in an analysis they do, while light that is only drawn is sent out as it is built.
+    fn spreads_energy_over_cells(&self) -> bool;
+
     /// Hook executed immediately after a ray bundle interacts with a surface.
     /// Allows the analyzer to perform specific tasks, like evaluating fluence, storing caching
     /// data (e.g., for `GhostFocus`) or invalidating rays below an energy threshold.
+    ///
+    /// # Returns
+    ///
+    /// The light of the beam the analysis dropped at the surface, e.g. below its energy
+    /// threshold, so that the node can warn about it. The default drops none.
     ///
     /// # Errors
     ///
@@ -111,8 +128,8 @@ pub trait PropagationStrategy {
         _rays: &mut Rays,
         _reflected_rays: Rays,
         _backward: bool,
-    ) -> OpmResult<()> {
-        Ok(())
+    ) -> OpmResult<LightAmount> {
+        Ok(LightAmount::default())
     }
 }
 

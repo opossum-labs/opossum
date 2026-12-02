@@ -1,7 +1,6 @@
 use opossum_core::{
     apertures::{CircleShape, RectangleShape},
-    core_optics::NodeAttrExt,
-    geometry::body::OPTIC_SHAPE,
+    core_optics::OpticNodeExt,
     prelude::*,
 };
 use uom::si::f64::Length;
@@ -18,27 +17,18 @@ pub fn folded_martinez_paraxial_lens(
     // The grating takes the dispersed beam on its return passes, up to 65 mm off its center.
     let mut grating = ReflectiveGrating::new("grating 1", num_per_mm!(1740.), -1)?
         .with_rot_from_littrow(alignment_wvl, degree!(-4.))?;
-    grating.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(RectangleShape::new(millimeter!(140.0), millimeter!(60.0))?).into(),
-    )?;
+    grating.set_optic_shape(RectangleShape::new(millimeter!(140.0), millimeter!(60.0))?)?;
     let i_g1 = cb.add_node(grating)?;
     // focal length = 996.7 mm (Thorlabs LA1779-B); the dispersed beam passes the lens up to 73 mm
     // off its center: 6 inches.
     let mut lens = ParaxialSurface::new("paraxial lens", telescope_distance)?
         .with_decenter(centimeter!(0., 1., 0.))?;
-    lens.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(76.2))?).into(),
-    )?;
+    lens.set_optic_shape(CircleShape::new(millimeter!(76.2))?)?;
     let lens1 = cb.add_node(lens)?;
 
     // The spectrum spreads up to 59 mm across the mirror in the focal plane: 5 inches.
     let mut mirror = ThinMirror::new("mirr").align_like_node_at_distance(lens1, telescope_distance);
-    mirror.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(63.5))?).into(),
-    )?;
+    mirror.set_optic_shape(CircleShape::new(millimeter!(63.5))?)?;
     let mir_1 = cb.add_node(mirror)?;
     let mir_1_ref = cb.add_node(NodeReference::from_node(&cb.node(mir_1)?)?)?;
     let mut lens_1_ref1 = NodeReference::from_node(&cb.node(lens1)?)?;
@@ -58,10 +48,7 @@ pub fn folded_martinez_paraxial_lens(
     // The spatially chirped beam is up to 22 mm off the centers of the roof mirrors: 2 inches.
     let roof_mirror = |name: &str| -> OpmResult<ThinMirror> {
         let mut mirror = ThinMirror::new(name).with_tilt(degree!(-45., 0., 0.))?;
-        mirror.set_property(
-            OPTIC_SHAPE,
-            OpticShape::from(CircleShape::new(millimeter!(25.4))?).into(),
-        )?;
+        mirror.set_optic_shape(CircleShape::new(millimeter!(25.4))?)?;
         Ok(mirror)
     };
     let retro_mir1 = cb.add_node(roof_mirror("retro_mir1")?)?;

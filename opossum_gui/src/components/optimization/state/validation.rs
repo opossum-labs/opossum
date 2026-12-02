@@ -1,6 +1,7 @@
 use super::variable_row::UiVariableRow;
-use opossum_core::opm_document::optimization::{CouplingType, ParameterAddress};
-use opossum_optimization::ModelOptimizationSchema;
+use opossum_core::opm_document::optimization::{
+    CouplingType, ModelOptimizationSchema, ParameterAddress,
+};
 use std::collections::{HashMap, HashSet};
 
 /// Pre-flight validation severity level.
@@ -29,25 +30,53 @@ pub fn run_validation(
     issues
 }
 
-/// Checks that enabled variables have valid bounds (`min < max`) and still exist in the active schema.
+/// Checks that enabled variables have valid bounds (`min < max`, non-negative distances)
+/// and still exist in the active schema.
 fn validate_bounds_and_schema(
     variable_rows: &[UiVariableRow],
     schema: Option<&ModelOptimizationSchema>,
     issues: &mut Vec<ValidationIssue>,
 ) {
     for row in variable_rows {
-        if row.is_enabled
-            && let (Some(min), Some(max)) = (row.min_bound, row.max_bound)
-            && min >= max
-        {
-            issues.push(ValidationIssue {
-                severity: ValidationSeverity::Error,
-                message: format!(
-                    "{}: Lower bound ({min}) must be less than upper bound ({max}).",
-                    row.node_name
-                ),
-                target_address: Some(row.address.clone()),
-            });
+        if row.is_enabled {
+            if matches!(row.address, ParameterAddress::ConnectionDistance { .. }) {
+                if let Some(min) = row.min_bound
+                    && min < 0.0
+                {
+                    issues.push(ValidationIssue {
+                        severity: ValidationSeverity::Error,
+                        message: format!(
+                            "{}: Connection distance lower bound ({min} mm) cannot be negative.",
+                            row.node_name
+                        ),
+                        target_address: Some(row.address.clone()),
+                    });
+                }
+                if let Some(max) = row.max_bound
+                    && max < 0.0
+                {
+                    issues.push(ValidationIssue {
+                        severity: ValidationSeverity::Error,
+                        message: format!(
+                            "{}: Connection distance upper bound ({max} mm) cannot be negative.",
+                            row.node_name
+                        ),
+                        target_address: Some(row.address.clone()),
+                    });
+                }
+            }
+            if let (Some(min), Some(max)) = (row.min_bound, row.max_bound)
+                && min >= max
+            {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    message: format!(
+                        "{}: Lower bound ({min}) must be less than upper bound ({max}).",
+                        row.node_name
+                    ),
+                    target_address: Some(row.address.clone()),
+                });
+            }
         }
     }
 
@@ -205,6 +234,7 @@ fn dfs_find_cycle<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opossum_core::opm_document::optimization::ParameterUnit;
     use uuid::Uuid;
 
     #[test]
@@ -233,6 +263,7 @@ mod tests {
                 coupling: Some(CouplingType::Opposite {
                     source: addr_b.clone(),
                 }),
+                unit: Some(ParameterUnit::length()),
             },
             UiVariableRow {
                 address: addr_b.clone(),
@@ -245,6 +276,7 @@ mod tests {
                 min_bound: None,
                 max_bound: None,
                 coupling: Some(CouplingType::Opposite { source: addr_a }),
+                unit: Some(ParameterUnit::length()),
             },
         ];
 
@@ -275,6 +307,7 @@ mod tests {
             min_bound: None,
             max_bound: None,
             coupling: Some(CouplingType::Identical { source: addr }),
+            unit: Some(ParameterUnit::length()),
         }];
 
         let issues = run_validation(&rows, None);
@@ -313,6 +346,7 @@ mod tests {
                 min_bound: Some(10.0),
                 max_bound: Some(100.0),
                 coupling: None,
+                unit: Some(ParameterUnit::length()),
             },
             UiVariableRow {
                 address: addr_b.clone(),
@@ -325,6 +359,7 @@ mod tests {
                 min_bound: None,
                 max_bound: None,
                 coupling: Some(CouplingType::Opposite { source: addr_c }),
+                unit: Some(ParameterUnit::length()),
             },
             UiVariableRow {
                 address: addr_a,
@@ -337,6 +372,7 @@ mod tests {
                 min_bound: None,
                 max_bound: None,
                 coupling: Some(CouplingType::Identical { source: addr_b }),
+                unit: Some(ParameterUnit::length()),
             },
         ];
 

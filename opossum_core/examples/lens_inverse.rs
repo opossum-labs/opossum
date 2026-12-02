@@ -1,6 +1,4 @@
-use opossum_core::{
-    apertures::CircleShape, core_optics::NodeAttrExt, geometry::body::OPTIC_SHAPE, prelude::*,
-};
+use opossum_core::{apertures::CircleShape, core_optics::OpticNodeExt, prelude::*};
 use std::path::Path;
 fn main() -> OpmResult<()> {
     let mut scenery = NodeGroup::default();
@@ -14,10 +12,7 @@ fn main() -> OpmResult<()> {
         millimeter!(10.0),
         RefrIndexConst::new(1.5)?,
     )?;
-    lens.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(28.0))?).into(),
-    )?;
+    lens.set_optic_shape(CircleShape::new(millimeter!(28.0))?)?;
     let i_l1 = scenery.add_node(lens)?;
     let i_m2 = scenery.add_node(ThinMirror::new("mirror").with_tilt(degree!(5.0, 0.0, 0.0))?)?;
     let mut l1_ref = NodeReference::from_node(&scenery.node(i_l1)?)?;

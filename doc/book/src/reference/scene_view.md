@@ -72,42 +72,47 @@ so every optic shape it accepts can be drawn. A component that cannot be drawn a
 out, and the status line and the log say so.
 
 A component only knows where it is once the optical axis has been traced from a source, so the
-model needs a **source port** and an **analyzer** that defines its light — see
-[Which analyzer the view follows](#which-analyzer-the-view-follows). Without either there is
-nothing to place: the view stays empty, and its status line says what is missing.
+model needs a **source port**. Without one there is nothing to place: the view stays empty, and its
+status line says so. No analyzer is needed: the setup is placed the same for all of them (see
+[Geometry → Component Placement](../concepts/geometry.md#component-placement)), and an analyzer
+only adds the rays of its light — see [Whose light the view draws](#whose-light-the-view-draws).
 
 Components the axis does not reach — a block pasted next to the setup, say, or any other strand no
-source feeds — are left out rather than stopping the rest of the setup from being drawn. The status
-line counts them: click the count for a list, and pick one to go to it in the graph.
+source feeds — are left out rather than stopping the rest of the setup from being drawn. The graph
+frames them in amber (see
+[Geometry → Placing While You Edit](../concepts/geometry.md#placing-while-you-edit)).
 
-If the optical axis ends *at* a component that still has others after it, those cannot be placed,
-and the view cannot be drawn at all. The status line says why and names the component the axis
-ended at. There are two usual causes:
+If the optical axis ends *at* a component that still has others after it, those cannot be placed.
+The view draws the setup up to that component, with the optical axis up to where it ends, and
+leaves out what comes after it. The rays need the whole setup placed, so **Rays** draws no light
+until the cause is gone. The status line says why and names the component the axis ended at, and
+the graph frames that component and the ones it could not place. There are two usual causes:
 
 - **The axis passes the component outside its optic shape** — a lens decentered by more than its
   radius, say, or a double pass whose return path walks off. Enlarge the optic shape or correct the
   position (see [Geometry](../concepts/geometry.md)). The bore of a bored mirror is no such case:
   the axis passes it, and behind the mirror it is drawn from the center of the bore on.
 - **A grating is not tilted**: its diffraction order then does not propagate at the wavelength the
-  setup is placed at, and the message names the Littrow angle to tilt the grating by.
+  source feeding it is aligned at, and the message names the Littrow angle to tilt the grating by.
 
-A component with nothing after it is drawn either way.
+A component with nothing after it only ends the axis there: the whole setup is drawn, and the graph
+frames that component red.
 
-## Which analyzer the view follows
+## Whose light the view draws
 
-Where a component ends up depends on the light that reaches it: an off-axis source, another
-alignment wavelength or another ambient medium all move it. The view therefore places the setup
-after one analyzer, and draws the optical axis and the rays of that same one.
+The components and the optical axis do not depend on an analyzer: each source places the setup at
+its own alignment wavelength, in the medium of the setup (see
+[Geometry → Component Placement](../concepts/geometry.md#component-placement)). An analyzer only
+decides the light the **Rays** show, and the view draws the light of one of them.
 
-- **Unless you choose one**, it follows the first analyzer whose light is rays — a ray trace or a
-  ghost focus analysis — and the first analyzer of all only when none has rays.
-- **An energy analysis** knows its light only as spectra. When the view follows one, each source is
-  placed at the center wavelength of its own spectrum, which is what decides where a grating or a
-  wedge sends the axis. It has no rays of its own, so **Rays** shows nothing while the view follows
-  it.
-- **To follow another**, click the analyzer's name at the left of the status line and pick one from
-  the list; the one followed is marked. The choice lasts while OPOSSUM runs but is not saved with the
-  model, and when the chosen analyzer is deleted, the view goes back to the default.
+- **Unless you choose one**, it draws the light of the first analyzer whose light is rays — a ray
+  trace or a ghost focus analysis — and names the first analyzer of all only when none has rays.
+- **An energy analysis** knows its light only as spectra and has no rays of its own, so **Rays**
+  shows nothing while the view draws its light.
+- **To draw another's**, click the analyzer's name at the left of the status line and pick one from
+  the list; the one drawn is marked. Only the rays change: the components stay where they are. The
+  choice lasts while OPOSSUM runs but is not saved with the model, and when the chosen analyzer is
+  deleted, the view goes back to the default.
 
 ## Light: the optical axis and the rays
 
@@ -124,8 +129,8 @@ components in front of it, placed in front of a component only after that compon
 axis there (see
 [Geometry → Sources in Front of a Component](../concepts/geometry.md#sources-in-front-of-a-component)).
 
-**The rays** (**Rays**, off by default) are the light of the sources as the analyzer the view
-follows defines it, traced through the setup like a ray trace does. They show what the axis alone
+**The rays** (**Rays**, off by default) are the light of the sources as the analyzer whose light the
+view draws defines it, traced through the setup like a ray trace does. They show what the axis alone
 cannot: how a bundle widens and focuses, where an optic shape clips it, where a beam splitter divides
 it, how a grating fans a spectrum out.
 
@@ -173,7 +178,7 @@ A few things to know about the rays:
 - **Only the primary path is drawn.** A ghost focus analyzer contributes its sources, but not its
   reflections.
 - **They need an analyzer whose light is rays.** An energy analysis has none of its own, and the
-  **Rays** entry shows nothing while the view follows one.
+  **Rays** entry shows nothing while the view draws its light.
 - **They cost a trace.** While Rays is on, every change to the model traces the sources again, and
   so does a new **max. rays** or a switch of how the spectrum is laid on the rays; the additive
   overlay and the opacity only change the picture. Turn Rays off when you do not need it; while it
@@ -206,6 +211,7 @@ Lines keep their width on screen however far you zoom in or out.
 | Click a component | Select it; a box is drawn snugly around it |
 | Click empty space | Clear the selection |
 | Click a gizmo axis | Snap the camera to look straight along that axis |
+| Click **Persp** / **Ortho** above the gizmo | Switch between perspective and orthographic projection |
 
 Dragging never selects, so orbiting past a component does not pick it up by accident. The optical
 table is not selectable: clicking it clears the selection, the same as clicking empty space. Neither
@@ -233,11 +239,70 @@ menu entries, so you can frame, reset and toggle without leaving the viewport:
 | `A` | Show or hide the orientation gizmo |
 | `B` | Show or hide the optical axis |
 | `L` | Show or hide the traced rays |
+| `O` | Switch between perspective and orthographic projection |
+| `G` | Show or hide the grid (orthographic projection only) |
+| `U` | Show or hide the rulers (orthographic projection only) |
 
 They act only while the viewport is focused, so the same letters typed in the graph or the properties
 sidebar are never caught by them. Only bare keys count: holding Ctrl, Cmd, Alt or Shift leaves them to
 whatever else the combination belongs to. `L` rather than `R` toggles the rays, because `R` is kept
 for resetting the camera. Each key is also shown beside its entry in the menu.
+
+## Perspective and orthographic projection
+
+The view starts in **perspective**, the way the eye sees: what is farther away looks smaller. That
+makes depth easy to read but lengths hard to compare. Two equal distances look different depending on
+how far they are from the camera, and parallel edges run together towards the back.
+
+In **orthographic** (parallel) projection, one length on screen stands for the same length in the
+setup everywhere in the picture, and parallel edges stay parallel. Click one of the gizmo's axes to
+look at the setup straight from above or from the side, and you can check by eye whether distances
+match, whether components line up, or whether a fold sits at the right height.
+
+There are three ways to switch between the two:
+
+- the small **Persp** / **Ortho** button above the orientation gizmo in the bottom-right corner of the
+  view, which moves down into the corner while the gizmo is hidden,
+- **Orthographic projection** / **Perspective projection** in the **3D View** menu,
+- `O` while the viewport is focused.
+
+The button names the projection that is on; the menu entry names the one a click switches to.
+
+Switching does not move the camera. Whatever sits at the point the camera orbits around keeps its size
+on screen, so only the depth changes: switch back and you see exactly what you saw before. Orbiting,
+zooming, panning, **Fit view**, **Reset camera**, the gizmo and clicking a component work the same in
+both projections. The projection is remembered like the menu's toggles.
+
+With **HDR environment** on, orthographic projection shows the plain background color behind the
+setup instead of the panorama, because a parallel view would only ever see one spot of it. Mirrors and
+glass still reflect the panorama.
+
+### Grid and rulers
+
+In orthographic projection the view can lay a **grid** over the picture and **rulers** along its top
+and left edges, so sizes and positions can be read off rather than guessed. Switch them on with
+**Show Grid** and **Show Rulers** in the **3D View** menu, or with `G` and `U` while the viewport is
+focused.
+
+- **The grid** has lines at round steps: 1, 2 or 5 times a power of ten, in meters. The step follows
+  the zoom, so a grid cell is always at least about 50 pixels wide, and the top-left corner of the
+  view shows the current step, for example **grid 20 mm**. The lines are counted from the world
+  origin, and the two lines through it are drawn a little brighter. Panning moves the grid along with
+  the setup, so a component stays on the line it sits on.
+- **The rulers** carry a tick and a label at every grid line, with or without the grid itself. All
+  labels are whole numbers in the unit shown in the box where the two rulers meet (**µm**, **mm** or
+  **m**, whichever suits the step). With the rulers on, that box replaces the step label in the
+  corner.
+
+Seen straight along a world axis — after clicking one of the gizmo's axes — the rulers show the world
+coordinates of the two other axes: a component at z = 250 mm sits on the line labeled 250. Each
+ruler counts the way the world axis it lies along points, so its numbers may grow to the left or
+downwards. In a tilted view the rulers still measure true lengths along the screen's edges, counted
+the same way from the origin, but no longer the coordinates of a single world axis.
+
+Grid and rulers exist only in orthographic projection. In perspective a length on screen holds at one
+depth only, so they are not drawn, their menu entries are greyed out and `G` and `U` do nothing. They
+keep their setting and come back with the next switch to orthographic.
 
 ## The status line
 
@@ -245,9 +310,9 @@ Above the picture the view keeps a single line about itself:
 
 | Part | Effect |
 | :--- | :--- |
-| **Analyzer name ▾** | The analyzer the view follows; click it to follow another |
+| **Analyzer name ▾** | The analyzer whose light the view draws; click it to draw another's |
 | **λ ▬▬ λ** | The false colors the rays are drawn in, from the shortest to the longest wavelength of the sources; shown while **Rays** is on and the sources hold several wavelengths |
-| Red message | Why nothing could be drawn: no source port, no analyzer, or where the optical axis ends |
+| Red message | Why nothing, or not all of the setup, could be drawn: no source port, or where the optical axis ends |
 | **N component(s) could not be drawn** | Click it for a list of them; pick one to go to it in the graph |
 | **N components** | How many components are drawn |
 
@@ -267,6 +332,9 @@ Everything else the view can be told sits in the **3D View** menu in the top nav
 | **Show / Hide Table** | Show or hide the optical table |
 | **Show / Hide HDR environment** | Put the shipped 360° panorama behind the setup and into mirrors and glass, or return to the background color and the calm horizon |
 | **Show / Hide World axes** | Show or hide the corner orientation gizmo |
+| **Orthographic projection / Perspective projection** | Switch to parallel projection, where lengths can be compared across the picture, or back to perspective (the default); see [Perspective and orthographic projection](#perspective-and-orthographic-projection) |
+| **Show / Hide Grid** | Show or hide a grid at round steps over the picture; orthographic projection only — see [Grid and rulers](#grid-and-rulers) |
+| **Show / Hide Rulers** | Show or hide rulers with labeled coordinates along the top and left edges; orthographic projection only |
 | **Show / Hide Optical axis** | Show or hide the optical axis |
 | **Show / Hide Rays** | Show or hide the traced rays of the analyzer's sources |
 | **Full spectrum at each ray position / Spread spectrum over ray positions** | Give every ray position the whole spectrum of its source, or spread the spectrum over the positions, one wavelength each (the default) |
@@ -275,23 +343,25 @@ Everything else the view can be told sits in the **3D View** menu in the top nav
 | **ray opacity** | How opaque the rays are drawn; the axis is always solid |
 
 See [Light: the optical axis and the rays](#light-the-optical-axis-and-the-rays) for what the last
-six do. Fit view, Reset camera, Table, World axes, Optical axis and Rays also carry a keyboard
-shortcut, shown beside the entry — see [Keyboard shortcuts](#keyboard-shortcuts).
+six do. Fit view, Reset camera, Table, World axes, the projection, Grid, Rulers, Optical axis and Rays
+also carry a keyboard shortcut, shown beside the entry — see [Keyboard shortcuts](#keyboard-shortcuts).
 
 Three things are worth knowing about the menu itself:
 
 - **It stays open while you change things.** A setup is usually judged by trying a few of these in a
   row — show the rays, fade them, then frame them — so the menu only closes on a click outside it.
   Each toggle's entry reads **Hide …** while what it switches is on and **Show …** while it is off, so
-  it always names what a click would do. The two entries that switch how the rays are drawn name the
-  way a click switches to instead.
-- **Everything below the first entry needs an open view** and is greyed out until there is one.
-- **What the view shows is remembered.** Close the view and open it again and the toggles, the ray
-  count, the opacity and the analyzer it follows are as you left them. The camera is not — see below.
+  it always names what a click would do. The projection entry and the two entries that switch how the
+  rays are drawn name the way a click switches to instead.
+- **Everything below the first entry needs an open view** and is greyed out until there is one. Grid
+  and Rulers need orthographic projection as well.
+- **What the view shows is remembered.** Close the view and open it again and the toggles, the
+  projection, the ray count, the opacity and the analyzer whose light it draws are as you left them. The camera
+  is not — see below.
 
 Refresh, Fit view, and Reset camera move the camera, and so does clicking a gizmo axis in the
-viewport. Table, World axes, Optical axis and Rays are visibility toggles and, like the two ways of
-drawing the rays, do not move the camera.
+viewport. Table, World axes, Grid, Rulers, Optical axis and Rays are visibility toggles and, like the
+projection and the two ways of drawing the rays, do not move the camera.
 Nothing that happens to the *model* moves it either — see below.
 
 ## When the view updates itself
@@ -305,7 +375,7 @@ Three things are worth knowing about how it updates:
 
 - **Only what changed is drawn again.** A component is fetched again only when its shape or its look
   changed, the optical axis and the rays only when they came out different. An edit that leaves the
-  picture as it was — an analyzer the view does not follow, marking a component as an amplifier, a
+  picture as it was — an analyzer whose light the view does not draw, marking a component as an amplifier, a
   pump scenario — redraws nothing. While **Rays** is on, every edit still costs a trace to find that
   out, and a source whose rays start at random points comes out different on every trace, so its
   rays are drawn anew each time.
@@ -363,7 +433,9 @@ so a mirror stands out against what lies behind it instead of vanishing into it.
 With **HDR environment** in the 3D View menu, a 360° panorama shipped with OPOSSUM takes the place of
 both: it stands behind the setup, and it is what mirrors, gratings and glass reflect, bright spots in
 it included. The table still fades into the plain background color at its edge, so against the
-panorama its rim shows.
+panorama its rim shows. In orthographic projection the plain background color returns behind the
+setup, while mirrors and glass keep reflecting the panorama; see
+[Perspective and orthographic projection](#perspective-and-orthographic-projection).
 
 ## The optical table and orientation
 
@@ -381,4 +453,5 @@ show. Show or hide it with the **Table** entry in the **3D View** menu.
 In the bottom-right corner of the view a small **orientation gizmo** shows which way x, y, and z
 point. It keeps you from losing your bearings while orbiting. Click one of its axes to snap the camera
 to look straight along that direction; show or hide it with the **World axes** entry in the **3D
-View** menu.
+View** menu. The small **Persp** / **Ortho** button just above it switches the projection; see
+[Perspective and orthographic projection](#perspective-and-orthographic-projection).

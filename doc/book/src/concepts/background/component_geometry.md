@@ -158,7 +158,8 @@ A face reaches into a bore as well: only its edge ends it.
 Only the optic shape of a bored mirror has a bore; the validator of every other optic shape refuses one
 (`Validator::OpticShape`). A bore is a prism along its own axis (`Bore::axis`): its shape is the cross section across
 that axis, and its center is where the axis crosses the plane of the outline. Untilted, it runs along the z axis of
-the rim.
+the rim; its tilt leans it by an angle towards a direction in the plane of the outline (`Bore::with_tilt`), turning
+it about the line in that plane square to the direction.
 
 - **Hit test.** The bore lies within the component, it only holds no material. A ray through it meets the face, and
   `Geometry::intersect` returns a `SurfaceHit` that is not on the material (`SurfaceHit::on_material`) and is not
@@ -177,6 +178,11 @@ the rim.
 - **Axis.** The transmitted axis starts anew (`Ray::restart_at`, which clears its position history) at the center of
   the bore on the entry face (`Rim::bore_center_on`). From there it runs parallel to the arriving axis to the exit
   face.
+- **Entrance.** Light at `through_bore`, on the rear face, only passes the bore, so the axis enters there along the
+  bore: `BoredMirror::axis_entrance_frame` takes the centers of the bore on the rear and on the front face
+  (`Rim::bore_center_on`) and looks from the first towards the second, turned and shifted by the alignment of the
+  node. The axis thus arrives exactly where the transmitted axis starts anew. A port on the front face keeps the
+  identity frame.
 - **Drawing.** The core states where the bore meets each face (`Bore::placed`, `Bore::meeting`) and how the face lies
   there (`SurfacePlacement::above`). From that, `opossum_scene` meshes each face over the outline where the bore meets
   it (`OutlineMesh::on`) and draws the wall of the bore between those two rings along the axis of the bore
@@ -228,9 +234,8 @@ every valid ray:
 2. At a hit, the *surface effect* acts on the ray (`SurfaceEffect::act_at`): it moves the ray to the hit, lets it
    continue as the transmitted part and returns a reflected part, if any. The effect calls the physics of a single
    ray, which needs nothing geometric any more.
-3. The effect acts on the helper rays of the ray as well, each where it hits the face; a helper ray that misses
-   follows the missed-surface strategy like any ray.
-4. Once every ray is answered, the optic surface of the face records the hits in its hit map.
+3. Once every ray is answered, the optic surface of the face records the hits in its hit map: where each ray hit and
+   the energy it brought.
 
 What a surface does is one effect per kind of surface. Each lives next to the type that defines it, so a new one does
 not touch the loop:
@@ -299,9 +304,10 @@ the geometry, it is rebuilt with it; the inversion stays empty until the medium 
 | Placing the node (alignment run, absolute position) | yes |
 | Changing the alignment (decenter, tilt) | yes |
 | Changing the coating or LIDT of a surface through `set_coating` or `set_lidt` | yes |
+| Changing the optic shape through `set_optic_shape` | yes |
 | Start of a ray-trace or ghost-focus analysis | yes, for every node |
 | Preparing the medium of a volume node | yes |
-| Changing any other property (curvature, thickness, optic shape, a surface property in the GUI, ...) | **no** |
+| Changing any property through `set_property` or the GUI (curvature, thickness, optic shape, a surface property, ...) | **no** |
 | Inverting a node | no, nothing to rebuild |
 
 A property change does not rebuild anything. For that reason, every analysis that traces rays first rebuilds all
@@ -377,23 +383,29 @@ circle, material)` and returns it as `Geometry::Extruded`.
 axis as its frame and wraps each face in an optic surface with the default coating and LIDT; for a lens the axis is
 the identity.
 
-**Step 2: place.** `RayTracingAnalyzer::analyze` (`analyzers/raytrace.rs`) first calls `NodeGroup::rebuild_surfaces`.
-It then calls `calc_node_positions` with `RayTraceConfig::for_positioning`. Placing a model for the 3D view
-(`OpmDocument::placed_scenery`) rebuilds the surfaces of its copy the same way, since an edit in the GUI writes a
+**Step 2: place.** Before the first analyzer whose light is rays, `OpmDocument::analyze` (`opm_document/analysis.rs`)
+places the model once with `NodeGroup::reposition`: it clears the cached positions, calls
+`NodeGroup::rebuild_surfaces` and then `calc_node_positions` with `OpmDocument::positioning_config`, the medium of the
+document made `RayTraceConfig::for_positioning`. The positioning the backend runs on every change of the model
+(`OpmDocument::run_positioning`) does the same on a copy, since an edit in the GUI writes a
 position or a property into a node without rebuilding them. The run visits the nodes in a topological order that takes
 ordinary nodes before references and nodes no axis reaches last (`PlacingOrder` in
 `nodes/node_group/optic_graph/raytrace.rs`); it marks every connection whose distance places a node
-(`LightFlow::placed_by_distance`). A node no axis reaches is put back and, once every other node was visited, placed
-in front of what it feeds, back to front: a node light passes through by its own response to the axis
-(`OpticGraph::axis_response` sends the axis through a copy of the node at the origin, alignment included), a source
-by the face of its output port. The nodes put back are then traced front to back. For the lens,
-`OpticGraph::set_node_isometry` (`nodes/node_group/optic_graph/analysis.rs`) does the following:
+(`LightFlow::placed_by_distance`). A node no axis reaches is deferred and, once every other node was visited, placed
+in front of what it feeds, back to front (`OpticGraph::place_nodes_back_to_front`): a node light passes through by its
+own response to the axis (`OpticGraph::axis_response` sends the axis through a copy of the node at the origin,
+alignment included), a source by the face of its output port. The deferred nodes are then traced front to back. Where
+handling a node fails, the run notes a `PositioningStop` with the reason (`OpticGraph::stop_at`): the stop ends the run
+if it leaves nodes unplaced, otherwise only the axis through that node; `PositioningRun::stops` and
+`PositioningRun::marks` hand the stops on to the editor. For the lens, `OpticGraph::set_node_isometry`
+(`nodes/node_group/optic_graph/analysis.rs`) does the following:
 
 1. It propagates the axis ray by the 100 mm of the connection.
 2. It turns the ray into a frame, `world_frame`.
 3. It computes `node_iso = world_frame ∘ entrance_frame⁻¹`. The entrance frame
    (`AnalysisRayTrace::axis_entrance_frame`) is the identity for every node except the second input of a beam
-   splitter. Here `node_iso` is therefore a translation by (0, 0, 100 mm).
+   splitter, mirrored on its plane, and the `through_bore` input of a bored mirror, along its bore (see
+   [Bores](#bores)). Here `node_iso` is therefore a translation by (0, 0, 100 mm).
 4. It stores the result through `OpticNode::set_positioning(NodePositioning::Automatic(..))`, which calls
    `update_surfaces`.
 
@@ -522,8 +534,8 @@ volume helper nor the single-surface helper:
 2. It calls `interact_with_rays(face, &mut rays, &Refraction(None), ReflectedPart::Main, missed strategy)` on its
    runtime geometry directly, with the face under its input port (`face_of_port`): a passive surface whose
    reflected part is the intended beam.
-3. It emits only the reflected bundle at the output port. Outside the alignment run it first drops rays below the
-   energy threshold.
+3. It calls `drop_weak_rays`, which drops the reflected rays below the energy threshold, except in the alignment run,
+   and warns about the light lost at the mirror. Then it emits only the reflected bundle at the output port.
 
 A ray that misses the mirror is lost in every analysis, because only reflected light leaves it. In the alignment run
 the next node is placed along the reflected axis. If the axis misses the mirror, the run stops with an error that
@@ -562,21 +574,24 @@ in `opossum_backend/src/document.rs` answers "not found" for a node that is not 
 | Node | What differs |
 |---|---|
 | Parabolic mirror | `Geometry::surface` with an axis other than the identity. The node sits where the chief ray hits the mirror. `calc_off_axis_frames` returns two frames: the frame of the parent parabola's axis through the node, in which the optic shape is measured, and the vertex of the parent parabola, stated in that frame. |
-| Beam splitter | One plane, face 0, under four port names: its surface ports put `input_1` and `input_2` and the outputs `out1_trans1_refl2` and `out2_trans2_refl1` all on `SurfaceGeometry::FACE`, so all four share the one optic surface, and declare that face splitting, so its `surface` takes only a `Separator`. Its analysis addresses the ports by name itself and splits with `Refraction(None)` and `ReflectedPart::Branch`, so the coating of its `surface` is the split (by default a `Separator` of 50 %). Its positioning splits the axis with `SplittingConfig::Ratio(0.5)` as the effect, whatever the coating. The second input enters mirrored on the plane (`axis_entrance_frame`). |
-| Bored mirror | `Geometry::singlet` with a flat rear face: an `Extruded` plate whose outline has a bore. Its surface ports put `input_1` and `out2_trans2_refl1` on the front face and `input_2` and `out1_trans1_refl2` on the rear face, and declare no face splitting. Ray tracing, positioning and ghost focus are those of the beam splitter (`Splitter`), with the bore deciding what passes (see [Bores](#bores)). Its energy analysis is an error. |
+| Beam splitter | One plane, face 0, under four port names: its surface ports put `input_1` and `input_2` and the outputs `out1_trans1_refl2` and `out2_trans2_refl1` all on `SurfaceGeometry::FACE`, so all four share the one optic surface, and declare that face splitting, so its `surface` takes only a `Separator`. Its analysis (`Splitter` in `nodes/splitter.rs`) takes the ports in the order its surface ports declare them and splits with `Refraction(None)` and `ReflectedPart::Branch`, so the coating of its `surface` is the split (by default a `Separator` of 50 %). Its positioning splits the axis with `SplittingConfig::Ratio(0.5)` as the effect, whatever the coating. The second input enters mirrored on the plane (`axis_entrance_frame`). |
+| Bored mirror | `Geometry::singlet` with a flat rear face: an `Extruded` plate whose outline has a bore. Its surface ports put the inputs `mirror` and `through_bore` on the front and the rear face and the outputs `behind` and `in_front` on the rear and the front face, and declare no face splitting. Ray tracing, positioning and ghost focus are those of the beam splitter (`Splitter`), with the bore deciding what passes, except that the axis enters `through_bore` along the bore (see [Bores](#bores)). Its energy analysis is an error. |
 | Detectors | `Geometry::detector` gives the extent window. A window is no edge: the face reaches everywhere, so all light passes. `SurfaceHit::recorded` decides which hit points are recorded, and `record_within_window` cuts the recorded light to the window of the geometry. With an open optic shape there is no window, and everything is recorded. |
-| Ideal filter, paraxial surface | `Geometry::plane`. Their effects (`FilterType`, `ParaxialLens`) attenuate or deflect at the hit, so a ray or helper ray that misses is neither. The paraxial surface may be unbounded. |
+| Ideal filter, paraxial surface | `Geometry::plane`. Their effects (`FilterType`, `ParaxialLens`) attenuate or deflect at the hit, so a ray that misses is neither. The paraxial surface may be unbounded. |
 | Grating | `Geometry::plane`. Its effect, `Diffraction`, sends the whole energy into one order, and the diffracted part is the intended beam (`ReflectedPart::Main`), like the reflection of a mirror. |
 | Source, dummy, ray propagation visualizer | `Geometry::plane`. Source and visualizer are unbounded. A dummy is bounded only if it is given an optic shape, and then acts as an iris. None of them has an appearance, so none is drawn. A source declares only `output_1`. |
 | Group, reference | `create_geometry()` returns `None`, the surface ports are `SurfacePorts::NONE`, and `update_surfaces` does nothing. The nodes inside a group have their own geometry. A reference is traced through the node it refers to. |
 
 ### One analysis run, in order
 
-A ray-tracing analysis (`RayTracingAnalyzer::analyze`) runs these steps:
+A ray-tracing analysis runs these steps. The first two place the model; `OpmDocument::analyze` runs them once
+through `NodeGroup::reposition`, before the first analyzer whose light is rays, so every analyzer traces the same
+placement. `RayTracingAnalyzer::analyze` runs the rest (`trace_positioned`).
 
 1. `NodeGroup::rebuild_surfaces` calls `update_surfaces` on every node, recursing into groups, so the trace sees the
    properties as they are now.
-2. `calc_node_positions` runs with `RayTraceConfig::for_positioning`:
+2. `calc_node_positions` runs with `OpmDocument::positioning_config`, the medium of the document made
+   `RayTraceConfig::for_positioning`; each source port sends the axis at its own alignment wavelength:
    - the missed-surface strategy is fixed to `Stop`;
    - `positioning_run` is true, so there is no energy threshold and no medium;
    - every node that gets placed rebuilds its surfaces through `set_positioning`;
@@ -586,9 +601,8 @@ A ray-tracing analysis (`RayTracingAnalyzer::analyze`) runs these steps:
    model needs one (see Example 1, Step 4).
 5. `AnalysisRayTrace::analyze` performs the trace itself.
 
-A ghost-focus analysis (`GhostFocusAnalyzer::analyze`, `analyzers/ghostfocus/analyzer.rs`) runs the same first four
-steps. Its alignment run uses `AnalyzerType::positioning_config`: a plain ray-trace configuration with the
-analysis's sources. Then the bounce passes follow:
+A ghost-focus analysis (`GhostFocusAnalyzer::analyze`, `analyzers/ghostfocus/analyzer.rs`) traces the same
+placement and runs steps 3 and 4 itself. Then the bounce passes follow:
 
 - Even passes run forward.
 - Odd passes run with the scenery inverted. `OpticGraph::analyze_ghostfocus` then reverses the graph for the pass

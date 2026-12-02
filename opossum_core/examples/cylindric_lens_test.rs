@@ -2,8 +2,7 @@ use nalgebra::Vector3;
 use opossum_core::{
     analyzers::energy::EnergyConfig,
     apertures::{CircleShape, RectangleShape},
-    core_optics::NodeAttrExt,
-    geometry::body::OPTIC_SHAPE,
+    core_optics::OpticNodeExt,
     nodes::round_collimated_ray_builder,
     prelude::*,
 };
@@ -20,10 +19,7 @@ fn main() -> OpmResult<()> {
         RefrIndexConst::new(1.5068)?,
     )?;
     // A 2-inch lens, large enough for the beam of 20 mm radius.
-    lens.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(25.4))?).into(),
-    )?;
+    lens.set_optic_shape(CircleShape::new(millimeter!(25.4))?)?;
     let lens = lens.with_tilt(degree!(0.0, 0.0, 45.0))?;
     let l1 = scenery.add_node(lens)?;
     let det = scenery.add_node(RayPropagationVisualizer::new(
@@ -33,10 +29,10 @@ fn main() -> OpmResult<()> {
     // The beam reaches the detectors up to 16 mm off their center: they are 40 mm square.
     let window: OpticShape = RectangleShape::new(millimeter!(40.0), millimeter!(40.0))?.into();
     let mut spot_diagram = SpotDiagram::default();
-    spot_diagram.set_property(OPTIC_SHAPE, window.clone().into())?;
+    spot_diagram.set_optic_shape(window.clone())?;
     let det2 = scenery.add_node(spot_diagram)?;
     let mut energy_meter = EnergyMeter::default();
-    energy_meter.set_property(OPTIC_SHAPE, window.into())?;
+    energy_meter.set_optic_shape(window)?;
     let det3 = scenery.add_node(energy_meter)?;
     scenery.connect_nodes(src, "output_1", l1, "input_1", millimeter!(50.0))?;
     scenery.connect_nodes(l1, "output_1", det, "input_1", millimeter!(100.0))?;

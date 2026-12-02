@@ -3,7 +3,6 @@
 
 use std::any::Any;
 
-use log::warn;
 use nalgebra::Point3;
 use uom::si::f64::{Angle, Length};
 use uuid::Uuid;
@@ -50,18 +49,21 @@ pub trait OpticNodeAny {
 /// This is the basic trait that must be implemented by all concrete optical components.
 pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
     /// Sets the apodization warning on nodes that have that attribute.
-    fn set_apodization_warning(&mut self, _apodized: bool) {
-        warn!(
-            "\"set_apodization_warning\" is not implemented for '{}' ({})",
-            self.name(),
-            self.node_type()
-        );
-    }
+    ///
+    /// Only detectors report it; every other node ignores it.
+    fn set_apodization_warning(&mut self, _apodized: bool) {}
 
     /// Hook to store light data during analysis.
     ///
     /// Overridden by detector nodes to capture passing light data for reports.
     fn set_light_data(&mut self, _ld: Option<LightData>) {}
+
+    /// Whether this node computes a fluence map that follows the ray tubes of the sources (see
+    /// [`RayMesh`](crate::light::RayMesh)). A ray tracing analysis has its sources span them only
+    /// for a model with such a node.
+    fn needs_ray_tubes(&self) -> bool {
+        false
+    }
 
     /// Sets the 3D positioning strategy of this optical node and updates optical surfaces.
     ///
@@ -86,10 +88,11 @@ pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
         self.update_surfaces()
     }
 
-    /// Resets internal data: the captured light data, the caches and hit maps of the optic surfaces
-    /// and the inversion in the body of the runtime geometry.
+    /// Resets internal data: the captured light data, the apodization warning, the caches and hit
+    /// maps of the optic surfaces and the inversion in the body of the runtime geometry.
     fn reset_data(&mut self) {
         self.set_light_data(None);
+        self.set_apodization_warning(false);
         self.reset_optic_surfaces();
         if let Some(body) = self
             .node_attr_mut()
@@ -243,10 +246,12 @@ pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
         None
     }
 
-    /// Reads a vector of related raw residuals (e.g., individual ray OPDs or spot deviations).
-    /// Defaults to wrapping a single scalar metric if not overridden.
-    fn read_observable_vector(&self, metric_name: &str) -> Option<Vec<f64>> {
-        self.read_observable(metric_name).map(|val| vec![val])
+    /// Reads a vector of related raw residuals (e.g., individual ray OPDs or spot deviations),
+    /// one per ray, for a least-squares optimization.
+    /// Returns `None` for a metric without a vector form, which is every metric unless
+    /// overridden.
+    fn read_observable_vector(&self, _metric_name: &str) -> Option<Vec<f64>> {
+        None
     }
     /// Returns an [`OpticNode`] dowcasted to an [`EdgeThickness`] trait object
     /// if possible.

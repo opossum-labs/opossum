@@ -2,62 +2,64 @@
 //! Module for handling optical rays
 use std::{f64::consts::PI, fmt::Display};
 
-use nalgebra::{MatrixXx3, Point3, Rotation3, Vector3, vector};
+use nalgebra::{MatrixXx3, Point3, Rotation3, Unit, Vector3, vector};
 use num_traits::{ToPrimitive, Zero};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uom::si::{
     energy::joule,
-    f64::{Energy, Length, Ratio},
+    f64::{Energy, Length},
     length::{meter, nanometer},
 };
 
 use crate::{
     coatings::{Coating, SplittingConfig},
-    core_optics::hit_map::rays_hit_map::{EnergyHitPoint, FluenceHitPoint, HitPoint},
+    core_optics::hit_map::rays_hit_map::HitPoint,
     error::{OpmResult, OpossumError},
     geometry::SurfaceHit,
     joule,
-    light::{FluenceRays, Rays},
+    light::RaySource,
     meter,
-    nodes::{FilterType, fluence_detector::Fluence},
+    nodes::FilterType,
     percent,
+    types::{SiScalarSchema, Vector3Schema},
     utils::{geom_transformation::Isometry, math_utils::distance_3d_point},
 };
-
 ///Struct that contains all information about an optical ray
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
 pub struct Ray {
     /// Current position of the ray in 3D space.
+    #[schemars(with = "Vector3Schema")]
     pos: Point3<Length>,
     /// History of positions traversed by the ray.
+    #[schemars(with = "Vec<Vector3Schema>")]
     pos_hist: Vec<Point3<Length>>,
     /// Current propagation direction of the ray (as a normalized direction cosine vector).
+    #[schemars(with = "Vector3Schema")]
     dir: Vector3<f64>,
     /// Up direction carried while placing nodes. It decides how a node is turned about the ray
     /// and turns with the ray at every surface. Only the optical axis of a positioning run has one.
     #[serde(skip)]
     up_direction: Option<Vector3<f64>>,
-    // pol: Vector2<Complex<f64>>, // Polarization vector (Jones vector), currently unused.
     /// Energy carried by the ray.
+    #[schemars(with = "SiScalarSchema")]
     e: Energy,
     /// Wavelength of the ray
+    #[schemars(with = "SiScalarSchema")]
     wvl: Length,
     /// Number of times the ray has bounced (reflected). Used as stop criterion.
     number_of_bounces: usize,
-    /// Number of times the ray has refracted. Used as stop criterion.
-    number_of_refractions: usize,
     /// Indicates whether the ray is allowed to propagate further.
     valid: bool,
     /// Total optical path length traversed by the ray.
+    #[schemars(with = "SiScalarSchema")]
     path_length: Length,
     /// Refractive index of the medium in which the ray is propagating.
     refractive_index: f64,
-    /// Helper rays used for fluence or wavefront calculations.
-    helper_rays: Option<FluenceRays>,
-    /// Indicates if this is a helper ray (true) or a primary ray (false).
-    ///
-    /// This is currently a workaround until a new separate helper ray struct is available.
-    is_helper: bool,
+    /// Where this ray stands in the ray tubes of its source, if a fluence map follows them (see
+    /// [`RayMesh`](crate::light::RayMesh)). Not written to file.
+    #[serde(skip)]
+    source: Option<RaySource>,
 }
 impl Ray {
     /// Creates a new [`Ray`] with the specified position, direction, wavelength, and energy.
@@ -95,77 +97,19 @@ impl Ray {
             path_length: Length::zero(),
             refractive_index: 1.0,
             number_of_bounces: 0,
-            number_of_refractions: 0,
             valid: true,
-            helper_rays: None,
-            is_helper: false,
+            source: None,
         })
     }
 
-    /// Marks the ray as a helper ray if `is_helper` is true.
-    ///
-    /// Helper rays are used for fluence or wavefront calculations.
-    pub const fn set_is_helper(&mut self, is_helper: bool) {
-        self.is_helper = is_helper;
-    }
-    /// Creates a new collimated ray with three additional helper rays for fluence calculations.
-    ///
-    /// The ray is horizontally polarized and collinear with the z-axis (optical axis).
-    ///
-    /// # Errors
-    ///
-    /// This function returns an error if:
-    /// - The given wavelength is <= 0.0, `NaN`, or infinite.
-    /// - The given energy is < 0.0, `NaN`, or infinite.
-    pub fn new_collimated_w_fluence_helper(
-        position: Point3<Length>,
-        wave_length: Length,
-        energy: Energy,
-        init_fluence: Fluence,
-    ) -> OpmResult<Self> {
-        let mut ray = Self::new(position, Vector3::z(), wave_length, energy)?;
-        ray.helper_rays = Some(FluenceRays::new(&ray, init_fluence)?);
-        Ok(ray)
-    }
-
-    /// Calculates the fluence of this [`Ray`] using its helper rays.
-    ///
-    /// Returns `Some(Fluence)` if successful, or `None` if helper rays are not available or incomplete.
+    /// Returns where this [`Ray`] stands in the ray tubes of its source, if its source spans them.
     #[must_use]
-    pub fn helper_ray_fluence(&self) -> Option<Fluence> {
-        self.helper_rays.as_ref().and_then(|fluence| {
-            let rays = fluence.rays();
-            if let (Some(ray0), Some(ray1), Some(ray2)) = (
-                rays.get_ray_by_idx(0),
-                rays.get_ray_by_idx(1),
-                rays.get_ray_by_idx(2),
-            ) {
-                let ray0_pos = ray0.position();
-                let ray1_pos = ray1.position();
-                let ray2_pos = ray2.position();
-
-                let ab = ray0_pos - ray1_pos;
-                let ac = ray0_pos - ray2_pos;
-
-                let area = 0.5
-                    * ((ab.y * ac.z - ab.z * ac.y) * (ab.y * ac.z - ab.z * ac.y)
-                        + (ab.z * ac.x - ab.x * ac.z) * (ab.z * ac.x - ab.x * ac.z)
-                        + (ab.x * ac.y - ab.y * ac.x) * (ab.x * ac.y - ab.y * ac.x))
-                        .sqrt();
-                let new_fluence = *fluence.effective_energy() / area;
-                Some(new_fluence)
-            } else {
-                None
-            }
-        })
+    pub const fn source(&self) -> Option<&RaySource> {
+        self.source.as_ref()
     }
-
-    /// Returns an optional mutable reference to the helper [`Rays`]
-    #[must_use]
-    pub fn helper_rays_mut(&mut self) -> Option<&mut Rays> {
-        self.helper_rays
-            .as_mut()
-            .map(super::rays::FluenceRays::rays_mut)
+    /// Sets where this [`Ray`] stands in the ray tubes of its source.
+    pub(crate) fn set_source(&mut self, source: RaySource) {
+        self.source = Some(source);
     }
 
     /// Create a new collimated ray.
@@ -239,16 +183,24 @@ impl Ray {
     /// Turns this [`Ray`] into a new direction, turning the up direction it carries along.
     ///
     /// The up direction follows the smallest rotation that takes the old direction into the new
-    /// one. A ray sent straight back keeps its up direction, since no such rotation exists.
+    /// one. Directions that differ by rounding alone count as the same or as opposite ones, and
+    /// for those the up direction stays as it is: a ray sent straight back has no such rotation.
     ///
     /// # Arguments
     ///
     /// * `dir` - the new direction.
     fn turn_to(&mut self, dir: Vector3<f64>) {
-        if let Some(up_direction) = self.up_direction.as_mut()
-            && let Some(rotation) = Rotation3::rotation_between(&self.dir, &dir)
-        {
-            *up_direction = rotation.transform_vector(up_direction);
+        // The sine of the angle below which two directions count as collinear.
+        const COLLINEAR: f64 = 1e-9;
+        if let Some(up_direction) = self.up_direction.as_mut() {
+            let (from, to) = (self.dir.normalize(), dir.normalize());
+            let axis = from.cross(&to);
+            // `atan2` stays finite where the `acos` of a dot product rounded past 1 does not.
+            let angle = axis.norm().atan2(from.dot(&to));
+            if let Some(axis) = Unit::try_new(axis, COLLINEAR) {
+                *up_direction =
+                    Rotation3::from_axis_angle(&axis, angle).transform_vector(up_direction);
+            }
         }
         self.dir = dir;
     }
@@ -473,7 +425,6 @@ impl Ray {
             .mul_add(self.pos.x.value, self.pos.y.value * self.pos.y.value);
         let f_square = (focal_length * focal_length).value;
         self.path_length -= meter!((r_square + f_square).sqrt()) - focal_length.abs();
-        self.number_of_refractions += 1;
         //back to original position
         self.pos = iso.transform_point(&self.pos);
         self.turn_to(iso.transform_vector_f64(&dir).normalize());
@@ -624,35 +575,13 @@ impl Ray {
         reflected_ray.e = input_energy * reflectivity;
         reflected_ray.number_of_bounces += 1;
         self.refractive_index = n_refri_2;
-        if n2.is_some() {
-            self.number_of_refractions += 1;
-        }
-        let mut generated_hit_point = None;
         // A detector records no hit outside its window.
-        if self.helper_rays.is_none() && !self.is_helper {
-            if hit.recorded() {
-                generated_hit_point = Some(HitPoint::Energy(EnergyHitPoint::new(
-                    hit.local_point(),
-                    input_energy,
-                )?));
-            }
-        } else if let Some(helper_fluence) = &self.helper_ray_fluence() {
-            if hit.recorded() {
-                generated_hit_point = Some(HitPoint::Fluence(FluenceHitPoint::new(
-                    hit.local_point(),
-                    *helper_fluence,
-                )?));
-            }
-            self.change_helper_fluence_by_factor(percent!(100.0) - reflectivity)?;
-            reflected_ray.change_helper_fluence_by_factor(reflectivity)?;
-        }
+        let generated_hit_point = if hit.recorded() {
+            Some(HitPoint::new(hit.local_point(), input_energy)?)
+        } else {
+            None
+        };
         Ok((Some(reflected_ray), generated_hit_point))
-    }
-
-    fn change_helper_fluence_by_factor(&mut self, factor: Ratio) -> OpmResult<()> {
-        self.helper_rays.as_mut().map_or(Ok(()), |helper_rays| {
-            helper_rays.change_effective_energy_by_factor(factor)
-        })
     }
     /// Attenuate a ray's energy by a given filter.
     ///
@@ -770,11 +699,6 @@ impl Ray {
     pub const fn number_of_bounces(&self) -> usize {
         self.number_of_bounces
     }
-    /// Returns the number of refractions of this [`Ray`].
-    #[must_use]
-    pub const fn number_of_refractions(&self) -> usize {
-        self.number_of_refractions
-    }
     /// define the up-direction of a ray which is needed to create an isometry from this ray.
     /// This function should only be used during the node positioning process, and only for source nodes
     #[must_use]
@@ -821,7 +745,6 @@ impl Display for Ray {
 mod test {
     use super::*;
     use crate::{
-        J_per_cm2,
         coatings::{CoatingConstantR, IdealAR},
         degree,
         geometry::{Face, Geometry, SurfaceGeometry, SurfaceShape},
@@ -855,7 +778,6 @@ mod test {
         assert_eq!(ray.pos_hist.len(), 0);
         assert!(ray.valid);
         assert_eq!(ray.number_of_bounces, 0);
-        assert_eq!(ray.number_of_refractions, 0);
         assert!(Ray::new(pos, dir, nanometer!(0.0), e).is_err());
         assert!(Ray::new(pos, dir, nanometer!(-10.0), e).is_err());
         assert!(Ray::new(pos, dir, nanometer!(f64::NAN), e).is_err());
@@ -971,7 +893,6 @@ mod test {
         assert_eq!(ray.wavelength(), wvl);
         assert_eq!(ray.energy(), energy);
         assert_eq!(ray.number_of_bounces(), 0);
-        assert_eq!(ray.number_of_refractions(), 0);
         assert_eq!(ray.dir, Vector3::z());
         assert_eq!(ray.position(), millimeter!(0., 0., 2.0));
         assert_eq!(ray.path_length(), millimeter!(2.0));
@@ -1023,7 +944,6 @@ mod test {
         assert_eq!(ray.energy(), energy);
         assert_eq!(ray.dir, Vector3::z());
         assert_eq!(ray.number_of_bounces(), 0);
-        assert_eq!(ray.number_of_refractions(), 0);
         assert_eq!(ray.position(), millimeter!(0., 0., 1.));
         assert_eq!(ray.path_length(), millimeter!(2.0));
         Ok(())
@@ -1065,10 +985,6 @@ mod test {
         assert_eq!(refracted_ray.e, e);
         assert_eq!(refracted_ray.wvl, wvl);
         assert_eq!(refracted_ray.number_of_bounces(), ray.number_of_bounces());
-        assert_eq!(
-            refracted_ray.number_of_refractions(),
-            ray.number_of_refractions() + 1
-        );
         assert_eq!(refracted_ray.path_length, Length::zero());
 
         let mut refracted_ray = ray.clone();
@@ -1078,10 +994,6 @@ mod test {
         assert_eq!(refracted_ray.e, e);
         assert_eq!(refracted_ray.wvl, wvl);
         assert_eq!(refracted_ray.number_of_bounces(), ray.number_of_bounces());
-        assert_eq!(
-            refracted_ray.number_of_refractions(),
-            ray.number_of_refractions() + 1
-        );
         assert_eq!(refracted_ray.path_length, Length::zero());
         Ok(())
     }
@@ -1180,7 +1092,6 @@ mod test {
         assert_eq!(ray.pos_hist, vec![millimeter!(0., 0., 0.)]);
         assert_eq!(ray.path_length(), plane_z_pos);
         assert_eq!(ray.number_of_bounces(), 0);
-        assert_eq!(ray.number_of_refractions(), 1);
         assert_eq!(ray.energy(), (percent!(100.0) - reflectivity) * e);
 
         // reflected ray
@@ -1190,7 +1101,6 @@ mod test {
         assert_eq!(reflected_ray.pos_hist, vec![millimeter!(0., 0., 0.)]);
         assert_eq!(reflected_ray.path_length(), plane_z_pos);
         assert_eq!(reflected_ray.number_of_bounces(), 1);
-        assert_eq!(reflected_ray.number_of_refractions(), 0);
         assert_eq!(reflected_ray.energy(), reflectivity * e);
 
         let position = millimeter!(0., 1., 0.);
@@ -1200,7 +1110,6 @@ mod test {
         assert_eq!(ray.dir, Vector3::z());
         assert_eq!(ray.path_length, plane_z_pos);
         assert_eq!(ray.number_of_bounces(), 0);
-        assert_eq!(ray.number_of_refractions(), 1);
         Ok(())
     }
     /// A hit on a curved face is recorded at its position across the face's own axis: a ray along
@@ -1231,7 +1140,7 @@ mod test {
             .intersect(Extruded::FRONT, &ray)
             .ok_or_else(|| OpossumError::Other("the ray missed the lens".into()))?;
         let (_, hit) = ray.refract_at(&surface_hit, &IdealAR, Some(1.5))?;
-        let Some(HitPoint::Energy(hit)) = hit else {
+        let Some(hit) = hit else {
             return Err(OpossumError::Other("the ray left no energy hit".into()));
         };
         assert_abs_diff_eq!(hit.position().x.get::<millimeter>(), 3.0, epsilon = 1e-9);
@@ -1334,7 +1243,6 @@ mod test {
         let mut ray = Ray::new(position, direction, wvl, e)?;
         refract_on_plane(&mut ray, isometry, &coating, Some(1.5))?;
         assert_eq!(ray.number_of_bounces(), 0);
-        assert_eq!(ray.number_of_refractions(), 1);
         assert_eq!(ray.pos, millimeter!(0., 10., 10.));
         assert_eq!(ray.dir[0], 0.0);
         assert_abs_diff_eq!(ray.dir[1], 0.4714045207910317);
@@ -1720,6 +1628,37 @@ mod test {
         assert_turned(-Vector3::x(), Vector3::y());
         Ok(())
     }
+    /// Directions that differ by rounding alone - a ray through the center of a ball lens meets
+    /// every face head on - leave the up direction as it was, whether the ray goes on or is sent
+    /// back. Their dot product rounds past 1, which used to turn the up direction into NaN.
+    #[test]
+    fn turn_to_keeps_the_up_direction_through_rounding_noise() -> OpmResult<()> {
+        let from = vector![
+            -0.1830127018922193,
+            -0.18301270189221933,
+            -0.9659258262890684
+        ];
+        let up = vector![
+            -0.03406905672867731,
+            0.9831105486902831,
+            -0.17981364916910095
+        ];
+        for to in [
+            vector![
+                -0.18301270189223545,
+                -0.18301270189222718,
+                -0.9659258262890638
+            ],
+            vector![0.18301270189230562, 0.1830127018922614, 0.9659258262890438],
+        ] {
+            let mut ray = Ray::new(meter!(0., 0., 0.), from, nanometer!(1000.), joule!(1.))?;
+            ray.dir = from;
+            ray.set_up_direction(up);
+            ray.turn_to(to);
+            assert_relative_eq!(ray.up_direction.unwrap(), up, epsilon = 1e-9);
+        }
+        Ok(())
+    }
     /// A ray places a node looking along the ray, its y axis towards the up direction the ray
     /// carries. Without one there is nothing to turn the node by.
     #[test]
@@ -1735,59 +1674,6 @@ mod test {
         let isometry = ray.to_isometry()?;
         assert_relative_eq!(isometry.transform_vector_f64(&Vector3::z()), Vector3::z());
         assert_relative_eq!(isometry.transform_vector_f64(&Vector3::y()), -Vector3::x());
-        Ok(())
-    }
-
-    #[test]
-    fn set_is_helper() -> OpmResult<()> {
-        let mut ray = Ray::new(
-            meter!(1., 1., 1.),
-            Vector3::new(0., 0., 1.),
-            nanometer!(1000.),
-            joule!(1.),
-        )?;
-        assert!(!ray.is_helper);
-        ray.set_is_helper(true);
-        assert!(ray.is_helper);
-        ray.set_is_helper(false);
-        assert!(!ray.is_helper);
-        Ok(())
-    }
-
-    #[test]
-    fn new_collimated_w_fluence_helper() {
-        let ray = Ray::new_collimated_w_fluence_helper(
-            meter!(1., 1., 1.),
-            nanometer!(1000.),
-            joule!(1.),
-            J_per_cm2!(1.),
-        );
-        assert!(ray.is_ok());
-    }
-    #[test]
-    fn helper_ray_fluence() -> OpmResult<()> {
-        let ray = Ray::new(
-            meter!(1., 1., 1.),
-            Vector3::new(0., 0., 1.),
-            nanometer!(1000.),
-            joule!(1.),
-        )?;
-        assert!(ray.helper_ray_fluence().is_none());
-        let mut ray = Ray::new_collimated_w_fluence_helper(
-            meter!(1., 1., 1.),
-            nanometer!(1000.),
-            joule!(1.),
-            J_per_cm2!(1.),
-        )?;
-        assert_relative_eq!(
-            ray.helper_ray_fluence().unwrap().value / 10000.,
-            1.,
-            epsilon = 1e-8
-        );
-
-        let fluence_rays = ray.helper_rays_mut().unwrap();
-        *fluence_rays = Rays::default();
-        assert!(ray.helper_ray_fluence().is_none());
         Ok(())
     }
 
@@ -1833,43 +1719,6 @@ mod test {
         assert_relative_eq!(hist[(2, 0)].value, 3.);
         assert_relative_eq!(hist[(2, 1)].value, 4.);
         assert_relative_eq!(hist[(2, 2)].value, 5.);
-        Ok(())
-    }
-
-    #[test]
-    fn change_helper_fluence_by_factor() -> OpmResult<()> {
-        let mut original_ray = Ray::new_collimated_w_fluence_helper(
-            meter!(1., 1., 1.),
-            nanometer!(1000.),
-            joule!(1.),
-            J_per_cm2!(1.),
-        )?;
-        assert!(
-            original_ray
-                .change_helper_fluence_by_factor(percent!(-100.0))
-                .is_err()
-        );
-        assert!(
-            original_ray
-                .change_helper_fluence_by_factor(percent!(f64::NAN))
-                .is_err()
-        );
-        assert!(
-            original_ray
-                .change_helper_fluence_by_factor(percent!(f64::NEG_INFINITY))
-                .is_err()
-        );
-        assert!(
-            original_ray
-                .change_helper_fluence_by_factor(percent!(f64::INFINITY))
-                .is_err()
-        );
-        original_ray.change_helper_fluence_by_factor(percent!(400.0))?;
-        assert_relative_eq!(
-            original_ray.helper_ray_fluence().unwrap().value / 40000.,
-            1.,
-            epsilon = 1e-9
-        );
         Ok(())
     }
 }

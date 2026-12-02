@@ -30,12 +30,16 @@
 //!   macros, and document types
 //! - `opossum_core::core_optics::NodeAttrExt` — extension trait for setting
 //!   node names and properties
-//! - `opossum_core::{apertures::CircleShape, geometry::body::OPTIC_SHAPE}`
-//!   — the shape and the property name of a lens's optic shape
+//! - `opossum_core::core_optics::OpticNodeExt` — extension trait for setting
+//!   a lens's optic shape
+//! - `opossum_core::apertures::CircleShape` — the outline of a lens's optic
+//!   shape
 //! - `std::{env, path::Path}` — used to find the output directory and save
 //!   the `.opm` file
 use opossum_core::{
-    apertures::CircleShape, core_optics::NodeAttrExt, geometry::body::OPTIC_SHAPE, prelude::*,
+    apertures::CircleShape,
+    core_optics::{NodeAttrExt, OpticNodeExt},
+    prelude::*,
 };
 use std::{env, path::Path};
 /// Entry point of the example.
@@ -56,19 +60,13 @@ fn main() -> OpmResult<()> {
     // This lens is part of the Kepler telescope setup.
     let mut lens1 = ParaxialSurface::new("75 mm lens", millimeter!(75.0))?;
     // The lens is 50 mm in diameter: its optic shape is a circle of 25 mm radius.
-    lens1.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(25.0))?).into(),
-    )?;
+    lens1.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
     // Add the first lens into the optical scene.
     let i_pl1 = scenery.add_node(lens1)?;
     // Create the second lens with a focal length of 50 mm and the same size as the first one.
     // Together with the first lens, it forms a Kepler telescope system.
     let mut lens2 = ParaxialSurface::new("50 mm lens", millimeter!(50.0))?;
-    lens2.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(25.0))?).into(),
-    )?;
+    lens2.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
     let i_pl2 = scenery.add_node(lens2)?;
     // Add a ray propagation visualizer.
     // This does not affect optics; it only displays ray paths.

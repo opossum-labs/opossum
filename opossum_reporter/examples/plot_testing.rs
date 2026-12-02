@@ -3,17 +3,20 @@ use opossum_core::{
     distributions::position::Hexapolar, light::Rays, prelude::*,
     utils::geom_transformation::Isometry,
 };
-use opossum_reporter::plotting::{PlotArgs, PlotData, PlotParameters, PlotSeries, PlotType};
+use opossum_reporter::plotting::{
+    BoundsMargin, PlotArgs, PlotData, PlotParameters, PlotSeries, PlotType,
+};
 use plotters::style::RGBAColor;
 use std::time::Instant;
 use uom::si::{length::millimeter, radiant_exposure::joule_per_square_centimeter};
 
 fn main() -> OpmResult<()> {
-    let rays = Rays::new_uniform_collimated(
+    let mut rays = Rays::new_uniform_collimated(
         nanometer!(1053.),
         joule!(1.),
         &Hexapolar::new(millimeter!(1.), 20)?,
     )?;
+    rays.attach_mesh()?;
 
     let mut plt_params = PlotParameters::default();
     plt_params
@@ -48,13 +51,13 @@ fn main() -> OpmResult<()> {
         .unwrap()
         .set(&PlotArgs::FDir("./opossum_reporter/playground/".into()))
         .unwrap()
-        .set(&PlotArgs::ExpandBounds(false))
+        .set(&PlotArgs::ExpandBounds(BoundsMargin::Exact))
         .unwrap()
         .set(&PlotArgs::PlotSize((800, 800)))
         .unwrap();
     let fluence_data = rays.calc_fluence_at_position(&Isometry::identity())?;
     println!("{:?}", fluence_data.peak());
-    let (fl_x, fl_y, fl_d) = fluence_data.get_fluence_distribution()?;
+    let (fl_x, fl_y, fl_d) = fluence_data.get_fluence_distribution();
 
     let plt_dat = PlotData::ColorMesh {
         x_dat_n: DVector::from_iterator(

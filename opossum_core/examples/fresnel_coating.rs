@@ -4,7 +4,6 @@ use opossum_core::prelude::*;
 use opossum_core::{
     apertures::CircleShape, coatings::CoatingType, distributions::energy::UniformDist,
     distributions::position::Grid, distributions::spectral::LaserLines, geometry::Extruded,
-    geometry::body::OPTIC_SHAPE,
 };
 use std::path::Path;
 
@@ -17,12 +16,15 @@ fn main() -> OpmResult<()> {
     // Curved to 10 mm and 9 mm, the lens reaches no further than 9 mm from its axis. These
     // curvatures do not reach the default optic shape, so the smaller one is set first.
     let mut lens1 = Lens::default();
+    lens1.set_optic_shape(CircleShape::new(millimeter!(9.0))?)?;
     lens1.set_property(
-        OPTIC_SHAPE,
-        OpticShape::from(CircleShape::new(millimeter!(9.0))?).into(),
+        "front radius of curvature",
+        Proptype::RadiusOfCurvature(millimeter!(10.0)),
     )?;
-    lens1.set_property("front curvature", Proptype::Curvature(millimeter!(10.0)))?;
-    lens1.set_property("rear curvature", Proptype::Curvature(millimeter!(9.0)))?;
+    lens1.set_property(
+        "rear radius ofcurvature",
+        Proptype::RadiusOfCurvature(millimeter!(9.0)),
+    )?;
     lens1.set_property("center thickness", millimeter!(1.0).into())?;
     lens1.set_coating(Extruded::FRONT, &CoatingType::Fresnel)?;
     let l1 = scenery.add_node(lens1)?;

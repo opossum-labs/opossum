@@ -47,11 +47,8 @@ The following analyzers are implemented:
     Compared to the energy analyzer, the ray tracing analyzer provides more detailed information about the geometrical
     behavior of light propagation through the optical system, since individual rays are tracked during the analysis.
 
-    The ray tracing analyzer provides configuration parameters including the maximum number of refractions, maximum number
-    of bounces, minimum ray energy, and missed surface strategy. The maximum number of refractions defines the maximum number
-    of refraction events considered during the analysis. The maximum number of bounces defines the maximum number of
-    reflections considered during the analysis. The missed surface strategy defines how rays are handled that miss a
-    surface, including rays that reach it outside the `optic shape` of its component. The available options are `Stop`,
+    The ray tracing analyzer provides configuration parameters including the minimum ray energy and the missed surface
+    strategy. The missed surface strategy defines how rays are handled that miss a surface, including rays that reach it outside the `optic shape` of its component. The available options are `Stop`,
     the default, which loses such rays, and `Ignore`, which lets them pass unchanged (see
     [Optic shape](nodes.md#optic-shape)). The alignment run that places the
     components always uses `Stop`.
@@ -83,4 +80,7 @@ The following analyzers are implemented:
 
 
     Additionally, it provides a `Fluence Estimator` option, which allows selecting the fluence estimator used for the analysis.
-   For further details on the available fluence estimators and their differences,see the [Fluence Estimators](../concepts/fluence.md) section.
+    With `Voronoi`, the default, the maps on the surfaces follow the ray tubes the source spans (see
+    [Voronoi: fluence from ray tubes](../concepts/fluence.md#voronoi-fluence-from-ray-tubes)). A fluence detector keeps its own
+    `fluence estimator`. For further details on the available fluence estimators and their differences, see the
+    [Fluence Estimators](../concepts/fluence.md) section.

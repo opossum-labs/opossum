@@ -1,14 +1,13 @@
-use core::f64;
-
 use crate::components::{
     node_editor::inputs::input_components::{UnitHandling, UnitInput},
     scenery_editor::{
         GraphState, GraphsWorkspaceAction,
-        constants::{EDGE_BEZIER_OFFSET, EDGE_DISTANCE_FIELD_HEIGHT, EDGE_DISTANCE_FIELD_WIDTH},
-        edges::{define_bezier_path, edge_element::EdgeElement},
+        constants::{EDGE_DISTANCE_FIELD_HEIGHT, EDGE_DISTANCE_FIELD_WIDTH},
+        edges::{edge_element::EdgeElement, edge_path},
         graph_workspace::{GraphStateStoreExt, GraphStoreStoreExt},
     },
 };
+use core::f64;
 use dioxus::{html::geometry::euclid::default::Point2D, prelude::*};
 use opossum_core::{prelude::*, types::api_types::ConnectInfo};
 
@@ -17,7 +16,7 @@ use opossum_core::{prelude::*, types::api_types::ConnectInfo};
 /// The distance of a connection into a reference usually places nothing - the reference takes the
 /// placement of the node it refers to - so its field is offered only where `distance_places` says
 /// it does: into a reference the light reaches before that node, or with a source standing in
-/// front of it.
+/// front of it, and wherever that is not known yet.
 #[component]
 pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_places: bool) -> Element {
     let edge = edge();
@@ -32,11 +31,10 @@ pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_places: bool) -> Ele
             graph_store
                 .nodes()
                 .get(edge.src_uuid())
-                .map(|n| {
+                .map_or_default(|n| {
                     n.read()
                         .abs_port_position(PortType::Output, edge.src_port())
                 })
-                .unwrap_or_default()
         }
     });
 
@@ -46,15 +44,14 @@ pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_places: bool) -> Ele
             graph_store
                 .nodes()
                 .get(edge.target_uuid())
-                .map(|n| {
+                .map_or_default(|n| {
                     n.read()
                         .abs_port_position(PortType::Input, edge.target_port())
                 })
-                .unwrap_or_default()
         }
     });
 
-    let new_path = define_bezier_path(start_position(), end_position(), EDGE_BEZIER_OFFSET);
+    let new_path = edge_path(start_position(), end_position());
     let distance_field_position = Point2D::new(
         f64::midpoint(start_position().x, end_position().x) - EDGE_DISTANCE_FIELD_WIDTH / 2.0,
         f64::midpoint(start_position().y, end_position().y) - EDGE_DISTANCE_FIELD_HEIGHT / 2.0,
@@ -64,6 +61,7 @@ pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_places: bool) -> Ele
     // Construct persistent, deterministic test IDs for path and input field separately
     let edge_test_id = format!("edge-{}", edge.edge_index());
     let edge_input_test_id = format!("edge-input-{}", edge.edge_index());
+    let reset_trigger = use_signal(|| 0usize);
 
     rsx! {
         path {
@@ -118,6 +116,7 @@ pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_places: bool) -> Ele
                     value: edge.distance(),
                     readonly: !distance_offered,
                     unit_config: UnitHandling::new("m", true),
+                    reset_trigger: ReadSignal::from(reset_trigger),
                     onchange: {
                         let connect_info: ConnectInfo = edge.info().clone();
                         move |new_distance: f64| {
@@ -127,6 +126,7 @@ pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_places: bool) -> Ele
                                 .send(GraphsWorkspaceAction::UpdateEdge {
                                     connection: updated_info,
                                     graph_id,
+                                    reset_trigger,
                                 });
                         }
                     },

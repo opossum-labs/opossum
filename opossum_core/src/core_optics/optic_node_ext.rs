@@ -1,8 +1,8 @@
 use uom::si::f64::{Angle, Length};
 
 use crate::{
-    analyzers::propagation_strategy::PropagationStrategy,
-    apertures::Outline,
+    analyzers::{RayTraceConfig, propagation_strategy::PropagationStrategy},
+    apertures::{OpticShape, Outline},
     coatings::{CoatingType, SplittingConfigBuilder},
     core_optics::{
         NodeAttrExt, OpticNode, OpticPorts, PortType, SurfaceConfig, SurfacePorts,
@@ -11,7 +11,7 @@ use crate::{
     },
     error::{OpmResult, OpossumError},
     geometry::{FaceIndex, Geometry, body::OPTIC_SHAPE},
-    light::{LightData, LightRays, LightResult, Rays, rays::ReflectedPart},
+    light::{LightData, LightRays, LightResult, LossCause, LostLight, Rays, rays::ReflectedPart},
     material::{MATERIAL, Material},
     nodes::fluence_detector::Fluence,
     properties::{Proptype, proptype::AssetRef, validator::Validator},
@@ -129,6 +129,21 @@ pub trait OpticNodeExt {
     /// This function returns an error if the geometry has no such face, the LIDT is negative or
     /// NaN, or the surfaces cannot be rebuilt.
     fn set_lidt(&mut self, face: FaceIndex, lidt: Fluence) -> OpmResult<()>;
+
+    /// Set the optic shape of this node, its [`OPTIC_SHAPE`] property, and install its surfaces
+    /// anew, so that they end at the new edge.
+    ///
+    /// # Arguments
+    ///
+    /// * `optic_shape` - the new optic shape, or an edge such as a
+    ///   [`CircleShape`](crate::apertures::CircleShape) to bound the node with.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the node has no optic shape, if its validator refuses the
+    /// given one (an open one for a lens, say), or if the surfaces cannot be rebuilt, as when a
+    /// curved face does not reach the new edge.
+    fn set_optic_shape(&mut self, optic_shape: impl Into<OpticShape>) -> OpmResult<()>;
 
     /// Create this node's [`Geometry`] from its current properties (see
     /// [`OpticNode::create_geometry`]) and move it to where the node sits: its position followed by
@@ -341,13 +356,41 @@ pub trait OpticNodeExt {
         bundles: &mut [Rays],
         strategy: &dyn PropagationStrategy,
     ) -> OpmResult<()>;
-    /// Warn if rays were lost while passing this node and set its apodization warning.
+    /// Warn about the light of the beam lost at a surface of this node, once for each cause.
+    ///
+    /// It is how the user learns which node and which surface lose light, so as to know where to
+    /// change the setup. A warning says what was lost (see [`LostLight::describe`]) and then where,
+    /// e.g. `12 of 1000 rays (3.100 mJ of 400.000 mJ) missed the surface at port 'input_1' of 'L1'
+    /// (lens)`.
     ///
     /// # Arguments
     ///
-    /// * `rays_before` - the number of valid rays that reached the node.
-    /// * `rays_after` - the number of valid rays that left it.
-    fn warn_about_lost_rays(&mut self, rays_before: usize, rays_after: usize);
+    /// * `port` - the port whose surface the light reached.
+    /// * `lost` - how much light arrived there and how much of it was lost.
+    fn warn_about_lost_light(&self, port: &str, lost: &LostLight);
+    /// Drop the rays a ray trace sends on from a surface of this node below the minimum energy per
+    /// ray (see [`RayTraceConfig::drop_weak_rays`]), and warn about all light of the beam lost at
+    /// the surface (see [`OpticNodeExt::warn_about_lost_light`]).
+    ///
+    /// It is for the nodes that let their surface act on the rays themselves.
+    ///
+    /// # Arguments
+    ///
+    /// * `port` - the port whose surface the light reached.
+    /// * `rays` - the bundle going on from there.
+    /// * `lost` - how much light arrived there and how much of it the surface lost.
+    /// * `config` - the ray tracing configuration.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the minimum energy per ray is not finite.
+    fn drop_weak_rays(
+        &self,
+        port: &str,
+        rays: &mut Rays,
+        lost: LostLight,
+        config: &RayTraceConfig,
+    ) -> OpmResult<()>;
 }
 
 /// Return the names of the one input and the one output port of `node`.
@@ -517,6 +560,12 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
         self.update_surfaces()
     }
 
+    fn set_optic_shape(&mut self, optic_shape: impl Into<OpticShape>) -> OpmResult<()> {
+        self.node_attr_mut()
+            .set_property(OPTIC_SHAPE, optic_shape.into().into())?;
+        self.update_surfaces()
+    }
+
     fn placed_geometry(&self) -> OpmResult<Option<Geometry>> {
         let mut geometry = self.create_geometry()?;
         if let Some(geometry) = &mut geometry {
@@ -600,10 +649,9 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
                 "Cannot find surface: \"{optic_surf_name}\" of node: \"{node_name}\""
             )));
         };
-        let rays_before: usize = rays_bundle.iter().map(|r| r.nr_of_rays(true)).sum();
-        geometry.propagate_rays(face, rays_bundle, effect, part, backward, uuid, strategy)?;
-        let rays_after: usize = rays_bundle.iter().map(|r| r.nr_of_rays(true)).sum();
-        self.warn_about_lost_rays(rays_before, rays_after);
+        let lost =
+            geometry.propagate_rays(face, rays_bundle, effect, part, backward, uuid, strategy)?;
+        self.warn_about_lost_light(optic_surf_name, &lost);
         Ok(())
     }
 
@@ -802,15 +850,26 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
         Ok(())
     }
 
-    fn warn_about_lost_rays(&mut self, rays_before: usize, rays_after: usize) {
-        if rays_after < rays_before {
-            self.set_apodization_warning(true);
+    fn warn_about_lost_light(&self, port: &str, lost: &LostLight) {
+        for what in lost.describe() {
             log::warn!(
-                "Rays were lost at '{}' ({}): they ran outside its optic shape or fell below the energy threshold. Results might not be accurate.",
+                "{what} at port '{port}' of '{}' ({})",
                 self.name(),
                 self.node_type()
             );
         }
+    }
+
+    fn drop_weak_rays(
+        &self,
+        port: &str,
+        rays: &mut Rays,
+        mut lost: LostLight,
+        config: &RayTraceConfig,
+    ) -> OpmResult<()> {
+        lost.add_lost(LossCause::BelowThreshold, config.drop_weak_rays(rays)?);
+        self.warn_about_lost_light(port, &lost);
+        Ok(())
     }
 }
 
@@ -820,7 +879,7 @@ mod test {
     use crate::{
         J_per_cm2,
         analyzers::RayTraceConfig,
-        apertures::OpticShape,
+        apertures::CircleShape,
         coatings::SplittingConfigBuilder,
         core_optics::{
             node_attr::{HasNodeAttr, NodePositioning},
@@ -1036,6 +1095,32 @@ mod test {
                 .ok_or_else(|| OpossumError::Other(format!("the lens has no {port} surface")))?;
             assert_eq!(*surface.lidt(), J_per_cm2!(3.0));
         }
+        Ok(())
+    }
+    /// Setting the optic shape installs the surfaces anew: a mirror grown from 12.5 mm to 25 mm
+    /// radius reaches a point 20 mm off its axis at once.
+    #[test]
+    fn setting_the_optic_shape_rebuilds_the_surfaces() -> OpmResult<()> {
+        let mut mirror = ThinMirror::default();
+        let off_axis = millimeter!(0.0, 20.0, 0.0);
+        let reaches = |mirror: &ThinMirror| {
+            mirror
+                .node_attr()
+                .runtime_geometry()
+                .is_some_and(|geometry| geometry.kind().includes(SurfaceGeometry::FACE, &off_axis))
+        };
+        assert!(!reaches(&mirror), "the default mirror reaches 20 mm");
+        mirror.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
+        assert!(reaches(&mirror), "the grown mirror does not reach 20 mm");
+        Ok(())
+    }
+    /// An optic shape the node refuses is not set: a lens cannot be open.
+    #[test]
+    fn an_optic_shape_the_node_refuses_is_not_set() -> OpmResult<()> {
+        let mut lens = Lens::default();
+        let before = lens.node_attr().get_property(OPTIC_SHAPE)?.clone();
+        assert!(lens.set_optic_shape(OpticShape::Open).is_err());
+        assert_eq!(lens.node_attr().get_property(OPTIC_SHAPE)?, &before);
         Ok(())
     }
     /// A node without the surface property of a face cannot install its surfaces.

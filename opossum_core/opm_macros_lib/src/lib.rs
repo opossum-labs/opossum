@@ -30,39 +30,11 @@ pub fn derive_opm_node(input: TokenStream) -> TokenStream {
 ///
 /// ## Example
 ///
-/// ```
-/// use opm_macros_lib::EnsureValidated;
-/// use opossum_core::generic_validators::{ValidateTrait, AllNotEmpty, Validated, ValidatedVec, AllPositive};
+/// A doctest here cannot use `opossum_core`, which depends on this crate, so the example is
+/// compiled by the macro tests of `opossum_core` instead:
 ///
-/// #[derive(EnsureValidated)]
-/// struct Address {
-///     street: Validated<String, AllNotEmpty>,
-///     city: Validated<String, AllNotEmpty>,
-/// }
-///
-/// #[derive(EnsureValidated)]
-/// enum Contact {
-///     Email(Validated<String, AllNotEmpty>),
-///     Phone(Validated<String, AllNotEmpty>),
-///
-///     // Unit variant, automatically ignored.
-///     Unknown,
-///
-///     // Explicitly skipped variant.
-///     #[validate(skip)]
-///     Temporary,
-/// }
-///
-/// #[derive(EnsureValidated)]
-/// struct User {
-///     name: Validated<String, AllNotEmpty>,
-///     address: Address,               // Nested type with its own EnsureValidated
-///     contact: Contact,               // Nested type
-///     misc_data: ValidatedVec<i32, AllPositive, AllNotEmpty>, // Custom validated vector
-///
-///     #[validate(skip)]
-///     cached_value: Option<String>,   // Skipped from validation
-/// }
+/// ```ignore
+#[doc = include_str!("../../tests/macro_ui/pass/documented_example.rs")]
 /// ```
 ///
 /// If a field or variant fails the validation rules (e.g., plain `String` without validation),

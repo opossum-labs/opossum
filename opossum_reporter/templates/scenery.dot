@@ -1,0 +1,9 @@
+digraph {
+	fontsize = 10;
+	compound = true;
+	rankdir = "{{ rankdir }}";
+	fontname="Courier"
+	node [fontname="Courier" fontsize = 10]
+	edge [fontname="Courier" fontsize = 10]
+
+{{ root_group|safe }}}
