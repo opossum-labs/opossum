@@ -21,6 +21,8 @@ pub enum PltBackEnd {
     SVG,
     /// Buffered backend. Used to write image data into an in-memory `RgbImage` buffer.
     Buf,
+    /// Interactive `Plotly` HTML/JS snippet backend.
+    Plotly,
 }
 
 /// Controls whether x and y axes enforce an equal aspect ratio.
@@ -576,7 +578,7 @@ impl PlotParameters {
                     ))
                 }
             }
-            PltBackEnd::Buf => Ok(()),
+            PltBackEnd::Buf | PltBackEnd::Plotly => Ok(()),
         }
     }
 }

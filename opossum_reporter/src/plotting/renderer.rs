@@ -819,6 +819,9 @@ impl PlotType {
                     .ok_or_else(|| ReporterError::Plot("image buffer size too small".into()))?;
                 Ok(Some(img))
             }
+            PltBackEnd::Plotly => Err(ReporterError::Plot(
+                "Interactive Plotly output is rendered as HTML via `Plottable::to_plotly_html`, not `PlotType::plot`.".into(),
+            )),
         }
     }
 
@@ -850,8 +853,8 @@ impl PlotType {
                     .ok_or_else(|| ReporterError::Plot("image buffer size too small".into()))?;
                 Ok(Some(img))
             }
-            PltBackEnd::Bitmap | PltBackEnd::SVG => Err(ReporterError::Plot(
-                "File-based plotting (Bitmap/SVG) is not supported in a WASM environment. Use 'PltBackEnd::Buf' instead.".into(),
+            PltBackEnd::Bitmap | PltBackEnd::SVG | PltBackEnd::Plotly => Err(ReporterError::Plot(
+                "File-based or Plotly HTML plotting is not supported in `PlotType::plot` on WASM. Use `PltBackEnd::Buf` or `Plottable::to_plotly_html` instead.".into(),
             )),
         }
     }
@@ -894,7 +897,7 @@ impl PlotType {
 pub struct Plot {
     label: [LabelDescription; 2],
     cbar: ColorBar,
-    bounds: PlotBounds,
+    pub(crate) bounds: PlotBounds,
     axis_scaling: AxisScaling,
     sizing: PlotSizing,
     bounds_margin: BoundsMargin,
