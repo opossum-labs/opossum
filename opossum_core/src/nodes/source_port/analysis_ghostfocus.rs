@@ -22,7 +22,11 @@ impl AnalysisGhostFocus for SourcePort {
         } else if bounce_lvl == 0 {
             // First pass: generate initial rays from RayDataBuilder in GhostFocusConfig
             match self.light_or_warn(config.get_source(&self.node_attr().uuid())) {
-                Some(ray_data_builder) => vec![self.sent_out_rays(ray_data_builder, config)?],
+                Some(ray_data_builder) => {
+                    let mut rays = self.sent_out_rays(ray_data_builder, config)?;
+                    rays.set_node_origin_uuid(self.node_attr().uuid());
+                    vec![rays]
+                }
                 None => Vec::new(),
             }
         } else {

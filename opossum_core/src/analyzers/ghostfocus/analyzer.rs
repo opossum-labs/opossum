@@ -37,13 +37,23 @@ impl GhostFocusAnalyzer {
     /// Adds a report for every critical fluence on the surfaces of the given group, its nested
     /// groups included, to the given analysis report.
     ///
+    /// # Arguments
+    ///
+    /// * `scenery` - the analyzed scenery, which holds the rays of all its nested groups.
+    /// * `group` - the group: the scenery itself or one nested in it.
+    /// * `analysis_report` - the report to add to.
+    ///
     /// # Errors
     ///
     /// This function returns an error if a report property cannot be created.
-    fn node_group_report(group: &NodeGroup, analysis_report: &mut AnalysisReport) -> OpmResult<()> {
+    fn node_group_report(
+        scenery: &NodeGroup,
+        group: &NodeGroup,
+        analysis_report: &mut AnalysisReport,
+    ) -> OpmResult<()> {
         for node_ref in group.graph().nodes() {
             if let Some(g) = node_ref.as_any().downcast_ref::<NodeGroup>() {
-                Self::node_group_report(g, analysis_report)?;
+                Self::node_group_report(scenery, g, analysis_report)?;
             } else {
                 let node_name = &node_ref.name().to_string();
                 for (surface_name, surface) in node_ref.surfaces_with_hits() {
@@ -55,12 +65,11 @@ impl GhostFocusAnalyzer {
                             critical_positions.iter().enumerate()
                         {
                             let critical_ghost_hist = GhostFocusHistory::from((
-                                group.accumulated_rays(),
+                                scenery.accumulated_rays(),
                                 *rays_uuid,
                                 *hist_idx,
                             ));
-                            let origin_str =
-                                critical_ghost_hist.rays_origin_report_str(group.graph());
+                            let origin_str = critical_ghost_hist.rays_origin_report_str(scenery);
                             let mut hit_map_props = Properties::default();
                             hit_map_props.create(
                                 "Origin",
@@ -169,7 +178,7 @@ impl Analyzer for GhostFocusAnalyzer {
         node_report.set_show_item(true);
         analysis_report.add_node_report(node_report);
 
-        Self::node_group_report(scenery, &mut analysis_report)?;
+        Self::node_group_report(scenery, scenery, &mut analysis_report)?;
         analysis_report.set_analysis_type("Ghost Focus Analysis");
         Ok(analysis_report)
     }
@@ -390,7 +399,7 @@ mod test_ghost_analysis_nested_groups_inversion {
             ghostfocus::{GhostFocusAnalyzer, config::GhostFocusConfig},
         },
         coatings::CoatingConstantR,
-        core_optics::{NodeAttrExt, OpticNodeExt},
+        core_optics::{NodeAttrExt, OpticNodeExt, node_attr::HasNodeAttr},
         distributions::{position::Hexapolar, spectral::LaserLines},
         error::OpmResult,
         geometry::Extruded,
@@ -634,6 +643,78 @@ mod test_ghost_analysis_nested_groups_inversion {
         config.map_source(sp, RayDataBuilder::default());
         doc.add_analyzer(AnalyzerType::GhostFocus(config));
         let _ = doc.analyze()?;
+        Ok(())
+    }
+    /// A critical fluence inside nested groups names where its light came from and shows its path:
+    /// the source for the beam, and the lens that reflected it as well for a ghost.
+    #[test]
+    fn a_critical_fluence_in_a_nested_group_names_its_origin_and_shows_its_path() -> OpmResult<()> {
+        let fragile_lens = |name: &str| -> OpmResult<Lens> {
+            let mut lens = Lens::default();
+            lens.node_attr_mut().set_name(name);
+            for face in [Extruded::FRONT, Extruded::REAR] {
+                lens.set_coating(face, &CoatingConstantR::new(percent!(20.0))?.into())?;
+            }
+            lens.set_lidt(Extruded::FRONT, J_per_cm2!(1e-9))?;
+            Ok(lens)
+        };
+        let mut inner = NodeGroup::new("inner");
+        let back = inner.add_node(fragile_lens("back")?)?;
+        inner.map_input_port(back, "input_1", "input_1")?;
+        inner.map_output_port(back, "output_1", "output_1")?;
+        let mut outer = NodeGroup::new("outer");
+        let front = outer.add_node(fragile_lens("front")?)?;
+        let inner = outer.add_node(inner)?;
+        outer.connect_nodes(front, "output_1", inner, "input_1", millimeter!(10.0))?;
+        outer.map_input_port(front, "input_1", "input_1")?;
+        outer.map_output_port(inner, "output_1", "output_1")?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::new("laser"))?;
+        let outer = scenery.add_node(outer)?;
+        scenery.connect_nodes(source, "output_1", outer, "input_1", millimeter!(10.0))?;
+
+        let mut config = GhostFocusConfig::default();
+        config.map_source(
+            source,
+            round_collimated_ray_builder(millimeter!(5.0), joule!(1.0), 3)?,
+        );
+        let mut document = OpmDocument::new(scenery);
+        document.add_analyzer(AnalyzerType::GhostFocus(config));
+        let reports = document.analyze()?;
+
+        let (beam, by_front, by_back) = (
+            "source 'laser'",
+            "source 'laser', bounce 1 at node 'front'",
+            "source 'laser', bounce 1 at node 'back'",
+        );
+        for (node, expected) in [
+            ("front", vec![beam, by_back, by_front]),
+            ("back", vec![beam, by_back]),
+        ] {
+            let mut origins = Vec::new();
+            for report in reports[0].node_reports() {
+                if !report.name().ends_with(&format!("of node '{node}'")) {
+                    continue;
+                }
+                let Proptype::String(origin) = report.properties().get("Origin")? else {
+                    panic!("a critical fluence report names its origin");
+                };
+                let Proptype::GhostFocusHistory(history) =
+                    report.properties().get("Ray propagation")?
+                else {
+                    panic!("a critical fluence report shows the path of its light");
+                };
+                let bounces = origin.matches("bounce").count();
+                for bounce in 0..=bounces {
+                    let paths = history.rays_pos_history[bounce].iter().flatten();
+                    assert_ne!(paths.count(), 0, "{node}: {origin}, bounce {bounce}");
+                }
+                origins.push(origin.as_str());
+            }
+            origins.sort_unstable();
+            origins.dedup();
+            assert_eq!(origins, expected, "{node}");
+        }
         Ok(())
     }
     #[test]
