@@ -14,7 +14,7 @@ use crate::{
     core_optics::optic_surface::OpticSurface,
     error::OpmResult,
     gain::PumpConfig,
-    light::{Ray, Rays},
+    light::{LightAmount, Ray, Rays},
     refractive_index::RefractiveIndexType,
     utils::default_from_name::DefaultFromName,
 };
@@ -113,6 +113,11 @@ pub trait PropagationStrategy {
     /// Allows the analyzer to perform specific tasks, like evaluating fluence, storing caching
     /// data (e.g., for `GhostFocus`) or invalidating rays below an energy threshold.
     ///
+    /// # Returns
+    ///
+    /// The light of the beam the analysis dropped at the surface, e.g. below its energy
+    /// threshold, so that the node can warn about it. The default drops none.
+    ///
     /// # Errors
     ///
     /// Returns an error if the analyzer-specific interaction tasks (such as fluence
@@ -123,8 +128,8 @@ pub trait PropagationStrategy {
         _rays: &mut Rays,
         _reflected_rays: Rays,
         _backward: bool,
-    ) -> OpmResult<()> {
-        Ok(())
+    ) -> OpmResult<LightAmount> {
+        Ok(LightAmount::default())
     }
 }
 

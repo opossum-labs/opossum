@@ -353,13 +353,16 @@ mod test {
     }
     /// A ray beyond the optic shape misses the splitter, whatever the analyzer does with it: a
     /// ray trace loses it, a ghost focus analysis lets it run on, unchanged. Only a ray that hits
-    /// is split.
+    /// is split. A ray trace warns once, naming the splitter and its port.
     #[test]
     fn rays_beyond_optic_shape_are_lost() -> OpmResult<()> {
-        let (transmitted, reflected) = ray_trace(
-            &mut placed_at_origin::<BeamSplitter>()?,
-            rays_at(&[12.4, 12.6])?,
-        )?;
+        let mut splitter = placed_at_origin::<BeamSplitter>()?;
+        testing_logger::setup();
+        let (transmitted, reflected) = ray_trace(&mut splitter, rays_at(&[12.4, 12.6])?)?;
+        crate::utils::test_helper::helper::check_logs(
+            log::Level::Warn,
+            vec![&one_of_two_rays_missed_at_input_1(&splitter)],
+        );
         assert_valid_energies(
             &transmitted,
             &[0.5],
@@ -384,6 +387,26 @@ mod test {
         assert_valid_energies(&reflected, &[0.5], "only the ray inside is reflected");
         let beside = transmitted.iter().nth(1).expect("the ray outside");
         assert_eq!(beside.position(), millimeter!(0.0, 12.6, -10.0));
+        Ok(())
+    }
+    /// Light a splitter sends out below the minimum energy per ray (1 pJ) is warned about at the
+    /// output it would have left through. An output that gets no light at all loses none.
+    #[test]
+    fn weak_light_at_an_output_is_warned_about() -> OpmResult<()> {
+        let weak = "1 of 1 rays fell below the minimum energy per ray and were dropped at port \
+                    'out1_trans1_refl2' of 'beam splitter' (beam splitter)";
+        for (transmission, warnings) in [(1e-13, vec![weak]), (0.0, vec![])] {
+            let mut splitter = placed_at_origin::<BeamSplitter>()?;
+            splitter.set_coating(
+                SurfaceGeometry::FACE,
+                &SplittingConfigBuilder::FixedRatio(transmission).into(),
+            )?;
+            testing_logger::setup();
+            let (transmitted, reflected) = ray_trace(&mut splitter, rays_at(&[0.0])?)?;
+            crate::utils::test_helper::helper::check_logs(log::Level::Warn, warnings);
+            assert_valid_energies(&transmitted, &[], "nothing is transmitted");
+            assert_valid_energies(&reflected, &[1.0], "all is reflected");
+        }
         Ok(())
     }
     /// In a ghost focus analysis, light at the second input leaves crosswise, as in a ray trace:

@@ -534,8 +534,8 @@ volume helper nor the single-surface helper:
 2. It calls `interact_with_rays(face, &mut rays, &Refraction(None), ReflectedPart::Main, missed strategy)` on its
    runtime geometry directly, with the face under its input port (`face_of_port`): a passive surface whose
    reflected part is the intended beam.
-3. It emits only the reflected bundle at the output port. Outside the alignment run it first drops rays below the
-   energy threshold.
+3. It calls `drop_weak_rays`, which drops the reflected rays below the energy threshold, except in the alignment run,
+   and warns about the light lost at the mirror. Then it emits only the reflected bundle at the output port.
 
 A ray that misses the mirror is lost in every analysis, because only reflected light leaves it. In the alignment run
 the next node is placed along the reflected axis. If the axis misses the mirror, the run stops with an error that

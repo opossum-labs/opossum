@@ -3,7 +3,7 @@ use crate::{
     core_optics::{hit_map::fluence_estimator::FluenceEstimator, optic_surface::OpticSurface},
     error::OpmResult,
     gain::{ActiveScenario, PumpConfig, PumpScenario},
-    light::{Rays, lightdata::ray_data_builder::RayDataBuilder},
+    light::{LightAmount, Rays, lightdata::ray_data_builder::RayDataBuilder},
     material::Material,
     nodes::NodeGroup,
     properties::proptype::AssetRef,
@@ -163,11 +163,11 @@ impl PropagationStrategy for GhostFocusConfig {
         rays: &mut Rays,
         reflected_rays: Rays,
         backward: bool,
-    ) -> OpmResult<()> {
+    ) -> OpmResult<LightAmount> {
         // Ghost focus specific fluence evaluation and caching
         surf.evaluate_fluence_of_ray_bundle(rays, self.fluence_estimator())?;
         surf.add_to_rays_cache(reflected_rays, backward);
-        Ok(())
+        Ok(LightAmount::default())
     }
     fn ambient_refractive_index(&self) -> crate::refractive_index::RefractiveIndexType {
         self.ambient_material().refractive_index_type().clone()

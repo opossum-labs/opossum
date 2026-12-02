@@ -26,15 +26,6 @@ use petgraph::{
 use std::collections::BTreeSet;
 use uom::si::f64::Length;
 
-fn filter_ray_limits(light_result: &mut LightResult, r_config: &RayTraceConfig) {
-    for lr in light_result {
-        if let LightData::Geometric(rays) = lr.1 {
-            rays.filter_by_nr_of_bounces(r_config.max_number_of_bounces());
-            rays.filter_by_nr_of_refractions(r_config.max_number_of_refractions());
-        }
-    }
-}
-
 impl OpticGraph {
     /// Performs ray tracing analysis through the optical graph.
     ///
@@ -74,11 +65,9 @@ impl OpticGraph {
                 let incoming_edges = guard.take_incoming(node_id, incoming_data)?;
 
                 // Evaluate node or reference proxy using shared helper
-                let mut outgoing_edges = guard.evaluate_node_or_reference(idx, |node| {
+                let outgoing_edges = guard.evaluate_node_or_reference(idx, |node| {
                     AnalysisRayTrace::analyze(&mut **node, incoming_edges, config)
                 })?;
-
-                filter_ray_limits(&mut outgoing_edges, config);
 
                 // Map outgoing ports to external group ports
                 guard.collect_group_output_ports(node_id, &outgoing_edges, &mut light_result)?;

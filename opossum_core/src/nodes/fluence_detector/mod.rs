@@ -23,7 +23,10 @@ use crate::{
     joule,
     nodes::NodeRegistration,
     properties::{Properties, Proptype, validator::Validator},
-    reporting::node_report::{NodeReport, NodeReportResult},
+    reporting::{
+        node_report::{NodeReport, NodeReportResult},
+        report_note::{ReportLevel, ReportNote},
+    },
 };
 use fluence_data::FluenceData;
 use log::warn;
@@ -182,11 +185,6 @@ impl OpticNode for FluenceDetector {
         SurfacePorts::SINGLE_SURFACE
     }
 
-    fn reset_data(&mut self) {
-        self.apodization_warning = false;
-        self.reset_optic_surfaces();
-    }
-
     fn node_report(&self, uuid: &str, analyzer: AnalyzerKind) -> OpmResult<NodeReportResult> {
         if analyzer == AnalyzerKind::Energy {
             return Ok(NodeReportResult::incompatible_warning(format!(
@@ -258,14 +256,6 @@ impl OpticNode for FluenceDetector {
                     )?;
                 }
             }
-
-            if self.apodization_warning {
-                props.create(
-                    "Warning",
-                    "warning during analysis",
-                    APERTURE_LIMIT_NOTE.into(),
-                )?;
-            }
         } else {
             let reason = match map {
                 Err(error) => format!("Could not calculate the fluence map: {error}"),
@@ -274,13 +264,11 @@ impl OpticNode for FluenceDetector {
             warn!("Node '{}' ({}): {reason}", self.name(), self.node_type());
             props.create("Warning", "warning during analysis", reason.into())?;
         }
-
-        Ok(NodeReportResult::Report(NodeReport::new(
-            self.node_type(),
-            self.name(),
-            uuid,
-            props,
-        )))
+        let mut report = NodeReport::new(self.node_type(), self.name(), uuid, props);
+        if self.apodization_warning {
+            report.add_note(ReportNote::new(ReportLevel::Warning, APERTURE_LIMIT_NOTE));
+        }
+        Ok(NodeReportResult::Report(report))
     }
 
     fn observable_metrics(&self, analyzer: AnalyzerKind) -> Vec<ObservableDescriptor> {
@@ -440,6 +428,29 @@ mod test {
             panic!("Expected a warning");
         };
         assert!(warning.contains("No light reached"), "{warning}");
+        Ok(())
+    }
+    /// An optic shape that limited the measurement is noted in the report, as on every detector,
+    /// even when no map could be computed. A reset clears the note for the next run.
+    #[test]
+    fn the_report_notes_an_optic_shape_limit() -> OpmResult<()> {
+        let notes = |detector: &FluenceDetector| -> OpmResult<Vec<String>> {
+            let NodeReportResult::Report(report) =
+                detector.node_report("test_uuid", AnalyzerKind::RayTrace)?
+            else {
+                panic!("Expected report");
+            };
+            Ok(report
+                .notes()
+                .iter()
+                .map(|note| note.message.clone())
+                .collect())
+        };
+        let mut detector = FluenceDetector::default();
+        detector.set_apodization_warning(true);
+        assert_eq!(notes(&detector)?, [APERTURE_LIMIT_NOTE]);
+        detector.reset_data();
+        assert!(notes(&detector)?.is_empty(), "a reset clears the note");
         Ok(())
     }
     /// A map that cannot be computed says why in the report: rays that span no ray tubes leave a
