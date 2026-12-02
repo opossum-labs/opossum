@@ -4,6 +4,7 @@ use opossum_core::{
     core_optics::PortType,
     nodes::{Dummy, NodeGroup, NodeReference},
     opm_document::OpmDocument,
+    types::api_types::DocumentChange,
 };
 use uuid::Uuid;
 
@@ -24,6 +25,31 @@ pub fn add_group_with_reference(document: &mut OpmDocument) -> [Uuid; 4] {
     let reference = NodeReference::from_node(&scenery.node(g).unwrap()).unwrap();
     let r = scenery.add_node(reference).unwrap();
     [g, a, b, r]
+}
+
+/// Adds a group `H` to the scenery root of `document` that holds only a reference to `target`.
+///
+/// # Returns
+///
+/// The uuid of `H`.
+pub fn add_group_holding_reference_to(document: &mut OpmDocument, target: Uuid) -> Uuid {
+    let scenery = document.scenery_mut();
+    let mut holder = NodeGroup::new("H");
+    holder
+        .add_node(NodeReference::from_node(&scenery.node(target).unwrap()).unwrap())
+        .unwrap();
+    scenery.add_node(holder).unwrap()
+}
+
+/// Returns the graphs whose tabs `changes` tell the GUI to refresh.
+pub fn refreshed_graph_ids(changes: &[DocumentChange]) -> Vec<Uuid> {
+    changes
+        .iter()
+        .filter_map(|c| match c {
+            DocumentChange::GraphNeedsRefresh { graph_id, .. } => Some(*graph_id),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Returns the names of the ports of type `port_type` of the node `id` in `document`, sorted.

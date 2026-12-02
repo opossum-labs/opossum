@@ -324,4 +324,45 @@ mod test {
             vec!["out_1"]
         );
     }
+
+    /// Undoing and redoing the removal of a port mapping also refreshes the tab of a group that is
+    /// neither the mapped group nor its parent, but holds a reference to it.
+    #[actix_web::test]
+    async fn test_undo_redo_remove_port_map_refreshes_the_graph_holding_a_reference() {
+        use crate::{
+            document::{redo_document, undo_document},
+            test_helpers::{
+                add_group_holding_reference_to, add_group_with_reference, refreshed_graph_ids,
+            },
+        };
+        use opossum_core::types::api_types::UndoRedoResponse;
+
+        let app_state = create_test_state();
+        let mut document = app_state.document.lock();
+        let [g, ..] = add_group_with_reference(&mut document);
+        let holder = add_group_holding_reference_to(&mut document, g);
+        drop(document);
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state)
+                .service(remove_port_map)
+                .service(undo_document)
+                .service(redo_document),
+        )
+        .await;
+        let req = test::TestRequest::delete()
+            .uri(&format!(
+                "/{g}/port_mappings?external_port_name=out_2&port_type=Output"
+            ))
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+
+        for uri in ["/undo", "/redo"] {
+            let req = test::TestRequest::post().uri(uri).to_request();
+            let response: UndoRedoResponse =
+                test::read_body_json(app.call(req).await.unwrap()).await;
+            let refreshed = refreshed_graph_ids(&response.changes);
+            assert!(refreshed.contains(&holder), "{uri}: {refreshed:?}");
+        }
+    }
 }
