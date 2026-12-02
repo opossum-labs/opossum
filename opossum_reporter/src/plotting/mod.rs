@@ -5,6 +5,7 @@ pub mod ax_lims;
 pub mod impls;
 pub use ax_lims::AxLims;
 
+use crate::error::{ReporterError, ReporterResult};
 use approx::relative_ne;
 use colorous::Gradient;
 use image::RgbImage;
@@ -14,18 +15,22 @@ use nalgebra::{
     DMatrix, DVector, DVectorView, Matrix3xX, MatrixXx1, MatrixXx2, MatrixXx3, Vector3,
 };
 use num_traits::ToPrimitive;
-use opossum_core::error::{OpmResult, OpossumError};
-use opossum_core::utils::griddata::triangulate_scatter_data;
-use opossum_core::utils::{filter_data::get_min_max_filter_nonfinite, griddata::linspace};
-#[cfg(not(target_arch = "wasm32"))]
-use plotters::prelude::SVGBackend;
+use opossum_core::utils::{
+    filter_data::get_min_max_filter_nonfinite,
+    griddata::{linspace, triangulate_scatter_data},
+};
+use opossum_core::{
+    properties::{Property, Proptype},
+    reporting::NodeReport,
+};
+
 use plotters::{
     backend::DrawingBackend,
     backend::PixelFormat,
     chart::{ChartBuilder, ChartContext, LabelAreaPosition, MeshStyle, SeriesLabelPosition},
     coord::{Shift, cartesian::Cartesian2d, ranged3d::Cartesian3d, types::RangedCoordf64},
     element::{Circle, PathElement, Polygon, Rectangle},
-    prelude::{BitMapBackend, DrawingArea, IntoDrawingArea},
+    prelude::{BitMapBackend, DrawingArea, IntoDrawingArea, SVGBackend},
     series::LineSeries,
     style::{BLACK, Color, IntoFont, RGBAColor, ShapeStyle, WHITE},
 };
@@ -77,22 +82,22 @@ impl PlotType {
             | Self::TriangulatedSurface(p) => p,
         }
     }
-    fn map_plotters_err<E: std::fmt::Display>(err: E) -> OpossumError {
-        OpossumError::Other(format!("Plotters rendering error: {err}"))
+    fn map_plotters_err<E: std::fmt::Display>(err: E) -> ReporterError {
+        ReporterError::Plot(format!("Plotters rendering error: {err}"))
     }
 
-    fn grid_axis_bounds(axis: &DVector<f64>) -> OpmResult<AxLims> {
+    fn grid_axis_bounds(axis: &DVector<f64>) -> ReporterResult<AxLims> {
         let len = axis.len();
         if len >= 2 {
             let dist_start = axis[1] - axis[0];
             let dist_end = axis[len - 1] - axis[len - 2];
             AxLims::new(axis[0] + dist_start / 2.0, axis[len - 1] - dist_end / 2.0)
-                .ok_or_else(|| OpossumError::Other("Invalid grid axis limits for ColorMesh".into()))
+                .ok_or_else(|| ReporterError::Plot("Invalid grid axis limits for ColorMesh".into()))
         } else if len == 1 {
             AxLims::create_useful_axlims(axis[0], axis[0])
-                .ok_or_else(|| OpossumError::Other("Invalid single-point axis limit".into()))
+                .ok_or_else(|| ReporterError::Plot("Invalid single-point axis limit".into()))
         } else {
-            Err(OpossumError::Other(
+            Err(ReporterError::Plot(
                 "Empty axis vector for ColorMesh".into(),
             ))
         }
@@ -103,7 +108,7 @@ impl PlotType {
         plt: &Plot,
         z_bounds: AxLims,
         steps: usize,
-    ) -> OpmResult<DrawingArea<B, Shift>> {
+    ) -> ReporterResult<DrawingArea<B, Shift>> {
         let split_pixel = plt.fig_size.0.saturating_sub(170);
         let (main_root, cbar_root) = root.split_horizontally(split_pixel);
         // Draw colorbar first; otherwise the x-label of the main plot gets cropped.
@@ -130,7 +135,7 @@ impl PlotType {
         &self,
         backend: &DrawingArea<B, Shift>,
         plot: &mut Plot,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         plot.define_axes_bounds();
         backend.fill(&WHITE).map_err(Self::map_plotters_err)?;
         match self {
@@ -149,7 +154,7 @@ impl PlotType {
         y: &DVectorView<'_, f64>,
         line_color: RGBAColor,
         label: Option<String>,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         let series_anno = chart
             .draw_series(LineSeries::new(
                 izip!(x, y).map(|xy| (*xy.0, *xy.1)),
@@ -172,7 +177,7 @@ impl PlotType {
         y: &DVectorView<'_, f64>,
         line_color: RGBAColor,
         label: Option<String>,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         let points: Vec<(f64, f64)> = x.iter().zip(y.iter()).map(|(&x, &y)| (x, y)).collect();
         let (Some(&first_point), Some(&last_point)) = (points.first(), points.last()) else {
             return Ok(());
@@ -210,7 +215,7 @@ impl PlotType {
         z: &DVectorView<'_, f64>,
         line_color: RGBAColor,
         label: Option<String>,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         let series_anno = chart
             .draw_series(LineSeries::new(
                 izip!(x, y, z).map(|xyz| (*xyz.0, *xyz.1, *xyz.2)),
@@ -231,7 +236,7 @@ impl PlotType {
         y: &DVectorView<'_, f64>,
         marker_color: RGBAColor,
         label: Option<String>,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         let series_anno = chart
             .draw_series(izip!(x, y).map(|x| {
                 Circle::new(
@@ -261,7 +266,7 @@ impl PlotType {
         z: &DVectorView<'_, f64>,
         triangle_color: RGBAColor,
         _triangle_normals: &MatrixXx3<f64>,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         let fill_series = triangle_index.row_iter().map(|idx| {
             Polygon::new(
                 vec![
@@ -303,7 +308,7 @@ impl PlotType {
         z_dat: &DMatrix<f64>,
         cmap: &Gradient,
         cbounds: AxLims,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         let (z_shape_rows, z_shape_cols) = z_dat.shape();
         if z_shape_rows != y_ax.len() || z_shape_cols != x_ax.len() {
             warn!("Shapes of x, y and z do not match!");
@@ -356,7 +361,7 @@ impl PlotType {
 
     fn config_series_label_2d<'a, 'b, T: DrawingBackend + 'a + 'b>(
         chart: &'a mut ChartContext<'b, T, Cartesian2d<RangedCoordf64, RangedCoordf64>>,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         chart
             .configure_series_labels()
             .position(SeriesLabelPosition::UpperLeft)
@@ -374,7 +379,7 @@ impl PlotType {
             T,
             Cartesian3d<RangedCoordf64, RangedCoordf64, RangedCoordf64>,
         >,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         chart
             .configure_series_labels()
             .position(SeriesLabelPosition::UpperLeft)
@@ -386,10 +391,13 @@ impl PlotType {
             .map_err(Self::map_plotters_err)
     }
 
-    fn plot_2d_line<B: DrawingBackend>(plt: &Plot, root: &DrawingArea<B, Shift>) -> OpmResult<()> {
+    fn plot_2d_line<B: DrawingBackend>(
+        plt: &Plot,
+        root: &DrawingArea<B, Shift>,
+    ) -> ReporterResult<()> {
         if let Some(plt_series_vec) = plt.get_plot_series_vec() {
             let (Some(x_bounds), Some(y_bounds)) = (plt.bounds.x, plt.bounds.y) else {
-                return Err(OpossumError::Other("Missing x or y axis bounds".into()));
+                return Err(ReporterError::Plot("Missing x or y axis bounds".into()));
             };
             let mut chart =
                 Self::create_2d_plot_chart(root, x_bounds, y_bounds, &plt.label, true, true)?;
@@ -422,10 +430,10 @@ impl PlotType {
     fn plot_2d_histogram<B: DrawingBackend>(
         plt: &Plot,
         root: &DrawingArea<B, Shift>,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         if let Some(plt_series_vec) = plt.get_plot_series_vec() {
             let (Some(x_bounds), Some(y_bounds)) = (plt.bounds.x, plt.bounds.y) else {
-                return Err(OpossumError::Other("Missing x or y axis bounds".into()));
+                return Err(ReporterError::Plot("Missing x or y axis bounds".into()));
             };
             let mut chart =
                 Self::create_2d_plot_chart(root, x_bounds, y_bounds, &plt.label, true, true)?;
@@ -458,7 +466,7 @@ impl PlotType {
     fn plot_2d_scatter<B: DrawingBackend>(
         plt: &Plot,
         root: &DrawingArea<B, Shift>,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         if let Some(plt_series_vec) = plt.get_plot_series_vec() {
             let root = if let Some(z_bounds) = plt.bounds.z
                 && plt_series_vec.len() > 5
@@ -468,7 +476,7 @@ impl PlotType {
                 root.clone()
             };
             let (Some(x_bounds), Some(y_bounds)) = (plt.bounds.x, plt.bounds.y) else {
-                return Err(OpossumError::Other("Missing x or y axis bounds".into()));
+                return Err(ReporterError::Plot("Missing x or y axis bounds".into()));
             };
             let mut chart =
                 Self::create_2d_plot_chart(&root, x_bounds, y_bounds, &plt.label, true, true)?;
@@ -501,7 +509,7 @@ impl PlotType {
     fn plot_2d_multi_line<B: DrawingBackend>(
         plt: &Plot,
         root: &DrawingArea<B, Shift>,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         if let Some(plt_series_vec) = plt.get_plot_series_vec() {
             let root = if let Some(z_bounds) = plt.bounds.z
                 && plt_series_vec.len() > 5
@@ -511,7 +519,7 @@ impl PlotType {
                 root.clone()
             };
             let (Some(x_bounds), Some(y_bounds)) = (plt.bounds.x, plt.bounds.y) else {
-                return Err(OpossumError::Other("Missing x or y axis bounds".into()));
+                return Err(ReporterError::Plot("Missing x or y axis bounds".into()));
             };
             let mut label_flag = false;
             let mut chart =
@@ -553,7 +561,7 @@ impl PlotType {
     fn plot_3d_multi_line<B: DrawingBackend>(
         plt: &Plot,
         root: &DrawingArea<B, Shift>,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         if let Some(plt_series_vec) = plt.get_plot_series_vec() {
             let mut label_flag = false;
             let mut chart = Self::create_3d_plot_chart(root, plt)?;
@@ -593,7 +601,7 @@ impl PlotType {
     fn plot_triangulated_surface<B: DrawingBackend>(
         plt: &Plot,
         root: &DrawingArea<B, Shift>,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         if let Some(plt_series_vec) = plt.get_plot_series_vec()
             && let Some(first_series) = plt_series_vec.first()
         {
@@ -632,7 +640,7 @@ impl PlotType {
     fn plot_color_mesh<B: DrawingBackend>(
         plt: &Plot,
         root: &DrawingArea<B, Shift>,
-    ) -> OpmResult<()> {
+    ) -> ReporterResult<()> {
         if let Some(plt_series_vec) = plt.get_plot_series_vec()
             && let Some(first_series) = plt_series_vec.first()
         {
@@ -648,7 +656,7 @@ impl PlotType {
             } = first_series.get_plot_series_data()
             {
                 let Some(z_bounds) = plt.bounds.z else {
-                    return Err(OpossumError::Other(
+                    return Err(ReporterError::Plot(
                         "Missing z axis bounds for ColorMesh".into(),
                     ));
                 };
@@ -680,12 +688,13 @@ impl PlotType {
     fn create_3d_plot_chart<'a, T: DrawingBackend>(
         root: &'a DrawingArea<T, Shift>,
         plot: &Plot,
-    ) -> OpmResult<ChartContext<'a, T, Cartesian3d<RangedCoordf64, RangedCoordf64, RangedCoordf64>>>
-    {
+    ) -> ReporterResult<
+        ChartContext<'a, T, Cartesian3d<RangedCoordf64, RangedCoordf64, RangedCoordf64>>,
+    > {
         let (Some(x_bounds), Some(y_bounds), Some(z_bounds)) =
             (plot.bounds.x, plot.bounds.y, plot.bounds.z)
         else {
-            return Err(OpossumError::Other("Missing 3D axis bounds".into()));
+            return Err(ReporterError::Plot("Missing 3D axis bounds".into()));
         };
         let mut chart = ChartBuilder::on(root)
             .margin(20)
@@ -734,7 +743,7 @@ impl PlotType {
         label_desc: &[LabelDescription; 2],
         y_ax: bool,
         x_ax: bool,
-    ) -> OpmResult<ChartContext<'a, T, Cartesian2d<RangedCoordf64, RangedCoordf64>>> {
+    ) -> ReporterResult<ChartContext<'a, T, Cartesian2d<RangedCoordf64, RangedCoordf64>>> {
         let mut chart_builder = ChartBuilder::on(root);
         chart_builder.margin(30).margin_top(40).margin_left(10);
         if y_ax {
@@ -785,14 +794,14 @@ impl PlotType {
     /// - `plt_series`: slice of plot series. See [`PlotSeries`]
     ///
     /// # Returns
-    /// This method returns an [`OpmResult<Option<RgbImage>>`]. It is `None` if a new file
+    /// This method returns an [`ReporterResult<Option<RgbImage>>`]. It is `None` if a new file
     /// (such as svg, png, bmp or jpg) is created, or `Some(RgbImage)` if written to a buffer.
     ///
     /// # Errors
     /// Returns an error if plot parameters contradict each other, the backend fails,
     /// or rendering into the drawing area fails.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn plot(&self, plt_series: &[PlotSeries]) -> OpmResult<Option<RgbImage>> {
+    pub fn plot(&self, plt_series: &[PlotSeries]) -> ReporterResult<Option<RgbImage>> {
         let params = self.get_plot_params();
         params.check_backend_file_ext_compatibility()?;
         let path = params.get_fpath();
@@ -824,7 +833,7 @@ impl PlotType {
                     self.create_plot(&backend, &mut plot)?;
                 }
                 let img = RgbImage::from_raw(plot.fig_size.0, plot.fig_size.1, image_buffer)
-                    .ok_or_else(|| OpossumError::Other("image buffer size too small".into()))?;
+                    .ok_or_else(|| ReporterError::Plot("image buffer size too small".into()))?;
                 Ok(Some(img))
             }
         }
@@ -835,7 +844,7 @@ impl PlotType {
     /// # Errors
     /// Returns an error if a file-based backend is requested on WASM or rendering fails.
     #[cfg(target_arch = "wasm32")]
-    pub fn plot(&self, plt_series: &[PlotSeries]) -> OpmResult<Option<RgbImage>> {
+    pub fn plot(&self, plt_series: &[PlotSeries]) -> ReporterResult<Option<RgbImage>> {
         let params = self.get_plot_params();
         let mut plot = Plot::new(plt_series, params);
         if plot.auto_size {
@@ -855,10 +864,10 @@ impl PlotType {
                     self.create_plot(&backend, &mut plot)?;
                 }
                 let img = RgbImage::from_raw(plot.fig_size.0, plot.fig_size.1, image_buffer)
-                    .ok_or_else(|| OpossumError::Other("image buffer size too small".into()))?;
+                    .ok_or_else(|| ReporterError::Plot("image buffer size too small".into()))?;
                 Ok(Some(img))
             }
-            PltBackEnd::Bitmap | PltBackEnd::SVG => Err(OpossumError::Other(
+            PltBackEnd::Bitmap | PltBackEnd::SVG => Err(ReporterError::Plot(
                 "File-based plotting (Bitmap/SVG) is not supported in a WASM environment. Use 'PltBackEnd::Buf' instead.".into(),
             )),
         }
@@ -873,7 +882,7 @@ impl PlotType {
     ///
     /// # Returns
     /// This method returns a mutable reference to the changed [`PlotType`].
-    pub fn set_plot_param(&mut self, plt_arg: &PlotArgs) -> OpmResult<&mut Self> {
+    pub fn set_plot_param(&mut self, plt_arg: &PlotArgs) -> ReporterResult<&mut Self> {
         let plt_params = self.get_plot_params_mut();
         plt_params.set(plt_arg)?;
         Ok(self)
@@ -950,9 +959,9 @@ impl PlotData {
     ///
     /// # Errors
     /// This function will return an error if the length of the input matrix is zero
-    pub fn new_dim2(xy_data: MatrixXx2<f64>) -> OpmResult<Self> {
+    pub fn new_dim2(xy_data: MatrixXx2<f64>) -> ReporterResult<Self> {
         if xy_data.is_empty() {
-            Err(OpossumError::Other(
+            Err(ReporterError::Plot(
                 "No data provided! Cannot create PlotData::Dim2!".into(),
             ))
         } else {
@@ -963,9 +972,9 @@ impl PlotData {
     ///
     /// # Errors
     /// This function will return an error if the length of the input matrix is zero
-    pub fn new_dim3(xyz_data: MatrixXx3<f64>) -> OpmResult<Self> {
+    pub fn new_dim3(xyz_data: MatrixXx3<f64>) -> ReporterResult<Self> {
         if xyz_data.is_empty() {
-            Err(OpossumError::Other(
+            Err(ReporterError::Plot(
                 "No data provided! Cannot create PlotData::Dim3!".into(),
             ))
         } else {
@@ -977,9 +986,9 @@ impl PlotData {
     ///
     /// # Errors
     /// This function will return an error if the length of the input vector is zero
-    pub fn new_multi_dim2(vec_of_xy_data: Vec<MatrixXx2<f64>>) -> OpmResult<Self> {
+    pub fn new_multi_dim2(vec_of_xy_data: Vec<MatrixXx2<f64>>) -> ReporterResult<Self> {
         if vec_of_xy_data.is_empty() {
-            Err(OpossumError::Other(
+            Err(ReporterError::Plot(
                 "No data provided! Cannot create `PlotData::MultiDim2`!".into(),
             ))
         } else {
@@ -990,9 +999,9 @@ impl PlotData {
     ///
     /// # Errors
     /// This function will return an error if the length of the input vector is zero
-    pub fn new_multi_dim3(vec_of_xyz_data: Vec<MatrixXx3<f64>>) -> OpmResult<Self> {
+    pub fn new_multi_dim3(vec_of_xyz_data: Vec<MatrixXx3<f64>>) -> ReporterResult<Self> {
         if vec_of_xyz_data.is_empty() {
-            Err(OpossumError::Other(
+            Err(ReporterError::Plot(
                 "No data provided! Cannot create `PlotData::MultiDim3`!".into(),
             ))
         } else {
@@ -1012,24 +1021,24 @@ impl PlotData {
         x_dat_n: DVector<f64>,
         y_dat_m: DVector<f64>,
         z_dat_nxm: DMatrix<f64>,
-    ) -> OpmResult<Self> {
+    ) -> ReporterResult<Self> {
         if x_dat_n.is_empty() {
-            return Err(OpossumError::Other(
+            return Err(ReporterError::Plot(
                 "No x-data provided! Cannot create `PlotData::Colormesh`!".into(),
             ));
         }
         if y_dat_m.is_empty() {
-            return Err(OpossumError::Other(
+            return Err(ReporterError::Plot(
                 "No y-data provided! Cannot create `PlotData::Colormesh`!".into(),
             ));
         }
         if z_dat_nxm.is_empty() {
-            return Err(OpossumError::Other(
+            return Err(ReporterError::Plot(
                 "No z-data provided! Cannot create `PlotData::Colormesh`!".into(),
             ));
         }
         if x_dat_n.len() != z_dat_nxm.shape().1 || y_dat_m.len() != z_dat_nxm.shape().0 {
-            return Err(OpossumError::Other(
+            return Err(ReporterError::Plot(
                 "shape of x, y and z does not match! z must be x.len() columns and y.len() rows!"
                     .into(),
             ));
@@ -1052,9 +1061,9 @@ impl PlotData {
         xyz_dat: &MatrixXx3<f64>,
         triangle_idx_opt: Option<&MatrixXx3<usize>>,
         triangle_face_normals_opt: Option<&MatrixXx3<f64>>,
-    ) -> OpmResult<Self> {
+    ) -> ReporterResult<Self> {
         if xyz_dat.is_empty() {
-            return Err(OpossumError::Other(
+            return Err(ReporterError::Plot(
                 "No xyz-data provided! Cannot create `PlotData::TriangulatedSurface`!".into(),
             ));
         }
@@ -1062,11 +1071,11 @@ impl PlotData {
             (triangle_idx_opt, triangle_face_normals_opt)
         {
             if triangle_idx.shape().0 != triangle_face_normals.shape().0 {
-                Err(OpossumError::Other("Shapes of triangle indices and face normals does not match! Cannot create `PlotData::TriangulatedSurface`!"        .into()))
+                Err(ReporterError::Plot("Shapes of triangle indices and face normals does not match! Cannot create `PlotData::TriangulatedSurface`!"        .into()))
             } else if triangle_idx.iter().fold(0, |arg0, idx| *idx.max(&arg0))
                 > xyz_dat.shape().0 - 1
             {
-                Err(OpossumError::Other("Maximum triangle index is larger than number of points! Cannot create `PlotData::TriangulatedSurface`!"        .into()))
+                Err(ReporterError::Plot("Maximum triangle index is larger than number of points! Cannot create `PlotData::TriangulatedSurface`!"        .into()))
             } else {
                 Ok(Self::TriangulatedSurface {
                     triangle_idx: triangle_idx.clone(),
@@ -1076,7 +1085,7 @@ impl PlotData {
             }
         } else if let Some(triangle_idx) = triangle_idx_opt {
             if triangle_idx.iter().fold(0, |arg0, idx| *idx.max(&arg0)) > xyz_dat.shape().0 - 1 {
-                Err(OpossumError::Other("Maximum triangle index is larger than number of points! Cannot create `PlotData::TriangulatedSurface`!"        .into()))
+                Err(ReporterError::Plot("Maximum triangle index is larger than number of points! Cannot create `PlotData::TriangulatedSurface`!"        .into()))
             } else {
                 let triangle_face_normals = Matrix3xX::from_vec(
                     triangle_idx
@@ -1234,14 +1243,14 @@ pub trait Plottable {
     /// - `plt_type`: plot type to be used. See [`PlotType`]
     /// - `legend`: boolean to decide wether to show a legend or not
     /// # Returns
-    /// This method returns an [`OpmResult<Option<PlotSeries>>`]. Whether Some(PlotData) or None is returned depends on the individual implementation
+    /// This method returns an [`ReporterResult<Option<PlotSeries>>`]. Whether Some(PlotData) or None is returned depends on the individual implementation
     /// # Errors
     /// Whether an error is thrown depends on the individual implementation of the method
     fn get_plot_series(
         &self,
         plt_type: &mut PlotType,
         legend: bool,
-    ) -> OpmResult<Option<Vec<PlotSeries>>>;
+    ) -> ReporterResult<Option<Vec<PlotSeries>>>;
 
     /// This method handles the plot creation for a specific data type or node type
     /// # Attributes
@@ -1256,7 +1265,7 @@ pub trait Plottable {
         f_dir: &Path,
         f_stem: &str,
         backend: PltBackEnd,
-    ) -> OpmResult<Option<RgbImage>> {
+    ) -> ReporterResult<Option<RgbImage>> {
         let mut plt_params = PlotParameters::default();
         if backend != PltBackEnd::Buf {
             let file_ext = if backend == PltBackEnd::SVG {
@@ -1291,7 +1300,7 @@ pub trait Plottable {
     /// This method returns the [`PlotParameters`] of this [`Plot`]
     /// # Errors
     /// This method errors if setting a plot parameter fails
-    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> OpmResult<()>;
+    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> ReporterResult<()>;
 
     /// This method must be implemented in order to create a plot.
     /// As the plot type may differ, the implementation must be done for each kind of plot
@@ -1311,10 +1320,6 @@ pub enum PltBackEnd {
     /// Buffered Backend. Used to buffer the image data into an image buffer.
     Buf,
 }
-
-use crate::error::ReporterResult;
-use opossum_core::properties::{Property, Proptype};
-use opossum_core::reporting::NodeReport;
 
 /// Export plottable property data to a report directory.
 ///
@@ -1658,7 +1663,7 @@ impl PlotParameters {
     ///
     /// # Errors
     /// Returns an error if any provided [`PlotArgs`] fails validation.
-    pub fn new(plt_args: &[PlotArgs]) -> OpmResult<Self> {
+    pub fn new(plt_args: &[PlotArgs]) -> ReporterResult<Self> {
         let mut plt_params = Self::default();
         for plt_arg in plt_args {
             plt_params.set(plt_arg)?;
@@ -1820,9 +1825,9 @@ impl PlotParameters {
     ///
     /// # Errors
     /// Returns an error if the argument value fails validation.
-    pub fn set(&mut self, plt_arg: &PlotArgs) -> OpmResult<&mut Self> {
+    pub fn set(&mut self, plt_arg: &PlotArgs) -> ReporterResult<&mut Self> {
         if !Self::check_plot_arg_validity(plt_arg) {
-            return Err(OpossumError::Other(format!(
+            return Err(ReporterError::Plot(format!(
                 "Parameter of plot argument \"{plt_arg:?}\" is invalid and could not be set!"
             )));
         }
@@ -1855,13 +1860,13 @@ impl PlotParameters {
     /// # Errors
     /// Returns an error if the file extension does not match the selected backend.
     #[cfg(not(target_arch = "wasm32"))]
-    fn check_backend_file_ext_compatibility(&self) -> OpmResult<()> {
+    fn check_backend_file_ext_compatibility(&self) -> ReporterResult<()> {
         match self.backend {
             PltBackEnd::Bitmap => {
                 if Self::check_file_ext_validity(&self.f_name, &["png", "bmp", "jpg"]) {
                     Ok(())
                 } else {
-                    Err(OpossumError::Other(
+                    Err(ReporterError::Plot(
                         "Incompatible file extension for DrawingBackend: BitmapBackend! Choose \".jpg\", \".bmp\" or \".png\" for this type of backend!".into(),
                     ))
                 }
@@ -1870,7 +1875,7 @@ impl PlotParameters {
                 if Self::check_file_ext_validity(&self.f_name, &["svg"]) {
                     Ok(())
                 } else {
-                    Err(OpossumError::Other(
+                    Err(ReporterError::Plot(
                         "Incompatible file extension for DrawingBackend: SVGBackend! Choose \".svg\" for this type of backend!".into(),
                     ))
                 }
@@ -2242,7 +2247,7 @@ mod test {
         });
     }
     #[test]
-    fn add_plot_series() -> OpmResult<()> {
+    fn add_plot_series() -> ReporterResult<()> {
         let mut plt = Plot::from(&PlotParameters::default());
         let data1 = &PlotData::Dim2 {
             xy_data: MatrixXx2::from_vec(vec![0., 1., 2., 3., 4., 5.]),
@@ -2502,7 +2507,7 @@ mod test {
         assert_relative_eq!(plt_bounds1.z.unwrap().max, 2.);
     }
     #[test]
-    fn default_plot_params() -> OpmResult<()> {
+    fn default_plot_params() -> ReporterResult<()> {
         let plt_params = PlotParameters::default();
         assert_eq!(plt_params.get_backend(), &PltBackEnd::Bitmap);
         assert_eq!(plt_params.get_x_label(), "x".to_owned());
@@ -2527,7 +2532,7 @@ mod test {
         Ok(())
     }
     #[test]
-    fn new_plot_params() -> OpmResult<()> {
+    fn new_plot_params() -> ReporterResult<()> {
         let plt_args = vec![
             PlotArgs::XLabel("new x test".into()),
             PlotArgs::XLabelPos(LabelPos::Top),
@@ -2549,56 +2554,56 @@ mod test {
         );
     }
     #[test]
-    fn plot_params_backend() -> OpmResult<()> {
+    fn plot_params_backend() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::Backend(PltBackEnd::Buf))?;
         assert_eq!(plt_params.get_backend(), &PltBackEnd::Buf);
         Ok(())
     }
     #[test]
-    fn plot_params_xlabel() -> OpmResult<()> {
+    fn plot_params_xlabel() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::XLabel("x test".into()))?;
         assert_eq!(plt_params.get_x_label(), "x test".to_owned());
         Ok(())
     }
     #[test]
-    fn plot_params_xlabelpos() -> OpmResult<()> {
+    fn plot_params_xlabelpos() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::XLabelPos(LabelPos::Top))?;
         assert_eq!(plt_params.get_x_label_pos(), LabelPos::Top);
         Ok(())
     }
     #[test]
-    fn plot_params_ylabel() -> OpmResult<()> {
+    fn plot_params_ylabel() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::YLabel("y test".into()))?;
         assert_eq!(plt_params.get_y_label(), "y test".to_owned());
         Ok(())
     }
     #[test]
-    fn plot_params_ylabelpos() -> OpmResult<()> {
+    fn plot_params_ylabelpos() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::YLabelPos(LabelPos::Right))?;
         assert_eq!(plt_params.get_y_label_pos(), LabelPos::Right);
         Ok(())
     }
     #[test]
-    fn plot_params_cbarlabel() -> OpmResult<()> {
+    fn plot_params_cbarlabel() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::CBarLabel("cbar test".into()))?;
         assert_eq!(plt_params.get_cbar_label(), "cbar test".to_owned());
         Ok(())
     }
     #[test]
-    fn plot_params_cbarlabelpos() -> OpmResult<()> {
+    fn plot_params_cbarlabelpos() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::CBarLabelPos(LabelPos::Left))?;
         assert_eq!(plt_params.get_cbar_label_pos(), LabelPos::Left);
         Ok(())
     }
     #[test]
-    fn plot_params_cmap() -> OpmResult<()> {
+    fn plot_params_cmap() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::CMap(CGradient {
             gradient: colorous::TURBO,
@@ -2610,7 +2615,7 @@ mod test {
         Ok(())
     }
     #[test]
-    fn plot_params_ax_lims() -> OpmResult<()> {
+    fn plot_params_ax_lims() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::XLim(Some(AxLims { min: 0., max: 1. })))?;
         assert_eq!(plt_params.get_xlim(), Some(AxLims { min: 0., max: 1. }));
@@ -2629,7 +2634,7 @@ mod test {
         Ok(())
     }
     #[test]
-    fn plot_params_fdir() -> OpmResult<()> {
+    fn plot_params_fdir() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         let current_dir = current_dir().unwrap();
         plt_params.set(&PlotArgs::FDir(current_dir.clone()))?;
@@ -2637,14 +2642,14 @@ mod test {
         Ok(())
     }
     #[test]
-    fn plot_params_fname() -> OpmResult<()> {
+    fn plot_params_fname() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::FName("test_name.png".to_owned()))?;
         assert_eq!(plt_params.get_fname(), "test_name.png".to_owned());
         Ok(())
     }
     #[test]
-    fn plot_params_fpath() -> OpmResult<()> {
+    fn plot_params_fpath() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::FName("test_name.png".to_owned()))?;
         let path = plt_params.get_fdir().join(plt_params.get_fname());
@@ -2669,7 +2674,7 @@ mod test {
         let _ = plt_type.get_plot_params_mut();
     }
     #[test]
-    fn plt_type_set_get_plot_param() -> OpmResult<()> {
+    fn plt_type_set_get_plot_param() -> ReporterResult<()> {
         let plt_params = PlotParameters::default();
         let mut plt_type = PlotType::ColorMesh(plt_params);
 
@@ -2679,7 +2684,7 @@ mod test {
         Ok(())
     }
     #[test]
-    fn plot_from_plotparams() -> OpmResult<()> {
+    fn plot_from_plotparams() -> ReporterResult<()> {
         let plt_params = PlotParameters::default();
         let plot = Plot::from(&plt_params);
 
@@ -2794,7 +2799,7 @@ mod test {
         )));
     }
     #[test]
-    fn check_backend_fpath_compatibility_test() -> OpmResult<()> {
+    fn check_backend_fpath_compatibility_test() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         assert!(plt_params.check_backend_file_ext_compatibility().is_ok());
 
@@ -2827,7 +2832,7 @@ mod test {
     }
 
     #[test]
-    fn new_plot() -> OpmResult<()> {
+    fn new_plot() -> ReporterResult<()> {
         let plt_params = PlotParameters::default();
         let x = linspace(0., 2., 3)?;
         let y = linspace(3., 5., 3)?;
@@ -2849,7 +2854,7 @@ mod test {
         Ok(())
     }
     #[test]
-    fn get_series_labels_test() -> OpmResult<()> {
+    fn get_series_labels_test() -> ReporterResult<()> {
         //define test data
         let x = linspace(0., 2., 3)?;
         let y = DVector::from_vec(vec![2., 0., 1.7]);
@@ -2900,7 +2905,7 @@ mod test {
         Ok(())
     }
     #[test]
-    fn get_axes_min_max_values_test() -> OpmResult<()> {
+    fn get_axes_min_max_values_test() -> ReporterResult<()> {
         let x = linspace(0., 2., 3)?;
         let y = DVector::from_vec(vec![2., 0., 1.7]);
         let z = linspace(2., 4., 3)?;
@@ -2946,7 +2951,7 @@ mod test {
         Ok(())
     }
     #[test]
-    fn define_data_based_axes_bounds_test() -> OpmResult<()> {
+    fn define_data_based_axes_bounds_test() -> ReporterResult<()> {
         let x = linspace(0., 2., 3)?;
         let y = DVector::from_vec(vec![2., 0., 1.7]);
         let z = linspace(2., 4., 3)?;
@@ -2993,7 +2998,7 @@ mod test {
     }
     /// Triangulated from its points alone, a surface covers the hull of its points once.
     #[test]
-    fn a_surface_from_points_alone_covers_their_hull() -> OpmResult<()> {
+    fn a_surface_from_points_alone_covers_their_hull() -> ReporterResult<()> {
         let mut points = Vec::new();
         for i in 0..4 {
             for j in 0..3 {
@@ -3008,7 +3013,7 @@ mod test {
             ..
         } = PlotData::new_triangulatedsurface(&xyz, None, None)?
         else {
-            return Err(OpossumError::Other("no triangulated surface".into()));
+            return Err(ReporterError::Plot("no triangulated surface".into()));
         };
         let area: f64 = triangle_idx
             .row_iter()
@@ -3025,7 +3030,7 @@ mod test {
         Ok(())
     }
     #[test]
-    fn define_plot_axes_bounds() -> OpmResult<()> {
+    fn define_plot_axes_bounds() -> ReporterResult<()> {
         //define test data
         let x = linspace(0., 2., 3)?;
         let y = DVector::from_vec(vec![2., 0., 1.7]);
@@ -3203,7 +3208,7 @@ mod test {
     }
 
     #[test]
-    fn create_plots_png_test() -> OpmResult<()> {
+    fn create_plots_png_test() -> ReporterResult<()> {
         //define test data
         let x = DVector::from_vec(vec![0., -3., 20., 15.]);
         let y = DVector::from_vec(vec![10., -13., 25., 5.]);
@@ -3237,7 +3242,7 @@ mod test {
         Ok(())
     }
     #[test]
-    fn create_plots_svg_test() -> OpmResult<()> {
+    fn create_plots_svg_test() -> ReporterResult<()> {
         //define test data
         let x = DVector::from_vec(vec![0., -3., 20., 15.]);
         let y = DVector::from_vec(vec![10., -13., 25., 5.]);
@@ -3274,7 +3279,7 @@ mod test {
         Ok(())
     }
     #[test]
-    fn create_plots_buffer_test() -> OpmResult<()> {
+    fn create_plots_buffer_test() -> ReporterResult<()> {
         //define test data
         let x = DVector::from_vec(vec![0., -3., 20., 15.]);
         let y = DVector::from_vec(vec![10., -13., 25., 5.]);
@@ -3317,7 +3322,7 @@ mod test {
         Ok(())
     }
     #[test]
-    fn plot_data_constructors_validation() -> OpmResult<()> {
+    fn plot_data_constructors_validation() -> ReporterResult<()> {
         // Empty inputs must fail
         assert!(PlotData::new_dim2(MatrixXx2::zeros(0)).is_err());
         assert!(PlotData::new_dim3(MatrixXx3::zeros(0)).is_err());
@@ -3364,7 +3369,7 @@ mod test {
     }
 
     #[test]
-    fn multi_dim_axes_min_max_values() -> OpmResult<()> {
+    fn multi_dim_axes_min_max_values() -> ReporterResult<()> {
         let m2_a = MatrixXx2::from_row_slice(&[-2.0, 10.0, 3.0, 5.0]);
         let m2_b = MatrixXx2::from_row_slice(&[1.0, -4.0, 8.0, 12.0]);
         let multi2 = PlotData::new_multi_dim2(vec![m2_a, m2_b])?;
@@ -3390,7 +3395,7 @@ mod test {
     }
 
     #[test]
-    fn plot_auto_size_and_axis_equal() -> OpmResult<()> {
+    fn plot_auto_size_and_axis_equal() -> ReporterResult<()> {
         // Wide data (x range 10, y range 2) adjusts plot_height
         let mut params = PlotParameters::default();
         params
@@ -3424,7 +3429,7 @@ mod test {
     }
 
     #[test]
-    fn create_histogram_and_multiline_plots_buffer() -> OpmResult<()> {
+    fn create_histogram_and_multiline_plots_buffer() -> ReporterResult<()> {
         let mut plt_params = PlotParameters::default();
         plt_params.set(&PlotArgs::Backend(PltBackEnd::Buf))?;
 
@@ -3498,7 +3503,7 @@ mod test {
     }
 
     #[test]
-    fn colormesh_single_point_and_constant_z_do_not_panic() -> OpmResult<()> {
+    fn colormesh_single_point_and_constant_z_do_not_panic() -> ReporterResult<()> {
         let x = DVector::from_vec(vec![2.0]);
         let y = DVector::from_vec(vec![3.0]);
         let z = DMatrix::from_element(1, 1, 5.0);
@@ -3518,7 +3523,7 @@ mod test {
     }
 
     #[test]
-    fn plotting_empty_series_and_empty_histogram_do_not_panic() -> OpmResult<()> {
+    fn plotting_empty_series_and_empty_histogram_do_not_panic() -> ReporterResult<()> {
         let mut params = PlotParameters::default();
         params.set(&PlotArgs::Backend(PltBackEnd::Buf))?;
 

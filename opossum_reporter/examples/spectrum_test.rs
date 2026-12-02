@@ -1,9 +1,10 @@
 use opossum_core::prelude::*;
 use opossum_core::{light::Spectrum, light::spectrum_helper::create_visible_spec};
+use opossum_reporter::ReporterResult;
 use opossum_reporter::plotting::{Plottable, PltBackEnd};
 use std::path::Path;
 
-fn main() -> OpmResult<()> {
+fn main() -> ReporterResult<()> {
     let mut s = Spectrum::new(nanometer!(400.0)..nanometer!(450.0), nanometer!(0.1))?;
     s.add_lorentzian_peak(nanometer!(415.0), nanometer!(3.2), 2.0)?;
 

@@ -6,11 +6,14 @@ use opossum_core::{
     distributions::position::{Hexapolar, PositionDistribution},
     prelude::*,
 };
-use opossum_reporter::plotting::{Plottable, PltBackEnd};
+use opossum_reporter::{
+    ReporterResult,
+    plotting::{Plottable, PltBackEnd},
+};
 use std::path::Path;
 use uom::si::f64::Ratio;
 
-fn main() -> OpmResult<()> {
+fn main() -> ReporterResult<()> {
     let distribution = Hexapolar::new(millimeter!(50.0), 5)?;
     let points = distribution.generate();
     let weight = joule!(1.0) / Ratio::new::<uom::si::ratio::ratio>(points.len() as f64);

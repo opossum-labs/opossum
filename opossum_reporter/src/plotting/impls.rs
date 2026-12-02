@@ -1,5 +1,7 @@
 //! Plottable implementations for core optical data types.
 
+use crate::{ReporterError, ReporterResult};
+
 use super::{AxLims, PlotArgs, PlotData, PlotParameters, PlotSeries, PlotType, Plottable};
 use colorous;
 use nalgebra::{DMatrix, DVector, DVectorView, Matrix2xX, MatrixXx2, MatrixXx3, Point2, Point3};
@@ -7,7 +9,6 @@ use opossum_core::{
     analyzers::ghostfocus::GhostFocusHistory,
     apertures::{Aperture, ApertureShape, CircleShape},
     core_optics::hit_map::{HitMap, rays_hit_map::HitPoint},
-    error::{OpmResult, OpossumError},
     light::Spectrum,
     meter,
     nodes::{
@@ -34,7 +35,7 @@ use uom::si::{
 // --- FluenceData ---
 
 impl Plottable for FluenceData {
-    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> OpmResult<()> {
+    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> ReporterResult<()> {
         plt_params
             .set(&PlotArgs::XLabel("x position (mm)".into()))?
             .set(&PlotArgs::YLabel("y position (mm)".into()))?
@@ -55,7 +56,7 @@ impl Plottable for FluenceData {
         &self,
         plt_type: &mut PlotType,
         _legend: bool,
-    ) -> OpmResult<Option<Vec<PlotSeries>>> {
+    ) -> ReporterResult<Option<Vec<PlotSeries>>> {
         let (nrows, ncols) = self.interp_distribution().shape();
 
         match plt_type {
@@ -83,7 +84,7 @@ impl Plottable for FluenceData {
 // --- SpotDiagramData ---
 
 impl Plottable for SpotDiagramData {
-    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> OpmResult<()> {
+    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> ReporterResult<()> {
         plt_params
             .set(&PlotArgs::XLabel("x position (m)".into()))?
             .set(&PlotArgs::YLabel("y position (m)".into()))?
@@ -100,7 +101,7 @@ impl Plottable for SpotDiagramData {
         &self,
         plt_type: &mut PlotType,
         legend: bool,
-    ) -> OpmResult<Option<Vec<PlotSeries>>> {
+    ) -> ReporterResult<Option<Vec<PlotSeries>>> {
         if self.is_empty() {
             return Ok(None);
         }
@@ -207,7 +208,7 @@ impl Plottable for SpotDiagramData {
 // --- WaveFrontMap ---
 
 impl Plottable for WaveFrontMap {
-    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> OpmResult<()> {
+    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> ReporterResult<()> {
         let min_x = self.x().iter().fold(f64::INFINITY, |a, &b| a.min(b));
         let max_x = self.x().iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b));
         let range_x = max_x - min_x;
@@ -281,7 +282,7 @@ impl Plottable for WaveFrontMap {
         &self,
         _plt_type: &mut PlotType,
         _legend: bool,
-    ) -> OpmResult<Option<Vec<PlotSeries>>> {
+    ) -> ReporterResult<Option<Vec<PlotSeries>>> {
         let min_x = self.x().iter().fold(f64::INFINITY, |a, &b| a.min(b));
         let max_x = self.x().iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b));
         let range_x = max_x - min_x;
@@ -373,7 +374,7 @@ impl Plottable for HitMap {
         &self,
         plt_type: &mut PlotType,
         _legend: bool,
-    ) -> OpmResult<Option<Vec<PlotSeries>>> {
+    ) -> ReporterResult<Option<Vec<PlotSeries>>> {
         if self.hit_map().is_empty() {
             Ok(None)
         } else {
@@ -461,7 +462,7 @@ impl Plottable for HitMap {
         }
     }
 
-    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> OpmResult<()> {
+    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> ReporterResult<()> {
         plt_params
             .set(&PlotArgs::AxisEqual(true))?
             .set(&PlotArgs::PlotAutoSize(true))?
@@ -481,7 +482,7 @@ impl Plottable for Spectrum {
         &self,
         plt_type: &mut PlotType,
         _legend: bool,
-    ) -> OpmResult<Option<Vec<PlotSeries>>> {
+    ) -> ReporterResult<Option<Vec<PlotSeries>>> {
         let data = self.data();
         let mut spec_mat = MatrixXx2::zeros(data.len());
         for (i, s) in data.iter().enumerate() {
@@ -501,7 +502,7 @@ impl Plottable for Spectrum {
         }
     }
 
-    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> OpmResult<()> {
+    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> ReporterResult<()> {
         plt_params
             .set(&PlotArgs::XLabel("wavelength in nm".into()))?
             .set(&PlotArgs::YLabel("spectrum in arb. units".into()))?
@@ -518,7 +519,7 @@ impl Plottable for Spectrum {
 // --- RayPositionHistories ---
 
 impl Plottable for RayPositionHistories {
-    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> OpmResult<()> {
+    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> ReporterResult<()> {
         let num_series = self.rays_pos_history.len();
         let show_legend = num_series > 1 && num_series <= 5;
 
@@ -540,7 +541,7 @@ impl Plottable for RayPositionHistories {
         &self,
         plt_type: &mut PlotType,
         legend: bool,
-    ) -> OpmResult<Option<Vec<PlotSeries>>> {
+    ) -> ReporterResult<Option<Vec<PlotSeries>>> {
         if self.rays_pos_history.is_empty() {
             return Ok(None);
         }
@@ -587,7 +588,7 @@ impl Plottable for RayPositionHistories {
         };
 
         let Some(plot_view_direction) = self.plot_view_direction else {
-            return Err(OpossumError::Other(
+            return Err(ReporterError::Plot(
                 "cannot get plot series for raypropagationvisualizer, plot_view_direction not defined".into(),
             ));
         };
@@ -638,7 +639,7 @@ impl Plottable for RayPositionHistories {
 // --- GhostFocusHistory ---
 
 impl Plottable for GhostFocusHistory {
-    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> OpmResult<()> {
+    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> ReporterResult<()> {
         plt_params
             .set(&PlotArgs::XLabel("position in mm (z axis)".into()))?
             .set(&PlotArgs::YLabel("position in mm (y axis)".into()))?
@@ -657,13 +658,13 @@ impl Plottable for GhostFocusHistory {
         &self,
         _plt_type: &mut PlotType,
         _legend: bool,
-    ) -> OpmResult<Option<Vec<PlotSeries>>> {
+    ) -> ReporterResult<Option<Vec<PlotSeries>>> {
         if self.rays_pos_history.is_empty() {
             return Ok(None);
         }
 
         let Some(plot_view_direction) = self.plot_view_direction else {
-            return Err(OpossumError::Other(
+            return Err(ReporterError::Plot(
                 "cannot get plot series for raypropagationvisualizer, plot_view_direction not defined".into(),
             ));
         };
@@ -708,7 +709,7 @@ impl Plottable for GhostFocusHistory {
 
 // --- Aperture ---
 
-fn plot_circle(conf: CircleShape, isometry: Option<&Isometry>) -> OpmResult<Vec<PlotSeries>> {
+fn plot_circle(conf: CircleShape, isometry: Option<&Isometry>) -> ReporterResult<Vec<PlotSeries>> {
     let (trans_x, trans_y) = isometry.map_or((0.0, 0.0), |iso| {
         (
             iso.translation().x.get::<millimeter>(),
@@ -745,7 +746,7 @@ impl Plottable for Aperture {
         &self,
         plt_type: &mut PlotType,
         legend: bool,
-    ) -> OpmResult<Option<Vec<PlotSeries>>> {
+    ) -> ReporterResult<Option<Vec<PlotSeries>>> {
         let iso = self.isometry();
         let plt_series_opt = match plt_type {
             PlotType::Line2D(_) | PlotType::Scatter2D(_) => match self.shape() {
@@ -843,7 +844,7 @@ impl Plottable for Aperture {
         Ok(plt_series_opt)
     }
 
-    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> OpmResult<()> {
+    fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> ReporterResult<()> {
         plt_params
             .set(&PlotArgs::XLabel("position in mm".into()))?
             .set(&PlotArgs::YLabel("position in mm".into()))?
@@ -879,7 +880,7 @@ mod test {
     use uuid::Uuid;
 
     #[test]
-    fn spectrum_plottable_renders_buffer() -> OpmResult<()> {
+    fn spectrum_plottable_renders_buffer() -> ReporterResult<()> {
         let mut spec = Spectrum::new(nanometer!(500.0)..nanometer!(520.0), nanometer!(1.0))?;
         spec.add_lorentzian_peak(nanometer!(510.0), nanometer!(2.0), 1.0)?;
 
@@ -889,7 +890,7 @@ mod test {
     }
 
     #[test]
-    fn aperture_plottable_all_shapes() -> OpmResult<()> {
+    fn aperture_plottable_all_shapes() -> ReporterResult<()> {
         let open = Aperture::default();
         assert!(
             open.to_plot(Path::new("."), "open", PltBackEnd::Buf)?
@@ -952,7 +953,7 @@ mod test {
     }
 
     #[test]
-    fn wavefront_map_plottable_0d_1d_and_2d() -> OpmResult<()> {
+    fn wavefront_map_plottable_0d_1d_and_2d() -> ReporterResult<()> {
         // 0D (empty) cannot be plotted -> returns Ok(None)
         let wf_empty = WaveFrontMap::default();
         assert!(
@@ -1011,7 +1012,7 @@ mod test {
     }
 
     #[test]
-    fn fluence_hitmap_and_spot_diagram_plottable() -> OpmResult<()> {
+    fn fluence_hitmap_and_spot_diagram_plottable() -> ReporterResult<()> {
         // FluenceData
         let mut rays = Rays::new_uniform_collimated(
             nanometer!(1053.0),
@@ -1053,7 +1054,7 @@ mod test {
     }
 
     #[test]
-    fn ray_and_ghost_focus_histories_validation() -> OpmResult<()> {
+    fn ray_and_ghost_focus_histories_validation() -> ReporterResult<()> {
         // Empty histories return Ok(None)
         let empty_ray_hist = RayPositionHistories {
             rays_pos_history: vec![],
@@ -1107,7 +1108,7 @@ mod test {
         Ok(())
     }
     #[test]
-    fn hitmap_negative_coordinates_and_distinct_axis_prefixes() -> OpmResult<()> {
+    fn hitmap_negative_coordinates_and_distinct_axis_prefixes() -> ReporterResult<()> {
         let mut hm = HitMap::default();
         // Strictly negative coordinates with different SI scales:
         // x in [-5.0, -1.0] mm -> "mm", y in [-0.5, -0.1] mm (= [-500, -100] μm) -> "μm"
