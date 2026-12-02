@@ -30,7 +30,7 @@ use plotters::{
     style::{BLACK, Color, IntoFont, RGBAColor, ShapeStyle, WHITE},
 };
 
-use std::{env::current_dir, f64::consts::PI, path::Path, path::PathBuf};
+use std::{env::current_dir, path::Path, path::PathBuf};
 
 ///Enum to define the type of plot that should be created
 #[derive(Debug)]
@@ -77,9 +77,62 @@ impl PlotType {
             | Self::TriangulatedSurface(p) => p,
         }
     }
-    fn create_plot<B: DrawingBackend>(&self, backend: &DrawingArea<B, Shift>, plot: &mut Plot) {
+    fn map_plotters_err<E: std::fmt::Display>(err: E) -> OpossumError {
+        OpossumError::Other(format!("Plotters rendering error: {err}"))
+    }
+
+    fn grid_axis_bounds(axis: &DVector<f64>) -> OpmResult<AxLims> {
+        let len = axis.len();
+        if len >= 2 {
+            let dist_start = axis[1] - axis[0];
+            let dist_end = axis[len - 1] - axis[len - 2];
+            AxLims::new(axis[0] + dist_start / 2.0, axis[len - 1] - dist_end / 2.0)
+                .ok_or_else(|| OpossumError::Other("Invalid grid axis limits for ColorMesh".into()))
+        } else if len == 1 {
+            AxLims::create_useful_axlims(axis[0], axis[0])
+                .ok_or_else(|| OpossumError::Other("Invalid single-point axis limit".into()))
+        } else {
+            Err(OpossumError::Other(
+                "Empty axis vector for ColorMesh".into(),
+            ))
+        }
+    }
+
+    fn draw_colorbar<'a, B: DrawingBackend>(
+        root: &'a DrawingArea<B, Shift>,
+        plt: &Plot,
+        z_bounds: AxLims,
+        steps: usize,
+    ) -> OpmResult<DrawingArea<B, Shift>> {
+        let split_pixel = plt.fig_size.0.saturating_sub(170);
+        let (main_root, cbar_root) = root.split_horizontally(split_pixel);
+        // Draw colorbar first; otherwise the x-label of the main plot gets cropped.
+        let mut chart = Self::create_2d_plot_chart(
+            &cbar_root,
+            AxLims { min: 0.0, max: 1.0 },
+            z_bounds,
+            &[
+                LabelDescription::new("", plt.label[0].label_pos),
+                plt.cbar.label.clone(),
+            ],
+            true,
+            false,
+        )?;
+        let num_steps = steps.max(2);
+        let c_dat = linspace(z_bounds.min, z_bounds.max, num_steps)?;
+        let d_mat = DMatrix::<f64>::from_columns(&[c_dat.clone(), c_dat.clone()]);
+        let x_ax = DVector::<f64>::from_vec(vec![0.0, 1.0]);
+        Self::draw_2d_colormesh(&mut chart, &x_ax, &c_dat, &d_mat, &plt.cbar.cmap, z_bounds)?;
+        Ok(main_root)
+    }
+
+    fn create_plot<B: DrawingBackend>(
+        &self,
+        backend: &DrawingArea<B, Shift>,
+        plot: &mut Plot,
+    ) -> OpmResult<()> {
         plot.define_axes_bounds();
-        let _ = backend.fill(&WHITE);
+        backend.fill(&WHITE).map_err(Self::map_plotters_err)?;
         match self {
             Self::ColorMesh(_) => Self::plot_color_mesh(plot, backend),
             Self::TriangulatedSurface(_) => Self::plot_triangulated_surface(plot, backend),
@@ -90,141 +143,27 @@ impl PlotType {
             Self::MultiLine2D(_) => Self::plot_2d_multi_line(plot, backend),
         }
     }
-    ///This method sets a plot argument ([`PlotArgs`]) to [`PlotParameters`] which is stored in this [`PlotType`]
-    /// # Attributes
-    /// - `plt_arg`: plot argument [`PlotArgs`]
-    /// # Errors
-    /// This method errors if the `set()` function fails
-    /// # Returns
-    /// This method returns a mutable reference to the changed [`PlotType`]
-    pub fn set_plot_param(&mut self, plt_arg: &PlotArgs) -> OpmResult<&mut Self> {
-        let plt_params: &mut PlotParameters = self.get_plot_params_mut();
-        plt_params.set(plt_arg)?;
-
-        Ok(self)
-    }
-    /// This method creates a plot
-    ///
-    /// # Attributes
-    /// - `plt_series`: vector of plot series. See [`PlotSeries`]
-    /// # Returns
-    /// This method returns an [`OpmResult<Option<RgbImage>>`]. It is None if a new file (such as svg, png, bmp or jpg) is created.
-    /// It is Some(RgbImage) if the image is written to a buffer.
-    ///
-    /// # Errors
-    ///
-    /// This method throws an error if
-    /// - some plot parameters contradict each other
-    /// - the file path can not be extracted
-    /// - the plotting backend can not be extracted
-    /// - the plot can not be created inside the `create_plot()` method
-    /// - the image buffer is too small
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn plot(&self, plt_series: &[PlotSeries]) -> OpmResult<Option<RgbImage>> {
-        let params = self.get_plot_params();
-        params.check_backend_file_ext_compatibility()?;
-        let path = params.get_fpath();
-        let mut plot = Plot::new(plt_series, params);
-        if plot.auto_size {
-            plot.auto_size();
-        }
-        plot.add_margin_to_figure_size(self);
-        match params.get_backend() {
-            PltBackEnd::Bitmap => {
-                let backend = BitMapBackend::new(&path, plot.fig_size).into_drawing_area();
-                self.create_plot(&backend, &mut plot);
-                Ok(None)
-            }
-            PltBackEnd::SVG => {
-                let backend = SVGBackend::new(&path, plot.fig_size).into_drawing_area();
-                self.create_plot(&backend, &mut plot);
-                Ok(None)
-            }
-            PltBackEnd::Buf => {
-                let mut image_buffer = vec![
-                    0;
-                    (plot.fig_size.0 * plot.fig_size.1) as usize
-                        * plotters::backend::RGBPixel::PIXEL_SIZE
-                ];
-                {
-                    let backend = BitMapBackend::with_buffer(&mut image_buffer, plot.fig_size)
-                        .into_drawing_area();
-                    self.create_plot(&backend, &mut plot);
-                }
-                let img = RgbImage::from_raw(plot.fig_size.0, plot.fig_size.1, image_buffer)
-                    .ok_or_else(|| OpossumError::Other("image buffer size too small".into()))?;
-                Ok(Some(img))
-            }
-        }
-    }
-    /// This method creates a plot
-    ///
-    /// # Attributes
-    /// - `plt_series`: vector of plot series. See [`PlotSeries`]
-    /// # Returns
-    /// This method returns an [`OpmResult<Option<RgbImage>>`]. It is None if a new file (such as svg, png, bmp or jpg) is created.
-    /// It is Some(RgbImage) if the image is written to a buffer.
-    ///
-    /// # Errors
-    ///
-    /// This method throws an error if
-    /// - some plot parameters contradict each other
-    /// - the file path can not be extracted
-    /// - the plotting backend can not be extracted
-    /// - the plot can not be created inside the `create_plot()` method
-    /// - the image buffer is too small
-    #[cfg(target_arch = "wasm32")]
-    pub fn plot(&self, plt_series: &Vec<PlotSeries>) -> OpmResult<Option<RgbImage>> {
-        let params = self.get_plot_params();
-        // No need to check file/path compatibility on WASM
-        let mut plot = Plot::new(plt_series, params)?;
-        if plot.auto_size {
-            plot.auto_size();
-        }
-        plot.add_margin_to_figure_size(self);
-
-        match params.get_backend()? {
-        PltBackEnd::Buf => {
-            // This is the ONLY arm that should work on WASM
-            let mut image_buffer = vec![
-                0;
-                (plot.fig_size.0 * plot.fig_size.1) as usize
-                    * plotters::backend::RGBPixel::PIXEL_SIZE
-            ];
-            {
-                let backend = BitMapBackend::with_buffer(&mut image_buffer, plot.fig_size)
-                    .into_drawing_area();
-                self.create_plot(&backend, &mut plot);
-            }
-            let img = RgbImage::from_raw(plot.fig_size.0, plot.fig_size.1, image_buffer)
-                .ok_or_else(|| OpossumError::Other("image buffer size too small".into()))?;
-            Ok(Some(img))
-        }
-        PltBackEnd::Bitmap | PltBackEnd::SVG => Err(OpossumError::Other(
-            "File-based plotting (Bitmap/SVG) is not supported in a WASM environment. Use 'PltBackEnd::Buf' instead.".into(),
-        )),
-    }
-    }
     fn draw_line_2d<'a, 'b, T: DrawingBackend + 'a + 'b>(
         chart: &'a mut ChartContext<'b, T, Cartesian2d<RangedCoordf64, RangedCoordf64>>,
         x: &DVectorView<'_, f64>,
         y: &DVectorView<'_, f64>,
         line_color: RGBAColor,
         label: Option<String>,
-    ) {
+    ) -> OpmResult<()> {
         let series_anno = chart
             .draw_series(LineSeries::new(
                 izip!(x, y).map(|xy| (*xy.0, *xy.1)),
                 line_color,
             ))
-            .unwrap();
+            .map_err(Self::map_plotters_err)?;
         if let Some(l) = label {
             let label_color =
-                RGBAColor(line_color.0, line_color.1, line_color.2, 1.).stroke_width(8);
+                RGBAColor(line_color.0, line_color.1, line_color.2, 1.0).stroke_width(8);
             series_anno
                 .label(&l)
                 .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], label_color));
         }
+        Ok(())
     }
 
     fn draw_histogram_2d<'a, 'b, T: DrawingBackend + 'a + 'b>(
@@ -233,37 +172,33 @@ impl PlotType {
         y: &DVectorView<'_, f64>,
         line_color: RGBAColor,
         label: Option<String>,
-    ) {
-        // get data points as vector
-        let points = x
-            .iter()
-            .zip(y.iter())
-            .map(|(x, y)| (*x, *y))
-            .collect::<Vec<(f64, f64)>>();
-        // add horizontal lines for plotting a histogram style
-        let mut hist_points = Vec::with_capacity(points.len() * 2);
-        hist_points.push((points[0].0, 0.0));
-        if let Some(first_point) = points.first() {
-            hist_points.push((first_point.0, 0.0));
-        }
+    ) -> OpmResult<()> {
+        let points: Vec<(f64, f64)> = x.iter().zip(y.iter()).map(|(&x, &y)| (x, y)).collect();
+        let (Some(&first_point), Some(&last_point)) = (points.first(), points.last()) else {
+            return Ok(());
+        };
+        let mut hist_points = Vec::with_capacity(points.len() * 2 + 2);
+        hist_points.push((first_point.0, 0.0));
         for point_pair in points.windows(2) {
             hist_points.push(point_pair[0]);
             hist_points.push((point_pair[1].0, point_pair[0].1));
         }
-        if let Some(last_point) = points.last() {
-            hist_points.push((last_point.0, 0.0));
-        }
+        hist_points.push(last_point);
+        hist_points.push((last_point.0, 0.0));
+
         let series_anno = chart
             .draw_series(LineSeries::new(hist_points, line_color))
-            .unwrap();
+            .map_err(Self::map_plotters_err)?;
         if let Some(l) = label {
             let label_color =
-                RGBAColor(line_color.0, line_color.1, line_color.2, 1.).stroke_width(8);
+                RGBAColor(line_color.0, line_color.1, line_color.2, 1.0).stroke_width(8);
             series_anno
                 .label(&l)
                 .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], label_color));
         }
+        Ok(())
     }
+
     fn draw_line_3d<T: DrawingBackend>(
         chart: &mut ChartContext<
             '_,
@@ -275,19 +210,19 @@ impl PlotType {
         z: &DVectorView<'_, f64>,
         line_color: RGBAColor,
         label: Option<String>,
-    ) {
+    ) -> OpmResult<()> {
         let series_anno = chart
             .draw_series(LineSeries::new(
                 izip!(x, y, z).map(|xyz| (*xyz.0, *xyz.1, *xyz.2)),
                 line_color,
             ))
-            .unwrap();
-
+            .map_err(Self::map_plotters_err)?;
         if let Some(l) = label {
             series_anno
                 .label(&l)
                 .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], line_color));
         }
+        Ok(())
     }
 
     fn draw_points<'a, 'b, T: DrawingBackend + 'a + 'b>(
@@ -296,7 +231,7 @@ impl PlotType {
         y: &DVectorView<'_, f64>,
         marker_color: RGBAColor,
         label: Option<String>,
-    ) {
+    ) -> OpmResult<()> {
         let series_anno = chart
             .draw_series(izip!(x, y).map(|x| {
                 Circle::new(
@@ -305,13 +240,13 @@ impl PlotType {
                     Into::<ShapeStyle>::into(marker_color).filled(),
                 )
             }))
-            .unwrap();
-
+            .map_err(Self::map_plotters_err)?;
         if let Some(l) = label {
             series_anno.label(&l).legend(move |(x, y)| {
                 Circle::new((x, y), 3, Into::<ShapeStyle>::into(marker_color).filled())
             });
         }
+        Ok(())
     }
 
     fn draw_triangle_surf<T: DrawingBackend>(
@@ -326,9 +261,8 @@ impl PlotType {
         z: &DVectorView<'_, f64>,
         triangle_color: RGBAColor,
         _triangle_normals: &MatrixXx3<f64>,
-    ) {
-        let _view = Vector3::new(-1., -1., -1.);
-        let series = triangle_index.row_iter().map(|idx| {
+    ) -> OpmResult<()> {
+        let fill_series = triangle_index.row_iter().map(|idx| {
             Polygon::new(
                 vec![
                     (x[idx[0]], y[idx[0]], z[idx[0]]),
@@ -338,8 +272,11 @@ impl PlotType {
                 Into::<ShapeStyle>::into(triangle_color).filled(),
             )
         });
-        chart.draw_series(series).unwrap();
-        let series = triangle_index.row_iter().map(|idx| {
+        chart
+            .draw_series(fill_series)
+            .map_err(Self::map_plotters_err)?;
+
+        let edge_series = triangle_index.row_iter().map(|idx| {
             PathElement::new(
                 vec![
                     (x[idx[0]], y[idx[0]], z[idx[0]]),
@@ -347,13 +284,16 @@ impl PlotType {
                     (x[idx[2]], y[idx[2]], z[idx[2]]),
                 ],
                 ShapeStyle {
-                    color: RGBAColor(0, 0, 0, 1.),
+                    color: RGBAColor(0, 0, 0, 1.0),
                     filled: false,
                     stroke_width: 1,
                 },
             )
         });
-        chart.draw_series(series).unwrap();
+        chart
+            .draw_series(edge_series)
+            .map_err(Self::map_plotters_err)?;
+        Ok(())
     }
 
     fn draw_2d_colormesh<T: DrawingBackend>(
@@ -363,53 +303,60 @@ impl PlotType {
         z_dat: &DMatrix<f64>,
         cmap: &Gradient,
         cbounds: AxLims,
-    ) {
+    ) -> OpmResult<()> {
         let (z_shape_rows, z_shape_cols) = z_dat.shape();
         if z_shape_rows != y_ax.len() || z_shape_cols != x_ax.len() {
-            warn!("Shapes of x,y and z do not match!");
-            return;
+            warn!("Shapes of x, y and z do not match!");
+            return Ok(());
         }
-
         let z_min = cbounds.min;
-
+        let z_span = cbounds.max - z_min;
         let yy_points = y_ax.len();
         let xx_points = x_ax.len();
         let mut rect_vec = Vec::<Rectangle<(f64, f64)>>::with_capacity(yy_points * xx_points);
-
-        let z_max: f64 = cbounds.max - z_min; //z.max();
         for y_idx in 0..yy_points {
             let y_center = y_ax[y_idx];
-            let y_dist = if y_idx == yy_points - 1 {
+            let y_dist = if yy_points == 1 {
+                1.0
+            } else if y_idx == yy_points - 1 {
                 y_ax[y_idx] - y_ax[y_idx - 1]
             } else {
-                y_ax[(y_idx + 1) % yy_points] - y_center
+                y_ax[y_idx + 1] - y_center
             };
             for x_idx in 0..xx_points {
                 let x_center = x_ax[x_idx];
-                let x_dist = if x_idx == xx_points - 1 {
+                let x_dist = if xx_points == 1 {
+                    1.0
+                } else if x_idx == xx_points - 1 {
                     x_ax[x_idx] - x_ax[x_idx - 1]
                 } else {
-                    x_ax[(x_idx + 1) % xx_points] - x_center
+                    x_ax[x_idx + 1] - x_center
                 };
+                let norm_val = if z_span.abs() < f64::EPSILON {
+                    0.0
+                } else {
+                    (z_dat[(y_idx, x_idx)] - z_min) / z_span
+                };
+                let cor = cmap.eval_continuous(norm_val);
+                let color = RGBAColor(cor.r, cor.g, cor.b, 1.0);
                 rect_vec.push(Rectangle::new(
                     [
-                        (x_center - x_dist / 2., y_center + y_dist / 2.),
-                        (x_center + x_dist / 2., y_center - y_dist / 2.),
+                        (x_center - x_dist / 2.0, y_center + y_dist / 2.0),
+                        (x_center + x_dist / 2.0, y_center - y_dist / 2.0),
                     ],
-                    {
-                        let cor = cmap.eval_continuous((z_dat[(y_idx, x_idx)] - z_min) / z_max);
-                        let color = RGBAColor(cor.r, cor.g, cor.b, 1.);
-                        Into::<ShapeStyle>::into(color).filled()
-                    },
+                    Into::<ShapeStyle>::into(color).filled(),
                 ));
             }
         }
-        chart.draw_series(rect_vec).unwrap();
+        chart
+            .draw_series(rect_vec)
+            .map_err(Self::map_plotters_err)?;
+        Ok(())
     }
 
     fn config_series_label_2d<'a, 'b, T: DrawingBackend + 'a + 'b>(
         chart: &'a mut ChartContext<'b, T, Cartesian2d<RangedCoordf64, RangedCoordf64>>,
-    ) {
+    ) -> OpmResult<()> {
         chart
             .configure_series_labels()
             .position(SeriesLabelPosition::UpperLeft)
@@ -418,7 +365,7 @@ impl PlotType {
             .border_style(BLACK)
             .label_font(("Calibri", 30).into_font())
             .draw()
-            .unwrap();
+            .map_err(Self::map_plotters_err)
     }
 
     fn config_series_label_3d<'a, 'b, T: DrawingBackend + 'a + 'b>(
@@ -427,7 +374,7 @@ impl PlotType {
             T,
             Cartesian3d<RangedCoordf64, RangedCoordf64, RangedCoordf64>,
         >,
-    ) {
+    ) -> OpmResult<()> {
         chart
             .configure_series_labels()
             .position(SeriesLabelPosition::UpperLeft)
@@ -436,20 +383,16 @@ impl PlotType {
             .border_style(BLACK)
             .label_font(("Calibri", 30).into_font())
             .draw()
-            .unwrap();
+            .map_err(Self::map_plotters_err)
     }
 
-    fn plot_2d_line<B: DrawingBackend>(plt: &Plot, root: &DrawingArea<B, Shift>) {
+    fn plot_2d_line<B: DrawingBackend>(plt: &Plot, root: &DrawingArea<B, Shift>) -> OpmResult<()> {
         if let Some(plt_series_vec) = plt.get_plot_series_vec() {
-            let mut chart = Self::create_2d_plot_chart(
-                root,
-                plt.bounds.x.unwrap(),
-                plt.bounds.y.unwrap(),
-                &plt.label,
-                true,
-                true,
-            );
-
+            let (Some(x_bounds), Some(y_bounds)) = (plt.bounds.x, plt.bounds.y) else {
+                return Err(OpossumError::Other("Missing x or y axis bounds".into()));
+            };
+            let mut chart =
+                Self::create_2d_plot_chart(root, x_bounds, y_bounds, &plt.label, true, true)?;
             let mut label_flag = false;
             for plt_series in plt_series_vec {
                 if let PlotData::Dim2 { xy_data } = plt_series.get_plot_series_data() {
@@ -459,7 +402,7 @@ impl PlotType {
                         &xy_data.column(1),
                         *plt_series.get_series_color(),
                         plt_series.get_series_label(),
-                    );
+                    )?;
                     label_flag |= plt_series.get_series_label().is_some();
                 } else {
                     warn!(
@@ -468,25 +411,24 @@ impl PlotType {
                 }
             }
             if label_flag {
-                Self::config_series_label_2d(&mut chart);
+                Self::config_series_label_2d(&mut chart)?;
             }
         } else {
             warn!("No plot series defined! Cannot create plot!!");
         }
-        root.present().unwrap();
+        root.present().map_err(Self::map_plotters_err)
     }
 
-    fn plot_2d_histogram<B: DrawingBackend>(plt: &Plot, root: &DrawingArea<B, Shift>) {
+    fn plot_2d_histogram<B: DrawingBackend>(
+        plt: &Plot,
+        root: &DrawingArea<B, Shift>,
+    ) -> OpmResult<()> {
         if let Some(plt_series_vec) = plt.get_plot_series_vec() {
-            let mut chart = Self::create_2d_plot_chart(
-                root,
-                plt.bounds.x.unwrap(),
-                plt.bounds.y.unwrap(),
-                &plt.label,
-                true,
-                true,
-            );
-
+            let (Some(x_bounds), Some(y_bounds)) = (plt.bounds.x, plt.bounds.y) else {
+                return Err(OpossumError::Other("Missing x or y axis bounds".into()));
+            };
+            let mut chart =
+                Self::create_2d_plot_chart(root, x_bounds, y_bounds, &plt.label, true, true)?;
             let mut label_flag = false;
             for plt_series in plt_series_vec {
                 if let PlotData::Dim2 { xy_data } = plt_series.get_plot_series_data() {
@@ -496,7 +438,7 @@ impl PlotType {
                         &xy_data.column(1),
                         *plt_series.get_series_color(),
                         plt_series.get_series_label(),
-                    );
+                    )?;
                     label_flag |= plt_series.get_series_label().is_some();
                 } else {
                     warn!(
@@ -505,67 +447,31 @@ impl PlotType {
                 }
             }
             if label_flag {
-                Self::config_series_label_2d(&mut chart);
+                Self::config_series_label_2d(&mut chart)?;
             }
         } else {
             warn!("No plot series defined! Cannot create plot!");
         }
-        root.present().unwrap();
+        root.present().map_err(Self::map_plotters_err)
     }
-    fn plot_2d_scatter<B: DrawingBackend>(plt: &Plot, root: &DrawingArea<B, Shift>) {
+
+    fn plot_2d_scatter<B: DrawingBackend>(
+        plt: &Plot,
+        root: &DrawingArea<B, Shift>,
+    ) -> OpmResult<()> {
         if let Some(plt_series_vec) = plt.get_plot_series_vec() {
-            let root = if plt_series_vec.len() > 5 {
-                let split_pixel = plt.fig_size.0 - 170;
-                //split root for main plot and colorbar
-                let (main_root, cbar_root) = root.split_horizontally(split_pixel);
-
-                //colorbar. first because otherwise the xlabel of the main plot is cropped
-                let mut chart = Self::create_2d_plot_chart(
-                    &cbar_root,
-                    AxLims { min: 0., max: 1. },
-                    plt.bounds.z.unwrap(),
-                    &[
-                        LabelDescription::new("", plt.label[0].label_pos),
-                        plt.cbar.label.clone(),
-                    ],
-                    true,
-                    false,
-                );
-
-                let c_dat = linspace(
-                    plt.bounds.z.unwrap().min,
-                    plt.bounds.z.unwrap().max,
-                    plt_series_vec.len(),
-                )
-                .unwrap();
-                let d_mat = DMatrix::<f64>::from_columns(&[c_dat.clone(), c_dat]);
-                let xxx = DVector::<f64>::from_vec(vec![0., 1.]);
-                Self::draw_2d_colormesh(
-                    &mut chart,
-                    &xxx,
-                    &linspace(
-                        plt.bounds.z.unwrap().min,
-                        plt.bounds.z.unwrap().max,
-                        plt_series_vec.len(),
-                    )
-                    .unwrap(),
-                    &d_mat,
-                    &plt.cbar.cmap,
-                    plt.bounds.z.unwrap(),
-                );
-                main_root
+            let root = if let Some(z_bounds) = plt.bounds.z
+                && plt_series_vec.len() > 5
+            {
+                Self::draw_colorbar(root, plt, z_bounds, plt_series_vec.len())?
             } else {
                 root.clone()
             };
-            let mut chart = Self::create_2d_plot_chart(
-                &root,
-                plt.bounds.x.unwrap(),
-                plt.bounds.y.unwrap(),
-                &plt.label,
-                true,
-                true,
-            );
-
+            let (Some(x_bounds), Some(y_bounds)) = (plt.bounds.x, plt.bounds.y) else {
+                return Err(OpossumError::Other("Missing x or y axis bounds".into()));
+            };
+            let mut chart =
+                Self::create_2d_plot_chart(&root, x_bounds, y_bounds, &plt.label, true, true)?;
             let mut label_flag = false;
             for plt_series in plt_series_vec {
                 if let PlotData::Dim2 { xy_data } = plt_series.get_plot_series_data() {
@@ -575,7 +481,7 @@ impl PlotType {
                         &xy_data.column(1),
                         *plt_series.get_series_color(),
                         plt_series.get_series_label(),
-                    );
+                    )?;
                     label_flag |= plt_series.get_series_label().is_some();
                 } else {
                     warn!(
@@ -583,69 +489,36 @@ impl PlotType {
                     );
                 }
             }
-
             if label_flag {
-                Self::config_series_label_2d(&mut chart);
+                Self::config_series_label_2d(&mut chart)?;
             }
         } else {
             warn!("No plot series defined! Cannot create plot!!");
         }
-
-        root.present().unwrap();
+        root.present().map_err(Self::map_plotters_err)
     }
 
-    fn plot_2d_multi_line<B: DrawingBackend>(plt: &Plot, root: &DrawingArea<B, Shift>) {
+    fn plot_2d_multi_line<B: DrawingBackend>(
+        plt: &Plot,
+        root: &DrawingArea<B, Shift>,
+    ) -> OpmResult<()> {
         if let Some(plt_series_vec) = plt.get_plot_series_vec() {
-            // Split area for colorbar if more than 5 series are present and z-bounds are defined
             let root = if let Some(z_bounds) = plt.bounds.z
                 && plt_series_vec.len() > 5
             {
-                let split_pixel = plt.fig_size.0 - 170;
-                let (main_root, cbar_root) = root.split_horizontally(split_pixel);
-
-                // Draw colorbar first so x-label of the main plot is not cropped
-                let mut chart = Self::create_2d_plot_chart(
-                    &cbar_root,
-                    AxLims { min: 0., max: 1. },
-                    z_bounds,
-                    &[
-                        LabelDescription::new("", plt.label[0].label_pos),
-                        plt.cbar.label.clone(),
-                    ],
-                    true,
-                    false,
-                );
-
-                let c_dat = linspace(z_bounds.min, z_bounds.max, plt_series_vec.len()).unwrap();
-                let d_mat = DMatrix::<f64>::from_columns(&[c_dat.clone(), c_dat]);
-                let xxx = DVector::<f64>::from_vec(vec![0., 1.]);
-                Self::draw_2d_colormesh(
-                    &mut chart,
-                    &xxx,
-                    &linspace(z_bounds.min, z_bounds.max, plt_series_vec.len()).unwrap(),
-                    &d_mat,
-                    &plt.cbar.cmap,
-                    z_bounds,
-                );
-                main_root
+                Self::draw_colorbar(root, plt, z_bounds, plt_series_vec.len())?
             } else {
                 root.clone()
             };
-
+            let (Some(x_bounds), Some(y_bounds)) = (plt.bounds.x, plt.bounds.y) else {
+                return Err(OpossumError::Other("Missing x or y axis bounds".into()));
+            };
             let mut label_flag = false;
-            let mut chart = Self::create_2d_plot_chart(
-                &root,
-                plt.bounds.x.unwrap(),
-                plt.bounds.y.unwrap(),
-                &plt.label,
-                true,
-                true,
-            );
-
+            let mut chart =
+                Self::create_2d_plot_chart(&root, x_bounds, y_bounds, &plt.label, true, true)?;
             for plt_series in plt_series_vec {
                 if let PlotData::MultiDim2 { vec_of_xy_data } = plt_series.get_plot_series_data() {
                     let color = plt_series.get_series_color();
-
                     for (i, line_dat) in vec_of_xy_data.iter().enumerate() {
                         let label = if i == 0 {
                             label_flag |= plt_series.get_series_label().is_some();
@@ -653,14 +526,13 @@ impl PlotType {
                         } else {
                             None
                         };
-
                         Self::draw_line_2d(
                             &mut chart,
                             &line_dat.column(0),
                             &line_dat.column(1),
                             *color,
                             label,
-                        );
+                        )?;
                     }
                 } else {
                     warn!(
@@ -668,26 +540,25 @@ impl PlotType {
                     );
                 }
             }
-
             if label_flag {
-                Self::config_series_label_2d(&mut chart);
+                Self::config_series_label_2d(&mut chart)?;
             }
-
-            root.present().unwrap();
+            root.present().map_err(Self::map_plotters_err)?;
         } else {
             warn!("No plot series defined! Cannot create plot!");
         }
+        Ok(())
     }
 
-    fn plot_3d_multi_line<B: DrawingBackend>(plt: &Plot, root: &DrawingArea<B, Shift>) {
+    fn plot_3d_multi_line<B: DrawingBackend>(
+        plt: &Plot,
+        root: &DrawingArea<B, Shift>,
+    ) -> OpmResult<()> {
         if let Some(plt_series_vec) = plt.get_plot_series_vec() {
             let mut label_flag = false;
-            let mut chart = Self::create_3d_plot_chart(root, plt);
-
+            let mut chart = Self::create_3d_plot_chart(root, plt)?;
             for plt_series in plt_series_vec {
                 if let PlotData::MultiDim3 { vec_of_xyz_data } = plt_series.get_plot_series_data() {
-                    //main plot
-                    //currently there is no support for axes labels in 3d plots
                     for (i, line_dat) in vec_of_xyz_data.iter().enumerate() {
                         let label = if i == 0 {
                             label_flag |= plt_series.get_series_label().is_some();
@@ -695,7 +566,6 @@ impl PlotType {
                         } else {
                             None
                         };
-
                         Self::draw_line_3d(
                             &mut chart,
                             &line_dat.column(0),
@@ -703,7 +573,7 @@ impl PlotType {
                             &line_dat.column(1),
                             RGBAColor(255, 0, 0, 0.3),
                             label,
-                        );
+                        )?;
                     }
                 } else {
                     warn!(
@@ -712,15 +582,21 @@ impl PlotType {
                 }
             }
             if label_flag {
-                Self::config_series_label_3d(&mut chart);
+                Self::config_series_label_3d(&mut chart)?;
             }
         } else {
             warn!("No plot series defined! Cannot create plot!");
         }
+        Ok(())
     }
 
-    fn plot_triangulated_surface<B: DrawingBackend>(plt: &Plot, root: &DrawingArea<B, Shift>) {
-        if let Some(plt_series_vec) = plt.get_plot_series_vec() {
+    fn plot_triangulated_surface<B: DrawingBackend>(
+        plt: &Plot,
+        root: &DrawingArea<B, Shift>,
+    ) -> OpmResult<()> {
+        if let Some(plt_series_vec) = plt.get_plot_series_vec()
+            && let Some(first_series) = plt_series_vec.first()
+        {
             if plt_series_vec.len() > 1 {
                 warn!(
                     "For this type of plot only one series can be plotted at a time. Only the first series will be used!"
@@ -730,21 +606,18 @@ impl PlotType {
                 triangle_idx,
                 xyz_dat,
                 triangle_face_normals: triangle_normals,
-            } = plt_series_vec[0].get_plot_series_data()
+            } = first_series.get_plot_series_data()
             {
-                //main plot
-                //currently there is no support for axes labels in 3d plots
-                let mut chart = Self::create_3d_plot_chart(root, plt);
-
+                let mut chart = Self::create_3d_plot_chart(root, plt)?;
                 Self::draw_triangle_surf(
                     &mut chart,
                     triangle_idx,
                     &xyz_dat.column(0),
                     &xyz_dat.column(1),
                     &xyz_dat.column(2),
-                    plt_series_vec[0].color,
+                    first_series.color,
                     triangle_normals,
-                );
+                )?;
             } else {
                 warn!(
                     "Wrong PlotData stored for this plot type! Must use TriangulatedSurface! Not all series will be plotted!"
@@ -753,9 +626,16 @@ impl PlotType {
         } else {
             warn!("No plot series defined! Cannot create plot!");
         }
+        Ok(())
     }
-    fn plot_color_mesh<B: DrawingBackend>(plt: &Plot, root: &DrawingArea<B, Shift>) {
-        if let Some(plt_series_vec) = plt.get_plot_series_vec() {
+
+    fn plot_color_mesh<B: DrawingBackend>(
+        plt: &Plot,
+        root: &DrawingArea<B, Shift>,
+    ) -> OpmResult<()> {
+        if let Some(plt_series_vec) = plt.get_plot_series_vec()
+            && let Some(first_series) = plt_series_vec.first()
+        {
             if plt_series_vec.len() > 1 {
                 warn!(
                     "For this type of plot only one series can be plotted at a time. Only the first series will be used!"
@@ -765,72 +645,27 @@ impl PlotType {
                 x_dat_n,
                 y_dat_m,
                 z_dat_nxm,
-            } = plt_series_vec[0].get_plot_series_data()
+            } = first_series.get_plot_series_data()
             {
-                let split_pixel = plt.fig_size.0 - 170;
-                //split root for main plot and colorbar
-                let (main_root, cbar_root) = root.split_horizontally(split_pixel);
-
-                //colorbar. first because otherwise the xlabel of the main plot is cropped
+                let Some(z_bounds) = plt.bounds.z else {
+                    return Err(OpossumError::Other(
+                        "Missing z axis bounds for ColorMesh".into(),
+                    ));
+                };
+                let main_root = Self::draw_colorbar(root, plt, z_bounds, 100)?;
+                let x_bounds = Self::grid_axis_bounds(x_dat_n)?;
+                let y_bounds = Self::grid_axis_bounds(y_dat_m)?;
                 let mut chart = Self::create_2d_plot_chart(
-                    &cbar_root,
-                    AxLims { min: 0., max: 1. },
-                    plt.bounds.z.unwrap(),
-                    &[
-                        LabelDescription::new("", plt.label[0].label_pos),
-                        plt.cbar.label.clone(),
-                    ],
-                    true,
-                    false,
-                );
-
-                let c_dat =
-                    linspace(plt.bounds.z.unwrap().min, plt.bounds.z.unwrap().max, 100).unwrap();
-                let d_mat = DMatrix::<f64>::from_columns(&[c_dat.clone(), c_dat]);
-                let xxx = DVector::<f64>::from_vec(vec![0., 1.]);
-                Self::draw_2d_colormesh(
-                    &mut chart,
-                    &xxx,
-                    &linspace(plt.bounds.z.unwrap().min, plt.bounds.z.unwrap().max, 100).unwrap(),
-                    &d_mat,
-                    &plt.cbar.cmap,
-                    plt.bounds.z.unwrap(),
-                );
-
-                // update bounds to display correct pixels
-                let x_ax_len = x_dat_n.len();
-                let x_dist1 = x_dat_n[1] - x_dat_n[0];
-                let x_dist2 = x_dat_n[x_ax_len - 1] - x_dat_n[x_ax_len - 2];
-                let x_bounds = AxLims::new(
-                    x_dat_n[0] + x_dist1 / 2.,
-                    x_dat_n[x_ax_len - 1] - x_dist2 / 2.,
-                );
-                let y_ax_len = y_dat_m.len();
-                let y_dist1 = y_dat_m[1] - y_dat_m[0];
-                let y_dist2 = y_dat_m[y_ax_len - 1] - y_dat_m[y_ax_len - 2];
-                let y_bounds = AxLims::new(
-                    y_dat_m[0] + y_dist1 / 2.,
-                    y_dat_m[y_ax_len - 1] - y_dist2 / 2.,
-                );
-
-                //main plot
-                let mut chart = Self::create_2d_plot_chart(
-                    &main_root,
-                    x_bounds.unwrap(),
-                    y_bounds.unwrap(),
-                    &plt.label,
-                    true,
-                    true,
-                );
-
+                    &main_root, x_bounds, y_bounds, &plt.label, true, true,
+                )?;
                 Self::draw_2d_colormesh(
                     &mut chart,
                     x_dat_n,
                     y_dat_m,
                     z_dat_nxm,
                     &plt.cbar.cmap,
-                    plt.bounds.z.unwrap(),
-                );
+                    z_bounds,
+                )?;
             } else {
                 warn!(
                     "Wrong PlotData stored for this plot type! Must use ColorMesh! Not all series will be plotted!"
@@ -839,18 +674,19 @@ impl PlotType {
         } else {
             warn!("No plot series defined! Cannot create plot!");
         }
-        root.present().unwrap();
+        root.present().map_err(Self::map_plotters_err)
     }
 
     fn create_3d_plot_chart<'a, T: DrawingBackend>(
         root: &'a DrawingArea<T, Shift>,
         plot: &Plot,
-    ) -> ChartContext<'a, T, Cartesian3d<RangedCoordf64, RangedCoordf64, RangedCoordf64>> {
-        //plotters axes are defined with z going upwards. therefore, I change this
-        let x_bounds = plot.bounds.x.unwrap();
-        let y_bounds = plot.bounds.y.unwrap();
-        let z_bounds = plot.bounds.z.unwrap();
-
+    ) -> OpmResult<ChartContext<'a, T, Cartesian3d<RangedCoordf64, RangedCoordf64, RangedCoordf64>>>
+    {
+        let (Some(x_bounds), Some(y_bounds), Some(z_bounds)) =
+            (plot.bounds.x, plot.bounds.y, plot.bounds.z)
+        else {
+            return Err(OpossumError::Other("Missing 3D axis bounds".into()));
+        };
         let mut chart = ChartBuilder::on(root)
             .margin(20)
             .set_all_label_area_size(100)
@@ -859,34 +695,29 @@ impl PlotType {
                 y_bounds.min..y_bounds.max,
                 z_bounds.min..z_bounds.max,
             )
-            .unwrap();
-
+            .map_err(Self::map_plotters_err)?;
         chart.with_projection(
             |mut pb: plotters::coord::ranged3d::ProjectionMatrixBuilder| {
-                pb.pitch = 45. / 180. * PI;
-                pb.yaw = 45. / 180. * PI;
-                pb.pitch = 0. / 180. * PI;
-                pb.yaw = 0. / 180. * PI;
+                pb.pitch = 0.0;
+                pb.yaw = 0.0;
                 pb.scale = 0.7;
                 pb.into_matrix()
             },
         );
-
-        chart.configure_axes().draw().unwrap();
-
         chart
+            .configure_axes()
+            .draw()
+            .map_err(Self::map_plotters_err)?;
+        Ok(chart)
     }
 
     fn tick_formatter(range: core::ops::Range<f64>) -> impl Fn(&f64) -> String {
-        let log_val = range
-            .end
-            .abs()
-            .max(range.start.abs())
-            .log10()
-            .floor()
-            .to_i32()
-            .unwrap();
-
+        let max_abs = range.end.abs().max(range.start.abs());
+        let log_val = if max_abs > 0.0 && max_abs.is_finite() {
+            max_abs.log10().floor().to_i32().unwrap_or(0)
+        } else {
+            0
+        };
         move |v: &_| match log_val {
             -3 | -2 => format!("{v:.3}"),
             -1 | 0 => format!("{v:.2}"),
@@ -903,15 +734,12 @@ impl PlotType {
         label_desc: &[LabelDescription; 2],
         y_ax: bool,
         x_ax: bool,
-    ) -> ChartContext<'a, T, Cartesian2d<RangedCoordf64, RangedCoordf64>> {
+    ) -> OpmResult<ChartContext<'a, T, Cartesian2d<RangedCoordf64, RangedCoordf64>>> {
         let mut chart_builder = ChartBuilder::on(root);
         chart_builder.margin(30).margin_top(40).margin_left(10);
-
         if y_ax {
             let pixel_margin = Self::calc_pixel_margin(y_bounds);
-
             chart_builder.set_label_area_size(label_desc[1].label_pos.into(), 21 + pixel_margin);
-
             if LabelPos::Right == label_desc[1].label_pos && (pixel_margin < 72) {
                 chart_builder.margin_right(82 - pixel_margin);
             } else if LabelPos::Left == label_desc[1].label_pos && (pixel_margin < 72) {
@@ -919,26 +747,20 @@ impl PlotType {
             }
         }
         chart_builder.set_label_area_size(label_desc[0].label_pos.into(), 65);
-
         let mut chart = chart_builder
             .build_cartesian_2d(x_bounds.min..x_bounds.max, y_bounds.min..y_bounds.max)
-            .unwrap();
-
+            .map_err(Self::map_plotters_err)?;
         let x_format = Self::tick_formatter(chart.x_range());
         let y_format = Self::tick_formatter(chart.y_range());
         let mut mesh = chart.configure_mesh();
         mesh.x_labels(5).y_labels(5);
-
         mesh.x_label_formatter(&x_format)
             .y_label_formatter(&y_format);
-
         Self::set_or_disable_axis_desc([x_ax, y_ax], label_desc, &mut mesh);
-
         mesh.label_style(("sans-serif", 30).into_font())
             .draw()
-            .unwrap();
-
-        chart
+            .map_err(Self::map_plotters_err)?;
+        Ok(chart)
     }
 
     fn set_or_disable_axis_desc<T: DrawingBackend>(
@@ -951,40 +773,130 @@ impl PlotType {
         } else {
             mesh.disable_y_axis();
         }
-
         if ax[0] {
             mesh.x_desc(&label_desc[0].label);
         } else {
             mesh.disable_x_axis();
         }
     }
+    /// This method creates a plot.
+    ///
+    /// # Attributes
+    /// - `plt_series`: slice of plot series. See [`PlotSeries`]
+    ///
+    /// # Returns
+    /// This method returns an [`OpmResult<Option<RgbImage>>`]. It is `None` if a new file
+    /// (such as svg, png, bmp or jpg) is created, or `Some(RgbImage)` if written to a buffer.
+    ///
+    /// # Errors
+    /// Returns an error if plot parameters contradict each other, the backend fails,
+    /// or rendering into the drawing area fails.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn plot(&self, plt_series: &[PlotSeries]) -> OpmResult<Option<RgbImage>> {
+        let params = self.get_plot_params();
+        params.check_backend_file_ext_compatibility()?;
+        let path = params.get_fpath();
+        let mut plot = Plot::new(plt_series, params);
+        if plot.auto_size {
+            plot.auto_size();
+        }
+        plot.add_margin_to_figure_size(self);
+        match params.get_backend() {
+            PltBackEnd::Bitmap => {
+                let backend = BitMapBackend::new(&path, plot.fig_size).into_drawing_area();
+                self.create_plot(&backend, &mut plot)?;
+                Ok(None)
+            }
+            PltBackEnd::SVG => {
+                let backend = SVGBackend::new(&path, plot.fig_size).into_drawing_area();
+                self.create_plot(&backend, &mut plot)?;
+                Ok(None)
+            }
+            PltBackEnd::Buf => {
+                let mut image_buffer = vec![
+                    0;
+                    (plot.fig_size.0 * plot.fig_size.1) as usize
+                        * plotters::backend::RGBPixel::PIXEL_SIZE
+                ];
+                {
+                    let backend = BitMapBackend::with_buffer(&mut image_buffer, plot.fig_size)
+                        .into_drawing_area();
+                    self.create_plot(&backend, &mut plot)?;
+                }
+                let img = RgbImage::from_raw(plot.fig_size.0, plot.fig_size.1, image_buffer)
+                    .ok_or_else(|| OpossumError::Other("image buffer size too small".into()))?;
+                Ok(Some(img))
+            }
+        }
+    }
 
+    /// This method creates a plot in a WASM environment (`PltBackEnd::Buf` only).
+    ///
+    /// # Errors
+    /// Returns an error if a file-based backend is requested on WASM or rendering fails.
+    #[cfg(target_arch = "wasm32")]
+    pub fn plot(&self, plt_series: &[PlotSeries]) -> OpmResult<Option<RgbImage>> {
+        let params = self.get_plot_params();
+        let mut plot = Plot::new(plt_series, params);
+        if plot.auto_size {
+            plot.auto_size();
+        }
+        plot.add_margin_to_figure_size(self);
+        match params.get_backend() {
+            PltBackEnd::Buf => {
+                let mut image_buffer = vec![
+                    0;
+                    (plot.fig_size.0 * plot.fig_size.1) as usize
+                        * plotters::backend::RGBPixel::PIXEL_SIZE
+                ];
+                {
+                    let backend = BitMapBackend::with_buffer(&mut image_buffer, plot.fig_size)
+                        .into_drawing_area();
+                    self.create_plot(&backend, &mut plot)?;
+                }
+                let img = RgbImage::from_raw(plot.fig_size.0, plot.fig_size.1, image_buffer)
+                    .ok_or_else(|| OpossumError::Other("image buffer size too small".into()))?;
+                Ok(Some(img))
+            }
+            PltBackEnd::Bitmap | PltBackEnd::SVG => Err(OpossumError::Other(
+                "File-based plotting (Bitmap/SVG) is not supported in a WASM environment. Use 'PltBackEnd::Buf' instead.".into(),
+            )),
+        }
+    }
+    /// This method sets a plot argument ([`PlotArgs`]) to [`PlotParameters`] which is stored in this [`PlotType`].
+    ///
+    /// # Attributes
+    /// - `plt_arg`: plot argument [`PlotArgs`]
+    ///
+    /// # Errors
+    /// This method errors if the `set()` function fails.
+    ///
+    /// # Returns
+    /// This method returns a mutable reference to the changed [`PlotType`].
+    pub fn set_plot_param(&mut self, plt_arg: &PlotArgs) -> OpmResult<&mut Self> {
+        let plt_params = self.get_plot_params_mut();
+        plt_params.set(plt_arg)?;
+        Ok(self)
+    }
     fn calc_pixel_margin(bounds: AxLims) -> u32 {
-        let log_val_max = if relative_ne!(bounds.max.abs(), 0.) {
-            bounds.max.abs().log10().floor().to_i32().unwrap()
-        } else {
-            -1
+        let log_val = |v: f64| {
+            if relative_ne!(v.abs(), 0.0) && v.is_finite() {
+                v.abs().log10().floor().to_i32().unwrap_or(-1)
+            } else {
+                -1
+            }
         };
-        let log_val_min = if relative_ne!(bounds.min.abs(), 0.) {
-            bounds.min.abs().log10().floor().to_i32().unwrap()
-        } else {
-            -1
-        };
-
-        let mut digits_min = match log_val_min {
+        let mut digits_min = match log_val(bounds.min) {
             -3 | -2 => 5,
             _ => 4,
         };
-        let mut digits_max = match log_val_max {
+        let mut digits_max = match log_val(bounds.max) {
             -3 | -2 => 5,
             _ => 4,
         };
-
         digits_min += i32::from(bounds.min.is_sign_negative());
         digits_max += i32::from(bounds.max.is_sign_negative());
-
-        let digits = digits_max.max(digits_min).to_u32().unwrap();
-
+        let digits = digits_max.max(digits_min).max(1).to_u32().unwrap_or(4);
         digits * 13 + 20
     }
 }
@@ -3565,6 +3477,74 @@ mod test {
         export_node_report_plots(&report, temp_dir.path())?;
 
         assert!(temp_dir.path().join("uuid-spec_Spectrum.svg").is_file());
+        Ok(())
+    }
+    #[test]
+    fn tick_formatter_and_pixel_margin_handle_zero_and_nonfinite() {
+        let fmt_zero = PlotType::tick_formatter(0.0..0.0);
+        assert_eq!(fmt_zero(&0.0), "0.00");
+
+        let fmt_inf = PlotType::tick_formatter(0.0..f64::INFINITY);
+        assert_eq!(fmt_inf(&1.5), "1.50");
+
+        let zero_bounds = AxLims { min: 0.0, max: 0.0 };
+        assert_eq!(PlotType::calc_pixel_margin(zero_bounds), 72);
+
+        let nan_bounds = AxLims {
+            min: f64::NAN,
+            max: f64::NAN,
+        };
+        assert_eq!(PlotType::calc_pixel_margin(nan_bounds), 72);
+    }
+
+    #[test]
+    fn colormesh_single_point_and_constant_z_do_not_panic() -> OpmResult<()> {
+        let x = DVector::from_vec(vec![2.0]);
+        let y = DVector::from_vec(vec![3.0]);
+        let z = DMatrix::from_element(1, 1, 5.0);
+
+        let series = PlotSeries::new(
+            &PlotData::new_colormesh(x, y, z)?,
+            RGBAColor(0, 0, 0, 1.0),
+            None,
+        );
+        let mut params = PlotParameters::default();
+        params.set(&PlotArgs::Backend(PltBackEnd::Buf))?;
+
+        let img = PlotType::ColorMesh(params).plot(&[series])?;
+        assert!(img.is_some());
+        assert!(PlotType::grid_axis_bounds(&DVector::zeros(0)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn plotting_empty_series_and_empty_histogram_do_not_panic() -> OpmResult<()> {
+        let mut params = PlotParameters::default();
+        params.set(&PlotArgs::Backend(PltBackEnd::Buf))?;
+
+        // Without explicit XLim/YLim, an empty series slice returns a clean error instead of panicking
+        assert!(PlotType::Line2D(params.clone()).plot(&[]).is_err());
+        assert!(PlotType::Histogram2D(params.clone()).plot(&[]).is_err());
+        assert!(PlotType::Scatter2D(params.clone()).plot(&[]).is_err());
+        assert!(PlotType::MultiLine2D(params.clone()).plot(&[]).is_err());
+
+        // With explicit bounds, empty series and 0-point Histogram2D render cleanly
+        params
+            .set(&PlotArgs::XLim(AxLims::new(0.0, 1.0)))?
+            .set(&PlotArgs::YLim(AxLims::new(0.0, 1.0)))?;
+
+        assert!(PlotType::Line2D(params.clone()).plot(&[])?.is_some());
+        assert!(PlotType::Scatter2D(params.clone()).plot(&[])?.is_some());
+        assert!(PlotType::MultiLine2D(params.clone()).plot(&[])?.is_some());
+
+        let empty_series = PlotSeries::new(
+            &PlotData::Dim2 {
+                xy_data: MatrixXx2::zeros(0),
+            },
+            RGBAColor(0, 0, 0, 1.0),
+            Some("empty".into()),
+        );
+        assert!(PlotType::Histogram2D(params).plot(&[empty_series])?.is_some());
         Ok(())
     }
 }
