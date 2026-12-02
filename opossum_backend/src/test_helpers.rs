@@ -2,6 +2,7 @@
 
 use opossum_core::{
     core_optics::PortType,
+    meter,
     nodes::{Dummy, NodeGroup, NodeReference},
     opm_document::OpmDocument,
     types::api_types::DocumentChange,
@@ -39,6 +40,20 @@ pub fn add_group_holding_reference_to(document: &mut OpmDocument, target: Uuid) 
         .add_node(NodeReference::from_node(&scenery.node(target).unwrap()).unwrap())
         .unwrap();
     scenery.add_node(holder).unwrap()
+}
+
+/// Connects the output `port` of the node `id` in the scenery root of `document` to a new dummy there.
+///
+/// # Returns
+///
+/// The uuid of the dummy.
+pub fn connect_to_new_dummy(document: &mut OpmDocument, id: Uuid, port: &str) -> Uuid {
+    let scenery = document.scenery_mut();
+    let dummy = scenery.add_node(Dummy::default()).unwrap();
+    scenery
+        .connect_nodes(id, port, dummy, "input_1", meter!(0.1))
+        .unwrap();
+    dummy
 }
 
 /// Returns the graphs whose tabs `changes` tell the GUI to refresh.

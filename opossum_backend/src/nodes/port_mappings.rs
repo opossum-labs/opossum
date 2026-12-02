@@ -104,7 +104,8 @@ pub async fn post_port_mapping(
 
 /// Remove a port mapping from a group
 ///
-/// References to every group whose port is removed this way lose the port as well.
+/// References to every group whose port is removed this way lose the port as well, and with it what is
+/// connected to or mapped from it.
 #[utoipa::path(
     tag = "node",
     params(
@@ -140,7 +141,6 @@ pub async fn remove_port_map(
         };
         return Ok(HttpResponse::Ok().json(response));
     };
-    scenery.graph_mut().refresh_reference_ports()?;
 
     // Store the composite graph delta directly on the undo stack
     data.push_undo(Command::UndoGraph(Box::new(cascade.delta)));
@@ -363,6 +363,77 @@ mod test {
                 test::read_body_json(app.call(req).await.unwrap()).await;
             let refreshed = refreshed_graph_ids(&response.changes);
             assert!(refreshed.contains(&holder), "{uri}: {refreshed:?}");
+        }
+    }
+
+    /// Removing a port mapping also removes and reports what hangs on the port at a reference: here the
+    /// mapping that exposes it on the group holding the reference, and the connection there. Undo and
+    /// redo, which still focus the group the mapping was removed from, restore and remove it again.
+    #[actix_web::test]
+    async fn test_remove_port_map_removes_the_links_of_a_reference_to_the_group() {
+        use crate::{
+            document::{redo_document, undo_document},
+            test_helpers::{
+                add_group_holding_reference_to, add_group_with_reference, connect_to_new_dummy,
+            },
+        };
+        use opossum_core::{
+            core_optics::node_attr::HasNodeAttr, types::api_types::UndoRedoResponse,
+        };
+
+        let app_state = create_test_state();
+        let mut document = app_state.document.lock();
+        let root_id = document.scenery().node_attr().uuid();
+        let [g, _, b, _] = add_group_with_reference(&mut document);
+        let holder = add_group_holding_reference_to(&mut document, g);
+        let held_ref = document
+            .scenery_mut()
+            .with_group_node_mut(holder, |h| {
+                let held_ref = h.nodes()[0].uuid();
+                h.map_output_port(held_ref, "out_2", "h_out").unwrap();
+                held_ref
+            })
+            .unwrap();
+        let dummy = connect_to_new_dummy(&mut document, holder, "h_out");
+        drop(document);
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(remove_port_map)
+                .service(undo_document)
+                .service(redo_document),
+        )
+        .await;
+        let nr_of_connections = || app_state.document.lock().scenery().connections().len();
+
+        let req = test::TestRequest::delete()
+            .uri(&format!(
+                "/{g}/port_mappings?external_port_name=out_2&port_type=Output"
+            ))
+            .to_request();
+        let response: RemovePortMapResponse =
+            test::read_body_json(app.call(req).await.unwrap()).await;
+        assert_eq!(
+            response.removed_port_mappings,
+            vec![
+                (g, b, "out_2".to_string(), PortType::Output),
+                (holder, held_ref, "h_out".to_string(), PortType::Output),
+            ]
+        );
+        assert_eq!(response.disconnected_connections.len(), 1);
+        let (group_id, edge) = &response.disconnected_connections[0];
+        assert_eq!(
+            (*group_id, edge.src_uuid(), edge.target_uuid()),
+            (root_id, holder, dummy)
+        );
+        assert_eq!(nr_of_connections(), 0);
+
+        for (uri, expected) in [("/undo", 1), ("/redo", 0)] {
+            let req = test::TestRequest::post().uri(uri).to_request();
+            let response: UndoRedoResponse =
+                test::read_body_json(app.call(req).await.unwrap()).await;
+            assert_eq!(nr_of_connections(), expected, "{uri}");
+            assert_eq!(response.jump.map(|jump| jump.graph_id), Some(g), "{uri}");
         }
     }
 }

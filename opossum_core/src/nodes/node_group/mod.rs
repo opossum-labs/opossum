@@ -202,30 +202,16 @@ impl NodeGroup {
     /// group lose the port as well, wherever they are.
     ///
     /// # Returns
-    /// What was removed, for [`apply_undo`](Self::apply_undo) once the lost ports are back, or `None` if
-    /// nothing was.
+    /// The removed connections and port mappings, each mapping after those it depended on; no nodes.
     ///
     /// # Errors
     /// Returns an error if a reference cannot be brought up to date.
-    pub fn remove_links_at_lost_ports(&mut self) -> OpmResult<Option<GraphDelta>> {
+    pub fn remove_links_at_lost_ports(&mut self) -> OpmResult<GraphDeletionDelta> {
         let group_id = self.node_attr().uuid();
         let mut removed = GraphDeletionDelta::default();
         self.graph
             .remove_links_at_lost_ports(group_id, &mut removed)?;
-        // Undone in reverse: the mappings as they were removed, and then the connections
-        let connections =
-            removed
-                .removed_connections
-                .into_iter()
-                .map(|record| GraphDelta::NodesDisconnected {
-                    group_id: record.parent_group_id,
-                    connection: record.connection,
-                });
-        let mappings = removed.removed_port_mappings.into_iter().rev();
-        let deltas: Vec<GraphDelta> = connections
-            .chain(mappings.map(GraphDelta::PortUnmapped))
-            .collect();
-        Ok((!deltas.is_empty()).then_some(GraphDelta::Composite(deltas)))
+        Ok(removed)
     }
 
     /// Remove a single node from the graph without cascading to reference nodes.

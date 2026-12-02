@@ -383,8 +383,7 @@ fn push_delete_inverse(data: &AppState, inverse: Vec<Command>) {
 /// deletion (in application order - `AddNode` first, so the node exists before its ports are
 /// re-mapped or its analyzer mappings restored) and the [`DeleteNodeResponse`] describing what was
 /// torn down. Does not push anything onto the undo stack - the caller decides whether this is its own
-/// undo step ([`delete_node`]) or part of a batch ([`delete_nodes`]). A deleted node can take a port
-/// away from its group, so the references keeping a copy of the ports are brought up to date.
+/// undo step ([`delete_node`]) or part of a batch ([`delete_nodes`]).
 ///
 /// # Errors
 ///
@@ -395,10 +394,6 @@ fn delete_node_capturing(
 ) -> Result<(Vec<Command>, DeleteNodeResponse), BackEndErrorResponse> {
     // 1. Core executes deletion and records all cascades in GraphDelta
     let delta = document.scenery_mut().delete_node(uuid)?;
-    document
-        .scenery_mut()
-        .graph_mut()
-        .refresh_reference_ports()?;
     let GraphDelta::NodeDeleted(ref deletion_delta) = delta else {
         return Err(BackEndErrorResponse::new(
             500,

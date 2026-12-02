@@ -171,7 +171,6 @@ mod test {
     use super::*;
     use crate::{
         core_optics::PortType,
-        error::OpossumError,
         meter,
         nodes::{Dummy, NodeReference},
     };
@@ -301,12 +300,11 @@ mod test {
         let unmapped =
             root.with_group_node_mut(group_id, |g| g.remove_mapped_port("out", PortType::Output))??;
 
-        let removed = root
-            .remove_links_at_lost_ports()?
-            .ok_or_else(|| OpossumError::Other("nothing was removed".into()))?;
+        let removed = root.remove_links_at_lost_ports()?;
         assert_h_out(&root, [holder_id, second_id], false)?;
 
-        root.apply_undo(&GraphDelta::Composite(vec![removed, unmapped]))?;
+        root.apply_undo(&unmapped)?;
+        root.revert_deletion(&removed)?;
         assert_h_out(&root, [holder_id, second_id], true)
     }
 
@@ -326,7 +324,9 @@ mod test {
     #[test]
     fn no_links_are_removed_without_a_lost_port() -> OpmResult<()> {
         let (mut root, [_, _, holder_id, second_id]) = chained_references()?;
-        assert!(root.remove_links_at_lost_ports()?.is_none());
+        let removed = root.remove_links_at_lost_ports()?;
+        assert_eq!(removed.removed_connections.len(), 0);
+        assert_eq!(removed.removed_port_mappings.len(), 0);
         assert_h_out(&root, [holder_id, second_id], true)
     }
 }
