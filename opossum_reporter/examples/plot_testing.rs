@@ -3,7 +3,9 @@ use opossum_core::{
     distributions::position::Hexapolar, light::Rays, prelude::*,
     utils::geom_transformation::Isometry,
 };
-use opossum_reporter::plotting::{PlotArgs, PlotData, PlotParameters, PlotSeries, PlotType};
+use opossum_reporter::plotting::{
+    BoundsMargin, PlotArgs, PlotData, PlotParameters, PlotSeries, PlotType,
+};
 use plotters::style::RGBAColor;
 use std::time::Instant;
 use uom::si::{length::millimeter, radiant_exposure::joule_per_square_centimeter};
@@ -49,7 +51,7 @@ fn main() -> OpmResult<()> {
         .unwrap()
         .set(&PlotArgs::FDir("./opossum_reporter/playground/".into()))
         .unwrap()
-        .set(&PlotArgs::ExpandBounds(false))
+        .set(&PlotArgs::ExpandBounds(BoundsMargin::Exact))
         .unwrap()
         .set(&PlotArgs::PlotSize((800, 800)))
         .unwrap();

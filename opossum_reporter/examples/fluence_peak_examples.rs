@@ -20,7 +20,10 @@ use opossum_core::{
 };
 use opossum_reporter::{
     ReporterResult,
-    plotting::{PlotArgs, PlotData, PlotParameters, PlotSeries, PlotType, PltBackEnd},
+    plotting::{
+        AxisScaling, PlotArgs, PlotData, PlotParameters, PlotSeries, PlotSizing, PlotType,
+        PltBackEnd,
+    },
 };
 use plotters::style::RGBAColor;
 use std::{f64::consts::PI, sync::Arc};
@@ -331,9 +334,9 @@ fn plot(
         .set(&PlotArgs::FName(format!("{name}.svg")))?
         .set(&PlotArgs::FDir(IMAGES.into()))?
         .set(&PlotArgs::Backend(PltBackEnd::SVG))?
-        .set(&PlotArgs::PlotAutoSize(false))?
+        .set(&PlotArgs::PlotAutoSize(PlotSizing::Fixed))?
         .set(&PlotArgs::PlotSize((720, 400)))?
-        .set(&PlotArgs::AxisEqual(false))?
+        .set(&PlotArgs::AxisEqual(AxisScaling::Independent))?
         .set(&PlotArgs::XLim(AxLims::new(x_from, x_to)))?
         .set(&PlotArgs::YLim(AxLims::new(fluence_from, fluence_to)))?
         .set(&PlotArgs::XLabel("x in mm".into()))?
