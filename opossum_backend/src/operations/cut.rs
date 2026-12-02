@@ -1344,6 +1344,7 @@ mod test {
     /// Cuts `node` out of its group into the scenery root of `app_state` and asserts that this removes and
     /// reports `nr_removed` connections at the root, that undo brings them back and that redo removes them
     /// again.
+    #[allow(clippy::future_not_send)]
     async fn assert_cut_undo_redo_connections(
         app_state: &Data<AppState>,
         node: Uuid,

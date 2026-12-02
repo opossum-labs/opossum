@@ -1293,6 +1293,7 @@ mod test {
 
     /// Asserts that moving `nodes` from `source` to `target` is rejected with a message naming `port`, and
     /// that this leaves the document and the undo history as they were.
+    #[allow(clippy::future_not_send)]
     async fn assert_move_is_rejected(
         app_state: &Data<AppState>,
         nodes: &[Uuid],
@@ -1415,35 +1416,31 @@ mod test {
         out: &str,
         with_reference: bool,
     ) -> ([Uuid; 3], Option<Uuid>) {
+        use crate::test_helpers::connect_to_new_dummy;
         use opossum_core::nodes::{Dummy, NodeReference};
 
         let scenery = document.scenery_mut();
         let mut group = NodeGroup::new("G");
-        let b = group.add_node(Dummy::new("B")).unwrap();
-        let c = group.add_node(Dummy::new("C")).unwrap();
+        let b_id = group.add_node(Dummy::new("B")).unwrap();
+        let c_id = group.add_node(Dummy::new("C")).unwrap();
         group
-            .connect_nodes(b, "output_1", c, "input_1", meter!(0.1))
+            .connect_nodes(b_id, "output_1", c_id, "input_1", meter!(0.1))
             .unwrap();
-        group.map_output_port(c, "output_1", out).unwrap();
-        let g = scenery.add_node(group).unwrap();
-        let d = scenery.add_node(Dummy::new("D")).unwrap();
-        let e = scenery.add_node(Dummy::new("E")).unwrap();
+        group.map_output_port(c_id, "output_1", out).unwrap();
+        let group_id = scenery.add_node(group).unwrap();
+        let d_id = scenery.add_node(Dummy::new("D")).unwrap();
         scenery
-            .connect_nodes(g, out, d, "input_1", meter!(0.2))
+            .connect_nodes(group_id, out, d_id, "input_1", meter!(0.2))
             .unwrap();
-        scenery
-            .connect_nodes(d, "output_1", e, "input_1", meter!(0.3))
-            .unwrap();
+        connect_to_new_dummy(document, d_id, "output_1");
         let reference = with_reference.then(|| {
-            let reference = NodeReference::from_node(&scenery.node(g).unwrap()).unwrap();
-            let r = scenery.add_node(reference).unwrap();
-            let f = scenery.add_node(Dummy::new("F")).unwrap();
-            scenery
-                .connect_nodes(r, out, f, "input_1", meter!(0.4))
-                .unwrap();
-            r
+            let scenery = document.scenery_mut();
+            let reference = NodeReference::from_node(&scenery.node(group_id).unwrap()).unwrap();
+            let ref_id = scenery.add_node(reference).unwrap();
+            connect_to_new_dummy(document, ref_id, out);
+            ref_id
         });
-        ([g, c, d], reference)
+        ([group_id, c_id, d_id], reference)
     }
 
     /// Dragging the node behind a group into it hands the group's output on to that node: the port keeps
@@ -1568,14 +1565,16 @@ mod test {
                     .unwrap()
             };
             let connections = scenery.with_group_node(p, NodeGroup::connections).unwrap();
-            (
+            let state = (
                 exposed(g, PortType::Input, "in"),
                 exposed(g, PortType::Output, "out"),
                 exposed(p, PortType::Output, "p_out"),
                 connections
                     .iter()
                     .any(|c| c.src_id == a && c.target_id == g && c.target_port == "in"),
-            )
+            );
+            drop(document);
+            state
         };
         let app = test::init_service(
             App::new()

@@ -197,45 +197,61 @@ pub fn remove_port_map_cascade(
         }
     }
 
-    // The references to the groups that lost a port lose it as well, and what hangs on it there
-    let lost_links = scenery.remove_links_at_lost_ports()?;
-    disconnected_connections.extend(lost_links.removed_connections.iter().map(|record| {
-        let is_reference = is_reference_target(scenery, record.connection.target_id);
-        (
-            record.parent_group_id,
-            ConnectInfo::from_connection_info(&record.connection, is_reference),
-        )
-    }));
-    levels.extend(
-        lost_links
-            .removed_port_mappings
-            .iter()
-            .map(|mapping| RemovedPortMapLevel {
-                group_id: mapping.group_id,
-                external_port_name: mapping.external_name.clone(),
-                internal_node_id: mapping.internal_node_id,
-                port_type: mapping.port_type,
-            }),
-    );
-
-    // Undone in reverse: the ports innermost first, then the terminal edges, and then the references,
-    // which have their ports back by then - again the mappings before the edges
-    let mut forward_deltas: Vec<GraphDelta> = lost_links
-        .removed_connections
-        .into_iter()
-        .map(|record| GraphDelta::NodesDisconnected {
-            group_id: record.parent_group_id,
-            connection: record.connection,
-        })
-        .collect();
-    let lost_mappings = lost_links.removed_port_mappings.into_iter().rev();
-    forward_deltas.extend(lost_mappings.map(GraphDelta::PortUnmapped));
-    forward_deltas.extend(edge_deltas);
-    forward_deltas.extend(port_deltas.into_iter().rev());
-
-    Ok(Some(PortMapCascadeRemoval {
+    let mut removal = PortMapCascadeRemoval {
         levels,
         disconnected_connections,
-        delta: GraphDelta::Composite(forward_deltas),
-    }))
+        delta: GraphDelta::Composite(Vec::new()),
+    };
+    // Undone in reverse: the ports innermost first, then the terminal edges, and then the references,
+    // which have their ports back by then
+    let mut forward_deltas = remove_links_of_references(scenery, &mut removal)?;
+    forward_deltas.extend(edge_deltas);
+    forward_deltas.extend(port_deltas.into_iter().rev());
+    removal.delta = GraphDelta::Composite(forward_deltas);
+    Ok(Some(removal))
+}
+
+/// Removes what hangs on the references to the groups that `removal` took a port from, since they lose
+/// the port as well.
+///
+/// # Arguments
+///
+/// * `scenery` - the root.
+/// * `removal` - takes up the removed mappings and connections for the GUI response.
+///
+/// # Returns
+///
+/// The deltas to be undone in reverse: the mappings before the connections.
+///
+/// # Errors
+///
+/// Returns an error if a reference cannot be brought up to date.
+fn remove_links_of_references(
+    scenery: &mut NodeGroup,
+    removal: &mut PortMapCascadeRemoval,
+) -> OpmResult<Vec<GraphDelta>> {
+    let lost_links = scenery.remove_links_at_lost_ports()?;
+    let mut deltas = Vec::new();
+    for record in lost_links.removed_connections {
+        let is_reference = is_reference_target(scenery, record.connection.target_id);
+        removal.disconnected_connections.push((
+            record.parent_group_id,
+            ConnectInfo::from_connection_info(&record.connection, is_reference),
+        ));
+        deltas.push(GraphDelta::NodesDisconnected {
+            group_id: record.parent_group_id,
+            connection: record.connection,
+        });
+    }
+    for mapping in &lost_links.removed_port_mappings {
+        removal.levels.push(RemovedPortMapLevel {
+            group_id: mapping.group_id,
+            external_port_name: mapping.external_name.clone(),
+            internal_node_id: mapping.internal_node_id,
+            port_type: mapping.port_type,
+        });
+    }
+    let lost_mappings = lost_links.removed_port_mappings.into_iter().rev();
+    deltas.extend(lost_mappings.map(GraphDelta::PortUnmapped));
+    Ok(deltas)
 }
