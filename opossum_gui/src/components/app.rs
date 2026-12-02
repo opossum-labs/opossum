@@ -11,7 +11,7 @@ use crate::{
             menu_bar_component::{AppCommand, MenuBar},
             project_helper::{select_open_path, select_save_path},
         },
-        // optimization::OptimizationModal,
+        optimization::OptimizationModal,
         primitives::alert_dialog::{
             AlertDialog, AlertDialogAction, AlertDialogActions, AlertDialogCancel,
             AlertDialogDescription, AlertDialogTitle,
