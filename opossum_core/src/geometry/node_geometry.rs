@@ -17,7 +17,6 @@ use nalgebra::{Point3, Vector3};
 use num_traits::Zero;
 use uom::si::f64::{Angle, Length};
 
-use log::warn;
 use uuid::Uuid;
 
 use crate::{
@@ -343,10 +342,6 @@ impl Geometry {
     ///   node knows where the light was lost (see
     ///   [`OpticNodeExt::warn_about_lost_light`](crate::core_optics::OpticNodeExt::warn_about_lost_light)).
     ///
-    /// # Warnings
-    ///
-    /// This function warns if the bundle has no valid ray.
-    ///
     /// # Errors
     ///
     /// This function returns an error if there is no such face, if its coating cannot be built, if
@@ -361,13 +356,11 @@ impl Geometry {
     ) -> OpmResult<(Rays, LostLight)> {
         let coating = Box::<dyn Coating>::try_from(self.surface_of_mut(face)?.coating())?;
         let uuid = rays.uuid();
-        let mut valid_rays_found = false;
         let mut lost = LostLight::default();
         let mut reflected_rays = Rays::with_capacity(rays.nr_of_rays(false));
         // The hits are recorded once the geometry has answered for every ray.
         let mut hit_points = Vec::new();
         for ray in rays.iter_mut().filter(|ray| ray.valid()) {
-            valid_rays_found = true;
             let arriving = LightAmount::in_beam(ray);
             lost.add_arrived(arriving);
             let Some(surface_hit) = self.intersect(face, ray) else {
@@ -399,9 +392,6 @@ impl Geometry {
         let surface = self.surface_of_mut(face)?;
         for (hit_point, bounces, source) in hit_points {
             surface.add_to_hit_map(hit_point, bounces, uuid, source.as_ref())?;
-        }
-        if !valid_rays_found {
-            warn!("ray bundle contains no valid rays - not propagating");
         }
         part.link_bundles(rays, &mut reflected_rays);
         Ok((reflected_rays, lost))
@@ -1323,16 +1313,21 @@ mod test {
         }
         Ok(())
     }
+    /// A bundle without a valid ray passes a surface untouched and without a warning: the node
+    /// where its light was lost warned already.
     #[test]
-    fn refraction_of_an_empty_bundle() -> OpmResult<()> {
-        let mut rays = Rays::default();
-        testing_logger::setup();
-        let (reflected, _) = refract(&mut Geometry::plane(None), &mut rays)?;
-        check_logs(
-            log::Level::Warn,
-            vec!["ray bundle contains no valid rays - not propagating"],
-        );
-        assert_eq!(reflected.nr_of_rays(false), 0);
+    fn refraction_of_a_bundle_without_valid_rays() -> OpmResult<()> {
+        let mut stopped = collimated_ray_along_z(nanometer!(1000.0))?;
+        stopped.set_invalid();
+        for mut rays in [Rays::default(), Rays::from(stopped)] {
+            let arriving = rays.clone();
+            testing_logger::setup();
+            let (reflected, lost) = refract(&mut Geometry::plane(None), &mut rays)?;
+            check_logs(log::Level::Warn, vec![]);
+            assert_eq!(rays, arriving);
+            assert_eq!(reflected.nr_of_rays(false), 0);
+            assert_eq!(lost, LostLight::default());
+        }
         Ok(())
     }
     /// An unbounded plane at the given z on the axis, tilted by the given angle about the x axis.
