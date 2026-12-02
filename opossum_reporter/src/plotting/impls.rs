@@ -787,15 +787,24 @@ impl Plottable for Aperture {
                     )])
                 }
                 ApertureShape::BinaryPolygon(conf) => {
-                    let mut xy_data = MatrixXx2::from_element(conf.points().len(), 0.);
+                    let mut xy_data = MatrixXx2::from_element(conf.points().len(), 0.0);
                     for (row, p) in conf.points().iter().enumerate() {
-                        xy_data[(row, 0)] = p.x.get::<millimeter>();
-                        xy_data[(row, 1)] = p.y.get::<millimeter>();
+                        let transformed_p = iso.map_or_else(
+                            || Point3::new(p.x, p.y, meter!(0.0)),
+                            |iso| iso.transform_point(&Point3::new(p.x, p.y, meter!(0.0))),
+                        );
+                        xy_data[(row, 0)] = transformed_p.x.get::<millimeter>();
+                        xy_data[(row, 1)] = transformed_p.y.get::<millimeter>();
                     }
+                    let series_label = if legend {
+                        Some("Aperture".to_owned())
+                    } else {
+                        None
+                    };
                     Some(vec![PlotSeries::new(
                         &PlotData::Dim2 { xy_data },
-                        RGBAColor(0, 0, 0, 1.),
-                        Some("Aperture".to_owned()),
+                        RGBAColor(0, 0, 0, 1.0),
+                        series_label,
                     )])
                 }
                 ApertureShape::Gaussian(conf) => {
@@ -1133,6 +1142,38 @@ mod test {
         // Verify that x_prefix and y_prefix are not swapped and handle negative bounds properly
         assert_eq!(plt_type.get_plot_params().get_x_label(), "x position (mm)");
         assert_eq!(plt_type.get_plot_params().get_y_label(), "y position (μm)");
+        Ok(())
+    }
+    #[test]
+    fn binary_polygon_applies_isometry_and_respects_legend() -> ReporterResult<()> {
+        let poly = Aperture::new_polygon(
+            vec![
+                Point2::new(millimeter!(-1.0), millimeter!(-1.0)),
+                Point2::new(millimeter!(1.0), millimeter!(-1.0)),
+                Point2::new(millimeter!(0.0), millimeter!(1.0)),
+            ],
+            ApertureType::Hole,
+            Some(Point2::new(millimeter!(10.0), millimeter!(-5.0))),
+            None,
+        )?;
+
+        let mut params = PlotParameters::default();
+        poly.add_plot_specific_params(&mut params)?;
+        let mut plt_type = poly.get_plot_type(&params);
+        let series = poly
+            .get_plot_series(&mut plt_type, false)?
+            .expect("expected polygon plot series");
+
+        assert_eq!(series.len(), 1);
+        assert!(series[0].get_series_label().is_none());
+        if let PlotData::Dim2 { xy_data } = series[0].get_plot_series_data() {
+            approx::assert_relative_eq!(xy_data[(0, 0)], 9.0);
+            approx::assert_relative_eq!(xy_data[(0, 1)], -6.0);
+            approx::assert_relative_eq!(xy_data[(2, 0)], 10.0);
+            approx::assert_relative_eq!(xy_data[(2, 1)], -4.0);
+        } else {
+            panic!("expected PlotData::Dim2");
+        }
         Ok(())
     }
 }

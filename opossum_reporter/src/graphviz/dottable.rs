@@ -246,7 +246,7 @@ pub trait Dottable {
         if col == 0
             && *in_port_count < inputs.len()
             && row >= layout.input_port_start
-            && (row - layout.input_port_start) % 2 == 0
+            && (row - layout.input_port_start).is_multiple_of(2)
         {
             let cell = self.create_port_cell_str(&inputs[*in_port_count], true, *in_port_count + 1);
             *in_port_count += 1;
@@ -256,7 +256,7 @@ pub trait Dottable {
         if col == layout.num_cells - 1
             && *out_port_count < outputs.len()
             && row >= layout.output_port_start
-            && (row - layout.output_port_start) % 2 == 0
+            && (row - layout.output_port_start).is_multiple_of(2)
         {
             let cell =
                 self.create_port_cell_str(&outputs[*out_port_count], false, *out_port_count + 1);

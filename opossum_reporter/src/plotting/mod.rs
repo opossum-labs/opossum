@@ -9,11 +9,9 @@ use crate::error::{ReporterError, ReporterResult};
 use approx::relative_ne;
 use colorous::Gradient;
 use image::RgbImage;
-use itertools::{Itertools, izip};
+use itertools::izip;
 use log::warn;
-use nalgebra::{
-    DMatrix, DVector, DVectorView, Matrix3xX, MatrixXx1, MatrixXx2, MatrixXx3, Vector3,
-};
+use nalgebra::{DMatrix, DVector, DVectorView, MatrixXx1, MatrixXx2, MatrixXx3, Vector3};
 use num_traits::ToPrimitive;
 use opossum_core::utils::{
     filter_data::get_min_max_filter_nonfinite,
@@ -42,14 +40,10 @@ use std::{env::current_dir, path::Path, path::PathBuf};
 pub enum PlotType {
     ///Scatter plot in two dimensions for pairwise data
     Scatter2D(PlotParameters),
-    // ///Scatter plot in three dimensions for 3D data
-    // Scatter3D,
     ///Line plot in two dimensions for pairwise data
     Line2D(PlotParameters),
     ///Histogram plot in two dimensions for pairwise data
     Histogram2D(PlotParameters),
-    // ///Line plot in three dimensions for 3D data
-    // Line3D,
     ///Line plot for multiple lines, e.g. rays, in two dimensions with pairwise data
     MultiLine2D(PlotParameters),
     ///Line plot for multiple lines, e.g. rays, in three dimensions with 3D data
@@ -103,8 +97,8 @@ impl PlotType {
         }
     }
 
-    fn draw_colorbar<'a, B: DrawingBackend>(
-        root: &'a DrawingArea<B, Shift>,
+    fn draw_colorbar<B: DrawingBackend>(
+        root: &DrawingArea<B, Shift>,
         plt: &Plot,
         z_bounds: AxLims,
         steps: usize,
@@ -265,7 +259,6 @@ impl PlotType {
         y: &DVectorView<'_, f64>,
         z: &DVectorView<'_, f64>,
         triangle_color: RGBAColor,
-        _triangle_normals: &MatrixXx3<f64>,
     ) -> ReporterResult<()> {
         let fill_series = triangle_index.row_iter().map(|idx| {
             Polygon::new(
@@ -613,7 +606,6 @@ impl PlotType {
             if let PlotData::TriangulatedSurface {
                 triangle_idx,
                 xyz_dat,
-                triangle_face_normals: triangle_normals,
             } = first_series.get_plot_series_data()
             {
                 let mut chart = Self::create_3d_plot_chart(root, plt)?;
@@ -624,7 +616,6 @@ impl PlotType {
                     &xyz_dat.column(1),
                     &xyz_dat.column(2),
                     first_series.color,
-                    triangle_normals,
                 )?;
             } else {
                 warn!(
@@ -918,11 +909,6 @@ pub enum PlotData {
         /// Pairwise 2D data (e.g. x, y data), structured as Matrix with N rows and two columns (x,y)
         xy_data: MatrixXx2<f64>,
     },
-    ///[`PlotData`] for `PlotType::Scatter3D` & `PlotType::Line3D`
-    Dim3 {
-        ///Triplet 3D data (e.g. x, y, z data), structured as Matrix with N rows and three columns (x,y,z)
-        xyz_data: MatrixXx3<f64>,
-    },
     ///[`PlotData`] for [`PlotType::MultiLine2D`]
     MultiDim2 {
         /// Vector of pairwise 2D data (e.g. x, y data), structured as Vector filled with Matrices with N rows and two columns (x,y)
@@ -949,8 +935,6 @@ pub enum PlotData {
         triangle_idx: MatrixXx3<usize>,
         /// - Matrix with 3 columns and N rows that hold the x,y,z data
         xyz_dat: MatrixXx3<f64>,
-        ///normal vectors of each triangle
-        triangle_face_normals: MatrixXx3<f64>,
     },
 }
 
@@ -968,20 +952,6 @@ impl PlotData {
             Ok(Self::Dim2 { xy_data })
         }
     }
-    /// Creates a new [`PlotData::Dim3`] enum variant
-    ///
-    /// # Errors
-    /// This function will return an error if the length of the input matrix is zero
-    pub fn new_dim3(xyz_data: MatrixXx3<f64>) -> ReporterResult<Self> {
-        if xyz_data.is_empty() {
-            Err(ReporterError::Plot(
-                "No data provided! Cannot create PlotData::Dim3!".into(),
-            ))
-        } else {
-            Ok(Self::Dim3 { xyz_data })
-        }
-    }
-
     /// Creates a new [`PlotData::MultiDim2`] enum variant
     ///
     /// # Errors
@@ -1080,30 +1050,15 @@ impl PlotData {
                 Ok(Self::TriangulatedSurface {
                     triangle_idx: triangle_idx.clone(),
                     xyz_dat: xyz_dat.clone(),
-                    triangle_face_normals: triangle_face_normals.clone(),
                 })
             }
         } else if let Some(triangle_idx) = triangle_idx_opt {
             if triangle_idx.iter().fold(0, |arg0, idx| *idx.max(&arg0)) > xyz_dat.shape().0 - 1 {
                 Err(ReporterError::Plot("Maximum triangle index is larger than number of points! Cannot create `PlotData::TriangulatedSurface`!"        .into()))
             } else {
-                let triangle_face_normals = Matrix3xX::from_vec(
-                    triangle_idx
-                        .row_iter()
-                        .flat_map(|tri_idx| {
-                            let p1 = xyz_dat.row(tri_idx[0]);
-                            let p2 = xyz_dat.row(tri_idx[1]);
-                            let p3 = xyz_dat.row(tri_idx[2]);
-                            let normal = ((p2 - p1).cross(&(p3 - p1))).normalize();
-                            [normal[0], normal[1], normal[2]]
-                        })
-                        .collect_vec(),
-                )
-                .transpose();
                 Ok(Self::TriangulatedSurface {
                     triangle_idx: triangle_idx.clone(),
                     xyz_dat: xyz_dat.clone(),
-                    triangle_face_normals,
                 })
             }
         } else {
@@ -1122,11 +1077,6 @@ impl PlotData {
             Self::Dim2 { xy_data } => vec![
                 get_min_max_filter_nonfinite(xy_data.column(0).into()),
                 get_min_max_filter_nonfinite(xy_data.column(1).into()),
-            ],
-            Self::Dim3 { xyz_data: xyz_dat } | Self::TriangulatedSurface { xyz_dat, .. } => vec![
-                get_min_max_filter_nonfinite(xyz_dat.column(0).into()),
-                get_min_max_filter_nonfinite(xyz_dat.column(1).into()),
-                get_min_max_filter_nonfinite(xyz_dat.column(2).into()),
             ],
             Self::ColorMesh {
                 x_dat_n,
@@ -1198,6 +1148,11 @@ impl PlotData {
                 }
                 ax_lim_vec
             }
+            Self::TriangulatedSurface { xyz_dat, .. } => vec![
+                get_min_max_filter_nonfinite(xyz_dat.column(0).into()),
+                get_min_max_filter_nonfinite(xyz_dat.column(1).into()),
+                get_min_max_filter_nonfinite(xyz_dat.column(2).into()),
+            ],
         }
     }
 
@@ -2870,11 +2825,6 @@ mod test {
             RGBAColor(0, 0, 0, 1.),
             Some("dim2".to_owned()),
         );
-        let plt_series_dim3 = PlotSeries::new(
-            &PlotData::new_dim3(dat_3d.clone())?,
-            RGBAColor(0, 0, 0, 1.),
-            Some("dim3".to_owned()),
-        );
         let plt_series_colormesh = PlotSeries::new(
             &PlotData::new_colormesh(x.clone(), y.clone(), z_mat.clone())?,
             RGBAColor(0, 0, 0, 1.),
@@ -2889,10 +2839,6 @@ mod test {
         assert_eq!(
             plt_series_dim2.get_series_label().unwrap(),
             "dim2".to_owned()
-        );
-        assert_eq!(
-            plt_series_dim3.get_series_label().unwrap(),
-            "dim3".to_owned()
         );
         assert_eq!(
             plt_series_colormesh.get_series_label().unwrap(),
@@ -2921,15 +2867,6 @@ mod test {
         assert_relative_eq!(min_max[1].unwrap().0, 0.0);
         assert_relative_eq!(min_max[1].unwrap().1, 2.0);
         assert_eq!(min_max.len(), 2);
-
-        let plt_dat_dim3 = PlotData::new_dim3(dat_3d.clone())?;
-        let min_max = plt_dat_dim3.get_axes_min_max_values();
-        assert_relative_eq!(min_max[0].unwrap().0, 0.0);
-        assert_relative_eq!(min_max[0].unwrap().1, 2.0);
-        assert_relative_eq!(min_max[1].unwrap().0, 0.0);
-        assert_relative_eq!(min_max[1].unwrap().1, 2.0);
-        assert_relative_eq!(min_max[2].unwrap().0, 2.);
-        assert_relative_eq!(min_max[2].unwrap().1, 4.);
 
         let plt_dat_colormesh = PlotData::new_colormesh(x.clone(), y.clone(), z_mat.clone())?;
         let min_max: Vec<Option<(f64, f64)>> = plt_dat_colormesh.get_axes_min_max_values();
@@ -2967,15 +2904,6 @@ mod test {
         assert_relative_eq!(axlims.y.unwrap().min, -0.1);
         assert_relative_eq!(axlims.y.unwrap().max, 2.1);
         assert!(axlims.z.is_none());
-
-        let plt_dat_dim3 = PlotData::new_dim3(dat_3d.clone())?;
-        let axlims = plt_dat_dim3.define_data_based_axes_bounds(true);
-        assert_relative_eq!(axlims.x.unwrap().min, -0.1);
-        assert_relative_eq!(axlims.x.unwrap().max, 2.1);
-        assert_relative_eq!(axlims.y.unwrap().min, -0.1);
-        assert_relative_eq!(axlims.y.unwrap().max, 2.1);
-        assert_relative_eq!(axlims.z.unwrap().min, 1.9);
-        assert_relative_eq!(axlims.z.unwrap().max, 4.1);
 
         let plt_dat_colormesh = PlotData::new_colormesh(x.clone(), y.clone(), z_mat.clone())?;
         let axlims = plt_dat_colormesh.define_data_based_axes_bounds(true);
@@ -3043,11 +2971,6 @@ mod test {
         //define PlotSeries
         let plt_series_dim2 =
             PlotSeries::new(&PlotData::new_dim2(dat_2d)?, RGBAColor(0, 0, 0, 1.), None);
-        let plt_series_dim3 = PlotSeries::new(
-            &PlotData::new_dim3(dat_3d.clone())?,
-            RGBAColor(0, 0, 0, 1.),
-            None,
-        );
         let plt_series_colormesh = PlotSeries::new(
             &PlotData::new_colormesh(x.clone(), y.clone(), z_mat.clone())?,
             RGBAColor(0, 0, 0, 1.),
@@ -3073,15 +2996,6 @@ mod test {
         assert_relative_eq!(plot.bounds.y.unwrap().min, -0.1);
         assert_relative_eq!(plot.bounds.y.unwrap().max, 2.1);
         assert!(plot.bounds.z.is_none());
-
-        let mut plot = Plot::new(&vec![plt_series_dim3], &PlotParameters::default());
-        plot.define_axes_bounds();
-        assert_relative_eq!(plot.bounds.x.unwrap().min, -0.1);
-        assert_relative_eq!(plot.bounds.x.unwrap().max, 2.1);
-        assert_relative_eq!(plot.bounds.y.unwrap().min, -0.1);
-        assert_relative_eq!(plot.bounds.y.unwrap().max, 2.1);
-        assert_relative_eq!(plot.bounds.z.unwrap().min, 1.9);
-        assert_relative_eq!(plot.bounds.z.unwrap().max, 4.1);
 
         let mut plot = Plot::new(&vec![plt_series_colormesh], &PlotParameters::default());
         plot.define_axes_bounds();
@@ -3325,7 +3239,6 @@ mod test {
     fn plot_data_constructors_validation() -> ReporterResult<()> {
         // Empty inputs must fail
         assert!(PlotData::new_dim2(MatrixXx2::zeros(0)).is_err());
-        assert!(PlotData::new_dim3(MatrixXx3::zeros(0)).is_err());
         assert!(PlotData::new_multi_dim2(vec![]).is_err());
         assert!(PlotData::new_multi_dim3(vec![]).is_err());
 
@@ -3354,17 +3267,6 @@ mod test {
         assert!(
             PlotData::new_triangulatedsurface(&xyz, Some(&good_idx), Some(&bad_normals)).is_err()
         );
-        // Valid explicit indices without normals computes unit normal along +z
-        let surf = PlotData::new_triangulatedsurface(&xyz, Some(&good_idx), None)?;
-        if let PlotData::TriangulatedSurface {
-            triangle_face_normals,
-            ..
-        } = surf
-        {
-            assert_relative_eq!(triangle_face_normals[(0, 0)], 0.0);
-            assert_relative_eq!(triangle_face_normals[(0, 1)], 0.0);
-            assert_relative_eq!(triangle_face_normals[(0, 2)], 1.0);
-        }
         Ok(())
     }
 
