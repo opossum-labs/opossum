@@ -116,8 +116,11 @@ the setup. It gives one warning per surface and cause, with the number of rays a
 arrived, e.g. `12 of 1000 rays (3.100 mJ of 400.000 mJ) missed the surface at port 'input_1' of 'L1' (lens)`. Besides
 missing the surface, rays can be totally reflected, be stopped in a diffraction order that does not exist, or fall
 below the minimum energy per ray of the analysis and be dropped. A dropped ray carries almost no energy, so that
-warning gives the number of rays only. A ghost focus analysis warns about the beam as well, but not about ghosts:
-light reflected on its way, for which running past a component is routine.
+warning gives the number of rays only. A source, a beam splitter and a bored mirror warn about dropped rays at the
+output these would have left through, and only if they carry energy: an output that gets no light and a black pixel of
+an image source lose none. A component that no light reaches any more has none to lose and is not named. A ghost focus
+analysis warns about the beam as well, but not about ghosts: light reflected on its way, for which running past a
+component is routine.
 
 **Edge and bore.** An optic shape is an edge, and on a [bored mirror](nodes/bored_mirror.md) a bore through it. No
 other component takes a bore: a hole that light passes splits the beam in two, and only a node with the ports of a
