@@ -6078,7 +6078,6 @@ dependencies = [
  "num-traits",
  "opossum_core",
  "plotters",
- "serde",
  "tempfile",
  "testing_logger",
  "uom",
