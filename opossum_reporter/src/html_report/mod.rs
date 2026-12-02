@@ -681,6 +681,9 @@ mod test {
         assert!(html_file.is_file());
 
         let html_content = fs::read_to_string(&html_file)?;
+        assert!(html_content.contains("<svg"));
+        assert!(!html_content.contains("src=\"Logo_square.svg\""));
+        assert!(html_content.contains("Test Optical Setup"));
         assert!(html_content.contains("Test Optical Setup"));
         assert!(html_content.contains("Main Energy Analyzer"));
         assert!(html_content.contains("Simulation converged"));
