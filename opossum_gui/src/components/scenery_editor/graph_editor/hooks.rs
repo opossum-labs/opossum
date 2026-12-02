@@ -145,9 +145,9 @@ pub fn use_on_mouse_down(
         if let Some(trigger_button) = event.trigger_button() {
             match trigger_button {
                 MouseButton::Primary => {
+                    event.prevent_default();
                     let mut ctx = CONTEXT_MENU.write();
                     *ctx = None;
-
                     let selected = graph_store.node_selection().peek().clone();
                     if !ctrl_pressed() && !selected.all_nodes.is_empty() {
                         workspace_processor

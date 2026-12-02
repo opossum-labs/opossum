@@ -51,7 +51,12 @@ pub fn GraphEditor(
 
     let graph_editor_container_class = use_memo(move || match *workspace.drag_status().read() {
         DragStatus::Graph => "col px-0 graph-editor-container dragging".to_string(),
-        _ => "col px-0 graph-editor-container".to_string(),
+        DragStatus::ArmedSelection(_)
+        | DragStatus::SelectionBox(_)
+        | DragStatus::NodeInit
+        | DragStatus::Nodes
+        | DragStatus::Edge(_) => "col px-0 graph-editor-container canvas-dragging".to_string(),
+        DragStatus::None => "col px-0 graph-editor-container".to_string(),
     });
 
     let workspace_processor = use_workspace_processor(
