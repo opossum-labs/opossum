@@ -15,7 +15,7 @@ use crate::{
     core_optics::{NodeAttrExt, OpticNode, OpticNodeExt, PortType, surface_effect::Refraction},
     error::{OpmResult, OpossumError},
     joule,
-    light::{LightData, LightRays, LightResult, Rays, rays::ReflectedPart},
+    light::{LightData, LightRays, LightResult, LossCause, LostLight, Rays, rays::ReflectedPart},
 };
 
 /// A node that splits the light of two inputs into two outputs.
@@ -222,7 +222,8 @@ pub trait Splitter: OpticNode {
     }
     /// Split the light arriving at both inputs on the surface and merge it per output: the first
     /// output gets what the first input transmits and the second reflects, the second output the
-    /// rest. A ray trace drops rays below its energy threshold afterwards.
+    /// rest. A ray trace drops rays below its energy threshold afterwards, and warns about them at
+    /// the output if they carry energy.
     ///
     /// # Arguments
     ///
@@ -274,8 +275,18 @@ pub trait Splitter: OpticNode {
         main_rays1.merge(&split_rays2); // out1 = trans1 + refl2
         main_rays2.merge(&split_rays1); // out2 = trans2 + refl1
         if let AnalyzerType::RayTrace(config) = analyzer_type {
-            main_rays1.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
-            main_rays2.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
+            for (rays, port) in [
+                (&mut main_rays1, &out1_port_name),
+                (&mut main_rays2, &out2_port_name),
+            ] {
+                let mut lost = LostLight::none_of(rays);
+                let dropped = rays.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
+                // An output that gets no light at all loses none.
+                if dropped.energy() > joule!(0.0) {
+                    lost.add_lost(LossCause::BelowThreshold, dropped);
+                }
+                self.warn_about_lost_light(port, &lost);
+            }
         }
 
         Ok((
@@ -288,7 +299,8 @@ pub trait Splitter: OpticNode {
     /// normal. On a body, the part transmitted into its material is not traced through it yet: it
     /// stops at the face. Light in the bore has to leave through the bore as well, at the face of
     /// the transmitted output; otherwise it hits the wall of the bore and stops. Either loss is
-    /// warned about if it carries energy.
+    /// warned about if it carries energy, as is light lost at the face (see
+    /// [`OpticNodeExt::warn_about_lost_light`]).
     ///
     /// # Arguments
     ///
@@ -340,7 +352,7 @@ pub trait Splitter: OpticNode {
                     .flatten()
             })
             .collect::<Vec<_>>();
-        let reflected = geometry.interact_with_rays(
+        let (reflected, lost_light) = geometry.interact_with_rays(
             face,
             &mut rays,
             &Refraction(None),
@@ -379,6 +391,7 @@ pub trait Splitter: OpticNode {
                 );
             }
         }
+        self.warn_about_lost_light(port_name, &lost_light);
         Ok((rays, reflected))
     }
     /// Splits the axis rays arriving at `port_name` on the surface for a positioning run.
@@ -429,7 +442,7 @@ pub trait Splitter: OpticNode {
                 "input optic surface not found".into(),
             ));
         };
-        let reflected = geometry.interact_with_rays(
+        let (reflected, _) = geometry.interact_with_rays(
             face,
             &mut transmitted,
             &SplittingConfig::Ratio(0.5),

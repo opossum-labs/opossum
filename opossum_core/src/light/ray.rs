@@ -49,8 +49,6 @@ pub struct Ray {
     wvl: Length,
     /// Number of times the ray has bounced (reflected). Used as stop criterion.
     number_of_bounces: usize,
-    /// Number of times the ray has refracted. Used as stop criterion.
-    number_of_refractions: usize,
     /// Indicates whether the ray is allowed to propagate further.
     valid: bool,
     /// Total optical path length traversed by the ray.
@@ -99,7 +97,6 @@ impl Ray {
             path_length: Length::zero(),
             refractive_index: 1.0,
             number_of_bounces: 0,
-            number_of_refractions: 0,
             valid: true,
             source: None,
         })
@@ -428,7 +425,6 @@ impl Ray {
             .mul_add(self.pos.x.value, self.pos.y.value * self.pos.y.value);
         let f_square = (focal_length * focal_length).value;
         self.path_length -= meter!((r_square + f_square).sqrt()) - focal_length.abs();
-        self.number_of_refractions += 1;
         //back to original position
         self.pos = iso.transform_point(&self.pos);
         self.turn_to(iso.transform_vector_f64(&dir).normalize());
@@ -579,9 +575,6 @@ impl Ray {
         reflected_ray.e = input_energy * reflectivity;
         reflected_ray.number_of_bounces += 1;
         self.refractive_index = n_refri_2;
-        if n2.is_some() {
-            self.number_of_refractions += 1;
-        }
         // A detector records no hit outside its window.
         let generated_hit_point = if hit.recorded() {
             Some(HitPoint::new(hit.local_point(), input_energy)?)
@@ -706,11 +699,6 @@ impl Ray {
     pub const fn number_of_bounces(&self) -> usize {
         self.number_of_bounces
     }
-    /// Returns the number of refractions of this [`Ray`].
-    #[must_use]
-    pub const fn number_of_refractions(&self) -> usize {
-        self.number_of_refractions
-    }
     /// define the up-direction of a ray which is needed to create an isometry from this ray.
     /// This function should only be used during the node positioning process, and only for source nodes
     #[must_use]
@@ -790,7 +778,6 @@ mod test {
         assert_eq!(ray.pos_hist.len(), 0);
         assert!(ray.valid);
         assert_eq!(ray.number_of_bounces, 0);
-        assert_eq!(ray.number_of_refractions, 0);
         assert!(Ray::new(pos, dir, nanometer!(0.0), e).is_err());
         assert!(Ray::new(pos, dir, nanometer!(-10.0), e).is_err());
         assert!(Ray::new(pos, dir, nanometer!(f64::NAN), e).is_err());
@@ -906,7 +893,6 @@ mod test {
         assert_eq!(ray.wavelength(), wvl);
         assert_eq!(ray.energy(), energy);
         assert_eq!(ray.number_of_bounces(), 0);
-        assert_eq!(ray.number_of_refractions(), 0);
         assert_eq!(ray.dir, Vector3::z());
         assert_eq!(ray.position(), millimeter!(0., 0., 2.0));
         assert_eq!(ray.path_length(), millimeter!(2.0));
@@ -958,7 +944,6 @@ mod test {
         assert_eq!(ray.energy(), energy);
         assert_eq!(ray.dir, Vector3::z());
         assert_eq!(ray.number_of_bounces(), 0);
-        assert_eq!(ray.number_of_refractions(), 0);
         assert_eq!(ray.position(), millimeter!(0., 0., 1.));
         assert_eq!(ray.path_length(), millimeter!(2.0));
         Ok(())
@@ -1000,10 +985,6 @@ mod test {
         assert_eq!(refracted_ray.e, e);
         assert_eq!(refracted_ray.wvl, wvl);
         assert_eq!(refracted_ray.number_of_bounces(), ray.number_of_bounces());
-        assert_eq!(
-            refracted_ray.number_of_refractions(),
-            ray.number_of_refractions() + 1
-        );
         assert_eq!(refracted_ray.path_length, Length::zero());
 
         let mut refracted_ray = ray.clone();
@@ -1013,10 +994,6 @@ mod test {
         assert_eq!(refracted_ray.e, e);
         assert_eq!(refracted_ray.wvl, wvl);
         assert_eq!(refracted_ray.number_of_bounces(), ray.number_of_bounces());
-        assert_eq!(
-            refracted_ray.number_of_refractions(),
-            ray.number_of_refractions() + 1
-        );
         assert_eq!(refracted_ray.path_length, Length::zero());
         Ok(())
     }
@@ -1115,7 +1092,6 @@ mod test {
         assert_eq!(ray.pos_hist, vec![millimeter!(0., 0., 0.)]);
         assert_eq!(ray.path_length(), plane_z_pos);
         assert_eq!(ray.number_of_bounces(), 0);
-        assert_eq!(ray.number_of_refractions(), 1);
         assert_eq!(ray.energy(), (percent!(100.0) - reflectivity) * e);
 
         // reflected ray
@@ -1125,7 +1101,6 @@ mod test {
         assert_eq!(reflected_ray.pos_hist, vec![millimeter!(0., 0., 0.)]);
         assert_eq!(reflected_ray.path_length(), plane_z_pos);
         assert_eq!(reflected_ray.number_of_bounces(), 1);
-        assert_eq!(reflected_ray.number_of_refractions(), 0);
         assert_eq!(reflected_ray.energy(), reflectivity * e);
 
         let position = millimeter!(0., 1., 0.);
@@ -1135,7 +1110,6 @@ mod test {
         assert_eq!(ray.dir, Vector3::z());
         assert_eq!(ray.path_length, plane_z_pos);
         assert_eq!(ray.number_of_bounces(), 0);
-        assert_eq!(ray.number_of_refractions(), 1);
         Ok(())
     }
     /// A hit on a curved face is recorded at its position across the face's own axis: a ray along
@@ -1269,7 +1243,6 @@ mod test {
         let mut ray = Ray::new(position, direction, wvl, e)?;
         refract_on_plane(&mut ray, isometry, &coating, Some(1.5))?;
         assert_eq!(ray.number_of_bounces(), 0);
-        assert_eq!(ray.number_of_refractions(), 1);
         assert_eq!(ray.pos, millimeter!(0., 10., 10.));
         assert_eq!(ray.dir[0], 0.0);
         assert_abs_diff_eq!(ray.dir[1], 0.4714045207910317);

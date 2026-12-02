@@ -18,7 +18,10 @@ use crate::{
         ghostfocus::AnalysisGhostFocus,
         raytrace::AnalysisRayTrace,
     },
-    core_optics::{NodeAttr, NodeAttrExt, OpticNode, OpticNodeExt, SurfacePorts},
+    core_optics::{
+        NodeAttr, NodeAttrExt, OpticNode, OpticNodeExt, SurfacePorts,
+        optic_node::APERTURE_LIMIT_NOTE,
+    },
     error::OpmResult,
     geometry::Geometry,
     light::{LightData, LightResult, Spectrum},
@@ -152,10 +155,7 @@ impl OpticNode for RayPropagationVisualizer {
             report = NodeReport::new(self.node_type(), self.name(), uuid, props);
 
             if self.apodization_warning {
-                report.add_note(ReportNote::new(
-                    ReportLevel::Warning,
-                    "Rays were lost while passing this node. Results might not be accurate.",
-                ));
+                report.add_note(ReportNote::new(ReportLevel::Warning, APERTURE_LIMIT_NOTE));
             }
         }
 

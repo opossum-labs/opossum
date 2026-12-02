@@ -15,7 +15,6 @@ use crate::{
     },
     core_optics::{
         NodeAttr, NodeAttrExt, OpticNode, OpticNodeExt, SurfacePorts,
-        node_attr::HasNodeAttr,
         observable::{MetricDimension, ObservableDescriptor},
         optic_node::APERTURE_LIMIT_NOTE,
     },
@@ -214,19 +213,6 @@ impl OpticNode for EnergyMeter {
     }
     fn surface_ports(&self) -> SurfacePorts {
         SurfacePorts::SINGLE_SURFACE
-    }
-
-    fn reset_data(&mut self) {
-        self.set_light_data(None);
-        self.apodization_warning = false;
-        self.reset_optic_surfaces();
-        if let Some(body) = self
-            .node_attr_mut()
-            .runtime_geometry_mut()
-            .and_then(|geometry| geometry.kind_mut().as_body_mut())
-        {
-            *body.inversion_mut() = None;
-        }
     }
 
     fn node_report(&self, uuid: &str, _analyzer: AnalyzerKind) -> OpmResult<NodeReportResult> {

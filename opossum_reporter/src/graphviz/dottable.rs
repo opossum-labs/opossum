@@ -218,35 +218,35 @@ pub trait Dottable {
             "<TD FIXEDSIZE=\"TRUE\" ALIGN=\"CENTER\" WIDTH=\"{width}\" HEIGHT=\"{height}\"></TD>\n"
         )
     }
-    /// Creates the respective table cell of the optical node, depending on the number of ports and orientation of the node
+    /// Creates the respective table cell of the optical node, depending on the number of ports and orientation of the node.
     ///
     /// # Attributes
-    /// * `ports`:          Reference to the input and output ports
-    /// * `ports_count`:    Respective number of input and output ports
-    /// * `ax_nums`:        Total number of rows and columns off the node table to display it correctly
-    /// * `node_name`:      Name of the node
+    /// * `ports`:       Reference to the input and output port names
+    /// * `ports_count`: Mutable counters for already placed input and output ports
+    /// * `ax_nums`:     Logical `(row, col)` coordinates in the node table
+    /// * `node_name`:   Name of the node
+    /// * `rankdir`:     Graph orientation (`"LR"` or `"TB"`)
+    /// * `layout`:      Pre-calculated [`NodeLayout`] for this node
     ///
     /// # Returns
     /// Returns the String that describes the table cell of the node table.
     fn create_node_table_cells(
         &self,
-        ports: (&Vec<String>, &Vec<String>),
+        ports: (&[String], &[String]),
         ports_count: (&mut usize, &mut usize),
         ax_nums: (usize, usize),
         node_name: &str,
         rankdir: &str,
+        layout: &NodeLayout,
     ) -> String {
         let (inputs, outputs) = ports;
         let (in_port_count, out_port_count) = ports_count;
         let (row, col) = ax_nums;
-
-        let layout = self.calculate_layout(node_name, inputs.len(), outputs.len());
-
         // Try to create an input port cell
         if col == 0
             && *in_port_count < inputs.len()
             && row >= layout.input_port_start
-            && (row - layout.input_port_start) % 2 == 0
+            && (row - layout.input_port_start).is_multiple_of(2)
         {
             let cell = self.create_port_cell_str(&inputs[*in_port_count], true, *in_port_count + 1);
             *in_port_count += 1;
@@ -256,29 +256,28 @@ pub trait Dottable {
         if col == layout.num_cells - 1
             && *out_port_count < outputs.len()
             && row >= layout.output_port_start
-            && (row - layout.output_port_start) % 2 == 0
+            && (row - layout.output_port_start).is_multiple_of(2)
         {
             let cell =
                 self.create_port_cell_str(&outputs[*out_port_count], false, *out_port_count + 1);
             *out_port_count += 1;
             return cell;
         }
-
         // Try to create the main node body cell
         if row == 1 && col == 1 {
-            return self.create_node_body_cell(node_name, rankdir, &layout);
+            return self.create_node_body_cell(node_name, rankdir, layout);
         }
         // Otherwise, create a spacer cell
-        self.create_spacer_cell(ax_nums, rankdir, &layout)
+        self.create_spacer_cell(ax_nums, rankdir, layout)
     }
 
-    /// Creates the html-like label that describes the node to be displayed via graphwiz
+    /// Creates the html-like label that describes the node to be displayed via graphviz.
     ///
     /// # Attributes
-    /// * `node_name`:      Name of the node
-    /// * `indent_level`:   Intendation level when creating the dot file. Just for readability
-    /// * `ports`:          Reference to the [`OpticPorts`] of the node
-    /// * `rankdir`:        Describes the orientation in which the node graph is built. "LR" for left to right or "TB" or "" for top to bottom
+    /// * `node_name`:    Name of the node
+    /// * `indent_level`: Indentation level when creating the dot file (for readability)
+    /// * `ports`:        Reference to the [`OpticPorts`] of the node
+    /// * `rankdir`:      Orientation in which the node graph is built (`"LR"` for left-to-right or `"TB"` for top-to-bottom)
     ///
     /// # Returns
     /// Returns the String that describes the complete node in a dot-string label.
@@ -290,74 +289,47 @@ pub trait Dottable {
         rankdir: &str,
     ) -> String {
         let mut dot_str = "\t\tlabel=<\n".to_owned();
-
         let mut inputs = ports.names(&PortType::Input);
         let mut outputs = ports.names(&PortType::Output);
         let mut in_port_count = 0;
         let mut out_port_count = 0;
         inputs.sort();
         outputs.sort();
-
-        let num_cells = if inputs.len() <= outputs.len() && outputs.len() > 1 {
-            (outputs.len() + 1) * 2 + 1
-        } else if inputs.len() > outputs.len() && inputs.len() > 1 {
-            (inputs.len() + 1) * 2 + 1
-        } else {
-            7
-        };
-
-        // Start Table environment
+        let layout = self.calculate_layout(node_name, inputs.len(), outputs.len());
+        let num_cells = layout.num_cells;
+        // Start table environment
         dot_str.push_str(&self.create_html_like_container("table", indent_level, true, 1));
-
-        //create each cell of the table
+        // Create each cell of the table
         for row_num in 0..num_cells {
             dot_str.push_str(&self.create_html_like_container("row", indent_level, true, 1));
             for col_num in 0..num_cells {
-                if rankdir == "LR"
-                    && !(col_num > 1
-                        && col_num < num_cells - 1
-                        && row_num >= 1
-                        && row_num < num_cells - 1)
-                    && !(col_num >= 1
-                        && col_num < num_cells - 1
-                        && row_num > 1
-                        && row_num < num_cells - 1)
-                {
+                let (logical_row, logical_col) = if rankdir == "LR" {
+                    (row_num, col_num)
+                } else {
+                    (col_num, row_num)
+                };
+                // Skip cells covered by the central body cell's ROWSPAN/COLSPAN (1..num_cells-1)
+                let covered_by_body = (1..num_cells - 1).contains(&logical_row)
+                    && (1..num_cells - 1).contains(&logical_col)
+                    && !(logical_row == 1 && logical_col == 1);
+                if !covered_by_body {
                     dot_str.push_str(&"\t".repeat(*indent_level));
                     dot_str.push_str(&self.create_node_table_cells(
                         (&inputs, &outputs),
                         (&mut in_port_count, &mut out_port_count),
-                        (row_num, col_num),
+                        (logical_row, logical_col),
                         node_name,
                         rankdir,
-                    ));
-                } else if rankdir != "LR"
-                    && !(row_num > 1
-                        && row_num < num_cells - 1
-                        && col_num >= 1
-                        && col_num < num_cells - 1)
-                    && !(row_num >= 1
-                        && row_num < num_cells - 1
-                        && col_num > 1
-                        && col_num < num_cells - 1)
-                {
-                    dot_str.push_str(&"\t".repeat(*indent_level));
-                    dot_str.push_str(&self.create_node_table_cells(
-                        (&inputs, &outputs),
-                        (&mut in_port_count, &mut out_port_count),
-                        (col_num, row_num),
-                        node_name,
-                        rankdir,
+                        &layout,
                     ));
                 }
             }
             *indent_level -= 1;
             dot_str.push_str(&self.create_html_like_container("row", indent_level, false, 0));
         }
-        //end table environment
+        // End table environment
         dot_str.push_str(&self.create_html_like_container("table", indent_level, false, -1));
-
-        //end node-shape description
+        // End node-shape description
         let _ = writeln!(dot_str, "{}>];", "\t".repeat(*indent_level));
         dot_str
     }

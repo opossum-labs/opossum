@@ -111,6 +111,17 @@ A mirror, a parabolic mirror and a grating only reflect: a ray that misses them 
 analysis. A ray outside the optic shape of a beam splitter follows the strategy above: with `Ignore` it passes on as
 transmitted light, with `Stop` it is lost.
 
+**Where light is lost.** The log names each surface where light of the beam is lost, so that you know where to change
+the setup. It gives one warning per surface and cause, with the number of rays and the energy they carried when they
+arrived, e.g. `12 of 1000 rays (3.100 mJ of 400.000 mJ) missed the surface at port 'input_1' of 'L1' (lens)`. Besides
+missing the surface, rays can be totally reflected, be stopped in a diffraction order that does not exist, or fall
+below the minimum energy per ray of the analysis and be dropped. A dropped ray carries almost no energy, so that
+warning gives the number of rays only. A source, a beam splitter and a bored mirror warn about dropped rays at the
+output these would have left through, and only if they carry energy: an output that gets no light and a black pixel of
+an image source lose none. A component that no light reaches any more has none to lose and is not named. A ghost focus
+analysis warns about the beam as well, but not about ghosts: light reflected on its way, for which running past a
+component is routine.
+
 **Edge and bore.** An optic shape is an edge, and on a [bored mirror](nodes/bored_mirror.md) a bore through it. No
 other component takes a bore: a hole that light passes splits the beam in two, and only a node with the ports of a
 beam splitter has an output for both parts. The edge is a circle, a rectangle or a polygon, centered on the

@@ -17,7 +17,6 @@ use nalgebra::{Point3, Vector3};
 use num_traits::Zero;
 use uom::si::f64::{Angle, Length};
 
-use log::warn;
 use uuid::Uuid;
 
 use crate::{
@@ -29,7 +28,7 @@ use crate::{
     geometry::{
         Assembly, Extruded, Face, FaceIndex, ParametricSolid, Rim, SurfaceShape, body::Body,
     },
-    light::{Ray, Rays, rays::ReflectedPart},
+    light::{LightAmount, LossCause, LostLight, Ray, Rays, rays::ReflectedPart},
     material::Material,
     properties::proptype::AssetRef,
     utils::geom_transformation::Isometry,
@@ -334,13 +333,14 @@ impl Geometry {
     ///
     /// # Returns
     ///
-    /// The bundle of reflected parts. Where that is the intended beam, it also holds the rays the
-    /// surface stopped (see [`ReflectedPart::record_stop`]).
-    ///
-    /// # Warnings
-    ///
-    /// This function warns if a ray missed the surface or sent nothing back, and if the bundle has
-    /// no valid ray.
+    /// - The bundle of reflected parts. Where that is the intended beam, it also holds the rays the
+    ///   surface stopped (see [`ReflectedPart::record_stop`]).
+    /// - The light of the beam that arrived at the surface and how much of it was lost there: a ray
+    ///   that misses the surface is [`LossCause::Missed`]. A ray the effect sends nothing back for
+    ///   is [`LossCause::TotallyReflected`] if it goes on, and [`LossCause::Stopped`] if it does not.
+    ///   Each ray counts with its energy on arrival. The geometry does not warn about it: only the
+    ///   node knows where the light was lost (see
+    ///   [`OpticNodeExt::warn_about_lost_light`](crate::core_optics::OpticNodeExt::warn_about_lost_light)).
     ///
     /// # Errors
     ///
@@ -353,19 +353,19 @@ impl Geometry {
         effect: &dyn SurfaceEffect,
         part: ReflectedPart,
         missed: MissedSurfaceStrategy,
-    ) -> OpmResult<Rays> {
+    ) -> OpmResult<(Rays, LostLight)> {
         let coating = Box::<dyn Coating>::try_from(self.surface_of_mut(face)?.coating())?;
         let uuid = rays.uuid();
-        let mut valid_rays_found = false;
-        let mut rays_missed = false;
+        let mut lost = LostLight::default();
         let mut reflected_rays = Rays::with_capacity(rays.nr_of_rays(false));
         // The hits are recorded once the geometry has answered for every ray.
         let mut hit_points = Vec::new();
         for ray in rays.iter_mut().filter(|ray| ray.valid()) {
-            valid_rays_found = true;
+            let arriving = LightAmount::in_beam(ray);
+            lost.add_arrived(arriving);
             let Some(surface_hit) = self.intersect(face, ray) else {
                 missed.apply_to(ray);
-                rays_missed = true;
+                lost.add_lost(LossCause::Missed, arriving);
                 part.record_stop(ray, &mut reflected_rays);
                 continue;
             };
@@ -377,7 +377,12 @@ impl Geometry {
                 part.record_split(ray, &mut reflected);
                 reflected_rays.add_ray(reflected);
             } else {
-                rays_missed = true;
+                let cause = if ray.valid() {
+                    LossCause::TotallyReflected
+                } else {
+                    LossCause::Stopped
+                };
+                lost.add_lost(cause, arriving);
                 part.record_stop(ray, &mut reflected_rays);
             }
             if let Some(hit_point) = hit_point {
@@ -388,14 +393,8 @@ impl Geometry {
         for (hit_point, bounces, source) in hit_points {
             surface.add_to_hit_map(hit_point, bounces, uuid, source.as_ref())?;
         }
-        if rays_missed {
-            warn!("rays totally reflected or missed a surface");
-        }
-        if !valid_rays_found {
-            warn!("ray bundle contains no valid rays - not propagating");
-        }
         part.link_bundles(rays, &mut reflected_rays);
-        Ok(reflected_rays)
+        Ok((reflected_rays, lost))
     }
     /// Let the surface of one face of this component act on the bundles of an analysis (see
     /// [`Geometry::interact`](crate::geometry::Geometry)).
@@ -414,6 +413,12 @@ impl Geometry {
     /// * `node` - the node of this component, which the reflected bundles originate from.
     /// * `strategy` - the analysis.
     ///
+    /// # Returns
+    ///
+    /// The light of the beam that arrived at the surface and how much of it was lost there, added
+    /// up over the bundles (see [`Geometry::interact_with_rays`]). What the analysis dropped at
+    /// the surface counts as [`LossCause::BelowThreshold`].
+    ///
     /// # Errors
     ///
     /// This function returns an error if there is no such face, if the interaction fails or if the
@@ -428,20 +433,24 @@ impl Geometry {
         backward: bool,
         node: Uuid,
         strategy: &dyn PropagationStrategy,
-    ) -> OpmResult<()> {
+    ) -> OpmResult<LostLight> {
         let missed = strategy.missed_surface_strategy();
+        let mut lost = LostLight::default();
         for rays in &mut *bundles {
-            let mut reflected = self.interact_with_rays(face, rays, effect, part, missed)?;
+            let (mut reflected, lost_here) =
+                self.interact_with_rays(face, rays, effect, part, missed)?;
+            lost += lost_here;
             reflected.set_node_origin_uuid(node);
-            strategy.on_surface_interaction(
+            let dropped = strategy.on_surface_interaction(
                 self.surface_of_mut(face)?,
                 rays,
                 reflected,
                 backward,
             )?;
+            lost.add_lost(LossCause::BelowThreshold, dropped);
         }
         bundles.extend_from_slice(self.surface_of_mut(face)?.get_rays_cache(backward));
-        Ok(())
+        Ok(lost)
     }
 }
 
@@ -1240,8 +1249,9 @@ mod test {
     fn twenty_percent() -> OpmResult<CoatingType> {
         Ok(CoatingConstantR::new(percent!(20.0))?.into())
     }
-    /// Refract a bundle into vacuum at face 0 of the given component, with its ghost reflection.
-    fn refract(geometry: &mut Geometry, rays: &mut Rays) -> OpmResult<Rays> {
+    /// Refract a bundle into vacuum at face 0 of the given component, with its ghost reflection
+    /// and the light lost there.
+    fn refract(geometry: &mut Geometry, rays: &mut Rays) -> OpmResult<(Rays, LostLight)> {
         geometry.interact_with_rays(
             FaceIndex::new(0),
             rays,
@@ -1251,12 +1261,12 @@ mod test {
         )
     }
     /// Split a bundle at face 0 of the given component with a beam splitter of the given
-    /// configuration.
+    /// configuration, returning the reflected part and the light lost there.
     fn split(
         geometry: &mut Geometry,
         rays: &mut Rays,
         config: &SplittingConfig,
-    ) -> OpmResult<Rays> {
+    ) -> OpmResult<(Rays, LostLight)> {
         geometry.interact_with_rays(
             FaceIndex::new(0),
             rays,
@@ -1286,7 +1296,7 @@ mod test {
                 .map(|ray| ray.source().cloned())
                 .collect::<Vec<_>>();
             let mut plane = coated(Geometry::plane(None), twenty_percent()?)?;
-            let reflected = plane.interact_with_rays(
+            let (reflected, _) = plane.interact_with_rays(
                 FaceIndex::new(0),
                 &mut rays,
                 &Refraction(Some(&refr_index_vaccuum())),
@@ -1303,16 +1313,21 @@ mod test {
         }
         Ok(())
     }
+    /// A bundle without a valid ray passes a surface untouched and without a warning: the node
+    /// where its light was lost warned already.
     #[test]
-    fn refraction_of_an_empty_bundle() -> OpmResult<()> {
-        let mut rays = Rays::default();
-        testing_logger::setup();
-        let reflected = refract(&mut Geometry::plane(None), &mut rays)?;
-        check_logs(
-            log::Level::Warn,
-            vec!["ray bundle contains no valid rays - not propagating"],
-        );
-        assert_eq!(reflected.nr_of_rays(false), 0);
+    fn refraction_of_a_bundle_without_valid_rays() -> OpmResult<()> {
+        let mut stopped = collimated_ray_along_z(nanometer!(1000.0))?;
+        stopped.set_invalid();
+        for mut rays in [Rays::default(), Rays::from(stopped)] {
+            let arriving = rays.clone();
+            testing_logger::setup();
+            let (reflected, lost) = refract(&mut Geometry::plane(None), &mut rays)?;
+            check_logs(log::Level::Warn, vec![]);
+            assert_eq!(rays, arriving);
+            assert_eq!(reflected.nr_of_rays(false), 0);
+            assert_eq!(lost, LostLight::default());
+        }
         Ok(())
     }
     /// An unbounded plane at the given z on the axis, tilted by the given angle about the x axis.
@@ -1354,7 +1369,7 @@ mod test {
         rays.set_node_origin_uuid(node_uuid);
         rays.set_parent_uuid(parent_uuid);
         rays.set_parent_node_split_idx(10);
-        let reflected = Geometry::plane(None).interact_with_rays(
+        let (reflected, _) = Geometry::plane(None).interact_with_rays(
             SurfaceGeometry::FACE,
             &mut rays,
             &Refraction(Some(&refr_index_vaccuum())),
@@ -1372,7 +1387,7 @@ mod test {
     #[test]
     fn a_ghost_reflection_branches_off_the_bundle() -> OpmResult<()> {
         let mut rays = Rays::from(collimated_ray_along_z(nanometer!(1000.0))?);
-        let reflected = refract(
+        let (reflected, _) = refract(
             &mut coated(Geometry::plane(None), twenty_percent()?)?,
             &mut rays,
         )?;
@@ -1429,6 +1444,8 @@ mod test {
         }
         Ok(())
     }
+    /// A ray starting behind a plane misses it and is lost there with its energy. The geometry
+    /// does not warn: it does not know the node, which does.
     #[test]
     fn refraction_missed() -> OpmResult<()> {
         let mut rays = Rays::from(Ray::new_collimated(
@@ -1437,12 +1454,117 @@ mod test {
             joule!(1.0),
         )?);
         testing_logger::setup();
-        let reflected = refract(&mut Geometry::plane(None), &mut rays)?;
-        check_logs(
-            log::Level::Warn,
-            vec!["rays totally reflected or missed a surface"],
-        );
+        let (reflected, lost) = refract(&mut Geometry::plane(None), &mut rays)?;
+        check_logs(log::Level::Warn, vec![]);
         assert_eq!(reflected.nr_of_rays(false), 0);
+        assert_lost(&lost, 1, &[(LossCause::Missed, 1)])
+    }
+    /// Assert how many rays of the beam arrived at a surface, and how many were lost there for
+    /// each cause. Every ray carries 1 J.
+    fn assert_lost(
+        lost: &LostLight,
+        arrived: usize,
+        causes: &[(LossCause, usize)],
+    ) -> OpmResult<()> {
+        let ray = collimated_ray_along_z(nanometer!(1000.0))?;
+        let one_joule_each = |rays: usize| {
+            let mut amount = LightAmount::default();
+            for _ in 0..rays {
+                amount += LightAmount::in_beam(&ray);
+            }
+            amount
+        };
+        assert_eq!(lost.arrived(), one_joule_each(arrived), "arrived");
+        let expected = causes
+            .iter()
+            .map(|&(cause, rays)| (cause, one_joule_each(rays)))
+            .collect::<Vec<_>>();
+        assert_eq!(lost.lost().collect::<Vec<_>>(), expected, "lost");
+        Ok(())
+    }
+    /// Of a ray hitting a bounded plane and one passing beside it, one arrived and was lost.
+    #[test]
+    fn a_ray_beside_a_component_is_lost_and_one_on_it_is_not() -> OpmResult<()> {
+        let along_z = |y: f64| {
+            Ray::new_collimated(millimeter!(0.0, y, -10.0), nanometer!(1000.0), joule!(1.0))
+        };
+        let mut rays = Rays::from(vec![along_z(1.0)?, along_z(10.0)?]);
+        let (_, lost) = refract(&mut bounded_plane()?, &mut rays)?;
+        assert_lost(&lost, 2, &[(LossCause::Missed, 1)])
+    }
+    /// A ghost that misses a component is not counted, neither as arrived nor as lost: only the
+    /// light of the beam is.
+    #[test]
+    fn a_ghost_missing_a_component_is_not_counted() -> OpmResult<()> {
+        let mut rays = Rays::from(collimated_ray_along_z(nanometer!(1000.0))?);
+        let (mut ghosts, _) = refract(
+            &mut coated(plane_tilted_about_x(0.0, 0.0)?, twenty_percent()?)?,
+            &mut rays,
+        )?;
+        assert_eq!(
+            ghosts
+                .iter()
+                .map(Ray::number_of_bounces)
+                .collect::<Vec<_>>(),
+            [1]
+        );
+        // The ghost runs back along -z, away from a plane further down the axis.
+        let (_, lost) = refract(&mut plane_tilted_about_x(10.0, 0.0)?, &mut ghosts)?;
+        assert_eq!(lost, LostLight::default());
+        Ok(())
+    }
+    /// A ray that would leave glass at a steep angle is totally reflected: it goes on, turned
+    /// back, and is lost to the beam.
+    #[test]
+    fn a_totally_reflected_ray_is_lost_to_the_beam() -> OpmResult<()> {
+        let mut inside_glass = Ray::new(
+            millimeter!(0.0, 0.0, -10.0),
+            vector![0.0, 1.0, 1.0],
+            nanometer!(1000.0),
+            joule!(1.0),
+        )?;
+        inside_glass.set_refractive_index(1.5)?;
+        let mut rays = Rays::from(inside_glass);
+        let (_, lost) = refract(&mut Geometry::plane(None), &mut rays)?;
+        assert!(rays.iter().all(Ray::valid), "it goes on");
+        assert_lost(&lost, 1, &[(LossCause::TotallyReflected, 1)])
+    }
+    /// The light lost at a surface is added up over every bundle the analysis sends there.
+    #[test]
+    fn propagating_adds_up_the_light_lost_in_every_bundle() -> OpmResult<()> {
+        let mut geometry = Geometry::plane(None);
+        let behind = |rays: usize| -> OpmResult<Rays> {
+            let ray =
+                Ray::new_collimated(millimeter!(0.0, 0.0, 1.0), nanometer!(1000.0), joule!(1.0))?;
+            Ok(Rays::from(vec![ray; rays]))
+        };
+        let mut bundles = vec![behind(1)?, behind(2)?];
+        let lost = propagate(
+            &mut geometry,
+            SurfaceGeometry::FACE,
+            &mut bundles,
+            &RayTraceConfig::default(),
+        )?;
+        assert_lost(&lost, 3, &[(LossCause::Missed, 3)])
+    }
+    /// A coating that reflects everything leaves the transmitted ray without energy. A ray trace
+    /// drops it below its minimum energy per ray, and that light counts as lost at the surface.
+    #[test]
+    fn a_ray_trace_reports_the_light_it_drops_below_its_threshold() -> OpmResult<()> {
+        let all_reflected = CoatingConstantR::new(percent!(100.0))?.into();
+        let mut mirror = coated(Geometry::plane(None), all_reflected)?;
+        let mut bundles = vec![Rays::from(collimated_ray_along_z(nanometer!(1000.0))?)];
+        let lost = propagate(
+            &mut mirror,
+            SurfaceGeometry::FACE,
+            &mut bundles,
+            &RayTraceConfig::default(),
+        )?;
+        let found = lost
+            .lost()
+            .map(|(cause, amount)| (cause, amount.rays(), amount.energy()))
+            .collect::<Vec<_>>();
+        assert_eq!(found, [(LossCause::BelowThreshold, 1, joule!(0.0))]);
         Ok(())
     }
     #[test]
@@ -1453,7 +1575,7 @@ mod test {
             nanometer!(1000.0),
             joule!(1.0),
         )?);
-        let reflected = refract(
+        let (reflected, _) = refract(
             &mut coated(Geometry::plane(None), twenty_percent()?)?,
             &mut rays,
         )?;
@@ -1476,7 +1598,7 @@ mod test {
     fn splitting_tilted() -> OpmResult<()> {
         let mut rays = Rays::from(collimated_ray_along_z(nanometer!(1000.0))?);
         let mut plane = tilted_splitting_plane()?;
-        let reflected = split(&mut plane, &mut rays, &SplittingConfig::Ratio(0.6))?;
+        let (reflected, _) = split(&mut plane, &mut rays, &SplittingConfig::Ratio(0.6))?;
         assert_abs_diff_eq!(rays.total_energy().get::<joule>(), 0.6);
         assert_abs_diff_eq!(reflected.total_energy().get::<joule>(), 0.4);
         let transmitted_ray = rays.iter().next().expect("a transmitted ray");
@@ -1492,7 +1614,7 @@ mod test {
     fn splitting_ignores_the_surface_coating() -> OpmResult<()> {
         let mut rays = Rays::from(collimated_ray_along_z(nanometer!(1000.0))?);
         let mut plane = coated(tilted_splitting_plane()?, twenty_percent()?)?;
-        let reflected = split(&mut plane, &mut rays, &SplittingConfig::Ratio(0.6))?;
+        let (reflected, _) = split(&mut plane, &mut rays, &SplittingConfig::Ratio(0.6))?;
         assert_abs_diff_eq!(rays.total_energy().get::<joule>(), 0.6);
         assert_abs_diff_eq!(reflected.total_energy().get::<joule>(), 0.4);
         Ok(())
@@ -1501,7 +1623,7 @@ mod test {
     fn splitting_keeps_both_parts_intended() -> OpmResult<()> {
         let mut rays = Rays::from(collimated_ray_along_z(nanometer!(1000.0))?);
         let mut plane = tilted_splitting_plane()?;
-        let reflected = split(&mut plane, &mut rays, &SplittingConfig::Ratio(0.6))?;
+        let (reflected, _) = split(&mut plane, &mut rays, &SplittingConfig::Ratio(0.6))?;
         // the reflected part is an intended beam, not a ghost reflection
         assert_eq!(reflected.bounce_lvl(), rays.bounce_lvl());
         // neither part loses the position history before the splitting surface
@@ -1529,7 +1651,7 @@ mod test {
         rays.add_ray(collimated_ray_along_z(nanometer!(999.0))?);
         rays.add_ray(collimated_ray_along_z(nanometer!(1001.0))?);
         let mut plane = tilted_splitting_plane()?;
-        let reflected = split(&mut plane, &mut rays, &config)?;
+        let (reflected, _) = split(&mut plane, &mut rays, &config)?;
         assert_eq!(energies(&rays), [joule!(1.0), joule!(0.0)]);
         assert_eq!(energies(&reflected), [joule!(0.0), joule!(1.0)]);
 
@@ -1540,13 +1662,14 @@ mod test {
     /// Split a bundle at face 0 of the given component by the coating of its surface, keeping
     /// both parts.
     fn split_by_coating(geometry: &mut Geometry, rays: &mut Rays) -> OpmResult<Rays> {
-        geometry.interact_with_rays(
+        let (reflected, _) = geometry.interact_with_rays(
             FaceIndex::new(0),
             rays,
             &Refraction(None),
             ReflectedPart::Branch,
             MissedSurfaceStrategy::Stop,
-        )
+        )?;
+        Ok(reflected)
     }
     #[test]
     fn a_separator_coating_splits_like_its_configuration() -> OpmResult<()> {
@@ -1582,17 +1705,14 @@ mod test {
             joule!(1.0),
         )?);
         testing_logger::setup();
-        let reflected = split(
+        let (reflected, lost) = split(
             &mut Geometry::plane(None),
             &mut rays,
             &SplittingConfig::Ratio(0.6),
         )?;
-        check_logs(
-            log::Level::Warn,
-            vec!["rays totally reflected or missed a surface"],
-        );
+        check_logs(log::Level::Warn, vec![]);
         assert_eq!(reflected.nr_of_rays(false), 0);
-        Ok(())
+        assert_lost(&lost, 1, &[(LossCause::Missed, 1)])
     }
     /// A plane through the node, its component reaching 5 mm around the node's axis.
     fn bounded_plane() -> OpmResult<Geometry> {
@@ -1773,18 +1893,19 @@ mod test {
     #[test]
     fn the_axis_is_split_in_a_bore_as_on_the_material() -> OpmResult<()> {
         let mut rays = Rays::from(ray_at(0.0)?);
-        let reflected = split(&mut ring_plane()?, &mut rays, &SplittingConfig::Ratio(0.5))?;
+        let (reflected, _) = split(&mut ring_plane()?, &mut rays, &SplittingConfig::Ratio(0.5))?;
         assert_eq!(energies(&rays), [joule!(0.5)]);
         assert_eq!(energies(&reflected), [joule!(0.5)]);
         Ok(())
     }
-    /// Propagate bundles forward through the passive surface of a face of a component.
+    /// Propagate bundles forward through the passive surface of a face of a component, returning
+    /// the light lost there.
     fn propagate(
         geometry: &mut Geometry,
         face: FaceIndex,
         bundles: &mut Vec<Rays>,
         config: &RayTraceConfig,
-    ) -> OpmResult<()> {
+    ) -> OpmResult<LostLight> {
         geometry.propagate_rays(
             face,
             bundles,

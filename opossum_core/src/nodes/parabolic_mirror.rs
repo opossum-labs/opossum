@@ -1,10 +1,7 @@
 use crate::{
     analyzers::{
-        GhostFocusConfig, RayTraceConfig,
-        energy::AnalysisEnergy,
-        ghostfocus::AnalysisGhostFocus,
-        propagation_strategy::{MissedSurfaceStrategy, PropagationStrategy},
-        raytrace::AnalysisRayTrace,
+        GhostFocusConfig, RayTraceConfig, energy::AnalysisEnergy, ghostfocus::AnalysisGhostFocus,
+        propagation_strategy::MissedSurfaceStrategy, raytrace::AnalysisRayTrace,
     },
     coatings::CoatingConstantR,
     core_optics::{
@@ -455,17 +452,14 @@ impl AnalysisRayTrace for ParabolicMirror {
         let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
             return Err(OpossumError::Analysis("no surface found. Aborting".into()));
         };
-        let mut reflected_rays = geometry.interact_with_rays(
+        let (mut reflected_rays, lost) = geometry.interact_with_rays(
             face,
             &mut rays,
             &Refraction(None),
             ReflectedPart::Main,
             *config.missed_surface_strategy(),
         )?;
-        // The optical axis is placed by geometry alone; its energy does not decide where it runs.
-        if !config.is_positioning_run() {
-            reflected_rays.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
-        }
+        self.drop_weak_rays(in_port, &mut reflected_rays, lost, config)?;
         let light_data = LightData::Geometric(reflected_rays);
         let light_result = LightResult::from([(out_port.into(), light_data)]);
         Ok(light_result)
@@ -506,7 +500,7 @@ mod test {
             ParabolicMirror,
             test_helper::helper::{
                 test_optic_shape_absent_in_file, test_reflections_beyond_optic_shape_are_lost,
-                test_reflects_completely,
+                test_reflects_completely, test_weak_reflections_are_warned_about,
             },
         },
         properties::Proptype,
@@ -550,6 +544,10 @@ mod test {
     #[test]
     fn reflections_beyond_optic_shape_are_lost() -> OpmResult<()> {
         test_reflections_beyond_optic_shape_are_lost::<ParabolicMirror>()
+    }
+    #[test]
+    fn weak_reflections_are_warned_about() -> OpmResult<()> {
+        test_weak_reflections_are_warned_about::<ParabolicMirror>()
     }
     /// A collimating 90° off-axis parabola of 50 mm diameter, as a supplier quotes it: the circle is
     /// measured perpendicular to the parent axis, around the point the chief ray hits. A ray

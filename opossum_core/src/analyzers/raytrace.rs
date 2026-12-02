@@ -9,7 +9,7 @@ use crate::{
     core_optics::{OpticNode, OpticNodeExt, node_attr::HasNodeAttr, optic_surface::OpticSurface},
     error::{OpmResult, OpossumError},
     gain::{ActiveScenario, PumpConfig, PumpScenario},
-    light::{LightResult, Rays, lightdata::ray_data_builder::RayDataBuilder},
+    light::{LightAmount, LightResult, Rays, lightdata::ray_data_builder::RayDataBuilder},
     material::Material,
     nodes::NodeGroup,
     picojoule,
@@ -48,15 +48,11 @@ pub(crate) const fn is_default_vacuum(asset: &AssetRef<Material>) -> bool {
 ///
 /// The config contains the following info
 ///  - minimum energy / ray
-///  - maximum number of bounces (reflections) / ray
-///  - maximum number of refractions / ray
 ///  - map of `SourcePort` nodes to their respective light definition
 #[derive(PartialEq, Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct RayTraceConfig {
     #[schemars(with = "f64")]
     min_energy_per_ray: Energy,
-    max_number_of_bounces: usize,
-    max_number_of_refractions: usize,
     missed_surface_strategy: MissedSurfaceStrategy,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     source_map: BTreeMap<Uuid, RayDataBuilder>,
@@ -92,15 +88,11 @@ pub enum TracePurpose {
 impl Default for RayTraceConfig {
     /// Create a default config for a ray tracing analysis with the following parameters:
     ///  - mininum energy / ray: `1 pJ`
-    ///  - maximum number of bounces / ray: `1000`
-    ///  - maximum number of refractions / ray: `1000`
     ///  - missed surface strategy: ray is stopped
     ///  - empty source map
     fn default() -> Self {
         Self {
             min_energy_per_ray: picojoule!(1.0),
-            max_number_of_bounces: 1000,
-            max_number_of_refractions: 1000,
             missed_surface_strategy: MissedSurfaceStrategy::Stop,
             source_map: BTreeMap::new(),
             ambient_material: AssetRef::Inline(Material::vacuum()),
@@ -131,23 +123,26 @@ impl RayTraceConfig {
         self.min_energy_per_ray = min_energy_per_ray;
         Ok(())
     }
-    /// Returns the maximum number of bounces of this [`RayTraceConfig`].
-    #[must_use]
-    pub const fn max_number_of_bounces(&self) -> usize {
-        self.max_number_of_bounces
-    }
-    /// Sets the max number of bounces of this [`RayTraceConfig`].
-    pub const fn set_max_number_of_bounces(&mut self, max_number_of_bounces: usize) {
-        self.max_number_of_bounces = max_number_of_bounces;
-    }
-    /// Sets the max number of refractions of this [`RayTraceConfig`].
-    pub const fn set_max_number_of_refractions(&mut self, max_number_of_refractions: usize) {
-        self.max_number_of_refractions = max_number_of_refractions;
-    }
-    /// Returns the max number of refractions of this [`RayTraceConfig`].
-    #[must_use]
-    pub const fn max_number_of_refractions(&self) -> usize {
-        self.max_number_of_refractions
+    /// Drops the rays of a bundle below the minimum energy per ray (see
+    /// [`Rays::invalidate_by_threshold_energy`]), as nodes do with the light they send on. A
+    /// positioning run drops none: the optical axis is placed by geometry alone.
+    ///
+    /// # Arguments
+    ///
+    /// * `rays` - the bundle.
+    ///
+    /// # Returns
+    ///
+    /// The light of the beam this dropped, so that the node can warn about it.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the minimum energy per ray is not finite.
+    pub fn drop_weak_rays(&self, rays: &mut Rays) -> OpmResult<LightAmount> {
+        if self.positioning_run {
+            return Ok(LightAmount::default());
+        }
+        rays.invalidate_by_threshold_energy(self.min_energy_per_ray)
     }
     /// Returns a reference to the `missed surface strategy` of this [`RayTraceConfig`].
     #[must_use]
@@ -276,8 +271,6 @@ impl RayTraceConfig {
     pub fn for_positioning(&self) -> Self {
         Self {
             min_energy_per_ray: self.min_energy_per_ray,
-            max_number_of_bounces: self.max_number_of_bounces,
-            max_number_of_refractions: self.max_number_of_refractions,
             missed_surface_strategy: MissedSurfaceStrategy::Stop,
             source_map: self.source_map.clone(),
             active_pump_scenario: ActiveScenario::default(),
@@ -317,13 +310,8 @@ impl PropagationStrategy for RayTraceConfig {
         rays: &mut Rays,
         _reflected_rays: Rays,
         _backward: bool,
-    ) -> OpmResult<()> {
-        // The optical axis is placed by geometry alone; its energy does not decide where it runs.
-        if self.positioning_run {
-            return Ok(());
-        }
-        rays.invalidate_by_threshold_energy(self.min_energy_per_ray())?;
-        Ok(())
+    ) -> OpmResult<LightAmount> {
+        self.drop_weak_rays(rays)
     }
 }
 /// Analyzer for (sequential) ray tracing
@@ -466,8 +454,6 @@ mod test {
     #[test]
     fn config_default() {
         let rt_conf = RayTraceConfig::default();
-        assert_eq!(rt_conf.max_number_of_bounces(), 1000);
-        assert_eq!(rt_conf.max_number_of_refractions(), 1000);
         assert_eq!(rt_conf.min_energy_per_ray(), picojoule!(1.0));
     }
     /// A property can change without its node rebuilding its surfaces: the backend writes it into
@@ -634,26 +620,19 @@ mod test {
         assert_eq!(rt_conf.min_energy_per_ray, picojoule!(20.0));
     }
     #[test]
-    fn config_setters() {
-        let mut rt_conf = RayTraceConfig::default();
-        rt_conf.set_max_number_of_bounces(123);
-        rt_conf.set_max_number_of_refractions(456);
-        assert_eq!(rt_conf.max_number_of_bounces, 123);
-        assert_eq!(rt_conf.max_number_of_refractions, 456);
-    }
-    #[test]
     fn config_debug() {
         assert_eq!(
             format!("{:?}", RayTraceConfig::default()),
-            "RayTraceConfig { min_energy_per_ray: 1e-12 m^2 kg^1 s^-2, max_number_of_bounces: 1000, max_number_of_refractions: 1000, missed_surface_strategy: Stop, source_map: {}, ambient_material: Inline(Material { header: AssetHeader { schema_version: 1, id: 00000000-0000-0000-0000-000000000000, version: 0, name: \"vacuum\", manufacturer: None, description: None }, optical: OpticalProperties { refractive_index: Const(RefrIndexConst { refractive_index: Validated { value: 1.0, validator: AndValidator { v1: AllFinite, v2: StaticInRange { _marker: PhantomData<(f64, opossum_core::refractive_index::refr_index_const::RefIndBounds)> }, _marker: PhantomData<f64> } } }), absorption: None }, thermal: None, mechanical: None }), active_pump_scenario: ActiveScenario(None), positioning_run: false, collect_ray_ends: false, purpose: Drawing }"
+            "RayTraceConfig { min_energy_per_ray: 1e-12 m^2 kg^1 s^-2, missed_surface_strategy: Stop, source_map: {}, ambient_material: Inline(Material { header: AssetHeader { schema_version: 1, id: 00000000-0000-0000-0000-000000000000, version: 0, name: \"vacuum\", manufacturer: None, description: None }, optical: OpticalProperties { refractive_index: Const(RefrIndexConst { refractive_index: Validated { value: 1.0, validator: AndValidator { v1: AllFinite, v2: StaticInRange { _marker: PhantomData<(f64, opossum_core::refractive_index::refr_index_const::RefIndBounds)> }, _marker: PhantomData<f64> } } }), absorption: None }, thermal: None, mechanical: None }), active_pump_scenario: ActiveScenario(None), positioning_run: false, collect_ray_ends: false, purpose: Drawing }"
         );
     }
     #[test]
-    fn new() {
+    fn new() -> OpmResult<()> {
         let mut config = RayTraceConfig::default();
-        config.set_max_number_of_bounces(123);
+        config.set_min_energy_per_ray(picojoule!(123.0))?;
         let analyzer = RayTracingAnalyzer::new(config);
-        assert_eq!(analyzer.config.max_number_of_bounces(), 123);
+        assert_eq!(analyzer.config.min_energy_per_ray(), picojoule!(123.0));
+        Ok(())
     }
     #[test]
     fn analyze_info() -> OpmResult<()> {
