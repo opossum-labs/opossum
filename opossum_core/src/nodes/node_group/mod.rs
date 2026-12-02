@@ -30,7 +30,7 @@ use crate::{
     },
     nodes::{
         NodeRegistration,
-        node_group::optic_graph::delta::{GraphDelta, RemovedPortMapping},
+        node_group::optic_graph::delta::{GraphDeletionDelta, GraphDelta, RemovedPortMapping},
     },
     properties::{Properties, Proptype},
     reporting::{
@@ -182,14 +182,50 @@ impl NodeGroup {
         Ok((uuid, delta))
     }
 
-    /// Delete a node from the graph.
+    /// Delete a node from the graph, along with the connections and port mappings left at ports that are
+    /// lost with it.
     ///
     /// # Errors
     /// Returns an error if the node does not exist or the graph is inverted.
     pub fn delete_node(&mut self, node_id: Uuid) -> OpmResult<GraphDelta> {
         let group_id = self.node_attr().uuid();
-        let deletion_delta = self.graph.delete_node_with_delta(node_id, group_id)?;
+        let mut deletion_delta = self.graph.delete_node_with_delta(node_id, group_id)?;
+        self.graph
+            .remove_links_at_lost_ports(group_id, &mut deletion_delta)?;
         Ok(GraphDelta::NodeDeleted(deletion_delta))
+    }
+
+    /// Removes the connections and port mappings left at ports that no longer exist, in this group and
+    /// all nested ones.
+    ///
+    /// Whoever takes a port away from a group calls this on the root afterwards: the references to the
+    /// group lose the port as well, wherever they are.
+    ///
+    /// # Returns
+    /// What was removed, for [`apply_undo`](Self::apply_undo) once the lost ports are back, or `None` if
+    /// nothing was.
+    ///
+    /// # Errors
+    /// Returns an error if a reference cannot be brought up to date.
+    pub fn remove_links_at_lost_ports(&mut self) -> OpmResult<Option<GraphDelta>> {
+        let group_id = self.node_attr().uuid();
+        let mut removed = GraphDeletionDelta::default();
+        self.graph
+            .remove_links_at_lost_ports(group_id, &mut removed)?;
+        // Undone in reverse: the mappings as they were removed, and then the connections
+        let connections =
+            removed
+                .removed_connections
+                .into_iter()
+                .map(|record| GraphDelta::NodesDisconnected {
+                    group_id: record.parent_group_id,
+                    connection: record.connection,
+                });
+        let mappings = removed.removed_port_mappings.into_iter().rev();
+        let deltas: Vec<GraphDelta> = connections
+            .chain(mappings.map(GraphDelta::PortUnmapped))
+            .collect();
+        Ok((!deltas.is_empty()).then_some(GraphDelta::Composite(deltas)))
     }
 
     /// Remove a single node from the graph without cascading to reference nodes.
@@ -1378,6 +1414,29 @@ mod test {
         assert_eq!(restored_conn.target_id, n_outside);
         assert_eq!(restored_conn.target_port, "input_1");
 
+        Ok(())
+    }
+
+    /// Regression test for a deletion that orphans several connections at once: removing one moves
+    /// the last one to its index, so the next one was missed.
+    #[test]
+    fn delete_mapped_node_cleans_up_all_outer_connections() -> OpmResult<()> {
+        let mut outer_group = NodeGroup::new("outer_group");
+        let mut inner_group = NodeGroup::new("inner_group");
+        let n_inside = inner_group.add_node(Dummy::new("inside_node"))?;
+        inner_group.map_input_port(n_inside, "input_1", "ext_in")?;
+        inner_group.map_output_port(n_inside, "output_1", "ext_out")?;
+        let inner_id = outer_group.add_node(inner_group)?;
+        let n_before = outer_group.add_node(Dummy::new("before"))?;
+        let n_after = outer_group.add_node(Dummy::new("after"))?;
+        outer_group.connect_nodes(n_before, "output_1", inner_id, "ext_in", Length::zero())?;
+        outer_group.connect_nodes(inner_id, "ext_out", n_after, "input_1", Length::zero())?;
+
+        let delta = outer_group.delete_node(n_inside)?;
+        assert_eq!(outer_group.connections().len(), 0);
+
+        outer_group.apply_undo(&delta)?;
+        assert_eq!(outer_group.connections().len(), 2);
         Ok(())
     }
 

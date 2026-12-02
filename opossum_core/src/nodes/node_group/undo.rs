@@ -171,6 +171,7 @@ mod test {
     use super::*;
     use crate::{
         core_optics::PortType,
+        error::OpossumError,
         meter,
         nodes::{Dummy, NodeReference},
     };
@@ -243,17 +244,89 @@ mod test {
         Ok(())
     }
 
-    /// Undoing the deletion of a mapped node gives a reference to its group the port back.
+    /// Deleting a mapped node takes the port and the connection there from a reference to its group,
+    /// and undoing it gives both back.
     #[test]
-    fn undo_of_a_deletion_gives_a_reference_its_port_back() -> OpmResult<()> {
+    fn undo_of_a_deletion_gives_a_reference_its_port_and_connection_back() -> OpmResult<()> {
         let (mut root, [_, b_id, ref_id]) = group_with_connected_reference()?;
         let deleted = root.delete_node(b_id)?;
-        root.graph_mut().refresh_reference_ports()?;
         assert_eq!(outputs(&root, ref_id)?, vec!["out_1"]);
+        assert_eq!(root.connections().len(), 0);
 
         root.apply_undo(&deleted)?;
 
         assert_eq!(outputs(&root, ref_id)?, vec!["out_1", "out_2"]);
+        assert_eq!(root.connections().len(), 1);
         Ok(())
+    }
+
+    /// Builds `root { G { B }, H { R -> G }, S -> H, Y, Z }` with `B.output_1` mapped as `out`,
+    /// `R.out` mapped as `h_out`, and both `H.h_out` and `S.h_out` connected.
+    ///
+    /// # Returns
+    ///
+    /// The root and the uuids of `G`, `B`, `H` and `S`.
+    fn chained_references() -> OpmResult<(NodeGroup, [Uuid; 4])> {
+        let mut root = NodeGroup::default();
+        let mut group = NodeGroup::new("G");
+        let b_id = group.add_node(Dummy::default())?;
+        group.map_output_port(b_id, "output_1", "out")?;
+        let group_id = root.add_node(group)?;
+        let mut holder = NodeGroup::new("H");
+        let ref_id = holder.add_node(NodeReference::from_node(&root.node(group_id)?)?)?;
+        holder.map_output_port(ref_id, "out", "h_out")?;
+        let holder_id = root.add_node(holder)?;
+        let second_id = root.add_node(NodeReference::from_node(&root.node(holder_id)?)?)?;
+        for src_id in [holder_id, second_id] {
+            let target_id = root.add_node(Dummy::default())?;
+            root.connect_nodes(src_id, "h_out", target_id, "input_1", meter!(0.1))?;
+        }
+        Ok((root, [group_id, b_id, holder_id, second_id]))
+    }
+    /// Asserts that `H`, `S` and the two connections at the root have the lost port, or that none has.
+    fn assert_h_out(root: &NodeGroup, ids: [Uuid; 2], present: bool) -> OpmResult<()> {
+        for id in ids {
+            assert_eq!(outputs(root, id)?.len(), usize::from(present));
+        }
+        assert_eq!(root.connections().len(), 2 * usize::from(present));
+        Ok(())
+    }
+
+    /// A port lost by a group takes along what hangs on it further out: the mapping of a reference's
+    /// port, the port of a reference to the mapping group and the connections at both. Undo brings all
+    /// of it back.
+    #[test]
+    fn links_at_a_lost_port_are_removed_outward_and_restored() -> OpmResult<()> {
+        let (mut root, [group_id, _, holder_id, second_id]) = chained_references()?;
+        let unmapped =
+            root.with_group_node_mut(group_id, |g| g.remove_mapped_port("out", PortType::Output))??;
+
+        let removed = root
+            .remove_links_at_lost_ports()?
+            .ok_or_else(|| OpossumError::Other("nothing was removed".into()))?;
+        assert_h_out(&root, [holder_id, second_id], false)?;
+
+        root.apply_undo(&GraphDelta::Composite(vec![removed, unmapped]))?;
+        assert_h_out(&root, [holder_id, second_id], true)
+    }
+
+    /// Deleting a mapped node removes the same links, and undo restores the mappings one after the
+    /// other, since the outer one needs the port the inner one brings back.
+    #[test]
+    fn deletion_removes_links_at_lost_ports_outward() -> OpmResult<()> {
+        let (mut root, [_, b_id, holder_id, second_id]) = chained_references()?;
+        let deleted = root.delete_node(b_id)?;
+        assert_h_out(&root, [holder_id, second_id], false)?;
+
+        root.apply_undo(&deleted)?;
+        assert_h_out(&root, [holder_id, second_id], true)
+    }
+
+    /// Nothing is removed, and nothing reported, as long as every port is there.
+    #[test]
+    fn no_links_are_removed_without_a_lost_port() -> OpmResult<()> {
+        let (mut root, [_, _, holder_id, second_id]) = chained_references()?;
+        assert!(root.remove_links_at_lost_ports()?.is_none());
+        assert_h_out(&root, [holder_id, second_id], true)
     }
 }
