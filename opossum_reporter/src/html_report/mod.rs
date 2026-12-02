@@ -38,15 +38,16 @@ fn render_plotly_prop<T: Plottable>(
     report_number: usize,
 ) -> ReporterResult<String> {
     let div_id = format!("plotly_{report_number}_{id}_{property_name}");
-    if let Some(snippet) = plottable.to_plotly_html(&div_id)? {
-        HtmlPlotlyTemplate {
-            plotly_snippet: &snippet,
-        }
-        .render()
-        .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}")))
-    } else {
-        Ok(String::from("<em>No plot data available</em>"))
-    }
+    plottable.to_plotly_html(&div_id)?.map_or_else(
+        || Ok(String::from("<em>No plot data available</em>")),
+        |snippet| {
+            HtmlPlotlyTemplate {
+                plotly_snippet: &snippet,
+            }
+            .render()
+            .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}")))
+        },
+    )
 }
 
 /// Escapes special HTML characters in plain text strings.

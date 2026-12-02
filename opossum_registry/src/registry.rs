@@ -339,10 +339,7 @@ impl<T: IndexableAsset> AssetRegistry<T> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod dual_catalog_tests {
     use super::*;
-    use crate::{
-        asset::RegisterableAsset,
-        sync::{DEFAULT_BRANCH, RegistrySync},
-    };
+    use crate::{DEFAULT_BRANCH, asset::RegisterableAsset, sync::RegistrySync};
     use gix::objs::{
         Commit, Tree,
         tree::{Entry, EntryKind},

@@ -783,10 +783,8 @@ impl PlotType {
     ///
     /// # Errors
     /// Returns an error if plot parameters conflict, the backend fails, or drawing fails.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn plot(&self, plt_series: &[PlotSeries]) -> ReporterResult<Option<RgbImage>> {
         let params = self.get_plot_params();
-        params.check_backend_file_ext_compatibility()?;
         let path = params.get_fpath();
         let mut plot = Plot::new(plt_series, params);
         if plot.sizing == PlotSizing::Auto {
@@ -821,40 +819,6 @@ impl PlotType {
             }
             PltBackEnd::Plotly => Err(ReporterError::Plot(
                 "Interactive Plotly output is rendered as HTML via `Plottable::to_plotly_html`, not `PlotType::plot`.".into(),
-            )),
-        }
-    }
-
-    /// Renders `plt_series` in a WASM environment (`PltBackEnd::Buf` only).
-    ///
-    /// # Errors
-    /// Returns an error if a file-based backend is requested on WASM or rendering fails.
-    #[cfg(target_arch = "wasm32")]
-    pub fn plot(&self, plt_series: &[PlotSeries]) -> ReporterResult<Option<RgbImage>> {
-        let params = self.get_plot_params();
-        let mut plot = Plot::new(plt_series, params);
-        if plot.plot_sizing == PlotSizing::Auto {
-            plot.auto_size();
-        }
-        plot.add_margin_to_figure_size(self);
-        match params.get_backend() {
-            PltBackEnd::Buf => {
-                let mut image_buffer = vec![
-                    0;
-                    (plot.fig_size.0 * plot.fig_size.1) as usize
-                        * plotters::backend::RGBPixel::PIXEL_SIZE
-                ];
-                {
-                    let backend = BitMapBackend::with_buffer(&mut image_buffer, plot.fig_size)
-                        .into_drawing_area();
-                    self.create_plot(&backend, &mut plot)?;
-                }
-                let img = RgbImage::from_raw(plot.fig_size.0, plot.fig_size.1, image_buffer)
-                    .ok_or_else(|| ReporterError::Plot("image buffer size too small".into()))?;
-                Ok(Some(img))
-            }
-            PltBackEnd::Bitmap | PltBackEnd::SVG | PltBackEnd::Plotly => Err(ReporterError::Plot(
-                "File-based or Plotly HTML plotting is not supported in `PlotType::plot` on WASM. Use `PltBackEnd::Buf` or `Plottable::to_plotly_html` instead.".into(),
             )),
         }
     }
