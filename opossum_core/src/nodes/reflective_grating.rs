@@ -18,7 +18,7 @@ use crate::{
         Geometry, SurfaceHit,
         body::{OPTIC_SHAPE, default_square_optic_shape},
     },
-    light::{LightData, LightRays, LightResult, LossCause, Ray, Rays, rays::ReflectedPart},
+    light::{LightData, LightRays, LightResult, Ray, Rays, rays::ReflectedPart},
     nodes::NodeRegistration,
     num_per_mm,
     properties::{Proptype, validator::Validator},
@@ -336,16 +336,14 @@ impl AnalysisRayTrace for ReflectiveGrating {
             let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
                 return Err(OpossumError::Analysis("no surface found. Aborting".into()));
             };
-            let (mut diffracted_rays, mut lost) = geometry.interact_with_rays(
+            let (mut diffracted_rays, lost) = geometry.interact_with_rays(
                 face,
                 &mut rays,
                 &diffraction,
                 ReflectedPart::Main,
                 *config.missed_surface_strategy(),
             )?;
-            let dropped = config.drop_weak_rays(&mut diffracted_rays)?;
-            lost.add_lost(LossCause::BelowThreshold, dropped);
-            self.warn_about_lost_light(in_port, &lost);
+            self.drop_weak_rays(in_port, &mut diffracted_rays, lost, config)?;
             if let Some(wavelength) = axis_wavelength
                 && diffracted_rays.nr_of_rays(true) == 0
             {
@@ -411,7 +409,7 @@ mod test {
         degree,
         geometry::SurfaceGeometry,
         joule,
-        light::{LightAmount, Ray, Rays, spectrum_helper::create_he_ne_spec},
+        light::{LightAmount, LossCause, Ray, Rays, spectrum_helper::create_he_ne_spec},
         millimeter, nanometer,
         nodes::test_helper::helper::*,
         utils::{geom_transformation::Isometry, test_helper::helper::check_logs},

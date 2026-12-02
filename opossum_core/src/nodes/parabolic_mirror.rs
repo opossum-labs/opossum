@@ -14,7 +14,7 @@ use crate::{
         Geometry, Parabola, SurfaceGeometry, SurfaceShape,
         body::{OPTIC_SHAPE, default_optic_shape},
     },
-    light::{LightData, LightRays, LightResult, LossCause, Rays, rays::ReflectedPart},
+    light::{LightData, LightRays, LightResult, Rays, rays::ReflectedPart},
     meter,
     nodes::NodeRegistration,
     percent,
@@ -452,16 +452,14 @@ impl AnalysisRayTrace for ParabolicMirror {
         let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
             return Err(OpossumError::Analysis("no surface found. Aborting".into()));
         };
-        let (mut reflected_rays, mut lost) = geometry.interact_with_rays(
+        let (mut reflected_rays, lost) = geometry.interact_with_rays(
             face,
             &mut rays,
             &Refraction(None),
             ReflectedPart::Main,
             *config.missed_surface_strategy(),
         )?;
-        let dropped = config.drop_weak_rays(&mut reflected_rays)?;
-        lost.add_lost(LossCause::BelowThreshold, dropped);
-        self.warn_about_lost_light(in_port, &lost);
+        self.drop_weak_rays(in_port, &mut reflected_rays, lost, config)?;
         let light_data = LightData::Geometric(reflected_rays);
         let light_result = LightResult::from([(out_port.into(), light_data)]);
         Ok(light_result)

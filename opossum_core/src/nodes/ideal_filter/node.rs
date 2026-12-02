@@ -13,7 +13,7 @@ use crate::{
         Geometry,
         body::{OPTIC_SHAPE, default_optic_shape},
     },
-    light::{LightData, LightRays, LightResult, LossCause, Rays, rays::ReflectedPart},
+    light::{LightData, LightRays, LightResult, Rays, rays::ReflectedPart},
     nodes::{FilterType, NodeRegistration, ideal_filter::filter_types::FilterConst},
     prelude::{FilterTypeBuilder, GhostFocusConfig, OpticNode, PortType, Proptype, RayTraceConfig},
     properties::validator::Validator,
@@ -220,16 +220,14 @@ impl AnalysisRayTrace for IdealFilter {
         let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
             return Err(OpossumError::Analysis("no surface found. Aborting".into()));
         };
-        let (_, mut lost) = geometry.interact_with_rays(
+        let (_, lost) = geometry.interact_with_rays(
             face,
             &mut rays,
             &filter_type,
             ReflectedPart::Ghost,
             *config.missed_surface_strategy(),
         )?;
-        let dropped = config.drop_weak_rays(&mut rays)?;
-        lost.add_lost(LossCause::BelowThreshold, dropped);
-        self.warn_about_lost_light(in_port, &lost);
+        self.drop_weak_rays(in_port, &mut rays, lost, config)?;
         let light_data = LightData::Geometric(rays);
         Ok(LightResult::from([(out_port.into(), light_data)]))
     }

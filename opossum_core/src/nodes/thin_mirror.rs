@@ -15,9 +15,7 @@ use crate::{
         Geometry, SurfaceGeometry, SurfaceShape,
         body::{OPTIC_SHAPE, default_optic_shape},
     },
-    light::{
-        LightData, LightResult, LossCause, Rays, light_result::LightRays, rays::ReflectedPart,
-    },
+    light::{LightData, LightResult, Rays, light_result::LightRays, rays::ReflectedPart},
     millimeter,
     nodes::NodeRegistration,
     percent,
@@ -193,16 +191,14 @@ impl AnalysisRayTrace for ThinMirror {
             let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
                 return Err(OpossumError::Analysis("no surface found. Aborting".into()));
             };
-            let (mut reflected, mut lost) = geometry.interact_with_rays(
+            let (mut reflected, lost) = geometry.interact_with_rays(
                 face,
                 &mut rays,
                 &Refraction(None),
                 ReflectedPart::Main,
                 *config.missed_surface_strategy(),
             )?;
-            let dropped = config.drop_weak_rays(&mut reflected)?;
-            lost.add_lost(LossCause::BelowThreshold, dropped);
-            self.warn_about_lost_light(in_port, &lost);
+            self.drop_weak_rays(in_port, &mut reflected, lost, config)?;
             let light_data = LightData::Geometric(reflected);
             let light_result = LightResult::from([(out_port.into(), light_data)]);
             Ok(light_result)
