@@ -396,13 +396,14 @@ impl Plottable for HitMap {
                     }
                 }
             }
-            let x_exponent = get_exponent_for_base_unit_in_e3_steps(x_max);
-            let y_exponent = get_exponent_for_base_unit_in_e3_steps(y_max);
-            let y_prefix = get_prefix_for_base_unit(y_max);
-            let x_prefix = get_prefix_for_base_unit(x_max);
-
-            plt_type.set_plot_param(&PlotArgs::XLabel(format!("x position ({y_prefix}m)")))?;
-            plt_type.set_plot_param(&PlotArgs::YLabel(format!("y position ({x_prefix}m)")))?;
+            let x_abs_max = x_max.abs().max(x_min.abs());
+            let y_abs_max = y_max.abs().max(y_min.abs());
+            let x_exponent = get_exponent_for_base_unit_in_e3_steps(x_abs_max);
+            let y_exponent = get_exponent_for_base_unit_in_e3_steps(y_abs_max);
+            let x_prefix = get_prefix_for_base_unit(x_abs_max);
+            let y_prefix = get_prefix_for_base_unit(y_abs_max);
+            plt_type.set_plot_param(&PlotArgs::XLabel(format!("x position ({x_prefix}m)")))?;
+            plt_type.set_plot_param(&PlotArgs::YLabel(format!("y position ({y_prefix}m)")))?;
 
             for (i, xy_pos) in xy_positions.iter().enumerate() {
                 if xy_pos.is_empty() {
@@ -1103,6 +1104,34 @@ mod test {
                 .to_plot(Path::new("."), "rh_ok", PltBackEnd::Buf)?
                 .is_some()
         );
+        Ok(())
+    }
+    #[test]
+    fn hitmap_negative_coordinates_and_distinct_axis_prefixes() -> OpmResult<()> {
+        let mut hm = HitMap::default();
+        // Strictly negative coordinates with different SI scales:
+        // x in [-5.0, -1.0] mm -> "mm", y in [-0.5, -0.1] mm (= [-500, -100] μm) -> "μm"
+        let p1 = HitPoint::new(
+            Point3::new(millimeter!(-5.0), millimeter!(-0.5), Length::default()),
+            joule!(0.5),
+        )?;
+        let p2 = HitPoint::new(
+            Point3::new(millimeter!(-1.0), millimeter!(-0.1), Length::default()),
+            joule!(0.5),
+        )?;
+        let src_id = Uuid::new_v4();
+        hm.add_to_hitmap(p1, 0, src_id, None)?;
+        hm.add_to_hitmap(p2, 0, src_id, None)?;
+
+        let mut params = PlotParameters::default();
+        hm.add_plot_specific_params(&mut params)?;
+        let mut plt_type = hm.get_plot_type(&params);
+        let series = hm.get_plot_series(&mut plt_type, false)?;
+        assert!(series.is_some());
+
+        // Verify that x_prefix and y_prefix are not swapped and handle negative bounds properly
+        assert_eq!(plt_type.get_plot_params().get_x_label(), "x position (mm)");
+        assert_eq!(plt_type.get_plot_params().get_y_label(), "y position (μm)");
         Ok(())
     }
 }

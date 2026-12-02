@@ -3544,7 +3544,11 @@ mod test {
             RGBAColor(0, 0, 0, 1.0),
             Some("empty".into()),
         );
-        assert!(PlotType::Histogram2D(params).plot(&[empty_series])?.is_some());
+        assert!(
+            PlotType::Histogram2D(params)
+                .plot(&[empty_series])?
+                .is_some()
+        );
         Ok(())
     }
 }
