@@ -27,14 +27,14 @@ pub fn add_group_with_reference(document: &mut OpmDocument) -> [Uuid; 4] {
 }
 
 /// Returns the names of the ports of type `port_type` of the node `id` in `document`, sorted.
-pub fn port_names(document: &OpmDocument, id: Uuid, port_type: &PortType) -> Vec<String> {
+pub fn port_names(document: &OpmDocument, id: Uuid, port_type: PortType) -> Vec<String> {
     let mut names = document
         .scenery()
         .node_recursive(id)
         .unwrap()
         .0
         .ports()
-        .names(port_type);
+        .names(&port_type);
     names.sort();
     names
 }

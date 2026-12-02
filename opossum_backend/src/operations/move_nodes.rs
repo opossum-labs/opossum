@@ -1180,6 +1180,7 @@ mod test {
             scenery
                 .connect_nodes(c, "output_1", d, "input_1", meter!(0.1))
                 .unwrap();
+            drop(document);
             (root_id, g, r, d)
         };
         let app = test::init_service(
@@ -1200,8 +1201,10 @@ mod test {
         assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
 
         let document = app_state.document.lock();
-        let group_inputs = port_names(&document, g, &PortType::Input);
+        let group_inputs = port_names(&document, g, PortType::Input);
+        let reference_inputs = port_names(&document, r, PortType::Input);
+        drop(document);
         assert_eq!(group_inputs.len(), 1, "the move maps one input on G");
-        assert_eq!(port_names(&document, r, &PortType::Input), group_inputs);
+        assert_eq!(reference_inputs, group_inputs);
     }
 }

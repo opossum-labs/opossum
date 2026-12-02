@@ -366,26 +366,26 @@ mod test {
     /// the reference in the sibling group H both ports.
     #[test]
     fn refresh_reference_ports_takes_over_a_newly_mapped_port() -> OpmResult<()> {
-        let mut g = NodeGroup::new("G");
-        let a = g.add_node(Dummy::default())?;
-        let b = g.add_node(Dummy::default())?;
-        g.map_output_port(a, "output_1", "out_1")?;
+        let mut group_g = NodeGroup::new("G");
+        let a_id = group_g.add_node(Dummy::default())?;
+        let b_id = group_g.add_node(Dummy::default())?;
+        group_g.map_output_port(a_id, "output_1", "out_1")?;
         let mut graph = OpticGraph::default();
-        let g_id = graph.add_node(g)?;
-        let mut h = NodeGroup::new("H");
-        let r = h.add_node(NodeReference::from_node(&graph.node(g_id)?)?)?;
-        graph.add_node(h)?;
+        let g_id = graph.add_node(group_g)?;
+        let mut group_h = NodeGroup::new("H");
+        let ref_id = group_h.add_node(NodeReference::from_node(&graph.node(g_id)?)?)?;
+        graph.add_node(group_h)?;
 
         graph
             .node_recursive_mut(g_id)?
             .as_any_mut()
             .downcast_mut::<NodeGroup>()
             .ok_or_else(|| OpossumError::Other("G is not a group".into()))?
-            .map_output_port(b, "output_1", "out_2")?;
+            .map_output_port(b_id, "output_1", "out_2")?;
         graph.refresh_reference_ports()?;
 
         let mut outputs = graph
-            .node_recursive(r, Uuid::nil())?
+            .node_recursive(ref_id, Uuid::nil())?
             .0
             .ports()
             .names(&PortType::Output);

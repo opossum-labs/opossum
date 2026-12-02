@@ -225,6 +225,7 @@ mod test {
             let group_id = scenery.add_node(group).unwrap();
             let reference = NodeReference::from_node(&scenery.node(group_id).unwrap()).unwrap();
             let ref_id = scenery.add_node(reference).unwrap();
+            drop(document);
             (group_id, b_id, ref_id)
         };
         let app = test::init_service(
@@ -278,7 +279,7 @@ mod test {
         assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
 
         assert_eq!(
-            port_names(&app_state.document.lock(), r, &PortType::Output),
+            port_names(&app_state.document.lock(), r, PortType::Output),
             vec!["out_1"]
         );
     }
@@ -312,14 +313,14 @@ mod test {
         let req = test::TestRequest::post().uri("/undo").to_request();
         assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(
-            port_names(&app_state.document.lock(), r, &PortType::Output),
+            port_names(&app_state.document.lock(), r, PortType::Output),
             vec!["out_1", "out_2"]
         );
 
         let req = test::TestRequest::post().uri("/redo").to_request();
         assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(
-            port_names(&app_state.document.lock(), r, &PortType::Output),
+            port_names(&app_state.document.lock(), r, PortType::Output),
             vec!["out_1"]
         );
     }

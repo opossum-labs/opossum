@@ -1507,11 +1507,10 @@ mod test {
         use opossum_core::core_optics::PortType;
 
         let app_state = Data::new(AppState::default());
-        let (root_id, [g, _, _, r]) = {
-            let mut document = app_state.document.lock();
-            let root_id = document.scenery().node_attr().uuid();
-            (root_id, add_group_with_reference(&mut document))
-        };
+        let mut document = app_state.document.lock();
+        let root_id = document.scenery().node_attr().uuid();
+        let [g, _, _, r] = add_group_with_reference(&mut document);
+        drop(document);
         let app = test::init_service(
             App::new()
                 .app_data(app_state.clone())
@@ -1542,9 +1541,8 @@ mod test {
             .find(|n| n.node_type() == "reference" && n.uuid() != r)
             .map(|n| n.uuid())
             .expect("the reference must be pasted");
-        assert_eq!(
-            port_names(&document, pasted_reference, &PortType::Output),
-            vec!["out_1", "out_2"]
-        );
+        let pasted_outputs = port_names(&document, pasted_reference, PortType::Output);
+        drop(document);
+        assert_eq!(pasted_outputs, vec!["out_1", "out_2"]);
     }
 }

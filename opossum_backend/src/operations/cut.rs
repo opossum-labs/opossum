@@ -1311,11 +1311,10 @@ mod test {
         use opossum_core::core_optics::PortType;
 
         let app_state = Data::new(AppState::default());
-        let (root_id, [_, _, b, r]) = {
-            let mut document = app_state.document.lock();
-            let root_id = document.scenery().node_attr().uuid();
-            (root_id, add_group_with_reference(&mut document))
-        };
+        let mut document = app_state.document.lock();
+        let root_id = document.scenery().node_attr().uuid();
+        let [_, _, b, r] = add_group_with_reference(&mut document);
+        drop(document);
         let app = test::init_service(
             App::new()
                 .app_data(app_state.clone())
@@ -1339,7 +1338,7 @@ mod test {
         assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
 
         assert_eq!(
-            port_names(&app_state.document.lock(), r, &PortType::Output),
+            port_names(&app_state.document.lock(), r, PortType::Output),
             vec!["out_1"]
         );
     }

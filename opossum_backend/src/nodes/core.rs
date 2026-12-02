@@ -2215,7 +2215,7 @@ mod test {
         assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
 
         assert_eq!(
-            port_names(&app_state.document.lock(), r, &PortType::Output),
+            port_names(&app_state.document.lock(), r, PortType::Output),
             vec!["out_1"]
         );
     }
