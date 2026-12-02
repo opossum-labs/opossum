@@ -853,7 +853,17 @@ fn apply_one_position_update(
     }
 }
 
-fn with_rollback<T>(
+/// Applies `mutate` to `document`, for a change that can fail halfway and must not be left half done.
+///
+/// # Returns
+///
+/// What `mutate` returns.
+///
+/// # Errors
+///
+/// Returns the error of `mutate`, after restoring the document as it was, or an error if the document
+/// cannot be saved to or restored from a string.
+pub fn with_rollback<T>(
     document: &mut OpmDocument,
     mutate: impl FnOnce(&mut OpmDocument) -> Result<T, BackEndErrorResponse>,
 ) -> Result<T, BackEndErrorResponse> {

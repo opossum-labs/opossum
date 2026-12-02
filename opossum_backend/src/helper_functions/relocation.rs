@@ -10,7 +10,8 @@ use uuid::Uuid;
 use super::{
     connection_classification::{connect_from_info, split_sort_connections_from_document},
     connection_preservation::{
-        PreservedConnections, disconnect_moved_node_connections, reconnect_moved_node_connections,
+        GroupPortMaps, PreservedConnections, disconnect_moved_node_connections,
+        keep_names_of_handed_on_ports, reconnect_moved_node_connections,
     },
     graph_lookup::validate_relocated_references,
     port_map_cascade::{PortMapCascadeRemoval, disconnect_exposed_port_cascades_for_node},
@@ -52,6 +53,8 @@ pub struct RelocationOutcome {
     pub removed_connections: Vec<(Uuid, ConnectInfo)>,
     /// Connections/mappings re-established to keep links alive across the move (see [`PreservedConnections`]).
     pub preserved: PreservedConnections,
+    /// The inner one of the two groups if the move handed one of its ports on to another node.
+    pub group_handing_on_ports: Option<Uuid>,
 }
 
 /// Relocates `node_ids` from `from_group_id` to `to_group_id` in an already-locked document, **preserving
@@ -84,6 +87,8 @@ pub fn relocate_nodes_in_document(
     let split = split_sort_connections_from_document(document, &connections, node_ids);
     let boundary_connections: Vec<ConnectInfo> =
         split.input.into_iter().chain(split.output).collect();
+    let ports_before =
+        GroupPortMaps::of_inner_group(document.scenery(), from_group_id, to_group_id)?;
 
     // Tear down anything the move would otherwise lose, before the nodes are removed from `from_group_id`
     // (this inspects what's currently mapped/connected there). What's captured here can only be
@@ -115,16 +120,23 @@ pub fn relocate_nodes_in_document(
             .with_group_node_mut(to_group_id, |g| connect_from_info(g, conn))??;
     }
 
-    let preserved = reconnect_moved_node_connections(
+    let mut preserved = reconnect_moved_node_connections(
         document.scenery_mut(),
         from_group_id,
         to_group_id,
         pending,
     )?;
+    let group_handing_on_ports = match &ports_before {
+        Some(before) => {
+            keep_names_of_handed_on_ports(document.scenery_mut(), before, &mut preserved)?
+        }
+        None => None,
+    };
 
     Ok(RelocationOutcome {
         removed_connections,
         preserved,
+        group_handing_on_ports,
     })
 }
 

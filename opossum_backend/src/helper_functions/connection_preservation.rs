@@ -775,6 +775,184 @@ fn reconnect_edge(
     }
 }
 
+/// The port maps of a group, for [`keep_names_of_handed_on_ports`] to compare a move against.
+pub(super) struct GroupPortMaps {
+    group_id: Uuid,
+    outer_group_id: Uuid,
+    maps: [(PortType, PortMap); 2],
+}
+
+impl GroupPortMaps {
+    /// Returns the port maps of the inner one of `first` and `second`, the groups of a move, or `None` if
+    /// neither is nested directly in the other.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the inner group doesn't resolve.
+    pub(super) fn of_inner_group(
+        scenery: &NodeGroup,
+        first: Uuid,
+        second: Uuid,
+    ) -> OpmResult<Option<Self>> {
+        [(first, second), (second, first)]
+            .into_iter()
+            .find(|(inner, outer)| {
+                scenery
+                    .node_recursive(*inner)
+                    .is_ok_and(|(_, parent)| parent == *outer)
+            })
+            .map(|(group_id, outer_group_id)| {
+                scenery.with_group_node(group_id, |g| Self {
+                    group_id,
+                    outer_group_id,
+                    maps: [PortType::Input, PortType::Output]
+                        .map(|port_type| (port_type, g.graph().port_map(&port_type).clone())),
+                })
+            })
+            .transpose()
+    }
+}
+
+/// Lets a port that a move hands on to another node keep its name: if the group of `before` lost exactly
+/// one port of a type and gained exactly one, the new one is named like the old one. What uses the port by
+/// its name elsewhere, at a reference to the group, so stays connected.
+///
+/// # Arguments
+///
+/// * `scenery` - the root, after the move.
+/// * `before` - the port maps of the inner group of the move, as they were before it.
+/// * `preserved` - what the move reports, brought in line with the new name.
+///
+/// # Returns
+///
+/// The group if any of its ports now exposes another node's port than before.
+///
+/// # Errors
+///
+/// Returns an error if one of the groups doesn't resolve or a port cannot be renamed.
+pub(super) fn keep_names_of_handed_on_ports(
+    scenery: &mut NodeGroup,
+    before: &GroupPortMaps,
+    preserved: &mut PreservedConnections,
+) -> OpmResult<Option<Uuid>> {
+    let mut any_handed_on = false;
+    for (port_type, map_before) in &before.maps {
+        let map_after =
+            scenery.with_group_node(before.group_id, |g| g.graph().port_map(port_type).clone())?;
+        let names_only_in = |map: &PortMap, other: &PortMap| -> Vec<String> {
+            let mut names = map.port_names();
+            names.retain(|name| !other.contains_external_name(name));
+            names
+        };
+        let lost = names_only_in(map_before, &map_after);
+        let gained = names_only_in(&map_after, map_before);
+        if let ([old_name], [new_name]) = (lost.as_slice(), gained.as_slice()) {
+            rename_group_port(scenery, before, *port_type, new_name, old_name)?;
+            for (_, c) in &mut preserved.new_connections {
+                let is_renamed = |id: Uuid, port: &str| id == before.group_id && port == new_name;
+                let [src_port, target_port] = match port_type {
+                    PortType::Output if is_renamed(c.src_uuid(), c.src_port()) => {
+                        [old_name, c.target_port()]
+                    }
+                    PortType::Input if is_renamed(c.target_uuid(), c.target_port()) => {
+                        [c.src_port(), old_name]
+                    }
+                    _ => continue,
+                };
+                *c = build_connect_info(
+                    scenery,
+                    c.src_uuid(),
+                    src_port,
+                    c.target_uuid(),
+                    target_port,
+                    c.distance(),
+                );
+            }
+        }
+        let map_after =
+            scenery.with_group_node(before.group_id, |g| g.graph().port_map(port_type).clone())?;
+        any_handed_on |= map_before
+            .iter()
+            .any(|(name, exposed)| map_after.get(name).is_some_and(|now| now != exposed));
+        preserved
+            .removed_port_mappings
+            .retain(|(group_id, _, name, removed_type)| {
+                *group_id != before.group_id
+                    || removed_type != port_type
+                    || !map_after.contains_external_name(name)
+            });
+    }
+    Ok(any_handed_on.then_some(before.group_id))
+}
+
+/// Renames a port of the inner group of a move, along with the connection to it or the mapping of it in
+/// the outer group.
+///
+/// # Arguments
+///
+/// * `scenery` - the root.
+/// * `groups` - the inner and the outer group.
+/// * `port_type` - the type of the port.
+/// * `name` - its name.
+/// * `new_name` - the name to give it.
+///
+/// # Errors
+///
+/// Returns an error if one of the groups or the port doesn't resolve, or if it cannot be disconnected,
+/// mapped or connected.
+fn rename_group_port(
+    scenery: &mut NodeGroup,
+    groups: &GroupPortMaps,
+    port_type: PortType,
+    name: &str,
+    new_name: &str,
+) -> OpmResult<()> {
+    let group_id = groups.group_id;
+    scenery.with_group_node_mut(groups.outer_group_id, |outer| {
+        let connection = outer.connections().into_iter().find(|c| match port_type {
+            PortType::Output => c.src_id == group_id && c.src_port == name,
+            PortType::Input => c.target_id == group_id && c.target_port == name,
+        });
+        let outer_name = outer
+            .graph()
+            .port_map(&port_type)
+            .external_port_of_mapped_port(group_id, name);
+        if let Some(c) = &connection {
+            outer.disconnect_nodes(c.src_id, &c.src_port)?;
+        }
+        if let Some(outer_name) = &outer_name {
+            outer.remove_mapped_port(outer_name, port_type)?;
+        }
+        outer.with_group_node_mut(group_id, |inner| {
+            let (node_id, node_port) = inner
+                .graph()
+                .port_map(&port_type)
+                .get(name)
+                .cloned()
+                .ok_or_else(|| OpossumError::OpticPort(format!("no group port named {name}")))?;
+            inner.remove_mapped_port(name, port_type)?;
+            map_port(inner, port_type, node_id, &node_port, new_name)
+        })??;
+        if let Some(mut c) = connection {
+            match port_type {
+                PortType::Output => c.src_port = new_name.to_string(),
+                PortType::Input => c.target_port = new_name.to_string(),
+            }
+            outer.connect_nodes(
+                c.src_id,
+                &c.src_port,
+                c.target_id,
+                &c.target_port,
+                c.distance,
+            )?;
+        }
+        if let Some(outer_name) = outer_name {
+            map_port(outer, port_type, group_id, new_name, &outer_name)?;
+        }
+        Ok(())
+    })?
+}
+
 /// After `pending`'s moved nodes have actually been re-added to `to_group_id`, re-establishes each torn-
 /// down link captured by [`disconnect_moved_node_connections`] - either a direct reconnect inside
 /// `to_group_id` (when the connection's other endpoint already lives there - what undoing a previous move
