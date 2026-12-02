@@ -253,6 +253,37 @@ pub mod helper {
         }
         Ok(())
     }
+    /// Assert that a reflecting component warns about a ray whose reflection falls below the
+    /// minimum energy per ray of a ray trace, naming itself, and gives no other warning.
+    ///
+    /// A ray of 1 J travels along z onto the node at the origin, where the minimum is 2 J. At
+    /// 500 nm the default grating diffracts a ray at normal incidence.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the node cannot be placed or analyzed.
+    pub fn test_weak_reflections_are_warned_about<T: Default + AnalysisRayTrace>() -> OpmResult<()>
+    {
+        let mut node = placed_at_origin::<T>()?;
+        let mut config = RayTraceConfig::default();
+        config.set_min_energy_per_ray(joule!(2.0))?;
+        let rays = rays_along_z_from(&[millimeter!(0.0, 0.0, -10.0)], nanometer!(500.0))?;
+        testing_logger::setup();
+        AnalysisRayTrace::analyze(
+            &mut node,
+            LightResult::from([("input_1".into(), LightData::Geometric(rays))]),
+            &config,
+        )?;
+        check_logs(
+            log::Level::Warn,
+            vec![&format!(
+                "1 of 1 rays fell below the minimum energy per ray and were dropped at port 'input_1' of '{}' ({})",
+                node.name(),
+                node.node_type()
+            )],
+        );
+        Ok(())
+    }
     /// Assert that a detector records only the light within its optic shape but lets every ray
     /// pass, in a ray trace and in a ghost focus analysis alike.
     ///

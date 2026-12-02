@@ -15,7 +15,7 @@ use crate::{
     core_optics::{NodeAttrExt, OpticNode, OpticNodeExt, PortType, surface_effect::Refraction},
     error::{OpmResult, OpossumError},
     joule,
-    light::{LightData, LightRays, LightResult, Rays, rays::ReflectedPart},
+    light::{LightData, LightRays, LightResult, LossCause, LostLight, Rays, rays::ReflectedPart},
 };
 
 /// A node that splits the light of two inputs into two outputs.
@@ -222,7 +222,8 @@ pub trait Splitter: OpticNode {
     }
     /// Split the light arriving at both inputs on the surface and merge it per output: the first
     /// output gets what the first input transmits and the second reflects, the second output the
-    /// rest. A ray trace drops rays below its energy threshold afterwards.
+    /// rest. A ray trace drops rays below its energy threshold afterwards, and warns about them at
+    /// the output if they carry energy.
     ///
     /// # Arguments
     ///
@@ -274,8 +275,18 @@ pub trait Splitter: OpticNode {
         main_rays1.merge(&split_rays2); // out1 = trans1 + refl2
         main_rays2.merge(&split_rays1); // out2 = trans2 + refl1
         if let AnalyzerType::RayTrace(config) = analyzer_type {
-            main_rays1.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
-            main_rays2.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
+            for (rays, port) in [
+                (&mut main_rays1, &out1_port_name),
+                (&mut main_rays2, &out2_port_name),
+            ] {
+                let mut lost = LostLight::none_of(rays);
+                let dropped = rays.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
+                // An output that gets no light at all loses none.
+                if dropped.energy() > joule!(0.0) {
+                    lost.add_lost(LossCause::BelowThreshold, dropped);
+                }
+                self.warn_about_lost_light(port, &lost);
+            }
         }
 
         Ok((

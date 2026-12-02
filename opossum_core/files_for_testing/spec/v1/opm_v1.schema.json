@@ -842,12 +842,6 @@
           "format": "uint",
           "minimum": 0
         },
-        "number_of_refractions": {
-          "description": "Number of times the ray has refracted. Used as stop criterion.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
         "valid": {
           "description": "Indicates whether the ray is allowed to propagate further.",
           "type": "boolean"
@@ -873,7 +867,6 @@
         "e",
         "wvl",
         "number_of_bounces",
-        "number_of_refractions",
         "valid",
         "path_length",
         "refractive_index"
@@ -3638,22 +3631,12 @@
       ]
     },
     "RayTraceConfig": {
-      "description": "Configuration data for a rays tracing analysis.\n\nThe config contains the following info\n - minimum energy / ray\n - maximum number of bounces (reflections) / ray\n - maximum number of refractions / ray\n - map of `SourcePort` nodes to their respective light definition",
+      "description": "Configuration data for a rays tracing analysis.\n\nThe config contains the following info\n - minimum energy / ray\n - map of `SourcePort` nodes to their respective light definition",
       "type": "object",
       "properties": {
         "min_energy_per_ray": {
           "type": "number",
           "format": "double"
-        },
-        "max_number_of_bounces": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "max_number_of_refractions": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
         },
         "missed_surface_strategy": {
           "$ref": "#/definitions/MissedSurfaceStrategy"
@@ -3670,8 +3653,6 @@
       },
       "required": [
         "min_energy_per_ray",
-        "max_number_of_bounces",
-        "max_number_of_refractions",
         "missed_surface_strategy"
       ]
     },

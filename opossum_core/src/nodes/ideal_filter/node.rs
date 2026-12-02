@@ -5,7 +5,6 @@ use crate::{
     analyzers::{
         energy::{AnalysisEnergy, EnergyConfig},
         ghostfocus::AnalysisGhostFocus,
-        propagation_strategy::PropagationStrategy,
         raytrace::AnalysisRayTrace,
     },
     core_optics::{NodeAttr, OpticNodeExt, SurfacePorts, node_attr::HasNodeAttr},
@@ -228,11 +227,8 @@ impl AnalysisRayTrace for IdealFilter {
             ReflectedPart::Ghost,
             *config.missed_surface_strategy(),
         )?;
-        // The optical axis is placed by geometry alone; its energy does not decide where it runs.
-        if !config.is_positioning_run() {
-            let dropped = rays.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
-            lost.add_lost(LossCause::BelowThreshold, dropped);
-        }
+        let dropped = config.drop_weak_rays(&mut rays)?;
+        lost.add_lost(LossCause::BelowThreshold, dropped);
         self.warn_about_lost_light(in_port, &lost);
         let light_data = LightData::Geometric(rays);
         Ok(LightResult::from([(out_port.into(), light_data)]))

@@ -5,7 +5,7 @@ use crate::{
     core_optics::{NodeAttrExt, OpticNodeExt, node_attr::HasNodeAttr},
     error::OpmResult,
     joule,
-    light::{LightData, LightResult, Ray, Rays},
+    light::{LightData, LightResult, LossCause, LostLight, Ray, Rays},
     millimeter,
     nodes::SourcePort,
     prelude::RayTraceConfig,
@@ -31,7 +31,13 @@ impl AnalysisRayTrace for SourcePort {
             return Ok(LightResult::default());
         };
         let mut rays = self.sent_out_rays(ray_data_builder, config)?;
-        rays.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
+        let mut lost = LostLight::none_of(&rays);
+        let dropped = rays.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
+        // Rays without energy, as from a black pixel of an image, are no light lost.
+        if dropped.energy() > joule!(0.0) {
+            lost.add_lost(LossCause::BelowThreshold, dropped);
+        }
+        self.warn_about_lost_light("output_1", &lost);
         Ok(LightResult::from([(
             "output_1".into(),
             LightData::Geometric(rays),
@@ -82,7 +88,10 @@ mod test {
         light::lightdata::ray_data_builder::RayDataBuilder,
         nanometer,
         prelude::{CollimatedSrc, ImageSrc, RayDataSource},
-        utils::{geom_transformation::Isometry, test_helper::helper::assert_warned},
+        utils::{
+            geom_transformation::Isometry,
+            test_helper::helper::{assert_warned, check_logs},
+        },
     };
     use approx::assert_relative_eq;
     use uom::si::{f64::Length, length::nanometer};
@@ -209,6 +218,34 @@ mod test {
         testing_logger::setup();
         assert!(AnalysisRayTrace::analyze(&mut node, LightResult::default(), &config)?.is_empty());
         assert_warned("has no light in this analysis");
+        Ok(())
+    }
+
+    /// A source warns about the light it does not send out because it is below the minimum energy
+    /// per ray. Rays without energy, as from a black pixel of an image, are no light lost.
+    #[test]
+    fn weak_light_of_a_source_is_warned_about() -> OpmResult<()> {
+        let weak = "1 of 2 rays fell below the minimum energy per ray and were dropped at port \
+                    'output_1' of 'source port' (source port)";
+        for (energy, warnings) in [(0.1, vec![weak]), (0.0, vec![])] {
+            let mut node = SourcePort::default();
+            let rays = [1.0, energy]
+                .map(|energy| {
+                    Ray::new_collimated(
+                        millimeter!(0.0, 0.0, 0.0),
+                        nanometer!(1000.0),
+                        joule!(energy),
+                    )
+                })
+                .into_iter()
+                .collect::<OpmResult<Vec<_>>>()?;
+            let builder = RayDataBuilder::from(RayDataSource::Raw(Rays::from(rays)));
+            let mut config = feeding(&node, builder);
+            config.set_min_energy_per_ray(joule!(0.5))?;
+            testing_logger::setup();
+            AnalysisRayTrace::analyze(&mut node, LightResult::default(), &config)?;
+            check_logs(log::Level::Warn, warnings);
+        }
         Ok(())
     }
 

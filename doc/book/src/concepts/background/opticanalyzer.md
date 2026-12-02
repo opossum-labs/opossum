@@ -14,7 +14,7 @@ Different analyzers are available in Opossum, such as:
 
 ### Ray Tracing
 
-The Ray Tracing Analyzer provides configuration options for controlling ray propagation through the optical system. These include the maximum number of refractions, the maximum number of bounces and the minimum ray energy. Additionally, a mixed surface strategy and an ambient material can be configured.
+The Ray Tracing Analyzer provides configuration options for controlling ray propagation through the optical system. These include the minimum ray energy. Additionally, a missed surface strategy and an ambient material can be configured.
 
 ### Energy Analysis
 

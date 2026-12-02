@@ -18,7 +18,7 @@ use crate::{
         Geometry, SurfaceHit,
         body::{OPTIC_SHAPE, default_square_optic_shape},
     },
-    light::{LightData, LightRays, LightResult, Ray, Rays, rays::ReflectedPart},
+    light::{LightData, LightRays, LightResult, LossCause, Ray, Rays, rays::ReflectedPart},
     nodes::NodeRegistration,
     num_per_mm,
     properties::{Proptype, validator::Validator},
@@ -336,13 +336,15 @@ impl AnalysisRayTrace for ReflectiveGrating {
             let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
                 return Err(OpossumError::Analysis("no surface found. Aborting".into()));
             };
-            let (mut diffracted_rays, lost) = geometry.interact_with_rays(
+            let (mut diffracted_rays, mut lost) = geometry.interact_with_rays(
                 face,
                 &mut rays,
                 &diffraction,
                 ReflectedPart::Main,
                 *config.missed_surface_strategy(),
             )?;
+            let dropped = config.drop_weak_rays(&mut diffracted_rays)?;
+            lost.add_lost(LossCause::BelowThreshold, dropped);
             self.warn_about_lost_light(in_port, &lost);
             if let Some(wavelength) = axis_wavelength
                 && diffracted_rays.nr_of_rays(true) == 0
@@ -352,11 +354,6 @@ impl AnalysisRayTrace for ReflectiveGrating {
                     line_density,
                     wavelength,
                 )));
-            }
-            // The optical axis is placed by geometry alone; its energy does not decide where it
-            // runs.
-            if !config.is_positioning_run() {
-                diffracted_rays.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
             }
             Ok(LightResult::from([(
                 out_port.into(),
@@ -414,7 +411,7 @@ mod test {
         degree,
         geometry::SurfaceGeometry,
         joule,
-        light::{LightAmount, LossCause, Ray, Rays, spectrum_helper::create_he_ne_spec},
+        light::{LightAmount, Ray, Rays, spectrum_helper::create_he_ne_spec},
         millimeter, nanometer,
         nodes::test_helper::helper::*,
         utils::{geom_transformation::Isometry, test_helper::helper::check_logs},
@@ -545,6 +542,10 @@ mod test {
     #[test]
     fn reflections_beyond_optic_shape_are_lost() -> OpmResult<()> {
         test_reflections_beyond_optic_shape_are_lost::<ReflectiveGrating>()
+    }
+    #[test]
+    fn weak_reflections_are_warned_about() -> OpmResult<()> {
+        test_weak_reflections_are_warned_about::<ReflectiveGrating>()
     }
     #[test]
     fn invalid_line_density() {

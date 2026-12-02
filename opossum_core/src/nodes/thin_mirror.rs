@@ -2,11 +2,8 @@
 //! Infinitely thin mirror with spherical or flat surface
 use crate::{
     analyzers::{
-        GhostFocusConfig, RayTraceConfig,
-        energy::AnalysisEnergy,
-        ghostfocus::AnalysisGhostFocus,
-        propagation_strategy::{MissedSurfaceStrategy, PropagationStrategy},
-        raytrace::AnalysisRayTrace,
+        GhostFocusConfig, RayTraceConfig, energy::AnalysisEnergy, ghostfocus::AnalysisGhostFocus,
+        propagation_strategy::MissedSurfaceStrategy, raytrace::AnalysisRayTrace,
     },
     coatings::CoatingConstantR,
     core_optics::{
@@ -18,7 +15,9 @@ use crate::{
         Geometry, SurfaceGeometry, SurfaceShape,
         body::{OPTIC_SHAPE, default_optic_shape},
     },
-    light::{LightData, LightResult, Rays, light_result::LightRays, rays::ReflectedPart},
+    light::{
+        LightData, LightResult, LossCause, Rays, light_result::LightRays, rays::ReflectedPart,
+    },
     millimeter,
     nodes::NodeRegistration,
     percent,
@@ -194,17 +193,15 @@ impl AnalysisRayTrace for ThinMirror {
             let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
                 return Err(OpossumError::Analysis("no surface found. Aborting".into()));
             };
-            let (mut reflected, lost) = geometry.interact_with_rays(
+            let (mut reflected, mut lost) = geometry.interact_with_rays(
                 face,
                 &mut rays,
                 &Refraction(None),
                 ReflectedPart::Main,
                 *config.missed_surface_strategy(),
             )?;
-            // The optical axis is placed by geometry alone; its energy does not decide where it runs.
-            if !config.is_positioning_run() {
-                reflected.invalidate_by_threshold_energy(config.min_energy_per_ray())?;
-            }
+            let dropped = config.drop_weak_rays(&mut reflected)?;
+            lost.add_lost(LossCause::BelowThreshold, dropped);
             self.warn_about_lost_light(in_port, &lost);
             let light_data = LightData::Geometric(reflected);
             let light_result = LightResult::from([(out_port.into(), light_data)]);
@@ -329,6 +326,10 @@ mod test {
     #[test]
     fn reflections_beyond_optic_shape_are_lost() -> OpmResult<()> {
         test_reflections_beyond_optic_shape_are_lost::<ThinMirror>()
+    }
+    #[test]
+    fn weak_reflections_are_warned_about() -> OpmResult<()> {
+        test_weak_reflections_are_warned_about::<ThinMirror>()
     }
     /// A round mirror of 25 mm turned by 45° about x keeps its full diameter along x, but presents
     /// only 25 mm · cos 45° ≈ 17.7 mm along y to a beam along z: its optic shape is measured on

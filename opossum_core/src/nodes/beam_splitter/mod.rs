@@ -389,6 +389,26 @@ mod test {
         assert_eq!(beside.position(), millimeter!(0.0, 12.6, -10.0));
         Ok(())
     }
+    /// Light a splitter sends out below the minimum energy per ray (1 pJ) is warned about at the
+    /// output it would have left through. An output that gets no light at all loses none.
+    #[test]
+    fn weak_light_at_an_output_is_warned_about() -> OpmResult<()> {
+        let weak = "1 of 1 rays fell below the minimum energy per ray and were dropped at port \
+                    'out1_trans1_refl2' of 'beam splitter' (beam splitter)";
+        for (transmission, warnings) in [(1e-13, vec![weak]), (0.0, vec![])] {
+            let mut splitter = placed_at_origin::<BeamSplitter>()?;
+            splitter.set_coating(
+                SurfaceGeometry::FACE,
+                &SplittingConfigBuilder::FixedRatio(transmission).into(),
+            )?;
+            testing_logger::setup();
+            let (transmitted, reflected) = ray_trace(&mut splitter, rays_at(&[0.0])?)?;
+            crate::utils::test_helper::helper::check_logs(log::Level::Warn, warnings);
+            assert_valid_energies(&transmitted, &[], "nothing is transmitted");
+            assert_valid_energies(&reflected, &[1.0], "all is reflected");
+        }
+        Ok(())
+    }
     /// In a ghost focus analysis, light at the second input leaves crosswise, as in a ray trace:
     /// the half a 50:50 splitter transmits keeps its way along z out of the second output, the
     /// half it reflects leaves the first output turned by 90° on the 45° splitting plane.
