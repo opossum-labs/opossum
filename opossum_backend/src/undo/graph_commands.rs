@@ -12,7 +12,7 @@ use opossum_core::{
 };
 use uuid::Uuid;
 
-use super::Command;
+use super::{Command, graphs_showing_ports_of, refresh_changes};
 use crate::error::BackEndErrorResponse;
 
 /// Helper function to convert an [`OpticRef`] into the [`NodeInfo`] expected by GUI updates.
@@ -151,9 +151,9 @@ pub(super) fn describe_graph_delta(
         }
         GraphDelta::NodeDeleted(deletion_delta) => {
             if is_undo {
-                describe_restored_deletion(deletion_delta)
+                describe_restored_deletion(deletion_delta, document)
             } else {
-                describe_reapplied_deletion(deletion_delta)
+                describe_reapplied_deletion(deletion_delta, document)
             }
         }
         GraphDelta::NodesConnected {
@@ -204,18 +204,7 @@ pub(super) fn describe_graph_delta(
             }]
         }
         GraphDelta::PortMapped(mapping) | GraphDelta::PortUnmapped(mapping) => {
-            let parent_id = document
-                .scenery()
-                .parent_group_id_or_self(mapping.group_id)
-                .unwrap_or(mapping.group_id);
-            vec![
-                DocumentChange::GraphNeedsRefresh {
-                    graph_id: mapping.group_id,
-                },
-                DocumentChange::GraphNeedsRefresh {
-                    graph_id: parent_id,
-                },
-            ]
+            refresh_changes(graphs_showing_ports_of(document, mapping.group_id))
         }
         GraphDelta::Composite(deltas) => {
             let mut changes = Vec::new();
@@ -233,7 +222,12 @@ pub(super) fn describe_graph_delta(
     }
 }
 
-fn describe_restored_deletion(deletion_delta: &GraphDeletionDelta) -> Vec<DocumentChange> {
+/// Describes to the GUI what undoing a deletion brings back: the nodes and connections of
+/// `deletion_delta`, and a refresh of every graph in `document` showing a group's regained ports.
+fn describe_restored_deletion(
+    deletion_delta: &GraphDeletionDelta,
+    document: &OpmDocument,
+) -> Vec<DocumentChange> {
     let mut changes = Vec::new();
 
     for record in &deletion_delta.deleted_nodes {
@@ -256,15 +250,21 @@ fn describe_restored_deletion(deletion_delta: &GraphDeletionDelta) -> Vec<Docume
     }
 
     for mapping in &deletion_delta.removed_port_mappings {
-        changes.push(DocumentChange::GraphNeedsRefresh {
-            graph_id: mapping.group_id,
-        });
+        changes.extend(refresh_changes(graphs_showing_ports_of(
+            document,
+            mapping.group_id,
+        )));
     }
 
     changes
 }
 
-fn describe_reapplied_deletion(deletion_delta: &GraphDeletionDelta) -> Vec<DocumentChange> {
+/// Describes to the GUI what redoing a deletion takes away again: the nodes and connections of
+/// `deletion_delta`, and a refresh of every graph in `document` showing a group's lost ports.
+fn describe_reapplied_deletion(
+    deletion_delta: &GraphDeletionDelta,
+    document: &OpmDocument,
+) -> Vec<DocumentChange> {
     let mut changes = Vec::new();
 
     for record in &deletion_delta.deleted_nodes {
@@ -287,9 +287,10 @@ fn describe_reapplied_deletion(deletion_delta: &GraphDeletionDelta) -> Vec<Docum
     }
 
     for mapping in &deletion_delta.removed_port_mappings {
-        changes.push(DocumentChange::GraphNeedsRefresh {
-            graph_id: mapping.group_id,
-        });
+        changes.extend(refresh_changes(graphs_showing_ports_of(
+            document,
+            mapping.group_id,
+        )));
     }
 
     changes

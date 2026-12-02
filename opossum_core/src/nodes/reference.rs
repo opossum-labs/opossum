@@ -35,6 +35,9 @@ inventory::submit! {
 ///   - Outputs
 ///     - output ports of the referenced [`OpticNode`]
 ///
+/// Whether the referenced node is inverted does not count; only the reference's own `inverted`
+/// swaps inputs and outputs.
+///
 /// ## Properties
 ///   - `name`
 ///   - `inverted`
@@ -94,7 +97,7 @@ impl NodeReference {
             .set_property("reference id", Proptype::Uuid(target_uuid))?;
         let ref_name = format!("ref ({})", node.name());
         refr.node_attr.set_name(&ref_name);
-        refr.ports = node.ports();
+        refr.set_ports(node.ports());
         refr.node_attr_mut().set_positioning(*node.positioning());
         Ok(refr)
     }
@@ -113,13 +116,17 @@ impl NodeReference {
             .set_property("reference id", Proptype::Uuid(target_uuid))?;
         let ref_name = format!("ref ({})", node.name());
         self.node_attr.set_name(&ref_name);
-        self.ports = node.ports();
+        self.set_ports(node.ports());
         self.node_attr_mut().set_positioning(*node.positioning());
         Ok(())
     }
 
-    /// Update the cached ports from the referenced node.
-    pub fn set_ports(&mut self, ports: OpticPorts) {
+    /// Stores `ports`, the ports of the referenced node, as this reference's copy of them.
+    ///
+    /// The copy leaves out whether the referenced node is inverted: a reference passes its target in
+    /// the direction of its own `inverted` property (see `OpticGraph::evaluate_node_or_reference`).
+    pub fn set_ports(&mut self, mut ports: OpticPorts) {
+        ports.set_inverted(false);
         self.ports = ports;
     }
 }
@@ -460,6 +467,27 @@ mod test {
         assert_eq!(node.ports().names(&PortType::Output), vec!["input_1"]);
         Ok(())
     }
+    /// A reference passes its target in the direction of its own `inverted` alone, so its ports leave
+    /// out whether the target is inverted - whichever way it takes them over.
+    #[test]
+    fn ports_ignore_the_inversion_of_the_target() -> OpmResult<()> {
+        let mut dummy = Dummy::default();
+        dummy.set_inverted(true)?;
+        let target = OpticRef::new(Box::new(dummy));
+        let forward = |node: &NodeReference| {
+            assert_eq!(node.ports().names(&PortType::Input), vec!["input_1"]);
+            assert_eq!(node.ports().names(&PortType::Output), vec!["output_1"]);
+        };
+
+        let mut node = NodeReference::from_node(&target)?;
+        forward(&node);
+        node.set_ports(OpticPorts::default());
+        node.assign_reference(&target)?;
+        forward(&node);
+        node.set_ports(target.ports());
+        forward(&node);
+        Ok(())
+    }
     #[test]
     fn forward_reference_end_to_end_raytrace_and_serialization() -> OpmResult<()> {
         let mut scenery = NodeGroup::new("Forward Reference Scenery");
@@ -533,6 +561,17 @@ mod test {
         doc.save_to_file(temp_file.path())?;
 
         let mut reloaded_doc = OpmDocument::from_file(temp_file.path())?;
+        // The reference keeps its forward ports although the lens is inverted, so the connection into
+        // it survives the reload.
+        assert!(
+            reloaded_doc
+                .scenery()
+                .graph()
+                .get_outgoing_connection_info_of_node(src_id)
+                .iter()
+                .any(|c| c.target_id == ref_id),
+            "the connection from the source into the reference must survive the reload"
+        );
 
         // 8. Run analysis on the reloaded document
         testing_logger::setup();

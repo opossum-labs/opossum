@@ -10,7 +10,7 @@ use opossum_core::{
 };
 use uuid::Uuid;
 
-use super::{Command, refresh_changes};
+use super::{Command, graphs_showing_ports_of, refresh_changes};
 use crate::{
     error::BackEndErrorResponse,
     helper_functions::{
@@ -146,12 +146,13 @@ pub(super) fn apply_move_nodes(
 
 /// Describes the effect of a [`Command::MoveNodes`] in the GUI-facing [`DocumentChange`] shape: a
 /// `GraphNeedsRefresh` for source, target, and every extra group a reroute touched (`affected_groups`),
-/// deduplicated.
-pub(super) fn describe_move_nodes(cmd: &MoveNodes) -> Vec<DocumentChange> {
+/// as well as for every graph showing the ports of one of them, deduplicated.
+pub(super) fn describe_move_nodes(cmd: &MoveNodes, document: &OpmDocument) -> Vec<DocumentChange> {
     refresh_changes(
         [cmd.request.source_group_id, cmd.request.target_group_id]
             .into_iter()
-            .chain(cmd.affected_groups.iter().copied()),
+            .chain(cmd.affected_groups.iter().copied())
+            .flat_map(|group_id| graphs_showing_ports_of(document, group_id)),
     )
 }
 
@@ -304,20 +305,13 @@ pub(super) fn describe_group_structure_change(
 #[cfg(test)]
 mod test {
     use super::{
-        DocumentChange, MoveNodes, MoveNodesRequest, describe_group_structure_change,
+        DocumentChange, MoveNodes, MoveNodesRequest, OpmDocument, describe_group_structure_change,
         describe_move_nodes,
     };
+    use crate::test_helpers::{
+        add_group_holding_reference_to, add_group_with_reference, refreshed_graph_ids,
+    };
     use uuid::Uuid;
-
-    fn refreshed_graph_ids(changes: &[DocumentChange]) -> Vec<Uuid> {
-        changes
-            .iter()
-            .filter_map(|c| match c {
-                DocumentChange::GraphNeedsRefresh { graph_id, .. } => Some(*graph_id),
-                _ => None,
-            })
-            .collect()
-    }
 
     /// Regression test for the gap where undoing a move only refreshed source and target, leaving a
     /// third group whose port map a reroute touched visually stale. `describe_move_nodes` must now emit
@@ -336,13 +330,33 @@ mod test {
             affected_groups: vec![third],
             focus_group_id: source,
         };
-        let refreshed = refreshed_graph_ids(&describe_move_nodes(&cmd));
+        let refreshed = refreshed_graph_ids(&describe_move_nodes(&cmd, &OpmDocument::default()));
         assert!(refreshed.contains(&source), "source tab must be refreshed");
         assert!(refreshed.contains(&target), "target tab must be refreshed");
         assert!(
             refreshed.contains(&third),
             "a third group a reroute touched must also be refreshed on undo/redo"
         );
+    }
+
+    /// A move can change the ports of a group, so undoing it also refreshes the tab of a third group
+    /// that only holds a reference to that group.
+    #[test]
+    fn describe_move_nodes_refreshes_the_graphs_holding_references() {
+        let mut document = OpmDocument::default();
+        let [target, ..] = add_group_with_reference(&mut document);
+        let holder = add_group_holding_reference_to(&mut document, target);
+        let cmd = MoveNodes {
+            request: MoveNodesRequest {
+                source_group_id: Uuid::new_v4(),
+                target_group_id: target,
+                nodes_to_move: vec![Uuid::new_v4()],
+            },
+            affected_groups: Vec::new(),
+            focus_group_id: target,
+        };
+        let refreshed = refreshed_graph_ids(&describe_move_nodes(&cmd, &document));
+        assert!(refreshed.contains(&holder));
     }
 
     /// Regression test for the same gap on the group-conversion path: undoing a convert/ungroup must

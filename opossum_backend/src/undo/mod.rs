@@ -318,7 +318,7 @@ impl Command {
                 id: cmd.id,
                 name: cmd.new.clone(),
             }],
-            Self::MoveNodes(cmd) => group_commands::describe_move_nodes(cmd),
+            Self::MoveNodes(cmd) => group_commands::describe_move_nodes(cmd, document),
             Self::InsertGroup(GroupConversion {
                 parent_group_id,
                 affected_groups,
@@ -428,6 +428,24 @@ fn dedup_against_full_refreshes(changes: Vec<DocumentChange>) -> Vec<DocumentCha
             | DocumentChange::ViewportChanged { .. } => true,
         })
         .collect()
+}
+
+/// Returns the graphs whose tabs show the ports of `group_id`, for an undo or redo that changes these
+/// ports and has to refresh the tabs.
+///
+/// # Returns
+///
+/// The group itself, the graph it stands in and every graph holding a reference to it, unsorted.
+fn graphs_showing_ports_of(
+    document: &OpmDocument,
+    group_id: Uuid,
+) -> impl Iterator<Item = Uuid> + use<> {
+    let scenery = document.scenery();
+    let holders = scenery
+        .graph()
+        .find_all_nodes_referring_to_uuid(group_id, scenery.node_attr().uuid())
+        .unwrap_or_default();
+    std::iter::once(group_id).chain(holders.into_keys())
 }
 
 fn refresh_changes(ids: impl IntoIterator<Item = Uuid>) -> Vec<DocumentChange> {
