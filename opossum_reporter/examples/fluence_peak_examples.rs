@@ -18,8 +18,12 @@ use opossum_core::{
     prelude::*,
     utils::AxLims,
 };
-use opossum_reporter::plotting::{
-    PlotArgs, PlotData, PlotParameters, PlotSeries, PlotType, PltBackEnd,
+use opossum_reporter::{
+    ReporterResult,
+    plotting::{
+        AxisScaling, PlotArgs, PlotData, PlotParameters, PlotSeries, PlotSizing, PlotType,
+        PltBackEnd,
+    },
 };
 use plotters::style::RGBAColor;
 use std::{f64::consts::PI, sync::Arc};
@@ -39,7 +43,7 @@ const GOOD: RGBAColor = RGBAColor(43, 108, 176, 1.0);
 /// A cut through a fluence map: points of x, in mm, and the fluence there, in J/cm².
 type Cut = Vec<(f64, f64)>;
 
-fn main() -> OpmResult<()> {
+fn main() -> ReporterResult<()> {
     few_and_many_rays()?;
     binning_grids()?;
     kde_kernels()?;
@@ -51,9 +55,9 @@ fn main() -> OpmResult<()> {
 /// A Gaussian beam whose peak lies 1 mm off the axis, drawn over its ray tubes from few and from
 /// many rays: with few rays the peak falls between them and comes out low, as between two rays
 /// the map runs linearly.
-fn few_and_many_rays() -> OpmResult<()> {
+fn few_and_many_rays() -> ReporterResult<()> {
     // the map of the given number of rays, with the deviation of the fluence from it it estimates
-    let map_of = |rays: usize| -> OpmResult<FluenceData> {
+    let map_of = |rays: usize| -> ReporterResult<FluenceData> {
         let x = millimeter!(-8.0)..millimeter!(8.0);
         let y = millimeter!(-0.001)..millimeter!(0.001);
         let hits = hits(&gaussian_beam(rays, 1.0)?, Some)?;
@@ -63,6 +67,7 @@ fn few_and_many_rays() -> OpmResult<()> {
             Some(&x),
             Some(&y),
         )?)
+        .map_err(Into::into)
     };
     let few = map_of(50)?;
     plot(
@@ -87,9 +92,9 @@ fn few_and_many_rays() -> OpmResult<()> {
 }
 
 /// A Gaussian beam of 10000 rays binned on a coarse, a fitting and a fine grid.
-fn binning_grids() -> OpmResult<()> {
+fn binning_grids() -> ReporterResult<()> {
     let hits = hits(&gaussian_beam(10_000, 0.0)?, Some)?;
-    let binned = |points: usize| -> OpmResult<Cut> {
+    let binned = |points: usize| -> ReporterResult<Cut> {
         let range = millimeter!(-8.5)..millimeter!(8.5);
         let map = hits.calc_fluence_map(
             (points, points),
@@ -113,7 +118,7 @@ fn binning_grids() -> OpmResult<()> {
 }
 
 /// A Gaussian beam by KDE, whose kernel follows the spread and the number of the hits.
-fn kde_kernels() -> OpmResult<()> {
+fn kde_kernels() -> ReporterResult<()> {
     let kde = |rays: usize| {
         cut(
             &hits(&gaussian_beam(rays, 0.0)?, Some)?,
@@ -137,9 +142,9 @@ fn kde_kernels() -> OpmResult<()> {
 
 /// A flat-top beam of 1 J/cm² whose middle a bore of 2.75 mm radius cut away, drawn from rays
 /// 1 mm and 0.2 mm apart: the edge of the map lies within half a ray spacing of the cut.
-fn an_edge() -> OpmResult<()> {
+fn an_edge() -> ReporterResult<()> {
     let bore = 2.75;
-    let ring = |rings: u8| -> OpmResult<Cut> {
+    let ring = |rings: u8| -> ReporterResult<Cut> {
         let beam = flat_top_beam(rings)?;
         let hits = hits(&beam, |p| {
             (p.x.get::<millimeter>().hypot(p.y.get::<millimeter>()) >= bore).then_some(p)
@@ -162,9 +167,9 @@ fn an_edge() -> OpmResult<()> {
 /// A flat-top beam of 1 J/cm², folded over itself by moving each ray from x to x − x³/48 (in
 /// mm), as near a caustic: at the fold, x = 4 mm moves to 2.67 mm, the exact fluence has no
 /// finite peak, and the peak of the map grows the denser the rays are.
-fn a_fold() -> OpmResult<()> {
+fn a_fold() -> ReporterResult<()> {
     let fold = |x: f64| x - x.powi(3) / 48.0;
-    let folded = |rings: u8| -> OpmResult<Cut> {
+    let folded = |rings: u8| -> ReporterResult<Cut> {
         let beam = flat_top_beam_of(5.0, rings)?;
         let hits = hits(&beam, |p| {
             Some(Point3::new(
@@ -203,7 +208,7 @@ fn a_fold() -> OpmResult<()> {
 
 /// The given rays as an analysis sends them out: their energy spread over the area each stands
 /// for, spanning their ray tubes.
-fn as_sent_out(mut rays: Rays) -> OpmResult<Rays> {
+fn as_sent_out(mut rays: Rays) -> ReporterResult<Rays> {
     let mesh = Arc::new(RayMesh::new(&rays)?);
     rays.spread_energy_over_cells(&mesh)?;
     rays.attach(&mesh);
@@ -212,7 +217,7 @@ fn as_sent_out(mut rays: Rays) -> OpmResult<Rays> {
 /// A collimated Gaussian beam of 1 J with a standard deviation of 2 mm, its peak `center` mm
 /// along x, of the given number of rays spread evenly over a disk of 8 mm radius, as an analysis
 /// sends it out.
-fn gaussian_beam(rays: usize, center: f64) -> OpmResult<Rays> {
+fn gaussian_beam(rays: usize, center: f64) -> ReporterResult<Rays> {
     as_sent_out(Rays::new_collimated(
         nanometer!(1000.0),
         &General2DGaussian::new(
@@ -232,13 +237,13 @@ fn gaussian(x: f64) -> f64 {
     (-(x / 10.0).powi(2) / (2.0 * sigma * sigma)).exp() / (2.0 * PI * sigma * sigma)
 }
 /// A collimated flat-top beam of 1 J/cm² in hexapolar rings out to 8 mm, spanning its ray tubes.
-fn flat_top_beam(rings: u8) -> OpmResult<Rays> {
+fn flat_top_beam(rings: u8) -> ReporterResult<Rays> {
     flat_top_beam_of(8.0, rings)
 }
 /// A collimated flat-top beam of 1 J/cm² in hexapolar rings out to the given radius in mm, as
 /// an analysis sends it out. Its outermost ring stands for half a ring spacing beyond it, so the
 /// beam carries 1 J/cm² over a disk that much wider.
-fn flat_top_beam_of(radius: f64, rings: u8) -> OpmResult<Rays> {
+fn flat_top_beam_of(radius: f64, rings: u8) -> ReporterResult<Rays> {
     let reach = radius * (1.0 + 0.5 / f64::from(rings)) / 10.0;
     as_sent_out(Rays::new_uniform_collimated(
         nanometer!(1000.0),
@@ -251,7 +256,7 @@ fn flat_top_beam_of(radius: f64, rings: u8) -> OpmResult<Rays> {
 fn hits(
     rays: &Rays,
     place: impl Fn(Point3<Length>) -> Option<Point3<Length>>,
-) -> OpmResult<RaysHitMap> {
+) -> ReporterResult<RaysHitMap> {
     let mut hits = RaysHitMap::default();
     for ray in rays {
         if let Some(at) = place(ray.position()) {
@@ -267,13 +272,13 @@ fn cut(
     estimator: FluenceEstimator,
     half_width: f64,
     points: usize,
-) -> OpmResult<Cut> {
+) -> ReporterResult<Cut> {
     let x = millimeter!(-half_width)..millimeter!(half_width);
     let y = millimeter!(-0.001)..millimeter!(0.001);
     row_through_axis(&hits.calc_fluence_map((points, 3), &estimator, Some(&x), Some(&y))?)
 }
 /// The middle row of the given map, which runs along the x axis.
-fn row_through_axis(map: &FluenceData) -> OpmResult<Cut> {
+fn row_through_axis(map: &FluenceData) -> ReporterResult<Cut> {
     let (xs, _, values) = map.get_fluence_distribution();
     let row = map.len_y() / 2;
     Ok(xs
@@ -289,7 +294,7 @@ fn row_through_axis(map: &FluenceData) -> OpmResult<Cut> {
 }
 /// The middle row of the given map plus the deviation of the fluence from it that the map
 /// estimates (see the handbook, "Fluence uncertainty").
-fn corrected_row_through_axis(map: &FluenceData) -> OpmResult<Cut> {
+fn corrected_row_through_axis(map: &FluenceData) -> ReporterResult<Cut> {
     let deviation = map
         .deviation()
         .ok_or_else(|| OpossumError::Other("the map estimates no deviation".into()))?;
@@ -323,15 +328,15 @@ fn plot(
     (x_from, x_to): (f64, f64),
     (fluence_from, fluence_to): (f64, f64),
     curves: &[(&Cut, RGBAColor, &str)],
-) -> OpmResult<()> {
+) -> ReporterResult<()> {
     let mut params = PlotParameters::default();
     params
         .set(&PlotArgs::FName(format!("{name}.svg")))?
         .set(&PlotArgs::FDir(IMAGES.into()))?
         .set(&PlotArgs::Backend(PltBackEnd::SVG))?
-        .set(&PlotArgs::PlotAutoSize(false))?
+        .set(&PlotArgs::PlotAutoSize(PlotSizing::Fixed))?
         .set(&PlotArgs::PlotSize((720, 400)))?
-        .set(&PlotArgs::AxisEqual(false))?
+        .set(&PlotArgs::AxisEqual(AxisScaling::Independent))?
         .set(&PlotArgs::XLim(AxLims::new(x_from, x_to)))?
         .set(&PlotArgs::YLim(AxLims::new(fluence_from, fluence_to)))?
         .set(&PlotArgs::XLabel("x in mm".into()))?
@@ -360,7 +365,7 @@ fn plot(
                 Some((*label).into()),
             ))
         })
-        .collect::<OpmResult<Vec<_>>>()?;
+        .collect::<ReporterResult<Vec<_>>>()?;
     PlotType::Line2D(params).plot(&series)?;
     Ok(())
 }
