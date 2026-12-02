@@ -21,6 +21,8 @@ pub enum PltBackEnd {
     SVG,
     /// Buffered backend. Used to write image data into an in-memory `RgbImage` buffer.
     Buf,
+    /// Interactive `Plotly` HTML/JS snippet backend.
+    Plotly,
 }
 
 /// Controls whether x and y axes enforce an equal aspect ratio.
@@ -550,35 +552,6 @@ impl PlotParameters {
         }
         Ok(self)
     }
-
-    /// Checks compatibility between the chosen [`PltBackEnd`] and the configured file extension.
-    ///
-    /// # Errors
-    /// Returns an error if the file extension does not match the selected backend.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn check_backend_file_ext_compatibility(&self) -> ReporterResult<()> {
-        match self.backend {
-            PltBackEnd::Bitmap => {
-                if Self::check_file_ext_validity(&self.f_name, &["png", "bmp", "jpg"]) {
-                    Ok(())
-                } else {
-                    Err(ReporterError::Plot(
-                        "Incompatible file extension for DrawingBackend: BitmapBackend! Choose \".jpg\", \".bmp\" or \".png\" for this type of backend!".into(),
-                    ))
-                }
-            }
-            PltBackEnd::SVG => {
-                if Self::check_file_ext_validity(&self.f_name, &["svg"]) {
-                    Ok(())
-                } else {
-                    Err(ReporterError::Plot(
-                        "Incompatible file extension for DrawingBackend: SVGBackend! Choose \".svg\" for this type of backend!".into(),
-                    ))
-                }
-            }
-            PltBackEnd::Buf => Ok(()),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -768,25 +741,6 @@ mod test {
         assert!(!PlotParameters::check_plot_arg_validity(&PlotArgs::FName(
             "invalid.pdf".to_owned()
         )));
-        Ok(())
-    }
-
-    #[test]
-    fn check_backend_fpath_compatibility_test() -> ReporterResult<()> {
-        let mut plt_params = PlotParameters::default();
-        assert!(plt_params.check_backend_file_ext_compatibility().is_ok());
-        plt_params.set(&PlotArgs::FName("test.bmp".to_owned()))?;
-        assert!(plt_params.check_backend_file_ext_compatibility().is_ok());
-        plt_params.set(&PlotArgs::FName("test.jpg".to_owned()))?;
-        assert!(plt_params.check_backend_file_ext_compatibility().is_ok());
-        plt_params.set(&PlotArgs::FName("test.svg".to_owned()))?;
-        assert!(plt_params.check_backend_file_ext_compatibility().is_err());
-        plt_params.set(&PlotArgs::Backend(PltBackEnd::SVG))?;
-        assert!(plt_params.check_backend_file_ext_compatibility().is_ok());
-        plt_params.set(&PlotArgs::FName("test.bmp".to_owned()))?;
-        assert!(plt_params.check_backend_file_ext_compatibility().is_err());
-        plt_params.set(&PlotArgs::Backend(PltBackEnd::Buf))?;
-        assert!(plt_params.check_backend_file_ext_compatibility().is_ok());
         Ok(())
     }
 

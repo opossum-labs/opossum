@@ -3,6 +3,8 @@ mod commit;
 mod config;
 mod utils;
 
+use crate::{DEFAULT_BRANCH, DEFAULT_CATALOG_REMOTE_URL};
+
 use self::{
     commit::upsert_path_in_tree,
     config::{ensure_committer_configured, ensure_head_points_to_main, ensure_remote_configured},
@@ -16,12 +18,6 @@ pub use commit::commit_asset_file;
 use gix::{Repository, objs::Commit, progress::Discard, remote::Direction};
 use opossum_core::error::{OpmResult, OpossumError};
 use std::{fs, path::PathBuf, sync::atomic::AtomicBool};
-
-/// Default branch name assumed for registry repositories (`main` avoids legacy `master` defaults).
-pub const DEFAULT_BRANCH: &str = "main";
-
-/// Default remote Git repository URL for the shared official OPOSSUM catalog.
-pub const DEFAULT_CATALOG_REMOTE_URL: &str = "https://github.com/opossum-labs/opossum_catalog.git";
 
 /// Distinguishes between the shared official catalog and the local user catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

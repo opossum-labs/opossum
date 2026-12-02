@@ -22,8 +22,33 @@ use uom::si::{
 
 use crate::{
     error::{ReporterError, ReporterResult},
-    plotting::export_node_report_plots,
+    plotting::{Plottable, export_node_report_plots},
 };
+
+#[derive(Template)]
+#[template(path = "prop_plotly.html")]
+struct HtmlPlotlyTemplate<'a> {
+    plotly_snippet: &'a str,
+}
+
+fn render_plotly_prop<T: Plottable>(
+    plottable: &T,
+    id: &str,
+    property_name: &str,
+    report_number: usize,
+) -> ReporterResult<String> {
+    let div_id = format!("plotly_{report_number}_{id}_{property_name}");
+    plottable.to_plotly_html(&div_id)?.map_or_else(
+        || Ok(String::from("<em>No plot data available</em>")),
+        |snippet| {
+            HtmlPlotlyTemplate {
+                plotly_snippet: &snippet,
+            }
+            .render()
+            .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}")))
+        },
+    )
+}
 
 /// Escapes special HTML characters in plain text strings.
 fn escape_html(input: &str) -> String {
@@ -130,15 +155,20 @@ pub fn proptype_to_html(
         Proptype::Bool(value) => Ok(value.to_string()),
         Proptype::SpectrometerType(value) => Ok(escape_html(&value.to_string())),
         Proptype::MeterType(value) => Ok(escape_html(&value.to_string())),
-        Proptype::Spectrum(_)
-        | Proptype::HitMap(_)
-        | Proptype::SpotDiagram(_)
-        | Proptype::RayPositionHistory(_)
-        | Proptype::GhostFocusHistory(_) => {
-            let src = format!("data_{report_number}/{id}_{property_name}.svg");
-            HtmlImageTemplate { src: &src }
-                .render()
-                .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}")))
+        Proptype::Spectrum(spectrum) => {
+            render_plotly_prop(spectrum, id, property_name, report_number)
+        }
+        Proptype::HitMap(hit_map) => render_plotly_prop(hit_map, id, property_name, report_number),
+        Proptype::SpotDiagram(spot_diagram) => {
+            render_plotly_prop(spot_diagram, id, property_name, report_number)
+        }
+        Proptype::RayPositionHistory(ray_hist) => {
+            render_plotly_prop(ray_hist, id, property_name, report_number)
+        }
+        Proptype::GhostFocusHistory(ghost_hist) => {
+            let mut ghost_hist = ghost_hist.clone();
+            ghost_hist.plot_view_direction = Some(nalgebra::vector![1.0, 0.0, 0.0]);
+            render_plotly_prop(&ghost_hist, id, property_name, report_number)
         }
         Proptype::WaveFrontData(_) | Proptype::FluenceData(_) => {
             let src = format!("data_{report_number}/{id}_{property_name}.png");
@@ -564,8 +594,11 @@ mod test {
 
     #[test]
     fn test_proptype_to_html_images_and_nested_report() -> ReporterResult<()> {
+        use nalgebra::{MatrixXx3, Vector3};
+        use opossum_core::nodes::ray_propagation_visualizer::RayPositionHistorySpectrum;
+
         let expected_png = "<img src=\"data_3/nodeA_field.png\" class=\"img-fluid\" style=\"max-height: 500pt;\" alt=\"measurement data\"/>";
-        let expected_svg = "<img src=\"data_3/nodeA_field.svg\" class=\"img-fluid\" style=\"max-height: 500pt;\" alt=\"measurement data\"/>";
+        let expected_empty_plotly = "<em>No plot data available</em>";
 
         assert_eq!(
             proptype_to_html(
@@ -585,18 +618,20 @@ mod test {
             )?,
             expected_png
         );
-        assert_eq!(
-            proptype_to_html(
-                &Proptype::Spectrum(Spectrum::default()),
-                "nodeA",
-                "field",
-                3
-            )?,
-            expected_svg
-        );
+
+        let spectrum_html = proptype_to_html(
+            &Proptype::Spectrum(Spectrum::default()),
+            "nodeA",
+            "field",
+            3,
+        )?;
+        assert!(spectrum_html.contains("opossum-plotly-container"));
+        assert!(spectrum_html.contains("id=\"plotly_3_nodeA_field\""));
+        assert!(spectrum_html.contains("Plotly.newPlot(\"plotly_3_nodeA_field\""));
+
         assert_eq!(
             proptype_to_html(&Proptype::HitMap(HitMap::default()), "nodeA", "field", 3)?,
-            expected_svg
+            expected_empty_plotly
         );
         assert_eq!(
             proptype_to_html(
@@ -605,7 +640,7 @@ mod test {
                 "field",
                 3
             )?,
-            expected_svg
+            expected_empty_plotly
         );
         assert_eq!(
             proptype_to_html(
@@ -618,7 +653,7 @@ mod test {
                 "field",
                 3
             )?,
-            expected_svg
+            expected_empty_plotly
         );
         assert_eq!(
             proptype_to_html(
@@ -627,8 +662,31 @@ mod test {
                 "field",
                 3
             )?,
-            expected_svg
+            expected_empty_plotly
         );
+
+        let ray_line = MatrixXx3::from_row_slice(&[
+            meter!(0.0),
+            meter!(0.0),
+            meter!(0.0),
+            meter!(0.0),
+            meter!(0.001),
+            meter!(0.01),
+        ]);
+        let hist =
+            RayPositionHistorySpectrum::new(vec![ray_line], nanometer!(1000.0), nanometer!(1.0))?;
+        let ray_html = proptype_to_html(
+            &Proptype::RayPositionHistory(RayPositionHistories {
+                rays_pos_history: vec![hist],
+                plot_view_direction: Some(Vector3::new(1.0, 0.0, 0.0)),
+                ray_transparency: 0.8,
+            }),
+            "nodeA",
+            "rays",
+            3,
+        )?;
+        assert!(ray_html.contains("id=\"plotly_3_nodeA_rays\""));
+        assert!(ray_html.contains("Plotly.newPlot(\"plotly_3_nodeA_rays\""));
 
         // Nested NodeReport renders its own accordion HTML
         let mut sub_props = Properties::default();

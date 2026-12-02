@@ -69,4 +69,35 @@ pub trait Plottable {
 
     /// Selects the appropriate [`PlotType`] variant for this data structure.
     fn get_plot_type(&self, plt_params: &PlotParameters) -> PlotType;
+    /// Renders this plottable item as an interactive Plotly HTML snippet (`<div>` + `<script>`).
+    ///
+    /// Returns `Ok(None)` if no plot series exist.
+    ///
+    /// # Errors
+    /// Returns an error if configuring parameters, building plot series, or Plotly serialization fails.
+    fn to_plotly_html(&self, div_id: &str) -> ReporterResult<Option<String>> {
+        let mut plt_params = PlotParameters::default();
+        plt_params.set(&PlotArgs::Backend(PltBackEnd::Plotly))?;
+        self.add_plot_specific_params(&mut plt_params)?;
+        let mut plt_type = self.get_plot_type(&plt_params);
+        let mut plt_series_opt =
+            self.get_plot_series(&mut plt_type, plt_params.get_legend_mode())?;
+        if let Some(plt_series) = &mut plt_series_opt
+            && plt_series.len() == 1
+        {
+            let c = colorous::CATEGORY10[0];
+            plt_series[0].color = RGBAColor(c.r, c.g, c.b, plt_series[0].color.3);
+        }
+        match plt_series_opt {
+            Some(plt_series) => {
+                let snippet = super::plotly_renderer::render_plotly_html_snippet(
+                    &plt_type,
+                    &plt_series,
+                    div_id,
+                )?;
+                Ok(Some(snippet))
+            }
+            None => Ok(None),
+        }
+    }
 }

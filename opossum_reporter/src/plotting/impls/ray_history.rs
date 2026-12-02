@@ -129,7 +129,7 @@ impl Plottable for GhostFocusHistory {
             .set(&PlotArgs::PlotSize((1200, 1200)))?
             .set(&PlotArgs::AxisEqual(AxisScaling::Equal))?
             .set(&PlotArgs::PlotAutoSize(PlotSizing::Auto))?
-            .set(&PlotArgs::Legend(LegendMode::Hide))?;
+            .set(&PlotArgs::Legend(LegendMode::Show))?;
         Ok(())
     }
 
@@ -176,7 +176,7 @@ impl Plottable for GhostFocusHistory {
             let series_label = format!("Bounce: {i}");
             plt_series.push(PlotSeries::new(
                 &plt_data,
-                RGBAColor(c.r, c.g, c.b, 0.2),
+                RGBAColor(c.r, c.g, c.b, 0.6),
                 Some(series_label),
             ));
         }

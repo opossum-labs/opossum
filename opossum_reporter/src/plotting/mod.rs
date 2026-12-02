@@ -5,6 +5,7 @@ pub mod ax_lims;
 pub mod data;
 pub mod impls;
 pub mod parameters;
+pub mod plotly_renderer;
 pub mod plottable;
 pub mod renderer;
 
@@ -33,25 +34,8 @@ pub fn export_property_plot(prop: &Property, report_path: &Path, id: &str) -> Re
         Proptype::FluenceData(fluence) => {
             fluence.to_plot(report_path, id, PltBackEnd::Bitmap)?;
         }
-        Proptype::Spectrum(spectrum) => {
-            spectrum.to_plot(report_path, id, PltBackEnd::SVG)?;
-        }
-        Proptype::RayPositionHistory(ray_hist) => {
-            ray_hist.to_plot(report_path, id, PltBackEnd::SVG)?;
-        }
-        Proptype::GhostFocusHistory(ghost_hist) => {
-            let mut ghost_hist = ghost_hist.clone();
-            ghost_hist.plot_view_direction = Some(nalgebra::vector![1.0, 0.0, 0.0]);
-            ghost_hist.to_plot(report_path, id, PltBackEnd::SVG)?;
-        }
         Proptype::WaveFrontData(wavefront_error_map) => {
             wavefront_error_map.to_plot(report_path, id, PltBackEnd::Bitmap)?;
-        }
-        Proptype::HitMap(hit_map) => {
-            hit_map.to_plot(report_path, id, PltBackEnd::SVG)?;
-        }
-        Proptype::SpotDiagram(spot_diagram) => {
-            spot_diagram.to_plot(report_path, id, PltBackEnd::SVG)?;
         }
         Proptype::NodeReport(sub_report) => {
             export_node_report_plots(sub_report, report_path)?;
@@ -81,26 +65,44 @@ pub fn export_node_report_plots(
 #[cfg(test)]
 mod test {
     use super::*;
-    use opossum_core::properties::Properties;
+    use opossum_core::{
+        distributions::position::Hexapolar, joule, light::Rays, millimeter, nanometer,
+        properties::Properties, utils::geom_transformation::Isometry,
+    };
 
     #[test]
     fn export_node_report_plots_writes_files() -> ReporterResult<()> {
         let mut spec = opossum_core::light::Spectrum::new(
-            opossum_core::nanometer!(500.0)..opossum_core::nanometer!(510.0),
-            opossum_core::nanometer!(1.0),
+            nanometer!(500.0)..nanometer!(510.0),
+            nanometer!(1.0),
         )?;
-        spec.add_lorentzian_peak(
-            opossum_core::nanometer!(505.0),
-            opossum_core::nanometer!(1.0),
-            1.0,
+        spec.add_lorentzian_peak(nanometer!(505.0), nanometer!(1.0), 1.0)?;
+
+        let mut rays = Rays::new_uniform_collimated(
+            nanometer!(1053.0),
+            joule!(1.0),
+            &Hexapolar::new(millimeter!(5.0), 2)?,
         )?;
+        rays.attach_mesh()?;
+        let fluence = rays.calc_fluence_at_position(&Isometry::identity())?;
+
         let mut props = Properties::default();
         props.create("Spectrum", "Measured spectrum", Proptype::Spectrum(spec))?;
+        props.create(
+            "Fluence",
+            "Measured fluence",
+            Proptype::FluenceData(fluence),
+        )?;
         props.create("IgnoredString", "Non-plottable", "text".into())?;
-        let report = NodeReport::new("Spectrometer", "Spec1", "uuid-spec", props);
+
+        let report = NodeReport::new("Detector", "Det1", "uuid-det", props);
         let temp_dir = tempfile::tempdir()?;
         export_node_report_plots(&report, temp_dir.path())?;
-        assert!(temp_dir.path().join("uuid-spec_Spectrum.svg").is_file());
+
+        // FluenceData is still exported as a PNG file
+        assert!(temp_dir.path().join("uuid-det_Fluence.png").is_file());
+        // Spectrum is rendered inline via Plotly, so no SVG file is written
+        assert!(!temp_dir.path().join("uuid-det_Spectrum.svg").is_file());
         Ok(())
     }
 }
