@@ -2,12 +2,13 @@
 //!
 //! This module also contains the routines for generating a fluence map using different estimator strategies.
 use crate::{
+    J_per_m2,
     error::{OpmResult, OpossumError},
     joule,
     kde::Kde,
     light::{RayMesh, RaySource, ray_mesh::RayVertex},
     micrometer,
-    nodes::fluence_detector::{fluence_data::FluenceData, fluence_grid::FluenceGrid},
+    nodes::fluence_detector::{Fluence, fluence_data::FluenceData, fluence_grid::FluenceGrid},
     types::{SiScalarSchema, schema_helper_types::Point3Schema},
     utils::try_f64_to_usize,
 };
@@ -433,6 +434,48 @@ impl RaysHitMap {
         }
     }
 
+    /// Returns the fluence map of these hits if its peak lies above `threshold`, `None` if it does
+    /// not. A surface asks it to learn whether its damage threshold is exceeded.
+    ///
+    /// A map that follows ray tubes is drawn only if it can exceed the threshold: no point of a
+    /// sheet lies above its largest corner fluence (see
+    /// [`ArrivedSheet::largest_corner_fluence`]), and where sheets overlap their fluences add up,
+    /// so the sum over the sheets bounds the map. A sheet that folds over itself overlaps itself;
+    /// then the map is drawn. Margins that overlap in a gap narrower than a tube can show more
+    /// than that sum; such a peak counts the light at the edge twice and is not looked for.
+    ///
+    /// # Arguments
+    ///
+    /// * `nr_of_points` - the number of (columns, rows) of the map.
+    /// * `estimator` - the estimator the map is drawn with.
+    /// * `threshold` - the fluence the peak has to exceed.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the map cannot be estimated (see
+    /// [`RaysHitMap::calc_fluence_map`]).
+    pub fn fluence_map_above(
+        &self,
+        nr_of_points: (usize, usize),
+        estimator: &FluenceEstimator,
+        threshold: Fluence,
+    ) -> OpmResult<Option<FluenceData>> {
+        let map = if matches!(estimator, FluenceEstimator::Voronoi) {
+            let sheets = self.arrived_sheets()?;
+            let maxima = sheets
+                .iter()
+                .filter_map(ArrivedSheet::largest_corner_fluence)
+                .collect::<Vec<_>>();
+            let bound = maxima.iter().fold(J_per_m2!(0.0), |sum, max| sum + *max);
+            if !maxima.is_empty() && bound <= threshold && !sheets.iter().any(ArrivedSheet::folds) {
+                return Ok(None);
+            }
+            draw_map(&sheets, nr_of_points, None, None, *estimator)?
+        } else {
+            self.calc_fluence_map(nr_of_points, estimator, None, None)?
+        };
+        Ok((map.peak() > threshold).then_some(map))
+    }
     /// Returns the hits of this [`RaysHitMap`], in the order they hit.
     #[must_use]
     pub fn hit_points(&self) -> &[HitPoint] {
@@ -878,7 +921,10 @@ mod test_rays_hit_map {
 mod test_ray_tubes {
     use super::RaysHitMap;
     use crate::{
-        core_optics::hit_map::{fluence_estimator::FluenceEstimator, rays_hit_map::HitPoint},
+        J_per_cm2,
+        core_optics::hit_map::{
+            fluence_estimator::FluenceEstimator, ray_tubes::ArrivedSheet, rays_hit_map::HitPoint,
+        },
         distributions::position::Grid,
         error::OpmResult,
         joule,
@@ -993,6 +1039,65 @@ mod test_ray_tubes {
             map.calc_fluence_with_tubes((11, 11), None, None, FluenceEstimator::Voronoi)
                 .is_err()
         );
+    }
+    /// The largest corner fluence of a sheet bounds its map, the sum over the sheets a map of
+    /// several, and lies at the peak: for a flat top, a magnified beam, a beam with a hole and a
+    /// beam arriving twice.
+    #[test]
+    fn the_largest_corner_fluences_bound_the_map() -> OpmResult<()> {
+        let rays = bundle_in_tubes(10)?;
+        let mut twice = hits_of(&rays, 1.0, 0.0)?;
+        add_hits(&mut twice, &rays, 1.0, 0.0)?;
+        for (case, hits) in [
+            ("flat top", hits_of(&rays, 1.0, 0.0)?),
+            ("magnified", hits_of(&rays, 2.0, 0.0)?),
+            ("with a hole", hits_of(&rays, 1.0, 2.2)?),
+            ("arriving twice", twice),
+        ] {
+            let bound = hits
+                .arrived_sheets()?
+                .iter()
+                .filter_map(ArrivedSheet::largest_corner_fluence)
+                .fold(J_per_cm2!(0.0), |sum, max| sum + max);
+            let peak = hits
+                .calc_fluence_with_tubes((101, 101), None, None, FluenceEstimator::Voronoi)?
+                .peak();
+            assert!(peak <= bound, "{case}: {peak:?} above {bound:?}");
+            assert_relative_eq!(peak.value, bound.value, max_relative = 0.05);
+        }
+        Ok(())
+    }
+    /// A map above a threshold is found whether it is drawn or not: just below its peak it is
+    /// drawn and returned, at its peak it is left out. Light folded over itself is drawn, although
+    /// none of its corners shows more than the flat top, and a map binned without tubes as well.
+    #[test]
+    fn a_map_is_drawn_only_where_it_can_exceed_the_threshold() -> OpmResult<()> {
+        let rays = bundle_in_tubes(10)?;
+        let mut twice = hits_of(&rays, 1.0, 0.0)?;
+        add_hits(&mut twice, &rays, 1.0, 0.0)?;
+        let flat_top = hits_of(&rays, 1.0, 0.0)?;
+        for (case, hits, estimator) in [
+            ("flat top", &flat_top, FluenceEstimator::Voronoi),
+            ("arriving twice", &twice, FluenceEstimator::Voronoi),
+            (
+                "folded",
+                &hits_folded(&rays, |x, _| x.abs())?,
+                FluenceEstimator::Voronoi,
+            ),
+            ("binned", &flat_top, FluenceEstimator::Binning),
+        ] {
+            let peak = hits
+                .calc_fluence_map((101, 101), &estimator, None, None)?
+                .peak();
+            let found = hits.fluence_map_above((101, 101), &estimator, peak * 0.999)?;
+            assert_eq!(found.map(|map| map.peak()), Some(peak), "{case}");
+            assert!(
+                hits.fluence_map_above((101, 101), &estimator, peak)?
+                    .is_none(),
+                "{case}"
+            );
+        }
+        Ok(())
     }
     /// A bundle that arrives twice, as both arms of a Mach-Zehnder interferometer do at its
     /// output, adds up: the second arrival of each ray is a second copy of its sheet.

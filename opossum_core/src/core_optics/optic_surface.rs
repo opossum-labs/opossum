@@ -159,7 +159,8 @@ impl OpticSurface {
     /// Evaluate the fluence of a given ray bundle on this surface: its fluence map of 101 × 101
     /// points. If the peak of the map surpasses the lidt, store the map with the critical fluence
     /// parameters in the hitmap. A surface with an infinite lidt cannot be damaged, so no map is
-    /// computed for it.
+    /// computed for it, and a map that cannot exceed the lidt is not drawn (see
+    /// [`RaysHitMap::fluence_map_above`]).
     ///
     /// # Errors
     ///
@@ -174,12 +175,12 @@ impl OpticSurface {
             return Ok(());
         }
         if let Some(rays_hit_map) = self.get_rays_hit_map(rays.bounce_lvl(), rays.uuid()) {
-            match rays_hit_map.calc_fluence_map((101, 101), estimator, None, None) {
-                Ok(map) if map.peak() > self.lidt => {
+            match rays_hit_map.fluence_map_above((101, 101), estimator, self.lidt) {
+                Ok(Some(map)) => {
                     self.hit_map
                         .add_critical_fluence(rays.uuid(), rays.ray_history_len(), map);
                 }
-                Ok(_) => {}
+                Ok(None) => {}
                 Err(error) => warn!(
                     "Could not estimate maximum fluence of ray bundle! Ray bundle will be ignored during calculation: {error}"
                 ),

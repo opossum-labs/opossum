@@ -70,6 +70,14 @@ impl<'a> ArrivedSheet<'a> {
     fn fluence(&self, vertex: VertexHandle<'_, RayVertex>) -> Option<Fluence> {
         self.fluences.get(vertex.index()).copied().flatten()
     }
+    /// Returns the largest fluence a corner of this sheet shows, `None` if no corner shows one.
+    ///
+    /// No point this sheet draws lies above it, unless the sheet folds over itself (see
+    /// [`ArrivedSheet::folds`]): a tube is drawn linearly between the fluences of its corners, and
+    /// a margin carries those of its edge (see [`ArrivedSheet::for_each_triangle`]).
+    pub fn largest_corner_fluence(&self) -> Option<Fluence> {
+        self.fluences.iter().flatten().copied().reduce(Fluence::max)
+    }
     /// Returns where the three corners of the given tube arrived, if all of them did and the tube
     /// spans an area (see [`spans`]).
     fn positions(&self, tube: Tube<'_>) -> Option<[Point2<f64>; 3]> {
