@@ -8,6 +8,9 @@
 
 ## Analysis
 
+The light that reaches a reference passes the referenced node. In a ghost focus analysis this passage is a way of its
+own: a ghost the node reflects there runs back along the reference, apart from the ghosts of the node's own passage.
+
 ## Ports
 
 The ports of a reference node correspond to the ports of the node it refers to. When that node gains or loses a

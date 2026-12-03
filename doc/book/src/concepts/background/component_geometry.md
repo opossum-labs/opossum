@@ -198,7 +198,7 @@ Surfaces belong to the geometry. Every face holds its *optic surface*:
 
 - the face itself, its shape at the frame of its vertex,
 - the coating and the LIDT,
-- per-surface ray caches and a hit map, which an analysis fills.
+- the ghosts waiting there for the next pass and a hit map, which an analysis fills.
 
 The coating and the LIDT are properties of the node, one per face and named after it (`GeometryKind::face_name`):
 `surface` for a single surface, `front surface` and `rear surface` for an extruded solid, `surface 1`, `surface 2`, ...
@@ -213,7 +213,7 @@ face takes only a `Separator` coating, that of every other face any coating but 
 (`Validator::SurfaceCoating`), so neither a file nor the node editor gives a face a coating its node is not made
 for. A lens puts its input port on the front face and its output port on the rear face; what is "in"
 and what is "out" is thus the node's decision, not the geometry's. A mirror or a beam splitter has one face, so all of
-its ports name that face, and they share its one optic surface: its coating, its caches and its hit map. A face
+its ports name that face, and they share its one optic surface: its coating, its waiting ghosts and its hit map. A face
 without a port still exists and keeps its coating.
 
 What a node keeps while it is traced is its *runtime geometry*: the placed geometry with the optic surfaces of its
@@ -253,13 +253,15 @@ bookkeeping of the node, not physics; the node states it as a `ReflectedPart`:
 
 | `ReflectedPart` | Used by | The reflected part |
 |---|---|---|
-| `Ghost` | lens, filter, detectors | is a ghost reflection: it branches off the bundle and starts a position history of its own |
+| `Ghost` | lens, paraxial surface, filter, detectors | is a ghost reflection: it branches off the bundle and starts a position history of its own |
 | `Main` | mirror, parabolic mirror, grating | is the intended beam: it continues the bundle, and the bounce does not count as a ghost |
 | `Branch` | beam splitter, bored mirror | is a second intended beam: a bundle of its own, and both parts keep their position history |
 
-`Geometry::propagate_rays` does the same for all bundles of an analysis. After each bundle it lets the analyzer act
-at the surface (`PropagationStrategy::on_surface_interaction`, for instance the ghost-focus cache), and it appends the
-ghost reflections cached at the surface for the current direction.
+`Geometry::propagate_rays` does the same for all bundles of an analysis. First it takes the ghosts the surface kept
+from the last pass (`PropagationStrategy::take_ghosts`). After each bundle it lets the analyzer act at the surface
+(`PropagationStrategy::on_surface_interaction`; a ghost focus analysis keeps the ghost there). At the end it appends
+the ghosts it took, which leave the surface without acting on it again (see
+[Ghost focus passes](#ghost-focus-passes)).
 
 ### Surfaces in the sequential trace
 
@@ -293,7 +295,7 @@ The alignment run always uses `Stop`.
 Surfaces are never moved one by one. A rebuild installs a new runtime geometry: the geometry derived anew and moved
 to the node's current placement as a whole, every face with the coating and the LIDT of its surface property, the
 ports set from the node's surface ports, and an empty inversion. It replaces the runtime geometry installed before,
-with everything an analysis left on it; caches and hit maps are not carried over. No rebuild falls between an analysis writing them and the report reading them: every
+with everything an analysis left on it; waiting ghosts and hit maps are not carried over. No rebuild falls between an analysis writing them and the report reading them: every
 analysis clears them after the alignment run, and nothing is rebuilt while it traces. Since the medium is the body of
 the geometry, it is rebuilt with it; the inversion stays empty until the medium is prepared for an analysis.
 
@@ -339,7 +341,7 @@ All paths are relative to `opossum_core/src` unless stated otherwise.
 | `OutlineMesh` | `opossum_scene/src/mesh/outline_mesh.rs`, not in the core | an outline triangulated in its plane (`OutlineMesh::flat`, `OutlineMesh::on`): where a face is sampled when it is drawn |
 | `SurfaceMesh` | `opossum_scene/src/mesh/surface_mesh.rs`, not in the core | one drawn patch of surface: points, normals and triangles. A face laid over an outline mesh gives one (`SurfaceMesh::over`), and the lateral face of a solid is drawn between two (`SurfaceMesh::between`) |
 | `FacePatch` | `opossum_scene/src/mesh/surface_mesh.rs`, not in the core | a `SurfaceMesh` with the face it lies on, as `Meshable::mesh` returns it; the lateral face of a solid lies on none |
-| `OpticSurface` | `core_optics/optic_surface.rs` | the surface of one face: the face, coating, LIDT, caches and hit map |
+| `OpticSurface` | `core_optics/optic_surface.rs` | the surface of one face: the face, coating, LIDT, waiting ghosts and hit map |
 | `SurfaceConfig` | `core_optics/surface_config.rs` | value of a surface property: the coating and the LIDT of one face |
 | `NodeAttr` | `core_optics/node_attr.rs` | keeps the runtime geometry (`runtime_geometry`, `set_runtime_geometry`), `#[serde(skip)]` |
 | `SurfaceEffect`, `Refraction` | `core_optics/surface_effect.rs` | what a surface does to a ray at a hit; the other effects live next to their nodes (see [Surface effects](#surface-effects)) |
@@ -496,7 +498,7 @@ Nothing else acts on a ray that misses: whatever a surface does happens in its e
 
 - *Inverted lens.* On every second ghost-focus pass the whole scenery is inverted. Nothing is rebuilt:
   - `ports()` swaps, so `single_io_port_names` returns `("output_1", "input_1")`.
-  - `pass_through_volume_generic` passes `backward = self.inverted()`, and the rear plane is traced first.
+  - `pass_through_volume_generic` runs unchanged, and the rear plane is traced first.
   - The body stays the same.
 - *Changed property.* After `set_property("center thickness", ..)` the description changes at once. The runtime
   surfaces, and the medium with them, stay stale until the next rebuild: at the start of an analysis, or through an
@@ -596,19 +598,30 @@ placement. `RayTracingAnalyzer::analyze` runs the rest (`trace_positioned`).
    - `positioning_run` is true, so there is no energy threshold and no medium;
    - every node that gets placed rebuilds its surfaces through `set_positioning`;
    - if the axis ray leaves a node invalid and the node has successors, the run stops with an error naming the node.
-3. `reset_data` clears light data, the caches and hit maps of the optic surfaces, and the inversion.
+3. `reset_data` clears light data, the waiting ghosts and hit maps of the optic surfaces, and the inversion.
 4. `prepare_volume` makes the volume nodes rebuild their surfaces and media, and builds the inversion where the gain
    model needs one (see Example 1, Step 4).
 5. `AnalysisRayTrace::analyze` performs the trace itself.
 
 A ghost-focus analysis (`GhostFocusAnalyzer::analyze`, `analyzers/ghostfocus/analyzer.rs`) traces the same
-placement and runs steps 3 and 4 itself. Then the bounce passes follow:
+placement and runs steps 3 and 4 itself. Then the bounce passes follow.
+
+#### Ghost focus passes
 
 - Even passes run forward.
 - Odd passes run with the scenery inverted. `OpticGraph::analyze_ghostfocus` then reverses the graph for the pass
   through an `InvertGraphGuard`. Surfaces are not rebuilt.
-- A ghost reflected in one pass is cached on the optic surface it came from and re-enters at that surface in the
-  next pass.
+- A ghost reflected in one pass waits at the surface it came from (`OpticSurface::store_ghost`) and leaves it in the
+  next pass, which runs the other way: the ghost runs against the light that made it, so it travels on to the nodes
+  that lie in its direction. It leaves once (`OpticSurface::take_ghosts`). No direction is stored: every ghost
+  waiting at a surface runs against the light of the next pass.
+- A node passed again through a reference is reached a second way. For that pass `OpticGraph::analyze_ghostfocus`
+  hands the target a configuration listing the references passed (`GhostFocusConfig::through_reference`), and a
+  ghost waits under that list. A ghost of the node's own pass therefore does not leave in the pass through the
+  reference, which runs the other way within the same bounce pass.
+- Every surface is passed in every pass, also where no light arrives: a node without arriving light gets empty
+  bundles at its inputs, so that the ghosts waiting at it leave.
+- A reflection without energy, as of an `IdealAR` coating, is not kept.
 
 ## Part 3: Where to change what
 
