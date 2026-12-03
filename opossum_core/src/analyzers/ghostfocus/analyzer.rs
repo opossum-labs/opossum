@@ -217,7 +217,7 @@ mod test_ghost_focus_analyzer {
     use super::*;
     use crate::{
         analyzers::Analyzer,
-        coatings::CoatingConstantR,
+        coatings::{CoatingConstantR, CoatingType},
         core_optics::{hit_map::fluence_estimator::FluenceEstimator, optic_node::Alignable},
         degree,
         geometry::Extruded,
@@ -314,6 +314,44 @@ mod test_ghost_focus_analyzer {
                 .count();
             assert_eq!(failed, 0, "{failed} peak fluences could not be estimated");
         });
+        Ok(())
+    }
+    /// The global ray propagation plot shows the ghosts of a lens that reflects light, and none of
+    /// a lens with an ideal antireflective coating, whose reflections carry no energy.
+    #[test]
+    fn the_global_plot_shows_no_reflections_without_energy() -> OpmResult<()> {
+        for (coating, shows_ghosts) in [
+            (CoatingType::IdealAR, false),
+            (CoatingConstantR::new(percent!(20.0))?.into(), true),
+        ] {
+            let mut scenery = NodeGroup::default();
+            let source = scenery.add_node(SourcePort::default())?;
+            let mut lens = Lens::default();
+            for face in [Extruded::FRONT, Extruded::REAR] {
+                lens.set_coating(face, &coating)?;
+            }
+            let lens = scenery.add_node(lens)?;
+            let detector = scenery.add_node(SpotDiagram::default())?;
+            scenery.connect_nodes(source, "output_1", lens, "input_1", millimeter!(50.0))?;
+            scenery.connect_nodes(lens, "output_1", detector, "input_1", millimeter!(50.0))?;
+            let mut config = GhostFocusConfig::default();
+            config.map_source(
+                source,
+                round_collimated_ray_builder(millimeter!(5.0), joule!(1.0), 1)?,
+            );
+            let analyzer = GhostFocusAnalyzer::new(config);
+            analyzer.analyze(&mut scenery)?;
+            let report = analyzer.report(&scenery)?;
+            let Proptype::GhostFocusHistory(history) =
+                report.node_reports()[0].properties().get("propagation")?
+            else {
+                panic!("the report starts with the global ray propagation");
+            };
+            let (beam, ghosts) = history.rays_pos_history.split_at(1);
+            assert_ne!(beam.iter().flatten().flatten().count(), 0, "{coating:?}");
+            let nr_of_ghosts = ghosts.iter().flatten().flatten().count();
+            assert_eq!(nr_of_ghosts != 0, shows_ghosts, "{coating:?}");
+        }
         Ok(())
     }
     /// A ghost focus analysis rebuilds the surfaces first, so it sees a component as its
