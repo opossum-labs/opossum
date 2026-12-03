@@ -194,8 +194,11 @@ mod test {
             Analyzer, AnalyzerType, GhostFocusConfig, energy::EnergyAnalyzer,
             ghostfocus::GhostFocusAnalyzer, raytrace::RayTracingAnalyzer,
         },
-        core_optics::{Alignable, PortType},
-        degree, joule,
+        coatings::CoatingConstantR,
+        core_optics::{Alignable, OpticNodeExt, PortType},
+        degree,
+        geometry::Extruded,
+        joule,
         light::{LightData, Rays, lightdata::energy_data_builder::EnergyDataBuilder},
         millimeter,
         nodes::{
@@ -204,6 +207,7 @@ mod test {
             test_helper::helper::*,
         },
         opm_document::OpmDocument,
+        percent,
         refractive_index::RefrIndexConst,
         utils::{geom_transformation::Isometry, test_helper::helper::reposition_in_vacuum},
     };
@@ -262,9 +266,9 @@ mod test {
             .cloned()
             .ok_or_else(|| OpossumError::Other("the meter recorded nothing".into()))
     }
-    /// What a model of `parts` delivers in every analysis: where each part was placed, and what
-    /// its meter, the last part, recorded in a ray trace, an energy flow and a ghost focus
-    /// analysis.
+    /// What a model of `parts` delivers in every analysis: where each part was placed, what its
+    /// meter, the last part, recorded in a ray trace and an energy flow, and the bundles a ghost
+    /// focus analysis collected (here only the beam, which ends at the meter).
     struct Outcome {
         placements: Vec<Isometry>,
         traced: LightData,
@@ -314,11 +318,12 @@ mod test {
         reposition_in_vacuum(&mut ghosted)?;
         GhostFocusAnalyzer::new(config).analyze(&mut ghosted)?;
 
+        let collected = ghosted.accumulated_rays().iter();
         Ok(Outcome {
             placements,
             traced: metered(&traced, meter)?,
             energy: metered(&flown, meter)?,
-            ghosts: metered(&ghosted, meter)?,
+            ghosts: LightData::GhostFocus(collected.flat_map(|b| b.values().cloned()).collect()),
         })
     }
     /// The rays in `light`, one bundle per entry.
@@ -389,6 +394,65 @@ mod test {
         ];
         let flat = outcome(&parts, &[false; 4])?;
         assert_same_outcome(&flat, &outcome(&parts, &[false, false, true, false])?);
+        Ok(())
+    }
+
+    /// The reflectivity of the front face of the plate the ghost test passes twice.
+    const PLATE_REFLECTIVITY: f64 = 0.1;
+    /// A plane-parallel plate whose front face reflects [`PLATE_REFLECTIVITY`], its rear face
+    /// nothing.
+    fn plate() -> OpmResult<OpticRef> {
+        let flat = millimeter!(f64::INFINITY);
+        let mut plate = Lens::new(
+            "plate",
+            flat,
+            flat,
+            millimeter!(5.0),
+            RefrIndexConst::new(1.5)?,
+        )?;
+        let coating = CoatingConstantR::new(percent!(PLATE_REFLECTIVITY * 100.0))?;
+        plate.set_coating(Extruded::FRONT, &coating.into())?;
+        Ok(OpticRef::new(Box::new(plate)))
+    }
+    /// The energy a ghost focus analysis of up to one bounce finds at each bounce level of a model
+    /// of `parts`, in J, from 1 J at the source.
+    fn ghost_energies(parts: &[OpticRef]) -> OpmResult<Vec<f64>> {
+        let (mut ghosted, source) = model(parts, &vec![false; parts.len()])?;
+        let mut config = GhostFocusConfig::default();
+        config.map_source(
+            source,
+            round_collimated_ray_builder(millimeter!(5.0), joule!(1.0), 3)?,
+        );
+        reposition_in_vacuum(&mut ghosted)?;
+        GhostFocusAnalyzer::new(config).analyze(&mut ghosted)?;
+        Ok(ghosted
+            .accumulated_rays()
+            .iter()
+            .map(|bundles| bundles.values().map(|rays| rays.total_energy().value).sum())
+            .collect())
+    }
+    /// A ghost reflected at a node waits for the next pass, also where an inverted reference
+    /// passes the node again, be it the node itself or a group holding it: the beam passes the
+    /// plate twice and leaves (`T·T`), then the reflections of both passes come back, `R` from the
+    /// way in and `T·R·T` from the way back.
+    #[test]
+    fn a_ghost_waits_for_the_next_pass_at_a_node_passed_twice() -> OpmResult<()> {
+        let (r, t) = (PLATE_REFLECTIVITY, 1.0 - PLATE_REFLECTIVITY);
+        for grouped in [false, true] {
+            let target = part(&plate()?, grouped)?;
+            let mut back = NodeReference::from_node(&target)?;
+            back.set_inverted(true)?;
+            let parts = [
+                target,
+                OpticRef::new(Box::new(ThinMirror::default())),
+                OpticRef::new(Box::new(back)),
+                OpticRef::new(Box::new(EnergyMeter::default())),
+            ];
+            let energies = ghost_energies(&parts)?;
+            assert_eq!(energies.len(), 2, "grouped: {grouped}");
+            assert_relative_eq!(energies[0], t * t, epsilon = 1e-9);
+            assert_relative_eq!(energies[1], r + t * r * t, epsilon = 1e-9);
+        }
         Ok(())
     }
 

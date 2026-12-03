@@ -178,7 +178,6 @@ impl AnalysisGhostFocus for ParaxialSurface {
             &lens,
             &mut rays_bundle,
             config,
-            false,
             ReflectedPart::Ghost,
         )?;
         let mut out_light_rays = LightRays::default();
@@ -210,7 +209,6 @@ impl AnalysisRayTrace for ParaxialSurface {
             &lens,
             &mut rays_bundle,
             config,
-            false,
             ReflectedPart::Ghost,
         )?;
         let mut light_result = LightResult::default();

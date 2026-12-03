@@ -3,6 +3,7 @@
 use super::{InvertGraphGuard, OpticGraph};
 use crate::{
     analyzers::{GhostFocusConfig, ghostfocus::AnalysisGhostFocus},
+    core_optics::PortType,
     error::OpmResult,
     light::{
         LightData, LightRays, Rays,
@@ -49,12 +50,23 @@ impl OpticGraph {
             if guard.is_stale_node(node_id)? {
                 warn!("graph contains stale (completely unconnected) node {node_info}. Skipping.");
             } else {
-                let incoming_edges = guard.take_incoming(
+                let mut incoming_edges = guard.take_incoming(
                     node_id,
                     &light_rays_to_light_result(current_bouncing_rays.clone()),
                 )?;
+                // Every surface is passed, also where no light arrives, so that the ghosts
+                // waiting there leave.
+                for port in guard.g[idx].ports().names(&PortType::Input) {
+                    incoming_edges
+                        .entry(port)
+                        .or_insert_with(|| LightData::GhostFocus(Vec::new()));
+                }
 
-                // Evaluate node or reference proxy using shared helper
+                // A ghost reflected in a pass through a reference waits for that reference.
+                let through_reference = guard.g[idx]
+                    .referenced_node_id()
+                    .map(|_| config.through_reference(node_id));
+                let config = through_reference.as_ref().unwrap_or(config);
                 let mut outgoing_edges = guard.evaluate_node_or_reference(idx, |node| {
                     AnalysisGhostFocus::analyze(
                         &mut **node,

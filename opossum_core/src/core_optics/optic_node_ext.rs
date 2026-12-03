@@ -205,7 +205,6 @@ pub trait OpticNodeExt {
     /// * `effect` - what the surface does to a ray that hits it.
     /// * `rays_bundle` - the bundles of the analysis.
     /// * `strategy` - the analysis.
-    /// * `backward` - whether the light runs through the node backward.
     /// * `part` - what the reflected part is to each bundle.
     ///
     /// # Errors
@@ -218,7 +217,6 @@ pub trait OpticNodeExt {
         effect: &dyn SurfaceEffect,
         rays_bundle: &mut Vec<Rays>,
         strategy: &dyn PropagationStrategy,
-        backward: bool,
         part: ReflectedPart,
     ) -> OpmResult<()>;
 
@@ -638,7 +636,6 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
         effect: &dyn SurfaceEffect,
         rays_bundle: &mut Vec<Rays>,
         strategy: &dyn PropagationStrategy,
-        backward: bool,
         part: ReflectedPart,
     ) -> OpmResult<()> {
         let uuid = self.node_attr().uuid();
@@ -649,8 +646,7 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
                 "Cannot find surface: \"{optic_surf_name}\" of node: \"{node_name}\""
             )));
         };
-        let lost =
-            geometry.propagate_rays(face, rays_bundle, effect, part, backward, uuid, strategy)?;
+        let lost = geometry.propagate_rays(face, rays_bundle, effect, part, uuid, strategy)?;
         self.warn_about_lost_light(optic_surf_name, &lost);
         Ok(())
     }
@@ -675,7 +671,6 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
                     &refraction,
                     &mut rays_bundle,
                     strategy,
-                    false,
                     ReflectedPart::Ghost,
                 )?;
                 let mut recorded = rays_bundle.clone();
@@ -690,7 +685,6 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
                     &refraction,
                     &mut rays_bundle,
                     strategy,
-                    false,
                     ReflectedPart::Ghost,
                 )?;
                 let mut recorded = rays_bundle.clone();
@@ -727,13 +721,11 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
                     "node '{node_name}': its medium holds no material to refract with"
                 ))
             })?;
-        let backward = self.inverted();
         self.pass_through_surface_generic(
             entry_surf_name,
             &Refraction(Some(&index_inside)),
             rays_bundle,
             strategy,
-            backward,
             ReflectedPart::Ghost,
         )?;
         if !strategy.is_positioning_run() {
@@ -756,7 +748,6 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
             &Refraction(Some(&strategy.ambient_refractive_index())),
             rays_bundle,
             strategy,
-            backward,
             ReflectedPart::Ghost,
         )
     }
@@ -1047,7 +1038,6 @@ mod test {
             &Refraction(None),
             &mut bundles,
             &RayTraceConfig::default(),
-            false,
             ReflectedPart::Ghost,
         )?;
         Ok(rays)

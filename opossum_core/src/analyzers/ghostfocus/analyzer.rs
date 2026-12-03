@@ -218,15 +218,17 @@ mod test_ghost_focus_analyzer {
     use crate::{
         analyzers::Analyzer,
         coatings::{CoatingConstantR, CoatingType},
-        core_optics::{hit_map::fluence_estimator::FluenceEstimator, optic_node::Alignable},
+        core_optics::{
+            OpticRef, hit_map::fluence_estimator::FluenceEstimator, optic_node::Alignable,
+        },
         degree,
-        geometry::Extruded,
+        geometry::{Extruded, SurfaceGeometry},
         joule,
         light::LightResult,
         millimeter,
         nodes::{
-            EnergyMeter, FluenceDetector, Lens, NodeGroup, SourcePort, SpotDiagram, ThinMirror,
-            round_collimated_ray_builder,
+            Dummy, EnergyMeter, FluenceDetector, IdealFilter, Lens, NodeGroup, ParaxialSurface,
+            SourcePort, SpotDiagram, ThinMirror, round_collimated_ray_builder,
             test_helper::helper::{
                 rays_at_meter, rays_recorded_by_meter, scenery_with_a_mirror_shrunk_behind_its_back,
             },
@@ -351,6 +353,46 @@ mod test_ghost_focus_analyzer {
             assert_ne!(beam.iter().flatten().flatten().count(), 0, "{coating:?}");
             let nr_of_ghosts = ghosts.iter().flatten().flatten().count();
             assert_eq!(nr_of_ghosts != 0, shows_ghosts, "{coating:?}");
+        }
+        Ok(())
+    }
+    /// A coated single surface sends its ghost back like the faces of a lens do: an ideal lens, a
+    /// filter, a detector and a dummy reflecting 10 % pass 90 % on and send 10 % back.
+    #[test]
+    fn a_coated_single_surface_sends_its_ghost_back() -> OpmResult<()> {
+        let coating: CoatingType = CoatingConstantR::new(percent!(10.0))?.into();
+        let mut nodes = [
+            OpticRef::new(Box::new(ParaxialSurface::new("lens", millimeter!(500.0))?)),
+            OpticRef::new(Box::new(IdealFilter::default())),
+            OpticRef::new(Box::new(SpotDiagram::default())),
+            OpticRef::new(Box::new(Dummy::default())),
+        ];
+        for node in &mut nodes {
+            node.set_coating(SurfaceGeometry::FACE, &coating)?;
+        }
+        for node in nodes {
+            let node_type = node.node_type().to_string();
+            let mut scenery = NodeGroup::default();
+            let source = scenery.add_node(SourcePort::default())?;
+            let node = scenery.add_node_ref(node)?;
+            let meter = scenery.add_node(EnergyMeter::default())?;
+            scenery.connect_nodes(source, "output_1", node, "input_1", millimeter!(50.0))?;
+            scenery.connect_nodes(node, "output_1", meter, "input_1", millimeter!(50.0))?;
+            let mut config = GhostFocusConfig::default();
+            config.map_source(
+                source,
+                round_collimated_ray_builder(millimeter!(5.0), joule!(1.0), 3)?,
+            );
+            reposition_in_vacuum(&mut scenery)?;
+            GhostFocusAnalyzer::new(config).analyze(&mut scenery)?;
+            let energies = scenery
+                .accumulated_rays()
+                .iter()
+                .map(|bundles| bundles.values().map(|rays| rays.total_energy().value).sum())
+                .collect::<Vec<f64>>();
+            assert_eq!(energies.len(), 2, "{node_type}: {energies:?}");
+            approx::assert_relative_eq!(energies[0], 0.9, epsilon = 1e-9);
+            approx::assert_relative_eq!(energies[1], 0.1, epsilon = 1e-9);
         }
         Ok(())
     }

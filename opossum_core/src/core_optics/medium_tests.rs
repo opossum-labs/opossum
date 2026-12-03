@@ -632,6 +632,8 @@ fn ghost_energies_per_bounce(
 ///   the ghost that entered, reflected off the rear face and came back out (`T·G·R·G·T`)
 /// - **bounce 2** - that ghost reflected once more off the front face from inside and sent
 ///   forward again: `T·G·R·G·R·G·T`
+/// - **bounce 3** - reflected once more off the rear face and sent back: `T·G·R·G·R·G·R·G·T`.
+///   A ghost of an earlier pass does not come back: every ghost runs exactly once.
 ///
 /// The same formulas with `G = 1` describe the passive head, which is checked first: it pins
 /// down the reflection bookkeeping itself, so the pumped run can only differ by the gain.
@@ -646,23 +648,25 @@ fn ghost_reflections_are_amplified_on_every_pass_through_the_medium() -> OpmResu
         let front_face_reflection = r;
         let ghost_off_the_rear_face = t * g * r * g * t;
         let ghost_reflected_once_more = t * g * r * g * r * g * t;
+        let ghost_reflected_twice_more = t * g * r * g * r * g * r * g * t;
         [
             straight_through,
             front_face_reflection + ghost_off_the_rear_face,
             ghost_reflected_once_more,
+            ghost_reflected_twice_more,
         ]
     };
     for gain in [1.0, 2.0, 3.0] {
         let measured = ghost_energies_per_bounce(
             GainModel::Const(ConstGain::new(gain)?),
             PumpSource::Unpumped,
-            2,
+            3,
         )?;
         let expected = expected_energies(gain);
         assert_eq!(
             measured.len(),
             expected.len(),
-            "expected one energy per bounce level up to the second"
+            "expected one energy per bounce level up to the third"
         );
         for (bounce, (measured, expected)) in measured.iter().zip(expected.iter()).enumerate() {
             assert_relative_eq!(measured, expected, epsilon = 1e-9);
