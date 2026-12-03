@@ -158,7 +158,8 @@ impl OpticSurface {
 
     /// Evaluate the fluence of a given ray bundle on this surface: its fluence map of 101 × 101
     /// points. If the peak of the map surpasses the lidt, store the map with the critical fluence
-    /// parameters in the hitmap.
+    /// parameters in the hitmap. A surface with an infinite lidt cannot be damaged, so no map is
+    /// computed for it.
     ///
     /// # Errors
     ///
@@ -169,6 +170,9 @@ impl OpticSurface {
         rays: &Rays,
         estimator: &FluenceEstimator,
     ) -> OpmResult<()> {
+        if self.lidt.is_infinite() {
+            return Ok(());
+        }
         if let Some(rays_hit_map) = self.get_rays_hit_map(rays.bounce_lvl(), rays.uuid()) {
             match rays_hit_map.calc_fluence_map((101, 101), estimator, None, None) {
                 Ok(map) if map.peak() > self.lidt => {
@@ -281,6 +285,37 @@ mod test {
         os.store_ghost(&[], ghost);
         os.clear_ghosts();
         assert!(os.take_ghosts(&[]).is_empty());
+        Ok(())
+    }
+    /// A surface that cannot be damaged computes no fluence map, one with a finite LIDT does: a
+    /// bundle without ray tubes, whose Voronoi map fails with a warning, passes the first silently.
+    #[test]
+    fn a_surface_with_an_infinite_lidt_computes_no_map() -> OpmResult<()> {
+        let rays = rays_along_z_from(
+            &[
+                meter!(0.0, 0.0, 0.0),
+                meter!(1.0, 0.0, 0.0),
+                meter!(0.0, 1.0, 0.0),
+            ],
+            nanometer!(1000.0),
+        )?;
+        for (lidt, failed_maps) in [(J_per_cm2!(f64::INFINITY), 0), (J_per_cm2!(1.0), 1)] {
+            let mut os = OpticSurface::from(plane());
+            os.set_lidt(lidt)?;
+            for ray in &rays {
+                let hit = HitPoint::new(ray.position(), ray.energy())?;
+                os.add_to_hit_map(hit, rays.bounce_lvl(), rays.uuid(), None)?;
+            }
+            testing_logger::setup();
+            os.evaluate_fluence_of_ray_bundle(&rays, &FluenceEstimator::Voronoi)?;
+            testing_logger::validate(|logs| {
+                let failed = logs
+                    .iter()
+                    .filter(|log| log.body.contains("Could not estimate maximum fluence"))
+                    .count();
+                assert_eq!(failed, failed_maps, "LIDT {lidt:?}");
+            });
+        }
         Ok(())
     }
     /// A bundle whose map peaks above the LIDT of the surface leaves its map there as a critical
