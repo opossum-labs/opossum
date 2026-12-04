@@ -195,7 +195,7 @@ mod test {
         assert_eq!(arrived.ray_history_len(), ray.ray_history_len() + 1);
         assert_eq!(arrived.direction(), ray.direction());
         assert_eq!(arrived.energy(), ray.energy());
-        assert!(node.surfaces_with_hits().is_empty());
+        assert_eq!(node.surfaces_with_hits(), Vec::new());
         Ok(())
     }
 }
