@@ -557,8 +557,7 @@ mod test_ghost_analysis_nested_groups_inversion {
     }
     /// A group takes the light of each of its inputs, also at the input node that comes second:
     /// the two arms of a beam splitter enter a group of two dummies, each with an output of its
-    /// own. The reflected arm passes a dummy on its way, so that each input has a predecessor of
-    /// its own.
+    /// own.
     #[test]
     fn a_group_takes_the_light_of_each_of_its_inputs() -> OpmResult<()> {
         let mut group = NodeGroup::new("two arms");
@@ -571,7 +570,6 @@ mod test_ghost_analysis_nested_groups_inversion {
         let mut scenery = NodeGroup::default();
         let source = scenery.add_node(SourcePort::default())?;
         let beam_splitter = scenery.add_node(splitter()?)?;
-        let detour = scenery.add_node(Dummy::new("detour"))?;
         let group = scenery.add_node(group)?;
         let transmitted = scenery.add_node(EnergyMeter::default())?;
         let reflected = scenery.add_node(EnergyMeter::default())?;
@@ -587,11 +585,10 @@ mod test_ghost_analysis_nested_groups_inversion {
         scenery.connect_nodes(
             beam_splitter,
             "out2_trans2_refl1",
-            detour,
-            "input_1",
+            group,
+            "input_2",
             distance,
         )?;
-        scenery.connect_nodes(detour, "output_1", group, "input_2", distance)?;
         scenery.connect_nodes(group, "output_1", transmitted, "input_1", distance)?;
         scenery.connect_nodes(group, "output_2", reflected, "input_1", distance)?;
         analyze_the_beam(&mut scenery, source)?;
