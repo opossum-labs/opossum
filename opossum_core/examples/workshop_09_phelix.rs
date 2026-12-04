@@ -17,8 +17,9 @@
 //! 8. Energy meter for the output energy
 //!
 //! Each of the 12 disks amplifies by the same constant factor, which makes a gain of 100 in the
-//! double pass. Each face of the two large lenses reflects 1 % of the light, and every surface has
-//! a damage threshold of 2 J/cm², so that a ghost focus analysis finds the surfaces at risk.
+//! double pass. Each face of the two large lenses reflects 1 % of the light, and every surface of
+//! a component has a damage threshold of 2 J/cm², so that a ghost focus analysis finds the surfaces
+//! at risk. The source is no component: it is not checked against a damage threshold.
 //!
 //! Distances between connected components are specified in millimeters.
 //!
@@ -78,8 +79,7 @@ fn main() -> OpmResult<()> {
     // Create the top-level optical system container
     let mut scenery = NodeGroup::new("PHELIX MainAmp");
     // Add source node used for diagnostic ray injection
-    let src = SourcePort::new("incoming rays DM").with_lidt(J_per_cm2!(DAMAGE_THRESHOLD))?;
-    let i_src = scenery.add_node(src)?;
+    let i_src = scenery.add_node(SourcePort::new("incoming rays DM"))?;
 
     // Constant refractive-index material
     let laser_disk_material: Material = RefrIndexConst::new(1.5)?.into();

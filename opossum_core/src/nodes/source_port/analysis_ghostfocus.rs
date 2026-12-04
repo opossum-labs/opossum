@@ -1,11 +1,13 @@
 use crate::{
     analyzers::ghostfocus::AnalysisGhostFocus,
-    core_optics::{NodeAttrExt, node_attr::HasNodeAttr},
+    core_optics::{NodeAttrExt, OpticNodeExt, node_attr::HasNodeAttr},
     error::OpmResult,
     light::{LightRays, Rays},
     nodes::SourcePort,
     prelude::GhostFocusConfig,
 };
+use num_traits::Zero;
+use uom::si::f64::Length;
 
 impl AnalysisGhostFocus for SourcePort {
     fn analyze(
@@ -16,9 +18,23 @@ impl AnalysisGhostFocus for SourcePort {
         bounce_lvl: usize,
     ) -> OpmResult<LightRays> {
         let rays = if self.inverted() {
-            // In backward passes, forward returning ghost rays so they are recorded in the accumulated rays.
-            // If no rays bounced back to the source port, do not error - simply treat it as an empty bundle.
-            incoming_data.get("output_1").cloned().unwrap_or_default()
+            // Light running back ends on the plane of the source. The source is no optical
+            // component: it sends back no ghost and records no hit.
+            let mut bundles = incoming_data.get("output_1").cloned().unwrap_or_default();
+            let face = self.face_of_port("output_1")?;
+            let geometry = self.node_attr().runtime_geometry();
+            if let Some(plane) = geometry.and_then(|geometry| geometry.face(face)) {
+                for ray in bundles.iter_mut().flat_map(Rays::iter_mut) {
+                    if let Some((hit, _)) = plane.intersect(ray).filter(|_| ray.valid()) {
+                        let (to_hit, along) = (hit - ray.position(), ray.direction());
+                        let distance = to_hit.x * along.x + to_hit.y * along.y + to_hit.z * along.z;
+                        if distance > Length::zero() {
+                            ray.propagate(distance)?;
+                        }
+                    }
+                }
+            }
+            bundles
         } else if bounce_lvl == 0 {
             // First pass: generate initial rays from RayDataBuilder in GhostFocusConfig
             match self.light_or_warn(config.get_source(&self.node_attr().uuid())) {
@@ -51,6 +67,9 @@ mod test {
         nodes::round_collimated_ray_builder,
         prelude::RayDataSource,
     };
+    use approx::assert_abs_diff_eq;
+    use nalgebra::{Point3, Vector3};
+    use uom::si::length::millimeter;
 
     /// A source spans ray tubes where its ghost focus analysis needs them, and only there. Raw
     /// rays span them too.
@@ -142,6 +161,41 @@ mod test {
         )?;
 
         assert_eq!(output.get("output_1"), Some(&vec![rays]));
+        Ok(())
+    }
+    /// A ray returning to the source ends on its plane, its direction and energy unchanged; the
+    /// source records no hit.
+    #[test]
+    fn a_returning_ray_ends_on_the_plane_of_the_source() -> OpmResult<()> {
+        let mut node = SourcePort::default();
+        node.set_inverted(true)?;
+        let ray = Ray::new(
+            millimeter!(0.0, 1.0, 10.0),
+            Vector3::new(0.0, 0.1, -1.0),
+            nanometer!(1064.0),
+            joule!(1.0),
+        )?;
+        let output = AnalysisGhostFocus::analyze(
+            &mut node,
+            LightRays::from([("output_1".into(), vec![Rays::from(ray.clone())])]),
+            &GhostFocusConfig::default(),
+            &mut Vec::new(),
+            1,
+        )?;
+        let arrived = output
+            .get("output_1")
+            .and_then(|bundles| bundles.first())
+            .and_then(|bundle| bundle.iter().next())
+            .expect("the ray at the output port");
+        // 10 mm towards the plane at a slope of 0.1 it rises from 1 mm to 2 mm
+        let at = arrived
+            .position()
+            .map(|coordinate| coordinate.get::<millimeter>());
+        assert_abs_diff_eq!(at, Point3::new(0.0, 2.0, 0.0), epsilon = 1e-9);
+        assert_eq!(arrived.ray_history_len(), ray.ray_history_len() + 1);
+        assert_eq!(arrived.direction(), ray.direction());
+        assert_eq!(arrived.energy(), ray.energy());
+        assert!(node.surfaces_with_hits().is_empty());
         Ok(())
     }
 }

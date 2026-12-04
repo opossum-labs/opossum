@@ -6,6 +6,8 @@
 
 The Source Port marks where light enters the optical system. What light enters there is not defined by the Source Port itself but by each Analyzer; where the setup stands is defined by the Source Port alone.
 
+The Source Port is no optical component. In a ghost focus analysis, light running back to it ends on its plane, so the plot shows its way up to the source; the Source Port sends back no ghosts and is not checked against a damage threshold.
+
 ## Ports
 
 `input_1`
