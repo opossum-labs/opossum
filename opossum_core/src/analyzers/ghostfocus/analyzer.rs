@@ -784,10 +784,12 @@ mod test_ghost_analysis_nested_groups_inversion {
                 else {
                     panic!("a critical fluence report shows the path of its light");
                 };
-                let bounces = origin.matches("bounce").count();
-                for bounce in 0..=bounces {
-                    let paths = history.rays_pos_history[bounce].iter().flatten();
-                    assert_ne!(paths.count(), 0, "{node}: {origin}, bounce {bounce}");
+                // the beam and one level per bounce named in the origin
+                let levels = origin.matches("bounce").count() + 1;
+                assert!(history.rays_pos_history.len() >= levels, "{node}: {origin}");
+                for (bounce, paths) in history.rays_pos_history.iter().take(levels).enumerate() {
+                    let paths = paths.iter().flatten().count();
+                    assert_ne!(paths, 0, "{node}: {origin}, bounce {bounce}");
                 }
                 origins.push(origin.as_str());
             }

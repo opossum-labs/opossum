@@ -279,13 +279,14 @@ mod test {
             joule!(1.0),
         )?);
         let reference = Uuid::new_v4();
+        let none = Vec::<Rays>::new();
         os.store_ghost(&[reference], ghost.clone());
-        assert!(os.take_ghosts(&[]).is_empty());
+        assert_eq!(os.take_ghosts(&[]), none);
         assert_eq!(os.take_ghosts(&[reference]), vec![ghost.clone()]);
-        assert!(os.take_ghosts(&[reference]).is_empty());
+        assert_eq!(os.take_ghosts(&[reference]), none);
         os.store_ghost(&[], ghost);
         os.clear_ghosts();
-        assert!(os.take_ghosts(&[]).is_empty());
+        assert_eq!(os.take_ghosts(&[]), none);
         Ok(())
     }
     /// A surface that cannot be damaged computes no fluence map, one with a finite LIDT does: a

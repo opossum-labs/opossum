@@ -451,7 +451,9 @@ mod test {
             let energies = ghost_energies(&parts)?;
             assert_eq!(energies.len(), 2, "grouped: {grouped}");
             assert_relative_eq!(energies[0], t * t, epsilon = 1e-9);
-            assert_relative_eq!(energies[1], r + t * r * t, epsilon = 1e-9);
+            let way_in = r;
+            let way_back = t * r * t;
+            assert_relative_eq!(energies[1], way_in + way_back, epsilon = 1e-9);
         }
         Ok(())
     }
