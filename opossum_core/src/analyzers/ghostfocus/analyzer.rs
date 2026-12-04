@@ -149,13 +149,15 @@ impl Analyzer for GhostFocusAnalyzer {
                 scenery.set_inverted(true)?;
                 info!("Analyzing pass {bounce} (backward) ...");
             }
-            AnalysisGhostFocus::analyze(
+            // What leaves the scenery at an output port of its own ends there as well.
+            let leaving = AnalysisGhostFocus::analyze(
                 scenery,
                 LightRays::default(),
                 &config,
                 &mut ray_collection,
                 bounce,
             )?;
+            ray_collection.extend(leaving.into_values().flatten());
             scenery.set_inverted(false)?;
             scenery.clear_edges();
             for rays in &ray_collection {
@@ -478,22 +480,143 @@ mod test_ghost_analysis_nested_groups_inversion {
             Analyzer,
             ghostfocus::{GhostFocusAnalyzer, config::GhostFocusConfig},
         },
-        coatings::CoatingConstantR,
+        coatings::{CoatingConstantR, SplittingConfigBuilder},
         core_optics::{NodeAttrExt, OpticNodeExt, node_attr::HasNodeAttr},
         distributions::{position::Hexapolar, spectral::LaserLines},
-        error::OpmResult,
+        error::{OpmResult, OpossumError},
         geometry::Extruded,
         joule,
         light::lightdata::ray_data_builder::RayDataBuilder,
         millimeter, nanometer,
-        nodes::{Dummy, Lens, NodeGroup, SourcePort, round_collimated_ray_builder},
+        nodes::{
+            BeamSplitter, Dummy, EnergyMeter, Lens, NodeGroup, SourcePort,
+            round_collimated_ray_builder,
+        },
         percent,
         prelude::{AnalyzerType, CollimatedSrc, OpmDocument, RayDataSource, RefrIndexConst},
         properties::{Proptype, proptype::format_value_with_prefix},
         radian,
+        utils::test_helper::helper::reposition_in_vacuum,
     };
-    use uom::si::radiant_exposure::joule_per_square_centimeter;
+    use approx::assert_relative_eq;
+    use uom::si::{energy::joule, radiant_exposure::joule_per_square_centimeter};
     use uuid::Uuid;
+
+    /// A beam splitter transmitting 70 % of the light.
+    fn splitter() -> OpmResult<BeamSplitter> {
+        BeamSplitter::new("splitter", &SplittingConfigBuilder::FixedRatio(0.7))
+    }
+    /// Runs a ghost focus analysis of the beam alone, 1 J from `source`.
+    fn analyze_the_beam(scenery: &mut NodeGroup, source: Uuid) -> OpmResult<()> {
+        let mut config = GhostFocusConfig::default();
+        config.set_max_bounces(0);
+        config.map_source(
+            source,
+            round_collimated_ray_builder(millimeter!(5.0), joule!(1.0), 3)?,
+        );
+        reposition_in_vacuum(scenery)?;
+        GhostFocusAnalyzer::new(config).analyze(scenery)
+    }
+    /// The energy the energy meter `meter` of `scenery` measured, in J.
+    fn metered(scenery: &NodeGroup, meter: Uuid) -> OpmResult<f64> {
+        let node = scenery.node(meter)?;
+        let meter = node
+            .as_any()
+            .downcast_ref::<EnergyMeter>()
+            .ok_or_else(|| OpossumError::Other("no energy meter".into()))?;
+        Ok(meter
+            .get_energy()
+            .map_or(0.0, |energy| energy.get::<joule>()))
+    }
+    /// A group hands on the light of its output also when a node inside comes after the output
+    /// node: here a detector on the reflected arm of a beam splitter whose transmitted arm leaves
+    /// the group.
+    #[test]
+    fn a_group_hands_on_its_output_when_a_node_follows_the_output_node() -> OpmResult<()> {
+        let mut group = NodeGroup::new("pick-off");
+        let beam_splitter = group.add_node(splitter()?)?;
+        let pick_off = group.add_node(EnergyMeter::default())?;
+        group.connect_nodes(
+            beam_splitter,
+            "out2_trans2_refl1",
+            pick_off,
+            "input_1",
+            millimeter!(50.0),
+        )?;
+        group.map_input_port(beam_splitter, "input_1", "input_1")?;
+        group.map_output_port(beam_splitter, "out1_trans1_refl2", "output_1")?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let group = scenery.add_node(group)?;
+        let meter = scenery.add_node(EnergyMeter::default())?;
+        scenery.connect_nodes(source, "output_1", group, "input_1", millimeter!(50.0))?;
+        scenery.connect_nodes(group, "output_1", meter, "input_1", millimeter!(50.0))?;
+        analyze_the_beam(&mut scenery, source)?;
+        assert_relative_eq!(metered(&scenery, meter)?, 0.7, epsilon = 1e-9);
+        Ok(())
+    }
+    /// A group takes the light of each of its inputs, also at the input node that comes second:
+    /// the two arms of a beam splitter enter a group of two dummies, each with an output of its
+    /// own. The reflected arm passes a dummy on its way, so that each input has a predecessor of
+    /// its own.
+    #[test]
+    fn a_group_takes_the_light_of_each_of_its_inputs() -> OpmResult<()> {
+        let mut group = NodeGroup::new("two arms");
+        let first = group.add_node(Dummy::new("first"))?;
+        let second = group.add_node(Dummy::new("second"))?;
+        group.map_input_port(first, "input_1", "input_1")?;
+        group.map_input_port(second, "input_1", "input_2")?;
+        group.map_output_port(first, "output_1", "output_1")?;
+        group.map_output_port(second, "output_1", "output_2")?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let beam_splitter = scenery.add_node(splitter()?)?;
+        let detour = scenery.add_node(Dummy::new("detour"))?;
+        let group = scenery.add_node(group)?;
+        let transmitted = scenery.add_node(EnergyMeter::default())?;
+        let reflected = scenery.add_node(EnergyMeter::default())?;
+        let distance = millimeter!(50.0);
+        scenery.connect_nodes(source, "output_1", beam_splitter, "input_1", distance)?;
+        scenery.connect_nodes(
+            beam_splitter,
+            "out1_trans1_refl2",
+            group,
+            "input_1",
+            distance,
+        )?;
+        scenery.connect_nodes(
+            beam_splitter,
+            "out2_trans2_refl1",
+            detour,
+            "input_1",
+            distance,
+        )?;
+        scenery.connect_nodes(detour, "output_1", group, "input_2", distance)?;
+        scenery.connect_nodes(group, "output_1", transmitted, "input_1", distance)?;
+        scenery.connect_nodes(group, "output_2", reflected, "input_1", distance)?;
+        analyze_the_beam(&mut scenery, source)?;
+        assert_relative_eq!(metered(&scenery, transmitted)?, 0.7, epsilon = 1e-9);
+        assert_relative_eq!(metered(&scenery, reflected)?, 0.3, epsilon = 1e-9);
+        Ok(())
+    }
+    /// Light that leaves the scenery at an output port of its own ends there and is collected.
+    #[test]
+    fn light_leaving_the_scenery_at_an_output_port_is_collected() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let dummy = scenery.add_node(Dummy::default())?;
+        scenery.connect_nodes(source, "output_1", dummy, "input_1", millimeter!(50.0))?;
+        scenery.map_output_port(dummy, "output_1", "output_1")?;
+        analyze_the_beam(&mut scenery, source)?;
+        let collected = scenery
+            .accumulated_rays()
+            .iter()
+            .flat_map(|bundles| bundles.values())
+            .map(|rays| rays.total_energy().get::<joule>())
+            .sum::<f64>();
+        assert_relative_eq!(collected, 1.0, epsilon = 1e-9);
+        Ok(())
+    }
 
     fn create_doc(bounces: usize) -> OpmResult<OpmDocument> {
         let mut scenery = NodeGroup::new("Ghost focus nested group test");
