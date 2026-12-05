@@ -497,6 +497,7 @@ mod test_ghost_analysis_nested_groups_inversion {
         prelude::{AnalyzerType, CollimatedSrc, OpmDocument, RayDataSource, RefrIndexConst},
         properties::{Proptype, proptype::format_value_with_prefix},
         radian,
+        reporting::node_report::NodeReport,
         utils::test_helper::helper::reposition_in_vacuum,
     };
     use approx::assert_relative_eq;
@@ -580,7 +581,7 @@ mod test_ghost_analysis_nested_groups_inversion {
             .node_reports()
             .iter()
             .filter(|node_report| node_report.node_type() == "surface")
-            .map(|node_report| node_report.name())
+            .map(NodeReport::name)
             .collect::<Vec<_>>();
         for stage in ["Amp 1", "Amp 2"] {
             let node = format!("of node '{stage} / disk A'");

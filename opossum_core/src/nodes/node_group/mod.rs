@@ -306,11 +306,14 @@ impl NodeGroup {
             self.graph
                 .g
                 .node_weights()
-                .find_map(|node| match node.as_any().downcast_ref::<Self>() {
-                    Some(group) => group.get_node_hierarchy_bottom_up(node_id).ok(),
-                    None => {
-                        (node.uuid() == node_id).then(|| vec![(node_id, node.name().to_string())])
-                    }
+                .find_map(|node| {
+                    node.as_any().downcast_ref::<Self>().map_or_else(
+                        || {
+                            (node.uuid() == node_id)
+                                .then(|| vec![(node_id, node.name().to_string())])
+                        },
+                        |group| group.get_node_hierarchy_bottom_up(node_id).ok(),
+                    )
                 })
                 .ok_or_else(|| {
                     OpossumError::OpticScenery("node with given uuid does not exist".into())
