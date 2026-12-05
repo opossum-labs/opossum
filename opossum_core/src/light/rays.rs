@@ -111,8 +111,9 @@ impl ReflectedPart {
     }
     /// Links the bundle of reflected parts to the bundle the rays came in with.
     ///
-    /// A ghost branches off the incoming bundle at its current position, the intended beam of a
-    /// reflection continues it, and a second beam of a beam splitter is a bundle of its own.
+    /// A ghost branches off the incoming bundle at its current position. The intended beam of a
+    /// reflection continues it. A second beam of a beam splitter is a bundle of its own that
+    /// came from where the incoming one came from: both parts carry their full position history.
     ///
     /// # Arguments
     ///
@@ -126,17 +127,9 @@ impl ReflectedPart {
             }
             Self::Main => {
                 reflected.set_uuid(incoming.uuid);
-                if let Some(node_origin) = incoming.node_origin {
-                    reflected.set_node_origin_uuid(node_origin);
-                }
-                if let Some(parent_id) = incoming.parent_id {
-                    reflected.set_parent_uuid(parent_id);
-                    reflected.set_parent_node_split_idx(incoming.parent_pos_split_idx);
-                }
+                reflected.take_origin_of(incoming);
             }
-            // Both parts carry their full position history, so the reflected bundle is an
-            // independent bundle rather than a branch continuing its parent's history.
-            Self::Branch => {}
+            Self::Branch => reflected.take_origin_of(incoming),
         }
     }
 }
@@ -1112,11 +1105,24 @@ impl Rays {
     }
     /// Merge two ray bundles.
     ///
-    /// This function simply adds the given rays to the existing ray bundle.
+    /// This function adds the given rays to the existing ray bundle. An empty bundle has no light
+    /// of its own to continue, so it takes over the given bundle: its id and where it came from.
     pub fn merge(&mut self, rays: &Self) {
+        if self.ray_bundle.is_empty() {
+            self.clone_from(rays);
+            return;
+        }
         for ray in &rays.ray_bundle {
             self.add_ray(ray.clone());
         }
+    }
+    /// Takes over where `other` came from: the node it originates from and its parent bundle,
+    /// with the position in the history of the parent it split off at. A ghost focus report
+    /// follows this chain back to the source.
+    const fn take_origin_of(&mut self, other: &Self) {
+        self.node_origin = other.node_origin;
+        self.parent_id = other.parent_id;
+        self.parent_pos_split_idx = other.parent_pos_split_idx;
     }
     /// Split an existing ray bundle into multiple ray bundles corresponding to their wavelength
     ///
@@ -2002,6 +2008,26 @@ mod test {
             2.4,
             epsilon = 10.0 * f64::EPSILON
         );
+        Ok(())
+    }
+    /// An empty bundle takes over the bundle merged into it, where it came from included; a bundle
+    /// with rays keeps its own and only adds the rays.
+    #[test]
+    fn an_empty_bundle_takes_over_the_bundle_merged_into_it() -> OpmResult<()> {
+        let ray = Ray::new_collimated(Point3::origin(), nanometer!(1053.0), joule!(1.0))?;
+        let mut merged = Rays::from(ray.clone());
+        merged.set_node_origin_uuid(Uuid::new_v4());
+        merged.set_parent_uuid(Uuid::new_v4());
+        merged.set_parent_node_split_idx(3);
+        let mut empty = Rays::default();
+        empty.merge(&merged);
+        assert_eq!(empty, merged);
+        let mut kept = Rays::from(ray);
+        let own = kept.clone();
+        kept.merge(&merged);
+        assert_eq!(kept.uuid(), own.uuid());
+        assert_eq!(kept.node_origin(), own.node_origin());
+        assert_eq!(kept.nr_of_rays(false), 2);
         Ok(())
     }
 

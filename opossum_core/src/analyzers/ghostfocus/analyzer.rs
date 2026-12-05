@@ -506,8 +506,9 @@ mod test_ghost_analysis_nested_groups_inversion {
     fn splitter() -> OpmResult<BeamSplitter> {
         BeamSplitter::new("splitter", &SplittingConfigBuilder::FixedRatio(0.7))
     }
-    /// Runs a ghost focus analysis of the beam alone, 1 J from `source`.
-    fn analyze_the_beam(scenery: &mut NodeGroup, source: Uuid) -> OpmResult<()> {
+    /// Runs a ghost focus analysis of the beam alone, 1 J from `source`, and returns the analyzer
+    /// for its report.
+    fn analyze_the_beam(scenery: &mut NodeGroup, source: Uuid) -> OpmResult<GhostFocusAnalyzer> {
         let mut config = GhostFocusConfig::default();
         config.set_max_bounces(0);
         config.map_source(
@@ -515,7 +516,42 @@ mod test_ghost_analysis_nested_groups_inversion {
             round_collimated_ray_builder(millimeter!(5.0), joule!(1.0), 3)?,
         );
         reposition_in_vacuum(scenery)?;
-        GhostFocusAnalyzer::new(config).analyze(scenery)
+        let analyzer = GhostFocusAnalyzer::new(config);
+        analyzer.analyze(scenery)?;
+        Ok(analyzer)
+    }
+    /// A critical fluence on the reflected arm of a beam splitter names the source as its origin:
+    /// the reflection there is intended, the light came from the source.
+    #[test]
+    fn a_critical_fluence_behind_a_beam_splitter_names_the_source() -> OpmResult<()> {
+        let mut fragile = Lens::default();
+        fragile.node_attr_mut().set_name("fragile");
+        fragile.set_lidt(Extruded::FRONT, J_per_cm2!(1e-9))?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::new("laser"))?;
+        let beam_splitter = scenery.add_node(splitter()?)?;
+        let fragile = scenery.add_node(fragile)?;
+        let distance = millimeter!(50.0);
+        scenery.connect_nodes(source, "output_1", beam_splitter, "input_1", distance)?;
+        scenery.connect_nodes(
+            beam_splitter,
+            "out2_trans2_refl1",
+            fragile,
+            "input_1",
+            distance,
+        )?;
+        let report = analyze_the_beam(&mut scenery, source)?.report(&scenery)?;
+        let mut origins = Vec::new();
+        for node_report in report.node_reports() {
+            if node_report.name().ends_with("of node 'fragile'") {
+                let Proptype::String(origin) = node_report.properties().get("Origin")? else {
+                    panic!("a critical fluence report names its origin");
+                };
+                origins.push(origin.clone());
+            }
+        }
+        assert_eq!(origins, ["source 'laser'"]);
+        Ok(())
     }
     /// The energy the energy meter `meter` of `scenery` measured, in J.
     fn metered(scenery: &NodeGroup, meter: Uuid) -> OpmResult<f64> {

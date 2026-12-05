@@ -1628,6 +1628,23 @@ mod test {
         assert!(reflected.parent_id().is_none());
         Ok(())
     }
+    /// The second beam of a beam splitter is a bundle of its own that came from where the
+    /// incoming one came from: the reflection is intended, so origin and parent stay.
+    #[test]
+    fn a_second_beam_keeps_where_the_bundle_came_from() -> OpmResult<()> {
+        let mut rays = Rays::from(collimated_ray_along_z(nanometer!(1000.0))?);
+        let (node_uuid, parent_uuid) = (Uuid::new_v4(), Uuid::new_v4());
+        rays.set_node_origin_uuid(node_uuid);
+        rays.set_parent_uuid(parent_uuid);
+        rays.set_parent_node_split_idx(10);
+        let mut plane = tilted_splitting_plane()?;
+        let (reflected, _) = split(&mut plane, &mut rays, &SplittingConfig::Ratio(0.6))?;
+        assert_eq!(reflected.node_origin(), &Some(node_uuid));
+        assert_eq!(reflected.parent_id(), Some(parent_uuid));
+        assert_eq!(*reflected.parent_pos_split_idx(), 10);
+        assert_ne!(reflected.uuid(), rays.uuid());
+        Ok(())
+    }
     /// A short pass transmitting below 1000 nm, defined from 500 nm to 1500 nm.
     fn short_pass() -> OpmResult<EdgeFilter> {
         EdgeFilter::new(
