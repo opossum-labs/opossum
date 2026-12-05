@@ -82,7 +82,9 @@ The following analyzers are implemented:
     The report shows the paths of the rays in a global ray propagation plot, colored by the number of reflections, and for each critical
     fluence the paths that lead to it. These plots show the setup from above, projected onto the xz plane. A reflection without energy,
     such as that of an ideal antireflective coating, is not followed and does not show in the plots. Each critical fluence also names its
-    origin: the source and every reflection on the way, e.g. `source 'laser', bounce 1 at node 'lens'`, also inside groups.
+    origin: the source and every reflection on the way, e.g. `source 'laser', bounce 1 at node 'lens'`. A component inside a group is
+    named by its path through the groups, e.g. `Amps / Amp 3 / disk A`, both in the title of a critical fluence and in its origin, so
+    components of the same name in different groups are told apart.
 
     A ghost runs back the way its light came. A component that light passes twice, once more through a [reference](nodes/reference_node.md),
     keeps the ghosts of both passages apart: each runs back along its own way.
