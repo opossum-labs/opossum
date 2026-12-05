@@ -320,7 +320,8 @@ impl Geometry {
     /// parts is the intended beam is recorded on both (see [`ReflectedPart`]). The coating of the
     /// surface is built once for the whole bundle. A ray in a bore passes untouched, whatever the
     /// missed surface strategy, unless the effect acts there as well (see
-    /// [`SurfaceEffect::acts_in_bores`]).
+    /// [`SurfaceEffect::acts_in_bores`]). Each ray adds to its path whether the surface acted on
+    /// it (see [`RaySource::path`](crate::light::RaySource::path)).
     ///
     /// # Arguments
     ///
@@ -363,7 +364,10 @@ impl Geometry {
         for ray in rays.iter_mut().filter(|ray| ray.valid()) {
             let arriving = LightAmount::in_beam(ray);
             lost.add_arrived(arriving);
-            let Some(surface_hit) = self.intersect(face, ray) else {
+            let surface_hit = self.intersect(face, ray);
+            // before acting, so the reflected part inherits it
+            ray.record_surface_outcome(surface_hit.is_some_and(|hit| hit.is_acted_on_by(effect)));
+            let Some(surface_hit) = surface_hit else {
                 missed.apply_to(ray);
                 lost.add_lost(LossCause::Missed, arriving);
                 part.record_stop(ray, &mut reflected_rays);
@@ -1271,7 +1275,8 @@ mod test {
         )
     }
     /// Both parts of a ray split at a surface keep its place in the ray tubes of its source,
-    /// whichever part the node intends.
+    /// whichever part the node intends, and both take its path on with the surface that acted on
+    /// it.
     #[test]
     fn both_parts_of_a_split_ray_keep_its_source() -> OpmResult<()> {
         for part in [
@@ -1288,7 +1293,14 @@ mod test {
             rays.attach_mesh()?;
             let sources = rays
                 .iter()
-                .map(|ray| ray.source().cloned())
+                .map(|ray| {
+                    let mut source = ray.source().cloned();
+                    // the open plane acts on every ray
+                    if let Some(source) = &mut source {
+                        source.record_surface_outcome(true);
+                    }
+                    source
+                })
                 .collect::<Vec<_>>();
             let mut plane = coated(Geometry::plane(None), twenty_percent()?)?;
             let (reflected, _) = plane.interact_with_rays(
@@ -1786,6 +1798,36 @@ mod test {
             .get_rays_hit_map(0, rays.uuid())
             .map(|hit_map| hit_map.hit_points().len());
         assert_eq!(hits, Some(1), "only the ray on the material leaves a hit");
+        Ok(())
+    }
+    /// A surface that acts on some rays and lets others pass parts their paths: the rays on the
+    /// material take one path, those through the bore and beside the edge, which the surface lets
+    /// pass, another. The part the surface reflects keeps the path of its ray.
+    #[test]
+    fn a_surface_acting_on_some_rays_only_parts_their_paths() -> OpmResult<()> {
+        let mut ring = coated(ring_plane()?, CoatingConstantR::new(percent!(50.0))?.into())?;
+        let off_the_line = Ray::new_collimated(
+            millimeter!(3.0, 3.0, -10.0),
+            nanometer!(1000.0),
+            joule!(1.0),
+        )?;
+        let mut rays = Rays::from(vec![ray_at(0.0)?, ray_at(3.0)?, ray_at(6.0)?, off_the_line]);
+        rays.attach_mesh()?;
+        let (reflected, _) = ring.interact_with_rays(
+            FaceIndex::new(0),
+            &mut rays,
+            &Refraction(None),
+            ReflectedPart::Branch,
+            MissedSurfaceStrategy::Ignore,
+        )?;
+        let path = |ray: &Ray| ray.source().map(crate::light::RaySource::path);
+        let paths = rays.iter().map(path).collect::<Vec<_>>();
+        let (bore, material) = (paths[0], paths[1]);
+        assert!(bore.is_some() && material.is_some(), "{paths:?}");
+        assert_ne!(material, bore);
+        assert_eq!(paths, [bore, material, bore, material]);
+        let reflected = reflected.iter().map(path).collect::<Vec<_>>();
+        assert_eq!(reflected, [material; 2]);
         Ok(())
     }
     /// Light through the bore of a body passes both faces unbent, even where the strategy stops

@@ -12,6 +12,7 @@ use crate::{
     types::{SiScalarSchema, schema_helper_types::Point3Schema},
     utils::try_f64_to_usize,
 };
+use indexmap::IndexMap;
 use libm::modf;
 use nalgebra::{DMatrix, Point2, Point3};
 use schemars::JsonSchema;
@@ -73,10 +74,11 @@ pub struct RaysHitMap {
     /// written to file.
     #[serde(skip)]
     meshes: Vec<Arc<RayMesh>>,
-    /// For each hit, the slot of its mesh in `meshes` and the index of its ray there. It holds an
-    /// entry for every hit or none at all, the latter as soon as a hit stands in no ray tubes.
+    /// For each hit, the slot of its mesh in `meshes`, the index of its ray there and the path the
+    /// ray took (see [`RaySource::path`]). It holds an entry for every hit or none at all, the
+    /// latter as soon as a hit stands in no ray tubes.
     #[serde(skip)]
-    vertices: Vec<(u32, u32)>,
+    vertices: Vec<(u32, u32, u64)>,
 }
 impl RaysHitMap {
     /// Creates a new [`RaysHitMap`] of the given hits, which follow no ray tubes.
@@ -118,7 +120,7 @@ impl RaysHitMap {
                 let slot = u32::try_from(slot).map_err(|_| {
                     OpossumError::Analysis("too many ray meshes on one surface".into())
                 })?;
-                self.vertices.push((slot, source.index()));
+                self.vertices.push((slot, source.index(), source.path()));
             }
             _ => {
                 self.meshes.clear();
@@ -247,7 +249,9 @@ impl RaysHitMap {
     /// A corner arrived if all its rays hit here. It arrived where its first ray hit and brought
     /// the energy of all its rays together. A ray that hits again, as both arms of an
     /// interferometer do where they meet, arrives in another copy of its sheet: the k-th hit of
-    /// each ray belongs to the k-th copy.
+    /// each ray belongs to the k-th copy. A ray that took another path than its neighbors, as
+    /// light beside a lens does next to light through it, arrives in a copy of its own path, so
+    /// no tube joins light of two paths (see [`RaySource::path`]).
     ///
     /// # Errors
     ///
@@ -267,23 +271,18 @@ impl RaysHitMap {
                 "the rays on this surface span no ray tubes, which a Voronoi map follows".into(),
             ));
         }
-        // per mesh: how often each ray hit so far, and the copies of its sheets they arrived in
-        let mut tables = self
-            .meshes
-            .iter()
-            .map(|mesh| {
-                (
-                    vec![0_usize; mesh.nr_of_rays()],
-                    Vec::<Vec<Option<usize>>>::new(),
-                )
-            })
-            .collect::<Vec<_>>();
-        for (hit, (slot, ray)) in self.vertices.iter().enumerate() {
-            let (Some((counts, copies)), ray) = (tables.get_mut(*slot as usize), *ray as usize)
-            else {
+        // per mesh and path, in the order they first hit: how often each ray hit so far, and the
+        // copies of its sheets they arrived in
+        let mut tables = IndexMap::<(u32, u64), (Vec<usize>, Vec<Vec<Option<usize>>>)>::new();
+        for (hit, (slot, ray, path)) in self.vertices.iter().enumerate() {
+            let Some(mesh) = self.meshes.get(*slot as usize) else {
                 continue;
             };
-            let nr_of_rays = counts.len();
+            let nr_of_rays = mesh.nr_of_rays();
+            let (counts, copies) = tables
+                .entry((*slot, *path))
+                .or_insert_with(|| (vec![0; nr_of_rays], Vec::new()));
+            let ray = *ray as usize;
             let Some(count) = counts.get_mut(ray) else {
                 continue;
             };
@@ -296,7 +295,10 @@ impl RaysHitMap {
             *count += 1;
         }
         let mut sheets = Vec::new();
-        for (mesh, (_, copies)) in self.meshes.iter().zip(&tables) {
+        for ((slot, _), (_, copies)) in &tables {
+            let Some(mesh) = self.meshes.get(*slot as usize) else {
+                continue;
+            };
             for hit_of_ray in copies {
                 let arrival_of = |corner: &RayVertex| {
                     let mut hits = corner
@@ -1158,7 +1160,7 @@ mod test_ray_tubes {
         let slots = map
             .vertices
             .iter()
-            .map(|(slot, _)| *slot)
+            .map(|(slot, _, _)| *slot)
             .collect::<Vec<_>>();
         assert_eq!(slots, [[0; 7], [1; 7]].concat());
         map.merge(&hits_of(&first, 1.0, 0.0)?);
@@ -1261,6 +1263,30 @@ mod test_ray_tubes {
         testing_logger::setup();
         let map = map_of(&hits_folded(&bundle_in_tubes(10)?, |x, _| x.abs())?, 6.0)?;
         assert_warned("folds over itself");
+        for (x, y) in [(2.0, 1.0), (3.0, -2.5)] {
+            assert_relative_eq!(
+                fluence_near(&map, x, y)?,
+                2.0 * flat_top_fluence(10),
+                max_relative = 0.03
+            );
+            assert!(fluence_near(&map, -x, y)?.abs() < 1e-12);
+        }
+        assert_relative_eq!(map.total_energy().value, 1.0, max_relative = 0.03);
+        Ok(())
+    }
+    /// Light of two paths that lies on top of itself does not fold: the left half of the beam,
+    /// which a surface let pass while it acted on the right half, turned over onto the right half
+    /// is a sheet of its own. Where the two lie on top of each other they add up.
+    #[test]
+    fn light_of_two_paths_overlaps_without_folding() -> OpmResult<()> {
+        let mut rays = bundle_in_tubes(10)?;
+        for ray in rays.iter_mut() {
+            let on_the_right = ray.position().x.value.is_sign_positive();
+            ray.record_surface_outcome(on_the_right);
+        }
+        testing_logger::setup();
+        let map = map_of(&hits_folded(&rays, |x, _| x.abs())?, 6.0)?;
+        check_logs(log::Level::Warn, vec![]);
         for (x, y) in [(2.0, 1.0), (3.0, -2.5)] {
             assert_relative_eq!(
                 fluence_near(&map, x, y)?,

@@ -562,17 +562,27 @@ mod test {
         lines: Vec<(uom::si::f64::Length, f64)>,
         bored_mirror: bool,
     ) -> OpmResult<FluenceData> {
+        detector_map(
+            flat_top_beam(lines)?.into(),
+            FluenceEstimator::Voronoi,
+            bored_mirror,
+        )
+    }
+    /// A collimated flat-top beam of 1 J at the given laser lines, [`BEAM_RADIUS`] wide in
+    /// [`BEAM_RINGS`] hexapolar rings.
+    fn flat_top_beam(
+        lines: Vec<(uom::si::f64::Length, f64)>,
+    ) -> OpmResult<crate::prelude::RayDataSource> {
         use crate::{
             distributions::{energy::UniformDist, position::Hexapolar, spectral::LaserLines},
             joule, millimeter,
             prelude::{CollimatedSrc, RayDataSource},
         };
-        let source = RayDataSource::Collimated(CollimatedSrc::new(
+        Ok(RayDataSource::Collimated(CollimatedSrc::new(
             Hexapolar::new(millimeter!(BEAM_RADIUS), BEAM_RINGS)?.into(),
             UniformDist::new(joule!(1.0))?.into(),
             LaserLines::new(lines)?.into(),
-        ));
-        detector_map(source.into(), FluenceEstimator::Voronoi, bored_mirror)
+        )))
     }
     /// Traces the given light into a fluence detector of the given estimator 150 mm from the
     /// source and returns the map the detector computes. With `bored_mirror`, a default bored
@@ -1144,6 +1154,77 @@ mod test {
         );
         approx::assert_relative_eq!(next_to_the_bore, flat_top_fluence(), max_relative = 0.05);
         approx::assert_relative_eq!(further_out, flat_top_fluence(), max_relative = 0.03);
+        Ok(())
+    }
+    /// Light beside a lens and light through it are two sheets that lie on top of each other, not
+    /// one that folds over itself. A cylindric lens of 5 mm radius and 50 mm focal length, curved
+    /// along x, focuses the middle of the beam: 150 mm behind the lens that light arrives turned
+    /// over along x and about twice as wide, while the ring beside the lens goes on as it was. The
+    /// map shows the ring alone where only it arrives, half the fluence of the beam where only the
+    /// light through the lens does, and both added where they overlap, without a warning that the
+    /// light folds.
+    #[test]
+    fn light_beside_a_lens_and_through_it_does_not_fold() -> OpmResult<()> {
+        use crate::{
+            analyzers::{
+                Analyzer, RayTraceConfig, propagation_strategy::MissedSurfaceStrategy,
+                raytrace::RayTracingAnalyzer,
+            },
+            apertures::CircleShape,
+            millimeter,
+            nodes::{CylindricLens, NodeGroup, SourcePort},
+            refractive_index::RefrIndexConst,
+            utils::test_helper::helper::reposition_in_vacuum,
+        };
+        let mut lens = CylindricLens::new(
+            "lens",
+            millimeter!(25.0),
+            millimeter!(f64::INFINITY),
+            millimeter!(2.0),
+            RefrIndexConst::new(1.5)?,
+        )?;
+        lens.set_optic_shape(CircleShape::new(millimeter!(5.0))?)?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let lens = scenery.add_node(lens)?;
+        let detector = scenery.add_node(FluenceDetector::default())?;
+        scenery.connect_nodes(source, "output_1", lens, "input_1", millimeter!(50.0))?;
+        scenery.connect_nodes(lens, "output_1", detector, "input_1", millimeter!(150.0))?;
+        let mut config = RayTraceConfig::default();
+        config.set_missed_surface_strategy(MissedSurfaceStrategy::Ignore);
+        config.map_source(
+            source,
+            flat_top_beam(vec![(nanometer!(1000.0), 1.0)])?.into(),
+        );
+        reposition_in_vacuum(&mut scenery)?;
+        RayTracingAnalyzer::new(config).analyze(&mut scenery)?;
+        testing_logger::setup();
+        let map = scenery
+            .node(detector)?
+            .as_any()
+            .downcast_ref::<FluenceDetector>()
+            .ok_or_else(|| crate::error::OpossumError::Other("no fluence detector".into()))?
+            .calc_fluence_data()?
+            .ok_or_else(|| crate::error::OpossumError::Other("the detector has no map".into()))?;
+        testing_logger::validate(|logs| {
+            let folds = logs
+                .iter()
+                .filter(|log| log.body.contains("folds over itself"));
+            assert_eq!(
+                folds.count(),
+                0,
+                "{:?}",
+                logs.iter().map(|l| &l.body).collect::<Vec<_>>()
+            );
+        });
+        let (ring, through, both) = (
+            fluence_near(&map, 0.0, 7.5)?,
+            fluence_near(&map, 2.5, 0.0)?,
+            fluence_near(&map, 7.5, 0.0)?,
+        );
+        approx::assert_relative_eq!(ring, flat_top_fluence(), max_relative = 0.03);
+        approx::assert_relative_eq!(through, flat_top_fluence() / 2.0, max_relative = 0.05);
+        approx::assert_relative_eq!(both, ring + through, max_relative = 0.03);
         Ok(())
     }
 }

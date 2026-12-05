@@ -3,7 +3,8 @@
 //! A tube is alive on a surface if all three of its corners arrived there. The map is drawn over
 //! the alive tubes only, so where a bore or an edge cut the light away, it stays dark. Each edge
 //! of the alive tubes that no alive tube continues gets a margin of half a tube height: the light
-//! ends somewhere inside the torn tube, halfway on average (see the handbook, "Fluence").
+//! ends somewhere inside the torn tube, halfway on average (see the handbook, "Fluence"). A sheet
+//! holds the light of one path only: light beside a lens and light through it arrive in two.
 use std::ops::Range;
 
 use log::warn;
@@ -222,7 +223,8 @@ impl<'a> ArrivedSheet<'a> {
         }
     }
     /// Returns whether the light of this sheet folds over itself on the surface, as it does at a
-    /// caustic: some of its alive tubes arrived turned over and others did not.
+    /// caustic: some of its alive tubes arrived turned over and others did not. The sheet holds
+    /// the light of one path only, so its rays crossed on the way rather than parting at a cut.
     ///
     /// A tube squashed to less than a billionth of its area at the source counts as neither: it
     /// lies flat, as at a line focus, and rounding decides which way it turns.

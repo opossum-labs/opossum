@@ -111,6 +111,17 @@ impl Ray {
     pub(crate) fn set_source(&mut self, source: RaySource) {
         self.source = Some(source);
     }
+    /// Adds a surface this [`Ray`] met to the path it took in the ray tubes of its source, if it
+    /// stands in them (see [`RaySource::record_surface_outcome`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `acted_on` - whether the surface acted on the ray.
+    pub(crate) const fn record_surface_outcome(&mut self, acted_on: bool) {
+        if let Some(source) = &mut self.source {
+            source.record_surface_outcome(acted_on);
+        }
+    }
 
     /// Create a new collimated ray.
     ///
