@@ -281,24 +281,43 @@ impl NodeGroup {
         result
     }
 
-    /// Returns the hierarchy of nodes starting from `node_id` bottom-up to the root group.
+    /// Returns the node `node_id` and every group around it, bottom-up to this group, each as its
+    /// uuid and name.
+    ///
+    /// It tells where a node sits in nested groups. It reads the nodes in place instead of copying
+    /// them, so it stays cheap for a node deep in a large model.
+    ///
+    /// # Arguments
+    ///
+    /// * `node_id` - the node: this group or a node in it, however deep.
+    ///
+    /// # Returns
+    ///
+    /// The node first and this group last; this group alone if `node_id` names it.
     ///
     /// # Errors
-    /// Returns an error if node resolution fails.
+    ///
+    /// Returns [`OpossumError::OpticScenery`] if neither this group nor a group in it holds the
+    /// node.
     pub fn get_node_hierarchy_bottom_up(&self, node_id: Uuid) -> OpmResult<Vec<(Uuid, String)>> {
-        let mut group_hierarchy = Vec::<(Uuid, String)>::new();
-        self.with_node_attr(node_id, |node_attr| {
-            group_hierarchy.push((node_id, node_attr.name().to_string()));
-        })?;
-
-        if self.node_attr().uuid() != node_id {
-            let parent_id = self.node_recursive(node_id)?.1;
-            let group_vec = self.get_node_hierarchy_bottom_up(parent_id).map_err(|e| {
-                OpossumError::OpticGroup(format!("Error getting node hierarchy: {e}"))
-            })?;
-            group_hierarchy.extend(group_vec);
-        }
-        Ok(group_hierarchy)
+        let mut hierarchy = if node_id == self.node_attr().uuid() {
+            Vec::new()
+        } else {
+            self.graph
+                .g
+                .node_weights()
+                .find_map(|node| match node.as_any().downcast_ref::<Self>() {
+                    Some(group) => group.get_node_hierarchy_bottom_up(node_id).ok(),
+                    None => {
+                        (node.uuid() == node_id).then(|| vec![(node_id, node.name().to_string())])
+                    }
+                })
+                .ok_or_else(|| {
+                    OpossumError::OpticScenery("node with given uuid does not exist".into())
+                })?
+        };
+        hierarchy.push((self.node_attr().uuid(), self.node_attr().name().to_string()));
+        Ok(hierarchy)
     }
 
     fn store_node_uuid_in_rays_bundle(&mut self, node_id: Uuid) -> OpmResult<()> {
@@ -1140,6 +1159,47 @@ mod test {
         assert!(!outer.needs_ray_tubes());
         outer.add_node(inner)?;
         assert!(outer.needs_ray_tubes());
+        Ok(())
+    }
+    /// The hierarchy of a node is the node and every group around it, bottom-up to the root, found
+    /// by uuid also behind a group holding a node of the same name; the root alone for the root.
+    #[test]
+    fn the_hierarchy_of_a_node_names_every_group_around_it() -> OpmResult<()> {
+        let mut inner = NodeGroup::new("inner");
+        let leaf = inner.add_node(Dummy::new("leaf"))?;
+        let mut outer = NodeGroup::new("outer");
+        let inner = outer.add_node(inner)?;
+        let mut other = NodeGroup::new("other");
+        other.add_node(Dummy::new("leaf"))?;
+        let mut root = NodeGroup::new("root");
+        let top = root.add_node(Dummy::new("top"))?;
+        root.add_node(other)?;
+        let outer = root.add_node(outer)?;
+        let root_id = root.node_attr().uuid();
+        let named = |hierarchy: &[(Uuid, &str)]| {
+            hierarchy
+                .iter()
+                .map(|(uuid, name)| (*uuid, (*name).to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            root.get_node_hierarchy_bottom_up(leaf)?,
+            named(&[
+                (leaf, "leaf"),
+                (inner, "inner"),
+                (outer, "outer"),
+                (root_id, "root")
+            ])
+        );
+        assert_eq!(
+            root.get_node_hierarchy_bottom_up(top)?,
+            named(&[(top, "top"), (root_id, "root")])
+        );
+        assert_eq!(
+            root.get_node_hierarchy_bottom_up(root_id)?,
+            named(&[(root_id, "root")])
+        );
+        assert!(root.get_node_hierarchy_bottom_up(Uuid::new_v4()).is_err());
         Ok(())
     }
     /// The schema of a group describes what a group writes: every field it writes is in the
