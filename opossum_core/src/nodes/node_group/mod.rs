@@ -320,6 +320,34 @@ impl NodeGroup {
         Ok(hierarchy)
     }
 
+    /// Returns the name of the node `node_id` behind the names of the groups around it, top-down
+    /// and joined by ` / `, e.g. `Amps / Amp 3 / disk A`; the name of this group is left out.
+    ///
+    /// A report names a node this way, since nodes in different groups may share a name.
+    ///
+    /// # Arguments
+    ///
+    /// * `node_id` - the node: a node in this group, however deep.
+    ///
+    /// # Returns
+    ///
+    /// The path of the node; its bare name for a node of this group, empty for this group itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OpossumError::OpticScenery`] if neither this group nor a group in it holds the
+    /// node.
+    pub fn node_path(&self, node_id: Uuid) -> OpmResult<String> {
+        let hierarchy = self.get_node_hierarchy_bottom_up(node_id)?;
+        let names = hierarchy
+            .iter()
+            .rev()
+            .skip(1)
+            .map(|(_, name)| name.as_str())
+            .collect::<Vec<_>>();
+        Ok(names.join(" / "))
+    }
+
     fn store_node_uuid_in_rays_bundle(&mut self, node_id: Uuid) -> OpmResult<()> {
         let node_ref = self.graph.node_mut(node_id)?;
         let Ok(node_props) = node_ref.node_attr().get_property("light data") else {

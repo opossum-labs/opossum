@@ -35,7 +35,8 @@ impl GhostFocusAnalyzer {
     }
 
     /// Adds a report for every critical fluence on the surfaces of the given group, its nested
-    /// groups included, to the given analysis report.
+    /// groups included, to the given analysis report. Each report names its node by its path in the
+    /// groups of the scenery ([`NodeGroup::node_path`]).
     ///
     /// # Arguments
     ///
@@ -55,7 +56,7 @@ impl GhostFocusAnalyzer {
             if let Some(g) = node_ref.as_any().downcast_ref::<NodeGroup>() {
                 Self::node_group_report(scenery, g, analysis_report)?;
             } else {
-                let node_name = &node_ref.name().to_string();
+                let node_path = scenery.node_path(node_ref.uuid())?;
                 for (surface_name, surface) in node_ref.surfaces_with_hits() {
                     let hit_map = surface.hit_map();
                     let critical_positions = hit_map.critical_fluences();
@@ -106,7 +107,7 @@ impl GhostFocusAnalyzer {
                                     "{} critical fluence on surface '{}' of node '{}'",
                                     count_str(i + 1),
                                     surface_name,
-                                    node_name
+                                    node_path
                                 ),
                                 &Uuid::new_v4().as_simple().to_string(),
                                 hit_map_props,
@@ -553,6 +554,41 @@ mod test_ghost_analysis_nested_groups_inversion {
         assert_eq!(origins, ["source 'laser'"]);
         Ok(())
     }
+    /// A critical fluence names its node by the groups around it: the same disk in two amplifier
+    /// stages gives two titles, one per stage.
+    #[test]
+    fn critical_fluences_on_same_named_nodes_in_two_groups_have_distinct_titles() -> OpmResult<()> {
+        let stage = |name: &str| -> OpmResult<NodeGroup> {
+            let mut disk = Lens::default();
+            disk.node_attr_mut().set_name("disk A");
+            disk.set_lidt(Extruded::FRONT, J_per_cm2!(1e-9))?;
+            let mut stage = NodeGroup::new(name);
+            let disk = stage.add_node(disk)?;
+            stage.map_input_port(disk, "input_1", "input_1")?;
+            stage.map_output_port(disk, "output_1", "output_1")?;
+            Ok(stage)
+        };
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::new("laser"))?;
+        let first = scenery.add_node(stage("Amp 1")?)?;
+        let second = scenery.add_node(stage("Amp 2")?)?;
+        let distance = millimeter!(50.0);
+        scenery.connect_nodes(source, "output_1", first, "input_1", distance)?;
+        scenery.connect_nodes(first, "output_1", second, "input_1", distance)?;
+        let report = analyze_the_beam(&mut scenery, source)?.report(&scenery)?;
+        let titles = report
+            .node_reports()
+            .iter()
+            .filter(|node_report| node_report.node_type() == "surface")
+            .map(|node_report| node_report.name())
+            .collect::<Vec<_>>();
+        for stage in ["Amp 1", "Amp 2"] {
+            let node = format!("of node '{stage} / disk A'");
+            let named = titles.iter().filter(|title| title.ends_with(&node)).count();
+            assert_eq!(named, 1, "{stage}: {titles:?}");
+        }
+        Ok(())
+    }
     /// The energy the energy meter `meter` of `scenery` measured, in J.
     fn metered(scenery: &NodeGroup, meter: Uuid) -> OpmResult<f64> {
         let node = scenery.node(meter)?;
@@ -882,7 +918,8 @@ mod test_ghost_analysis_nested_groups_inversion {
         Ok(())
     }
     /// A critical fluence inside nested groups names where its light came from and shows its path:
-    /// the source for the beam, and the lens that reflected it as well for a ghost.
+    /// the source for the beam, and the lens that reflected it as well for a ghost, each lens by
+    /// the groups around it.
     #[test]
     fn a_critical_fluence_in_a_nested_group_names_its_origin_and_shows_its_path() -> OpmResult<()> {
         let fragile_lens = |name: &str| -> OpmResult<Lens> {
@@ -920,12 +957,12 @@ mod test_ghost_analysis_nested_groups_inversion {
 
         let (beam, by_front, by_back) = (
             "source 'laser'",
-            "source 'laser', bounce 1 at node 'front'",
-            "source 'laser', bounce 1 at node 'back'",
+            "source 'laser', bounce 1 at node 'outer / front'",
+            "source 'laser', bounce 1 at node 'outer / inner / back'",
         );
         for (node, expected) in [
-            ("front", vec![beam, by_back, by_front]),
-            ("back", vec![beam, by_back]),
+            ("outer / front", vec![beam, by_front, by_back]),
+            ("outer / inner / back", vec![beam, by_back]),
         ] {
             let mut origins = Vec::new();
             for report in reports[0].node_reports() {

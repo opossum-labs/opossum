@@ -8,7 +8,6 @@ use uom::si::length::millimeter;
 use uuid::Uuid;
 
 use crate::{
-    core_optics::NodeAttrExt,
     error::{OpmResult, OpossumError},
     light::Rays,
     millimeter,
@@ -182,7 +181,8 @@ impl GhostFocusHistory {
     }
 
     /// Returns where the light of this history came from, as the report of a critical fluence
-    /// names it, e.g. `source 'laser', bounce 1 at node 'lens'`.
+    /// names it, e.g. `source 'laser', bounce 1 at node 'Amp 3 / disk A'`: each node by its path in
+    /// the groups of the scenery ([`NodeGroup::node_path`]).
     ///
     /// # Arguments
     ///
@@ -193,9 +193,8 @@ impl GhostFocusHistory {
         for (bounce, rays_correlation) in self.ray_node_correlation.iter().enumerate() {
             for rays_origin in rays_correlation.values() {
                 if let Some(node_uuid) = rays_origin.node_origin
-                    && let Ok((node, _)) = scenery.node_recursive(node_uuid)
+                    && let Ok(name) = scenery.node_path(node_uuid)
                 {
-                    let name = node.name();
                     origins.push(if bounce == 0 {
                         format!("source '{name}'")
                     } else {
