@@ -1298,7 +1298,7 @@ mod test_ray_tubes {
         assert_relative_eq!(map.total_energy().value, 1.0, max_relative = 0.03);
         Ok(())
     }
-    /// Light turned over as a whole, as behind a focus or a mirror, does not fold.
+    /// Light turned over as a whole, as behind a line focus or a mirror, does not fold.
     #[test]
     fn light_turned_over_as_a_whole_does_not_fold() -> OpmResult<()> {
         testing_logger::setup();
