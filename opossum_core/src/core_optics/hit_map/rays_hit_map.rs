@@ -1280,7 +1280,7 @@ mod test_ray_tubes {
     #[test]
     fn light_of_two_paths_overlaps_without_folding() -> OpmResult<()> {
         let mut rays = bundle_in_tubes(10)?;
-        for ray in rays.iter_mut() {
+        for ray in &mut rays {
             let on_the_right = ray.position().x.value.is_sign_positive();
             ray.record_surface_outcome(on_the_right);
         }
