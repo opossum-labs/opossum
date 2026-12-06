@@ -4,9 +4,46 @@
 
 ## Key Usage Considerations
 
-- **Placement restriction**: A reference to a group node must not be placed inside that same group, or inside any group nested within it, at any depth. Doing so would make the group depend on its own reference, which is rejected when creating, moving, cutting, or pasting a reference node. hence, this operation is prohibited.
+### Where a reference and its target may sit
+
+A reference finds the node it refers to by searching **only its own group and the groups nested
+within it** — never a group further out, nor a group in a different branch of the hierarchy. Two
+rules follow from this.
+
+- **The reference must not sit inside its target** (checked by the editor). A reference to a group
+  node must not be placed inside that same group, or inside any group nested within it, at any
+  depth. Doing so would make the group depend on its own reference. This is rejected when you
+  create, move, cut, or paste the reference node.
+
+- **The reference and its target must share a group, or the reference must enclose the target**
+  (not checked — a mismatch only surfaces during the simulation). The safe arrangement is to keep
+  the reference in the same group as the node it refers to. The reference may also sit in an outer
+  group, as long as that group contains the target somewhere inside it — for example a top-level
+  reference pointing into a group that holds the front-end optics. A reference **cannot** reach a
+  target that lives in a parent group, in a sibling group at the same level, or in any other branch
+  that the reference's own group does not contain. The editor accepts such a reference, but every
+  analysis then stops with an error that the referenced node *"is neither in this group nor in a
+  group nested in it"*. This most often happens after a node is dragged into a group, or a group is
+  drawn around only the reference or only the target, so that the two end up in separate branches —
+  move them back into a shared group to fix it.
+
+### Ray tracing a reference next to its target
+
+A ray trace cannot follow a component that is passed twice in a row — a reference placed directly
+behind (or directly in front of) the node it refers to, with nothing between them. A ray needs an
+element between the two passes to turn it back, so the analysis stops with *"… is passed twice in a
+row …"*. Insert the optics that actually fold the beam (a mirror, a return path) between the node
+and its reference. An energy-flow analysis has no such restriction.
 
 ## Analysis
+
+A reference is not analyzed on its own. Every analysis — energy flow, ray tracing, and ghost-focus
+— delegates to the node it refers to, so the reference contributes exactly what a second pass
+through that node would. It also shares that node's place in space: when the light reaches the
+target first, the reference adopts the target's position; when the light reaches the reference first
+(a *forward* reference, as in a double pass where the beam is referenced before it returns through
+the component), the reference is positioned from its own incoming beam and then places the target
+there. The reference's own `inverted` property decides the direction of the pass (see [Ports](#ports)).
 
 ## Ports
 
