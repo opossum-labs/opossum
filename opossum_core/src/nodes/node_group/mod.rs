@@ -345,23 +345,104 @@ impl NodeGroup {
     /// the target does not lie inside the home group; [`OpossumError::OpticScenery`] if either uuid
     /// is not part of this group.
     pub fn check_reference_placement(&self, target_id: Uuid, home_group_id: Uuid) -> OpmResult<()> {
+        self.reference_placement_problem(target_id, home_group_id)?
+            .map_or(Ok(()), |problem| Err(OpossumError::OpticGroup(problem)))
+    }
+
+    /// Worker behind [`check_reference_placement`](Self::check_reference_placement): what is wrong
+    /// with a reference to `target_id` in `home_group_id`, as plain text, or `None` if nothing is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OpossumError::OpticScenery`] if either uuid is not part of this group.
+    fn reference_placement_problem(
+        &self,
+        target_id: Uuid,
+        home_group_id: Uuid,
+    ) -> OpmResult<Option<String>> {
         let home = self.get_node_hierarchy_bottom_up(home_group_id)?;
         let target = self.get_node_hierarchy_bottom_up(target_id)?;
         if home.iter().any(|(id, _)| *id == target_id) {
-            return Err(OpossumError::OpticGroup(format!(
+            return Ok(Some(format!(
                 "a reference to '{}' cannot be placed in '{}', which is that node itself or lies inside it",
                 hierarchy_path(&target),
                 hierarchy_path(&home)
             )));
         }
         if !target.iter().any(|(id, _)| *id == home_group_id) {
-            return Err(OpossumError::OpticGroup(format!(
+            return Ok(Some(format!(
                 "a reference in '{}' cannot reach '{}': a reference only reaches nodes in its own group and in the groups nested inside it",
                 hierarchy_path(&home),
                 hierarchy_path(&target)
             )));
         }
-        Ok(())
+        Ok(None)
+    }
+
+    /// Returns every reference in this group's tree that cannot reach the node it refers to,
+    /// together with what is wrong with it.
+    ///
+    /// A reference is listed if its target lies outside the group holding it, if that group lies
+    /// inside its target (see [`check_reference_placement`](Self::check_reference_placement)), or if
+    /// its target is not part of the model at all. The editor compares this list before and after
+    /// an operation, so the operation can be refused if it adds to it.
+    ///
+    /// # Returns
+    ///
+    /// `(reference uuid, problem)` pairs, depth first in the order the nodes were added; empty if
+    /// every reference can reach its target.
+    #[must_use]
+    pub fn unresolvable_references(&self) -> Vec<(Uuid, String)> {
+        let mut unresolvable = Vec::new();
+        self.collect_unresolvable_references(self, &mut unresolvable);
+        unresolvable
+    }
+
+    /// Recursive worker behind [`unresolvable_references`](Self::unresolvable_references): checks
+    /// the references directly in this group against the whole model `root`, then descends.
+    fn collect_unresolvable_references(&self, root: &Self, unresolvable: &mut Vec<(Uuid, String)>) {
+        let home_group_id = self.node_attr().uuid();
+        for node in self.graph.nodes() {
+            if let Some(target_id) = node.referenced_node_id() {
+                let problem = root
+                    .reference_placement_problem(target_id, home_group_id)
+                    .unwrap_or_else(|_| {
+                        Some(format!(
+                            "the node it refers to (id {target_id}) is not part of the model"
+                        ))
+                    });
+                if let Some(problem) = problem {
+                    unresolvable.push((node.uuid(), format!("'{}': {problem}", node.name())));
+                }
+            }
+            if let Some(group) = node.as_any().downcast_ref::<Self>() {
+                group.collect_unresolvable_references(root, unresolvable);
+            }
+        }
+    }
+
+    /// Checks that every reference in this group's tree can reach the node it refers to.
+    ///
+    /// Saving a model and analyzing it call this, so a model with a reference that cannot be
+    /// resolved is refused before it is written or placed, not halfway through an analysis.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OpossumError::OpticGroup`] naming every such reference and what is wrong with it
+    /// (see [`unresolvable_references`](Self::unresolvable_references)).
+    pub fn validate_references(&self) -> OpmResult<()> {
+        let unresolvable = self.unresolvable_references();
+        if unresolvable.is_empty() {
+            return Ok(());
+        }
+        let list = unresolvable
+            .iter()
+            .map(|(_, problem)| problem.as_str())
+            .collect::<Vec<_>>()
+            .join("\n  - ");
+        Err(OpossumError::OpticGroup(format!(
+            "the model contains references that cannot reach the node they refer to:\n  - {list}"
+        )))
     }
 
     fn store_node_uuid_in_rays_bundle(&mut self, node_id: Uuid) -> OpmResult<()> {
@@ -1199,7 +1280,7 @@ mod test {
         joule,
         light::{LightResult, Ray, Rays},
         millimeter, nanometer,
-        nodes::{Dummy, EnergyMeter, SourcePort, test_helper::helper::*},
+        nodes::{Dummy, EnergyMeter, NodeReference, SourcePort, test_helper::helper::*},
         prelude::RayDataSource,
         utils::geom_transformation::Isometry,
     };
@@ -1690,6 +1771,69 @@ mod test {
             top_group
                 .check_reference_placement(n_top, Uuid::new_v4())
                 .is_err()
+        );
+        Ok(())
+    }
+
+    /// A reference to a node that was never added to the model.
+    fn reference_to_nowhere() -> OpmResult<NodeReference> {
+        NodeReference::from_node(&OpticRef::new(Box::new(Dummy::new("nowhere"))))
+    }
+
+    /// Every reference that cannot reach its target is listed, however deep it sits, in the order
+    /// the nodes were added; a reference in its target's group or above it is not.
+    #[test]
+    fn unresolvable_references_lists_those_that_cannot_reach_their_target() -> OpmResult<()> {
+        let mut top_group = NodeGroup::new("top_group");
+        let n_top = top_group.add_node(Dummy::new("top_node"))?;
+        let top_node = top_group.node(n_top)?;
+        let mut group_a = NodeGroup::new("group_a");
+        let n_a = group_a.add_node(Dummy::new("node_a"))?;
+        let node_a = group_a.node(n_a)?;
+        group_a.add_node(NodeReference::from_node(&node_a)?)?;
+        let mut group_b = NodeGroup::new("group_b");
+        let sideways = group_b.add_node(NodeReference::from_node(&node_a)?)?;
+        let upward = group_b.add_node(NodeReference::from_node(&top_node)?)?;
+        top_group.add_node(group_a)?;
+        top_group.add_node(group_b)?;
+        top_group.add_node(NodeReference::from_node(&node_a)?)?;
+        let dangling = top_group.add_node(reference_to_nowhere()?)?;
+
+        let listed: Vec<Uuid> = top_group
+            .unresolvable_references()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(listed, vec![sideways, upward, dangling]);
+        Ok(())
+    }
+
+    /// A model whose references all resolve passes; otherwise the error names each reference that
+    /// cannot reach its target and says why.
+    #[test]
+    fn validate_references_names_every_reference_that_cannot_reach_its_target() -> OpmResult<()> {
+        let mut top_group = NodeGroup::new("top_group");
+        let mut group_a = NodeGroup::new("group_a");
+        let n_a = group_a.add_node(Dummy::new("node_a"))?;
+        let node_a = group_a.node(n_a)?;
+        top_group.add_node(group_a)?;
+        top_group.add_node(NodeReference::from_node(&node_a)?)?;
+        top_group.validate_references()?;
+
+        let mut group_b = NodeGroup::new("group_b");
+        group_b.add_node(NodeReference::from_node(&node_a)?)?;
+        top_group.add_node(group_b)?;
+        top_group.add_node(reference_to_nowhere()?)?;
+        let message = top_group.validate_references().unwrap_err().to_string();
+        assert!(
+            message.contains(
+                "'ref (node_a)': a reference in 'top_group > group_b' cannot reach 'top_group > group_a > node_a'"
+            ),
+            "{message}"
+        );
+        assert!(
+            message.contains("'ref (nowhere)': the node it refers to"),
+            "{message}"
         );
         Ok(())
     }
