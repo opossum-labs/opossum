@@ -7,25 +7,52 @@
 ### Where a reference and its target may sit
 
 A reference finds the node it refers to by searching **only its own group and the groups nested
-within it** — never a group further out, nor a group in a different branch of the hierarchy. Two
-rules follow from this.
+within it** — downward, never up into a group further out and never sideways into another branch of
+the hierarchy. So a reference sits **in the group of its target, or in a group that encloses the
+target**:
 
-- **The reference must not sit inside its target** (checked by the editor). A reference to a group
-  node must not be placed inside that same group, or inside any group nested within it, at any
-  depth. Doing so would make the group depend on its own reference. This is rejected when you
-  create, move, cut, or paste the reference node.
+| Where the target sits, seen from the group holding the reference | Allowed |
+|---|---|
+| in the same group | yes |
+| in a group nested inside it, at any depth | yes |
+| in a group beside it (a sibling), or in another branch | no |
+| in a group enclosing it (a parent or further out) | no |
+| the target is that group itself, or encloses it (the reference would sit inside its target) | no |
 
-- **The reference and its target must share a group, or the reference must enclose the target**
-  (not checked — a mismatch only surfaces during the simulation). The safe arrangement is to keep
-  the reference in the same group as the node it refers to. The reference may also sit in an outer
-  group, as long as that group contains the target somewhere inside it — for example a top-level
-  reference pointing into a group that holds the front-end optics. A reference **cannot** reach a
-  target that lives in a parent group, in a sibling group at the same level, or in any other branch
-  that the reference's own group does not contain. The editor accepts such a reference, but every
-  analysis then stops with an error that the referenced node *"is neither in this group nor in a
-  group nested in it"*. This most often happens after a node is dragged into a group, or a group is
-  drawn around only the reference or only the target, so that the two end up in separate branches —
-  move them back into a shared group to fix it.
+A reference to a whole group therefore belongs next to that group, in its parent group — never
+inside it.
+
+OPOSSUM keeps to this rule at every step, so a model whose references cannot all reach their targets
+is never created:
+
+- **The editor** refuses an edit that would leave a reference unable to reach its target, naming the
+  reference and both places: creating the reference, dragging a node into or out of a group (the
+  reference or its target alike), cutting, pasting, and converting a selection to a group. To put a
+  reference and its target into another group, move them **together**, in one selection.
+- **Saving** refuses a model with such a reference, so no `.opm` file is written that no analysis
+  could run on. This also holds for a model built in Rust and written with
+  `OpmDocument::save_to_file`.
+- **Every analysis** refuses such a model before it is placed, with an error that lists each such
+  reference: *"the model contains references that cannot reach the node they refer to"*.
+
+A file written before these checks existed may still hold such a reference. It opens as usual and
+can be edited, as long as an edit does not leave a further reference unable to reach its target, but
+it can be neither saved nor analyzed until the reference is moved to its target (or the target to
+the reference).
+
+### Passing a grouped component a second time
+
+Grouping a subsystem — a telescope, an amplifier stage — does not stop you from passing one of its
+components a second time from outside. Rather than reaching into the group from the side, put the
+reference **inside the group, next to the node it refers to**, and make its free port available at
+the group's boundary with [Map Port to Group](../../tutorial/usage.md#connecting-a-group). Outside,
+the beam is connected to that group port; inside, it passes the referenced component again. The
+group stays self-contained: everything its optics do happens inside it, and the rest of the model
+sees only its ports.
+
+For example, if the beam is coupled into a grouped telescope near its focus and passes the first lens
+of the telescope again, the reference to that lens goes inside the telescope group, and its input
+port is mapped to the group.
 
 ### Ray tracing a reference next to its target
 
