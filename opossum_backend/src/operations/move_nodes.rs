@@ -769,12 +769,12 @@ mod test {
         (g_id, h_id, lens, reference)
     }
 
-    /// Moves `node` from `from` to `to`, returning the status and the body of the response.
-    async fn move_node(
+    /// Moves `nodes` from `source` to `target`, returning the status and the body of the response.
+    #[allow(clippy::future_not_send)]
+    async fn request_move(
         app_state: &Data<AppState>,
-        from: Uuid,
-        to: Uuid,
-        node: Uuid,
+        nodes: &[Uuid],
+        [source, target]: [Uuid; 2],
     ) -> (StatusCode, String) {
         let app = test::init_service(
             App::new()
@@ -785,9 +785,9 @@ mod test {
         let req = test::TestRequest::post()
             .uri("/move_nodes")
             .set_json(&MoveNodesRequest {
-                source_group_id: from,
-                target_group_id: to,
-                nodes_to_move: vec![node],
+                source_group_id: source,
+                target_group_id: target,
+                nodes_to_move: nodes.to_vec(),
             })
             .to_request();
         let response = app.call(req).await.unwrap();
@@ -796,49 +796,37 @@ mod test {
         (status, String::from_utf8_lossy(&body).into_owned())
     }
 
+    /// The start of the editor's message for `'ref (lens)'` when it can no longer reach its target.
+    const LENS_REFERENCE_CANNOT_REACH: &str = "'ref (lens)': a reference in";
+
     /// A reference moved out of the group of its target into a group beside it could no longer reach
-    /// the target: the move is refused, naming the reference, and the reference stays where it was.
+    /// the target: the move is refused, naming the reference, and nothing changes.
     #[actix_web::test]
     async fn test_move_reference_away_from_its_target_is_rejected() {
         let app_state = Data::new(AppState::default());
         let (g_id, h_id, _, reference) = reference_beside_its_target(&app_state);
-
-        let (status, body) = move_node(&app_state, g_id, h_id, reference).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert!(
-            body.contains("'ref (lens)'") && body.contains("cannot reach"),
-            "{body}"
-        );
-        assert!(
-            app_state
-                .document
-                .lock()
-                .scenery()
-                .node_recursive(reference)
-                .is_ok_and(|(_, parent)| parent == g_id),
-            "the reference must stay in the group of its target"
-        );
+        assert_move_is_rejected(
+            &app_state,
+            &[reference],
+            [g_id, h_id],
+            LENS_REFERENCE_CANNOT_REACH,
+        )
+        .await;
     }
 
     /// Moving the target out of the group it shares with a reference strands the reference just the
-    /// same: the move is refused and the target stays where it was.
+    /// same: the move is refused and nothing changes.
     #[actix_web::test]
     async fn test_move_target_away_from_its_reference_is_rejected() {
         let app_state = Data::new(AppState::default());
         let (g_id, h_id, lens, _) = reference_beside_its_target(&app_state);
-
-        let (status, body) = move_node(&app_state, g_id, h_id, lens).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert!(body.contains("'ref (lens)'"), "{body}");
-        assert!(
-            app_state
-                .document
-                .lock()
-                .scenery()
-                .node_recursive(lens)
-                .is_ok_and(|(_, parent)| parent == g_id),
-            "the target must stay in the group of its reference"
-        );
+        assert_move_is_rejected(
+            &app_state,
+            &[lens],
+            [g_id, h_id],
+            LENS_REFERENCE_CANNOT_REACH,
+        )
+        .await;
     }
 
     /// Moving a group away from a reference that points at a node inside it strands the reference,
@@ -862,9 +850,13 @@ mod test {
             (g_id, h_id, k_id)
         };
 
-        let (status, body) = move_node(&app_state, g_id, k_id, h_id).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert!(body.contains("'ref (lens)'"), "{body}");
+        assert_move_is_rejected(
+            &app_state,
+            &[h_id],
+            [g_id, k_id],
+            LENS_REFERENCE_CANNOT_REACH,
+        )
+        .await;
     }
 
     /// Undo brings back a state the model already had, even one with a reference that cannot reach its
@@ -888,7 +880,7 @@ mod test {
             (g_id, h_id, reference)
         };
 
-        let (status, body) = move_node(&app_state, h_id, g_id, reference).await;
+        let (status, body) = request_move(&app_state, &[reference], [h_id, g_id]).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let app = test::init_service(
             App::new()
@@ -930,7 +922,7 @@ mod test {
             (scenery.node_attr().uuid(), other)
         };
 
-        let (status, body) = move_node(&app_state, root_id, g_id, other).await;
+        let (status, body) = request_move(&app_state, &[other], [root_id, g_id]).await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
 
@@ -1470,14 +1462,14 @@ mod test {
         assert_eq!(reference_inputs, group_inputs);
     }
 
-    /// Asserts that moving `nodes` from `source` to `target` is rejected with a message naming `port`, and
-    /// that this leaves the document and the undo history as they were.
+    /// Asserts that moving `nodes` from `source` to `target` is rejected with a message containing
+    /// `expected`, and that this leaves the document and the undo history as they were.
     #[allow(clippy::future_not_send)]
     async fn assert_move_is_rejected(
         app_state: &Data<AppState>,
         nodes: &[Uuid],
         [source, target]: [Uuid; 2],
-        port: &str,
+        expected: &str,
     ) {
         let state = || {
             let document = app_state.document.lock();
@@ -1490,28 +1482,9 @@ mod test {
             (parents, connections, app_state.undo_stack.lock().len())
         };
         let before = state();
-        let app = test::init_service(
-            App::new()
-                .app_data(app_state.clone())
-                .service(post_move_nodes),
-        )
-        .await;
-        let req = test::TestRequest::post()
-            .uri("/move_nodes")
-            .set_json(&MoveNodesRequest {
-                source_group_id: source,
-                target_group_id: target,
-                nodes_to_move: nodes.to_vec(),
-            })
-            .to_request();
-        let response = app.call(req).await.unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body = test::read_body(response).await;
-        let message = String::from_utf8_lossy(&body);
-        assert!(
-            message.contains(&format!("'ref (G)' ({port})")),
-            "{message}"
-        );
+        let (status, message) = request_move(app_state, nodes, [source, target]).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{message}");
+        assert!(message.contains(expected), "{message}");
         assert_eq!(state(), before);
     }
 
@@ -1530,7 +1503,7 @@ mod test {
         connect_to_new_dummy(&mut document, r, "out_2");
         drop(document);
 
-        assert_move_is_rejected(&app_state, &[dragged], [root_id, g], "out_2").await;
+        assert_move_is_rejected(&app_state, &[dragged], [root_id, g], "'ref (G)' (out_2)").await;
         let document = app_state.document.lock();
         let ports = [g, r].map(|id| port_names(&document, id, PortType::Output));
         drop(document);
@@ -1551,7 +1524,7 @@ mod test {
         connect_to_new_dummy(&mut document, r, "out_2");
         drop(document);
 
-        assert_move_is_rejected(&app_state, &[b], [g, root_id], "out_2").await;
+        assert_move_is_rejected(&app_state, &[b], [g, root_id], "'ref (G)' (out_2)").await;
         let document = app_state.document.lock();
         let ports = [g, r].map(|id| port_names(&document, id, PortType::Output));
         drop(document);
@@ -1580,7 +1553,7 @@ mod test {
             .unwrap();
         drop(document);
 
-        assert_move_is_rejected(&app_state, &[dragged], [root_id, g], "out_2").await;
+        assert_move_is_rejected(&app_state, &[dragged], [root_id, g], "'ref (G)' (out_2)").await;
     }
 
     /// Builds `G { B -> C } -> D -> E` and `R -> F` at the scenery root of `document`, where `G` maps
@@ -1814,7 +1787,7 @@ mod test {
         connect_to_new_dummy(&mut document, r, "out_2");
         drop(document);
 
-        assert_move_is_rejected(&app_state, &dragged, [root_id, g], "out_2").await;
+        assert_move_is_rejected(&app_state, &dragged, [root_id, g], "'ref (G)' (out_2)").await;
     }
 
     /// The same move goes through once nothing hangs on the port of the reference.

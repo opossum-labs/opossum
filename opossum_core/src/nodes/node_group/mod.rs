@@ -314,13 +314,13 @@ impl NodeGroup {
             Vec::new()
         } else {
             self.graph.nodes().into_iter().find_map(|node| {
-                if let Some(group) = node.as_any().downcast_ref::<Self>() {
-                    group.find_node_hierarchy(node_id)
-                } else if node.uuid() == node_id {
-                    Some(vec![(node_id, node.node_attr().name().to_string())])
-                } else {
-                    None
-                }
+                node.as_any().downcast_ref::<Self>().map_or_else(
+                    || {
+                        (node.uuid() == node_id)
+                            .then(|| vec![(node_id, node.node_attr().name().to_string())])
+                    },
+                    |group| group.find_node_hierarchy(node_id),
+                )
             })?
         };
         hierarchy.push((self.node_attr().uuid(), self.node_attr().name().to_string()));
