@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     app_state::AppState,
-    document::with_rollback,
+    document::with_references_kept_resolvable,
     error::BackEndErrorResponse,
     helper_functions::{lowest_common_ancestor_group, relocate_nodes_in_document},
     undo::{Command, MoveNodes},
@@ -131,7 +131,7 @@ pub async fn post_move_nodes(
 
     // Relocate the nodes into the drop group, preserving each node's uuid - the shared core also driven by
     // the cut operation and by move undo/redo (`apply_move_nodes`).
-    let outcome = with_rollback(&mut document, |document| {
+    let outcome = with_references_kept_resolvable(&mut document, |document| {
         let outcome =
             relocate_nodes_in_document(document, from_group_id, drop_group_id, &original_node_ids)?;
         let lost_links = document.scenery_mut().remove_links_at_lost_ports()?;
@@ -618,10 +618,8 @@ mod test {
     }
 
     /// Regression test for the bug where nothing stopped a reference to a group from being moved into
-    /// that very group - which deadlocks the analyzer (analyzing a group holds its `Mutex` for the
-    /// duration of its own recursive descent, so a reference resolving back to an already-locked ancestor
-    /// self-deadlocks). Builds `G` and a sibling `R = ref(G)` at the root, then asserts moving `R` into
-    /// `G` is rejected and `R` stays put.
+    /// that very group, where it can no longer reach its target, so no analysis can run. Builds `G` and
+    /// a sibling `R = ref(G)` at the root, then asserts moving `R` into `G` is rejected and `R` stays put.
     #[actix_web::test]
     async fn test_move_reference_into_own_target_is_rejected() {
         use opossum_core::nodes::{NodeGroup, NodeReference};
@@ -753,6 +751,187 @@ mod test {
             StatusCode::OK,
             "moving a reference together with its own target as siblings must still be allowed"
         );
+    }
+
+    /// Builds `root { G { lens, ref(lens) }, H }` for the moves below, returning `(G, H, lens, ref)`.
+    fn reference_beside_its_target(app_state: &Data<AppState>) -> (Uuid, Uuid, Uuid, Uuid) {
+        use opossum_core::nodes::{Dummy, NodeGroup, NodeReference};
+        let mut document = app_state.document.lock();
+        let scenery = document.scenery_mut();
+        let mut g = NodeGroup::new("G");
+        let lens = g.add_node(Dummy::new("lens")).unwrap();
+        let lens_ref = g.node(lens).unwrap();
+        let reference = g
+            .add_node(NodeReference::from_node(&lens_ref).unwrap())
+            .unwrap();
+        let g_id = scenery.add_node(g).unwrap();
+        let h_id = scenery.add_node(NodeGroup::new("H")).unwrap();
+        (g_id, h_id, lens, reference)
+    }
+
+    /// Moves `node` from `from` to `to`, returning the status and the body of the response.
+    async fn move_node(
+        app_state: &Data<AppState>,
+        from: Uuid,
+        to: Uuid,
+        node: Uuid,
+    ) -> (StatusCode, String) {
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_move_nodes),
+        )
+        .await;
+        let req = test::TestRequest::post()
+            .uri("/move_nodes")
+            .set_json(&MoveNodesRequest {
+                source_group_id: from,
+                target_group_id: to,
+                nodes_to_move: vec![node],
+            })
+            .to_request();
+        let response = app.call(req).await.unwrap();
+        let status = response.status();
+        let body = test::read_body(response).await;
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// A reference moved out of the group of its target into a group beside it could no longer reach
+    /// the target: the move is refused, naming the reference, and the reference stays where it was.
+    #[actix_web::test]
+    async fn test_move_reference_away_from_its_target_is_rejected() {
+        let app_state = Data::new(AppState::default());
+        let (g_id, h_id, _, reference) = reference_beside_its_target(&app_state);
+
+        let (status, body) = move_node(&app_state, g_id, h_id, reference).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body.contains("'ref (lens)'") && body.contains("cannot reach"),
+            "{body}"
+        );
+        assert!(
+            app_state
+                .document
+                .lock()
+                .scenery()
+                .node_recursive(reference)
+                .is_ok_and(|(_, parent)| parent == g_id),
+            "the reference must stay in the group of its target"
+        );
+    }
+
+    /// Moving the target out of the group it shares with a reference strands the reference just the
+    /// same: the move is refused and the target stays where it was.
+    #[actix_web::test]
+    async fn test_move_target_away_from_its_reference_is_rejected() {
+        let app_state = Data::new(AppState::default());
+        let (g_id, h_id, lens, _) = reference_beside_its_target(&app_state);
+
+        let (status, body) = move_node(&app_state, g_id, h_id, lens).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("'ref (lens)'"), "{body}");
+        assert!(
+            app_state
+                .document
+                .lock()
+                .scenery()
+                .node_recursive(lens)
+                .is_ok_and(|(_, parent)| parent == g_id),
+            "the target must stay in the group of its reference"
+        );
+    }
+
+    /// Moving a group away from a reference that points at a node inside it strands the reference,
+    /// although its target was not selected itself: the move is refused.
+    #[actix_web::test]
+    async fn test_move_group_away_from_a_reference_into_it_is_rejected() {
+        use opossum_core::nodes::{Dummy, NodeGroup, NodeReference};
+        let app_state = Data::new(AppState::default());
+        let (g_id, h_id, k_id) = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let mut h = NodeGroup::new("H");
+            let lens = h.add_node(Dummy::new("lens")).unwrap();
+            let lens_ref = h.node(lens).unwrap();
+            let mut g = NodeGroup::new("G");
+            let h_id = g.add_node(h).unwrap();
+            g.add_node(NodeReference::from_node(&lens_ref).unwrap())
+                .unwrap();
+            let g_id = scenery.add_node(g).unwrap();
+            let k_id = scenery.add_node(NodeGroup::new("K")).unwrap();
+            (g_id, h_id, k_id)
+        };
+
+        let (status, body) = move_node(&app_state, g_id, k_id, h_id).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("'ref (lens)'"), "{body}");
+    }
+
+    /// Undo brings back a state the model already had, even one with a reference that cannot reach its
+    /// target: a move that repairs such a reference from an old file can be undone.
+    #[actix_web::test]
+    async fn test_undoing_a_repair_brings_the_broken_reference_back() {
+        use opossum_core::nodes::{Dummy, NodeGroup, NodeReference};
+        let app_state = Data::new(AppState::default());
+        let (g_id, h_id, reference) = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let mut g = NodeGroup::new("G");
+            let lens = g.add_node(Dummy::new("lens")).unwrap();
+            let lens_ref = g.node(lens).unwrap();
+            let mut h = NodeGroup::new("H");
+            let reference = h
+                .add_node(NodeReference::from_node(&lens_ref).unwrap())
+                .unwrap();
+            let g_id = scenery.add_node(g).unwrap();
+            let h_id = scenery.add_node(h).unwrap();
+            (g_id, h_id, reference)
+        };
+
+        let (status, body) = move_node(&app_state, h_id, g_id, reference).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(undo_document),
+        )
+        .await;
+        let req = test::TestRequest::post().uri("/undo").to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        assert!(
+            app_state
+                .document
+                .lock()
+                .scenery()
+                .node_recursive(reference)
+                .is_ok_and(|(_, parent)| parent == h_id),
+            "undo must put the reference back where it was"
+        );
+    }
+
+    /// A model that holds a reference which cannot reach its target already, as an old file may, can
+    /// still be edited: a move that strands no further reference goes through.
+    #[actix_web::test]
+    async fn test_move_in_a_model_with_a_broken_reference_is_allowed() {
+        use opossum_core::nodes::{Dummy, NodeReference};
+        let app_state = Data::new(AppState::default());
+        let (g_id, h_id, lens, _) = reference_beside_its_target(&app_state);
+        let (root_id, other) = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let lens_ref = scenery.node_recursive(lens).unwrap().0;
+            scenery
+                .with_group_node_mut(h_id, |h| {
+                    h.add_node(NodeReference::from_node(&lens_ref).unwrap())
+                })
+                .unwrap()
+                .unwrap();
+            let other = scenery.add_node(Dummy::new("other")).unwrap();
+            (scenery.node_attr().uuid(), other)
+        };
+
+        let (status, body) = move_node(&app_state, root_id, g_id, other).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
     }
 
     /// Regression test: dragging the upstream neighbour of a group into that group must succeed

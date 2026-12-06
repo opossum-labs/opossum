@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     app_state::AppState,
+    document::with_references_kept_resolvable,
     error::BackEndErrorResponse,
     helper_functions::{
         collect_group_connections, collect_node_refs_and_pos, create_new_group_node_info,
@@ -136,18 +137,21 @@ pub async fn post_convert_nodes_to_group(
 
     let mut document = data.document.lock();
 
-    // Create the destination empty and attached first, before the move touches `group_id`'s port map -
-    // this is what lets the relocation see (and preserve, by rerouting) a pre-existing mapping on
-    // `group_id`, which requires a real destination to reroute into.
-    let new_group_id = document
-        .scenery_mut()
-        .with_group_node_mut(group_id, |g| g.add_node(NodeGroup::new("new group")))??;
+    let (new_group_id, outcome) = with_references_kept_resolvable(&mut document, |document| {
+        // Create the destination empty and attached first, before the move touches `group_id`'s port
+        // map - this is what lets the relocation see (and preserve, by rerouting) a pre-existing mapping
+        // on `group_id`, which requires a real destination to reroute into.
+        let new_group_id = document
+            .scenery_mut()
+            .with_group_node_mut(group_id, |g| g.add_node(NodeGroup::new("new group")))??;
 
-    // Convert-to-group *is* a move: relocate the selected nodes out of `group_id` into the freshly
-    // created child, reusing the exact same machinery as `post_move_nodes` (boundary edges rerouted,
-    // pre-existing external mappings preserved, references followed).
-    let outcome =
-        relocate_nodes_in_document(&mut document, group_id, new_group_id, &original_node_ids)?;
+        // Convert-to-group *is* a move: relocate the selected nodes out of `group_id` into the freshly
+        // created child, reusing the exact same machinery as `post_move_nodes` (boundary edges
+        // rerouted, pre-existing external mappings preserved, references followed).
+        let outcome =
+            relocate_nodes_in_document(document, group_id, new_group_id, &original_node_ids)?;
+        Ok((new_group_id, outcome))
+    })?;
 
     // The undo command needs each pre-existing mapping the move rerouted through the new group. Since the
     // new group was just created empty, they're exactly `group_id`'s port-map entries now pointing at it -
@@ -972,5 +976,55 @@ mod test {
                 "grouping moved a recorded ray from {before} to {after}"
             );
         }
+    }
+
+    /// Wrapping a reference into a new group without its target would leave the reference unable to
+    /// reach the target: the conversion is refused, and no group is left behind.
+    #[actix_web::test]
+    async fn test_convert_reference_without_its_target_is_rejected() {
+        use opossum_core::nodes::{Dummy, NodeReference};
+
+        let app_state = Data::new(AppState::default());
+        let (root_id, reference) = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let lens = scenery.add_node(Dummy::new("lens")).unwrap();
+            let lens_ref = scenery.node(lens).unwrap();
+            let reference = scenery
+                .add_node(NodeReference::from_node(&lens_ref).unwrap())
+                .unwrap();
+            (scenery.node_attr().uuid(), reference)
+        };
+
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_convert_nodes_to_group),
+        )
+        .await;
+        let req = test::TestRequest::post()
+            .uri("/convert_to_group")
+            .set_json(&ConvertToGroupRequest {
+                group_id: root_id,
+                nodes_to_convert: vec![reference],
+            })
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        let document = app_state.document.lock();
+        assert_eq!(
+            document.scenery().nr_of_nodes(),
+            2,
+            "no new group may be left behind"
+        );
+        assert!(
+            document
+                .scenery()
+                .node_recursive(reference)
+                .is_ok_and(|(_, parent)| parent == root_id),
+            "the reference must stay where it was"
+        );
     }
 }
