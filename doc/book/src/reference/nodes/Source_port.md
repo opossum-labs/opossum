@@ -20,9 +20,9 @@ The Source Port is no optical component. In a ghost focus analysis, light runnin
 ## Properties
 
 `alignment wavelength`
-: The wavelength of the optical axis this source places the setup with, 1054 nm by default. It decides where a grating or a wedge sends the axis, and with it where the components after them stand. Each source has its own, so a pump and a signal can each be aligned at theirs. Changing it moves the setup; the light an analysis sends in is not changed by it. See [Geometry → Component Placement](../../concepts/geometry.md#component-placement).
+: The wavelength of the optical axis this source places the setup with, 1054 nm by default. It decides where a grating or a wedge sends the axis, and with it where the components after them stand. Each source has its own, so a pump and a signal can each be aligned at theirs. Changing it moves the setup; the light an analysis sends in is not changed by it. See [Positioning → The reference ray](../positioning.md#the-reference-ray).
 
-Like every node, the Source Port has a `Position`: absolute at the origin by default, or automatic, in front of the component it feeds (see [Geometry → Sources in Front of a Component](../../concepts/geometry.md#sources-in-front-of-a-component)).
+Like every node, the Source Port has a `Position Strategy`: `Absolute` at the origin by default, or `Automatic`, in front of the component it feeds (see [Positioning → Sources in Front of a Component](../positioning.md#sources-in-front-of-a-component)).
 
 The following source parameters are configured in the associated Analyzer:
 
