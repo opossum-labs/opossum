@@ -435,9 +435,9 @@ impl AnalysisEnergy for ParabolicMirror {
     fn analyze(
         &mut self,
         incoming_data: LightResult,
-        _config: &EnergyConfig,
+        config: &EnergyConfig,
     ) -> OpmResult<LightResult> {
-        self.reflect_incoming_energy(incoming_data)
+        self.reflect_incoming_energy(incoming_data, config)
     }
 }
 impl AnalysisRayTrace for ParabolicMirror {

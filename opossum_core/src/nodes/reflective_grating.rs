@@ -302,9 +302,9 @@ impl AnalysisEnergy for ReflectiveGrating {
     fn analyze(
         &mut self,
         incoming_data: LightResult,
-        _config: &EnergyConfig,
+        config: &EnergyConfig,
     ) -> OpmResult<LightResult> {
-        self.reflect_incoming_energy(incoming_data)
+        self.reflect_incoming_energy(incoming_data, config)
     }
 }
 impl AnalysisRayTrace for ReflectiveGrating {

@@ -205,9 +205,9 @@ pub trait AnalysisEnergy: OpticNode {
         Ok(LightResult::from([(out_port.clone(), data)]))
     }
     /// Send the light arriving at the input port on through the output port as the share the
-    /// coating of the input port's surface reflects (see
-    /// [`Spectrum::reflect_by`](crate::light::Spectrum::reflect_by)). Light that is no spectrum
-    /// passes unchanged, as in [`AnalysisEnergy::analyze`].
+    /// coating of the input port's surface reflects, with the ambient medium on both sides (see
+    /// [`Spectrum::split_by_coating`](crate::light::Spectrum::split_by_coating)). Light that is no
+    /// spectrum passes unchanged, as in [`AnalysisEnergy::analyze`].
     ///
     /// It is the energy analysis of a mirror, which sends on what its surface reflects, just as
     /// its ray trace lets the coating split the rays.
@@ -215,6 +215,7 @@ pub trait AnalysisEnergy: OpticNode {
     /// # Arguments
     ///
     /// * `incoming_data` - the light arriving at the node.
+    /// * `config` - the energy analysis, which states the ambient medium.
     ///
     /// # Returns
     ///
@@ -225,7 +226,11 @@ pub trait AnalysisEnergy: OpticNode {
     /// This function returns an error if the node does not have exactly one input and one output
     /// port, if its coating cannot be built or if it states no reflectivity at a wavelength of the
     /// spectrum.
-    fn reflect_incoming_energy(&self, mut incoming_data: LightResult) -> OpmResult<LightResult> {
+    fn reflect_incoming_energy(
+        &self,
+        mut incoming_data: LightResult,
+        config: &EnergyConfig,
+    ) -> OpmResult<LightResult> {
         let (in_port, out_port) = single_io_port_names(self)?;
         let Some(mut data) = incoming_data.remove(&in_port) else {
             return Ok(LightResult::default());
@@ -233,7 +238,8 @@ pub trait AnalysisEnergy: OpticNode {
         if let LightData::Energy(spectrum) = &mut data {
             let surface = self.face_name(self.face_of_port(&in_port)?)?;
             let coating = Box::<dyn Coating>::try_from(self.surface_config(&surface)?.coating())?;
-            spectrum.reflect_by(coating.as_ref())?;
+            let ambient = config.ambient_refractive_index();
+            *spectrum = spectrum.split_by_coating(coating.as_ref(), &ambient, &ambient)?;
         }
         Ok(LightResult::from([(out_port, data)]))
     }

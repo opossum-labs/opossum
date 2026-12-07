@@ -9,6 +9,7 @@ use crate::{
     micrometer,
     prelude::EnergyLaserLines,
     properties::Proptype,
+    refractive_index::RefractiveIndexType,
     types::schema_helper_types::Tuple2Schema,
     utils::{to_f64, try_f64_to_usize},
     validated, validated_type, validated_vec, validated_vec_type,
@@ -601,28 +602,52 @@ impl Spectrum {
         }
         Ok(())
     }
-    /// Keep of this spectrum the share the given coating reflects: each wavelength is scaled by
-    /// the reflectivity of the coating at normal incidence, with vacuum on both sides.
+    /// Split this spectrum at a surface with the given coating: this spectrum keeps the
+    /// transmitted part, and the reflected part is returned. Each wavelength is split by the
+    /// reflectivity of the coating at normal incidence, from the medium in front of the surface
+    /// into the one behind it.
     ///
-    /// It lets an energy analysis, which knows no angles, apply the coating of a mirror. A coating
-    /// that does not depend on the angle reflects so at any angle; an uncoated surface between
-    /// equal media reflects nothing at all.
+    /// It lets an energy analysis, which knows no angles, apply the coatings of a node's surfaces.
+    /// A coating that does not depend on the angle splits so at any angle; an uncoated surface
+    /// splits as at normal incidence.
+    ///
+    /// # Arguments
+    ///
+    /// * `coating` - the coating of the surface.
+    /// * `n1` - the refractive index in front of the surface.
+    /// * `n2` - the refractive index behind the surface.
+    ///
+    /// # Returns
+    ///
+    /// The reflected part.
     ///
     /// # Errors
     ///
-    /// This function returns an error if the coating states no reflectivity at a wavelength of the
-    /// spectrum.
-    pub fn reflect_by(&mut self, coating: &dyn Coating) -> OpmResult<()> {
-        let reflected = self
-            .data
-            .iter()
-            .map(|&(wavelength, value)| {
-                let ray = Ray::origin_along_z(micrometer!(wavelength), joule!(1.0))?;
-                let reflectivity = coating.calc_reflectivity(&ray, -Vector3::z(), 1.0)?;
-                Ok((wavelength, value * reflectivity.value))
-            })
-            .collect::<OpmResult<Vec<_>>>()?;
-        self.set_data(reflected)
+    /// This function returns an error if a refractive index or the reflectivity of the coating is
+    /// not defined at a wavelength of the spectrum.
+    pub fn split_by_coating(
+        &mut self,
+        coating: &dyn Coating,
+        n1: &RefractiveIndexType,
+        n2: &RefractiveIndexType,
+    ) -> OpmResult<Self> {
+        let mut transmitted = Vec::with_capacity(self.data.len());
+        let mut reflected = Vec::with_capacity(self.data.len());
+        for &(wavelength, value) in self.data.iter() {
+            let wavelength_length = micrometer!(wavelength);
+            let mut ray = Ray::origin_along_z(wavelength_length, joule!(1.0))?;
+            ray.set_refractive_index(n1.get_refractive_index(wavelength_length)?)?;
+            let n_behind = n2.get_refractive_index(wavelength_length)?;
+            let reflectivity = coating
+                .calc_reflectivity(&ray, -Vector3::z(), n_behind)?
+                .value;
+            transmitted.push((wavelength, value * (1.0 - reflectivity)));
+            reflected.push((wavelength, value * reflectivity));
+        }
+        let mut reflected_part = self.clone();
+        reflected_part.set_data(reflected)?;
+        self.set_data(transmitted)?;
+        Ok(reflected_part)
     }
     /// Modify and generate spectrum for a beamsplitter.
     ///
@@ -894,8 +919,9 @@ mod test {
     use std::io::Write;
 
     use super::*;
-    use crate::coatings::SplittingConfig;
+    use crate::coatings::{Fresnel, SplittingConfig};
     use crate::prelude::{EdgeFilter, EdgeFilterType, SpectralFilterBuilder};
+    use crate::refractive_index::{RefrIndexConst, refr_index_vaccuum};
     use crate::{joule, nanometer};
     use crate::{
         light::spectrum_helper::{
@@ -1523,10 +1549,10 @@ mod test {
             .into(),
         ))
     }
-    /// A coating reflects each wavelength by its own reflectivity: a short pass separator keeps
-    /// the line above its edge and drops the one below.
+    /// A coating splits each wavelength by its own reflectivity: a short pass separator reflects
+    /// the line above its edge and transmits the one below.
     #[test]
-    fn reflect_by_keeps_what_the_coating_reflects_at_each_wavelength() -> OpmResult<()> {
+    fn split_by_coating_splits_each_wavelength_by_its_own_reflectivity() -> OpmResult<()> {
         let mut spectrum = Spectrum::from_laser_lines(&EnergyLaserLines::new(
             vec![
                 (nanometer!(950.0), joule!(1.0)),
@@ -1534,20 +1560,39 @@ mod test {
             ],
             nanometer!(1.0),
         )?)?;
-        spectrum.reflect_by(&short_pass_separator()?)?;
-        assert_abs_diff_eq!(spectrum.total_energy(), 1.0, epsilon = 1.0e-8);
-        let peak = spectrum.peak_wavelength().expect("a peak is left");
-        assert_abs_diff_eq!(peak.get::<nanometer>(), 1050.0, epsilon = 1.0e-6);
+        let vacuum = refr_index_vaccuum();
+        let reflected = spectrum.split_by_coating(&short_pass_separator()?, &vacuum, &vacuum)?;
+        for (part, line) in [(&reflected, 1050.0), (&spectrum, 950.0)] {
+            assert_abs_diff_eq!(part.total_energy(), 1.0, epsilon = 1.0e-8);
+            let peak = part.peak_wavelength().expect("a peak is left");
+            assert_abs_diff_eq!(peak.get::<nanometer>(), line, epsilon = 1.0e-6);
+        }
+        Ok(())
+    }
+    /// An uncoated surface splits by the Fresnel reflectivity of the indices on its two sides:
+    /// 4 % from vacuum into an index of 1.5.
+    #[test]
+    fn split_by_coating_takes_the_indices_on_both_sides() -> OpmResult<()> {
+        let mut spectrum = create_he_ne_spec(1.0)?;
+        let glass = RefractiveIndexType::Const(RefrIndexConst::new(1.5)?);
+        let reflected = spectrum.split_by_coating(&Fresnel, &refr_index_vaccuum(), &glass)?;
+        assert_abs_diff_eq!(reflected.total_energy(), 0.04, epsilon = 1.0e-12);
+        assert_abs_diff_eq!(spectrum.total_energy(), 0.96, epsilon = 1.0e-12);
         Ok(())
     }
     /// A coating that states no reflectivity at a wavelength of the spectrum fails.
     #[test]
-    fn reflect_by_fails_where_the_coating_states_no_reflectivity() -> OpmResult<()> {
+    fn split_by_coating_fails_where_the_coating_states_no_reflectivity() -> OpmResult<()> {
         let mut spectrum = Spectrum::from_laser_lines(&EnergyLaserLines::new(
             vec![(nanometer!(1600.0), joule!(1.0))],
             nanometer!(1.0),
         )?)?;
-        assert!(spectrum.reflect_by(&short_pass_separator()?).is_err());
+        let vacuum = refr_index_vaccuum();
+        assert!(
+            spectrum
+                .split_by_coating(&short_pass_separator()?, &vacuum, &vacuum)
+                .is_err()
+        );
         Ok(())
     }
 }
