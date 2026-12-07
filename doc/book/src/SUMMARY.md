@@ -1,8 +1,9 @@
 # Summary
 
 - [Start](./compass.md)
+  - [Introduction](./start/introduction.md)
+  - [Funding & Acknowledgments](./start/funding.md)
 - [Concepts](./concepts/concepts.md)
-  - [Introduction](./concepts/intro.md)
   - [Modeling optical systems](./concepts/optical_graph.md)
   - [Amplification](./concepts/amplification.md)
   - [Absorption](./concepts/absorption.md)
@@ -19,7 +20,6 @@
     - [OpticAnalyzer](./concepts/background/opticanalyzer.md)
     - [Existing software](./concepts/background/existing_software.md)
     - [Project plan](./concepts/background/plan.md)
-    - [Funding & Acknowledgments](./concepts/background/funding.md)
   - [Model geometry](./concepts/geometry.md)
 - [Tutorial](./tutorial/tutorial.md)
   - [Installation](./tutorial/installation.md)
