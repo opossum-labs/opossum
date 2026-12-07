@@ -3,24 +3,24 @@
 use crate::{
     analyzers::{
         GhostFocusConfig, RayTraceConfig,
-        energy::AnalysisEnergy,
+        energy::{AnalysisEnergy, EnergyConfig},
         ghostfocus::AnalysisGhostFocus,
         propagation_strategy::{MissedSurfaceStrategy, PropagationStrategy},
         raytrace::AnalysisRayTrace,
     },
-    coatings::Coating,
+    coatings::{Coating, CoatingConstantR},
     core_optics::{
         NodeAttr, OpticNode, OpticNodeExt, PortType, SurfacePorts, hit_map::rays_hit_map::HitPoint,
         node_attr::HasNodeAttr, surface_effect::SurfaceEffect,
     },
     error::{OpmResult, OpossumError},
     geometry::{
-        Geometry, SurfaceHit,
+        Geometry, SurfaceGeometry, SurfaceHit,
         body::{OPTIC_SHAPE, default_square_optic_shape},
     },
     light::{LightData, LightRays, LightResult, Ray, Rays, rays::ReflectedPart},
     nodes::NodeRegistration,
-    num_per_mm,
+    num_per_mm, percent,
     properties::{Proptype, validator::Validator},
     radian,
     refractive_index::{RefractiveIndexType, refr_index_vaccuum},
@@ -59,7 +59,10 @@ inventory::submit! {
 ///   - `name`
 ///   - `inverted`
 ///   - `line density`
+///   - `diffraction order`
 ///   - `optic shape`: the extent of the grating; a ray beyond it misses the grating
+///   - `surface`: its coating reflects the share of the energy that goes into the diffraction
+///     order; fully reflecting by default
 pub struct ReflectiveGrating {
     node_attr: NodeAttr,
 }
@@ -102,6 +105,11 @@ impl Default for ReflectiveGrating {
             .unwrap();
         let mut g = Self { node_attr };
         g.create_default_surface_properties().unwrap();
+        g.set_coating(
+            SurfaceGeometry::FACE,
+            &CoatingConstantR::new(percent!(100.0)).unwrap().into(),
+        )
+        .unwrap();
         g.update_surfaces().unwrap();
         g
     }
@@ -289,7 +297,16 @@ impl AnalysisGhostFocus for ReflectiveGrating {
         Ok(out_light_rays)
     }
 }
-impl AnalysisEnergy for ReflectiveGrating {}
+impl AnalysisEnergy for ReflectiveGrating {
+    /// A grating sends into its diffraction order what its coating reflects.
+    fn analyze(
+        &mut self,
+        incoming_data: LightResult,
+        config: &EnergyConfig,
+    ) -> OpmResult<LightResult> {
+        self.reflect_incoming_energy(incoming_data, config)
+    }
+}
 impl AnalysisRayTrace for ReflectiveGrating {
     fn analyze(
         &mut self,
@@ -365,8 +382,8 @@ impl AnalysisRayTrace for ReflectiveGrating {
     }
 }
 
-/// Diffraction into one order of a grating (see [`Ray::diffract_at`]). The whole energy goes into
-/// the order, so the coating of the surface is not used, and the surface records no hit.
+/// Diffraction into one order of a grating (see [`Ray::diffract_at`]). The order gets the share of
+/// the energy the coating of the surface reflects, and the surface records the arriving light.
 struct Diffraction {
     index: RefractiveIndexType,
     grating_vector: Vector3<f64>,
@@ -378,13 +395,10 @@ impl SurfaceEffect for Diffraction {
         &self,
         ray: &mut Ray,
         hit: &SurfaceHit,
-        _coating: &dyn Coating,
+        coating: &dyn Coating,
     ) -> OpmResult<(Option<Ray>, Option<HitPoint>)> {
         let n2 = self.index.get_refractive_index(ray.wavelength())?;
-        Ok((
-            ray.diffract_at(hit, n2, self.grating_vector, &self.order)?,
-            None,
-        ))
+        ray.diffract_at(hit, n2, coating, self.grating_vector, &self.order)
     }
     fn acts_in_bores(&self) -> bool {
         false
@@ -569,6 +583,16 @@ mod test {
         test_analyze_empty::<ReflectiveGrating>()
     }
     #[test]
+    fn energy_analysis_reflects_by_coating() -> OpmResult<()> {
+        test_energy_analysis_reflects_by_coating::<ReflectiveGrating>()
+    }
+    #[test]
+    fn critical_fluence_is_incident() -> OpmResult<()> {
+        test_critical_fluence_is_incident(|| {
+            ReflectiveGrating::default().with_rot_from_littrow(nanometer!(1000.), degree!(0.))
+        })
+    }
+    #[test]
     fn analyze_wrong() -> OpmResult<()> {
         let mut node = ReflectiveGrating::default();
         let mut input = LightResult::default();
@@ -669,9 +693,9 @@ mod test {
         };
         Ok((incoming, diffracted.clone()))
     }
-    /// The grating sends the whole energy into its diffraction order. The diffracted ray is the
-    /// intended beam, not a ghost: it continues the incoming bundle, carries no extra bounce and
-    /// keeps where it came from.
+    /// With its default coating, the grating sends the whole energy into its diffraction order.
+    /// The diffracted ray is the intended beam, not a ghost: it continues the incoming bundle,
+    /// carries no extra bounce and keeps where it came from.
     #[test]
     fn the_whole_energy_goes_into_the_diffracted_beam() -> OpmResult<()> {
         let mut node =
@@ -684,6 +708,21 @@ mod test {
         assert_eq!(ray.energy(), joule!(1.0));
         assert_eq!(ray.number_of_bounces(), 0);
         assert_eq!(ray.position_history()[(0, 2)], millimeter!(-10.0));
+        Ok(())
+    }
+    /// The coating of the grating decides how much of the energy goes into the diffraction order.
+    #[test]
+    fn the_coating_sets_the_energy_of_the_diffracted_beam() -> OpmResult<()> {
+        let mut node =
+            ReflectiveGrating::default().with_rot_from_littrow(nanometer!(1000.), degree!(0.))?;
+        node.set_coating(
+            SurfaceGeometry::FACE,
+            &CoatingConstantR::new(percent!(50.0))?.into(),
+        )?;
+        node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
+        let (_, diffracted) = diffracted_by(&mut node)?;
+        let ray = diffracted.iter().next().expect("one diffracted ray");
+        assert_eq!(ray.energy(), joule!(0.5));
         Ok(())
     }
     /// An order the grating cannot diffract into lets no light out, and the analysis warns, naming
@@ -718,6 +757,18 @@ mod test {
         let path = stopped[0].position_history_with_current();
         assert_eq!(path.nrows(), 2, "from its start to the grating");
         assert_relative_eq!(stopped[0].position().z.value, 0.0, epsilon = 1e-12);
+        Ok(())
+    }
+    /// The grating records the light arriving at it also where its order does not propagate: the
+    /// light reaches its surface all the same.
+    #[test]
+    fn the_grating_records_the_light_an_evanescent_order_stops() -> OpmResult<()> {
+        let mut node = placed_at_origin::<ReflectiveGrating>()?;
+        diffracted_by(&mut node)?;
+        let surface = node
+            .get_optic_surface("input_1")
+            .expect("the grating has a surface");
+        assert!(!surface.hit_map().is_empty());
         Ok(())
     }
     /// The light of a ray an evanescent order stops is lost at the grating, stopped there, with

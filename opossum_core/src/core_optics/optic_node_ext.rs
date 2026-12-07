@@ -15,6 +15,7 @@ use crate::{
     material::{MATERIAL, Material},
     nodes::fluence_detector::Fluence,
     properties::{Proptype, proptype::AssetRef, validator::Validator},
+    refractive_index::RefractiveIndexType,
     utils::geom_transformation::Isometry,
 };
 
@@ -330,6 +331,17 @@ pub trait OpticNodeExt {
     ///
     /// This function returns an error if the node's geometry cannot be derived.
     fn encloses_volume(&self) -> OpmResult<bool>;
+
+    /// Return the refractive index of the material this node's medium is filled with.
+    ///
+    /// Light passing a volume node refracts into this index at the entry surface and out of it at
+    /// the exit surface; a ray trace and an energy analysis both take it from here.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the node's medium is not prepared or holds no single
+    /// [`Material`].
+    fn refractive_index_inside(&self) -> OpmResult<RefractiveIndexType>;
 
     /// Cut copies of the ray bundles that passed a surface to what the surface records.
     ///
@@ -711,16 +723,7 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
     ) -> OpmResult<()> {
         let node_name = self.name().to_owned();
         // Behind the exit surface the node's ambient index applies, inside it the material's.
-        let index_inside = self
-            .node_attr()
-            .runtime_geometry()
-            .and_then(|geometry| geometry.kind().as_body()?.material())
-            .map(|material| material.refractive_index_type().clone())
-            .ok_or_else(|| {
-                OpossumError::Analysis(format!(
-                    "node '{node_name}': its medium holds no material to refract with"
-                ))
-            })?;
+        let index_inside = self.refractive_index_inside()?;
         self.pass_through_surface_generic(
             entry_surf_name,
             &Refraction(Some(&index_inside)),
@@ -801,6 +804,19 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
         Ok(self
             .create_geometry()?
             .is_some_and(|geometry| geometry.kind().as_body().is_some()))
+    }
+
+    fn refractive_index_inside(&self) -> OpmResult<RefractiveIndexType> {
+        self.node_attr()
+            .runtime_geometry()
+            .and_then(|geometry| geometry.kind().as_body()?.material())
+            .map(|material| material.refractive_index_type().clone())
+            .ok_or_else(|| {
+                OpossumError::Analysis(format!(
+                    "node '{}': its medium holds no material to refract with",
+                    self.name()
+                ))
+            })
     }
 
     fn record_within_window(
