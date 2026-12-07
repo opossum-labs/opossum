@@ -1,9 +1,15 @@
 import { Page, Locator, expect } from '@playwright/test';
 
 /**
+ * Returns a locator matching all visible node elements on the active canvas.
+ * Excludes hidden nodes belonging to inactive group tabs.
+ */
+export function getVisibleNodes(page: Page): Locator {
+  return page.locator('[data-testid^="node-"]:visible');
+}
+
+/**
  * Returns a locator matching all edge paths while excluding their inline distance input fields.
- *
- * @param page - The active Playwright Page instance.
  */
 export function getEdges(page: Page): Locator {
   return page.locator('[data-testid^="edge-"]:not([data-testid^="edge-input-"])');
@@ -12,8 +18,6 @@ export function getEdges(page: Page): Locator {
 /**
  * Reads the integer canvas coordinates (x, y) of a node relative to its parent transform layer.
  * Immune to sidebar resizing, viewport scrolling, and canvas zoom/pan.
- *
- * @param node - Locator pointing to the target node element.
  */
 export async function getNodeCanvasPos(node: Locator): Promise<{ x: number; y: number }> {
   return await node.evaluate((el) => ({
@@ -24,12 +28,6 @@ export async function getNodeCanvasPos(node: Locator): Promise<{ x: number; y: n
 
 /**
  * Drags a DOM element by a relative pixel offset (deltaX, deltaY).
- *
- * @param page - The active Playwright Page instance.
- * @param element - The Playwright Locator pointing to the element to drag.
- * @param deltaX - The horizontal distance to move in pixels (positive = right, negative = left).
- * @param deltaY - The vertical distance to move in pixels (positive = down, negative = up).
- * @param steps - Number of intermediate mousemove events (default: 5) to trigger drag handlers.
  */
 export async function dragElementByOffset(
   page: Page,
@@ -45,21 +43,14 @@ export async function dragElementByOffset(
   }
   const startX = box.x + box.width / 2;
   const startY = box.y + box.height / 2;
-  const targetX = startX + deltaX;
-  const targetY = startY + deltaY;
   await page.mouse.move(startX, startY);
   await page.mouse.down();
-  await page.mouse.move(targetX, targetY, { steps });
+  await page.mouse.move(startX + deltaX, startY + deltaY, { steps });
   await page.mouse.up();
 }
 
 /**
  * Performs a drag-and-drop connection between a source port and a target port.
- *
- * @param page - The active Playwright Page instance.
- * @param sourceElement - Locator for the drag origin (e.g., output port).
- * @param targetElement - Locator for the drag destination (e.g., input port).
- * @param steps - Number of intermediate mousemove events (default: 5) for smooth dragging.
  */
 export async function connectElements(
   page: Page,
@@ -85,16 +76,9 @@ export async function connectElements(
 }
 
 /**
- * Deletes an edge element by directly focusing its SVG path and pressing the 'Delete' key.
- * Bypasses Playwright's actionability checks when foreignObject overlays are present.
- *
- * @param page - The active Playwright Page instance.
- * @param edgeElement - Locator for the SVG path edge element.
+ * Deletes an edge element by directly focusing its SVG path and pressing 'Delete'.
  */
-export async function deleteEdge(
-  page: Page,
-  edgeElement: Locator
-): Promise<void> {
+export async function deleteEdge(page: Page, edgeElement: Locator): Promise<void> {
   await expect(edgeElement).toBeVisible();
   await edgeElement.focus();
   await page.keyboard.press('Delete');
@@ -102,43 +86,26 @@ export async function deleteEdge(
 }
 
 /**
- * Adds a new optical node to the scenery editor workspace via the Node menu.
+ * Adds a new optical node to the workspace via the Node menu.
  * Tracks existing visible node test-ids before insertion so the newly created node
  * is identified deterministically regardless of HashMap iteration order or hidden tabs.
- *
- * @param page - The active Playwright Page instance.
- * @param nodeType - The type of node to create (e.g., 'Dummy', 'Lens', 'Mirror'). Defaults to 'Dummy'.
- * @param expectedIndex - Optional expected node index (e.g., 0 for "node-0") to assert its specific test-id.
- * @returns The Playwright Locator pointing to the newly created visible node.
  */
 export async function addNode(
   page: Page,
   nodeType: string = 'Dummy',
   expectedIndex?: number
 ): Promise<Locator> {
-  const visibleNodes = page.locator('[data-testid^="node-"]:visible');
+  const visibleNodes = getVisibleNodes(page);
   const existingIds = new Set(
     await visibleNodes.evaluateAll((els) =>
       els.map((el) => el.getAttribute('data-testid')).filter((id): id is string => id !== null)
     )
   );
 
-  // 1. Open the Node menu
-  const nodeMenu = page.getByRole('button', { name: 'Node', exact: true });
-  await expect(nodeMenu).toBeVisible();
-  await nodeMenu.click();
+  await page.getByRole('button', { name: 'Node', exact: true }).click();
+  await page.getByRole('button', { name: 'Add Node', exact: true }).click();
+  await page.getByRole('button', { name: nodeType }).click();
 
-  // 2. Click the 'Add Node' menu item
-  const addNodeOption = page.getByRole('button', { name: 'Add Node', exact: true });
-  await expect(addNodeOption).toBeVisible();
-  await addNodeOption.click();
-
-  // 3. Select the requested node type option
-  const nodeOption = page.getByRole('button', { name: nodeType });
-  await expect(nodeOption).toBeVisible();
-  await nodeOption.click();
-
-  // 4. Wait for the new visible node to appear
   await expect(visibleNodes).toHaveCount(existingIds.size + 1);
 
   if (expectedIndex !== undefined) {
@@ -147,7 +114,6 @@ export async function addNode(
     return createdNode;
   }
 
-  // Find the exact new data-testid that did not exist before
   const currentIds = await visibleNodes.evaluateAll((els) =>
     els.map((el) => el.getAttribute('data-testid')).filter((id): id is string => id !== null)
   );
@@ -162,13 +128,25 @@ export async function addNode(
 }
 
 /**
+ * Adds an analyzer node to the workspace via Node -> Add Analyzer.
+ */
+export async function addAnalyzer(
+  page: Page,
+  analyzerType: string = 'RayTracing'
+): Promise<Locator> {
+  await page.getByRole('button', { name: 'Node', exact: true }).click();
+  await page.getByRole('button', { name: 'Add Analyzer', exact: true }).click();
+  await page.getByRole('button', { name: analyzerType, exact: true }).click();
+
+  const analyzer = getVisibleNodes(page).filter({ hasText: analyzerType });
+  await expect(analyzer).toBeVisible();
+  return analyzer;
+}
+
+/**
  * Selects multiple nodes by dragging a marquee selection box around their combined bounding box.
  * Validates that the selection rectangle lies completely within the visible `.graph-editor` viewport
- * and waits for Dioxus to apply `.node-selection` to all target nodes before releasing the mouse.
- *
- * @param page - The active Playwright Page instance.
- * @param targetNodes - Array of node Locators to enclose in the selection box.
- * @param padding - Margin in pixels added around the combined bounding box (default: 20).
+ * and waits for `.node-selection` to be applied to all target nodes before releasing the mouse.
  */
 export async function selectNodesWithBox(
   page: Page,
@@ -208,7 +186,6 @@ export async function selectNodesWithBox(
   const endX = maxX + padding;
   const endY = maxY + padding;
 
-  // Fail fast with a clear diagnostic message if the selection box exceeds the visible editor area
   const editorRight = editorBox.x + editorBox.width;
   const editorBottom = editorBox.y + editorBox.height;
   if (startX < editorBox.x || startY < editorBox.y || endX > editorRight || endY > editorBottom) {
@@ -222,6 +199,23 @@ export async function selectNodesWithBox(
   await page.mouse.move(startX, startY);
   await page.mouse.down();
   await page.mouse.move(endX, endY, { steps: 10 });
-  await expect(page.locator('.node-selection')).toHaveCount(targetNodes.length);
+  await expect(editor.locator('.node-selection')).toHaveCount(targetNodes.length);
   await page.mouse.up();
+}
+
+/**
+ * Selects the given nodes with a marquee box and converts them into a group.
+ * Returns a locator pointing to the newly created group node.
+ */
+export async function groupNodes(
+  page: Page,
+  targetNodes: Locator[],
+  padding: number = 20
+): Promise<Locator> {
+  await selectNodesWithBox(page, targetNodes, padding);
+  await page.getByRole('button', { name: 'Convert nodes to group' }).click();
+
+  const group = getVisibleNodes(page).filter({ hasText: 'new group' }).last();
+  await expect(group).toBeVisible();
+  return group;
 }
