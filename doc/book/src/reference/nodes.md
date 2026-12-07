@@ -195,11 +195,12 @@ node keeps them as one property per face, named after the face:
 | every other node except groups and references | `surface` |
 
 The coating decides which part of the light a surface reflects and which part it transmits; the LIDT is the fluence
-above which the ghost focus analysis reports the surface as at risk. By default a surface has an ideal antireflective
-coating (`IdealAR`, no reflection) and an infinite LIDT, so it cannot be damaged. Further coatings are a constant
-reflectivity (`ConstantR`), the Fresnel reflection of an uncoated surface (`Fresnel`), and a `Separator`, which
-transmits a fixed ratio or a spectrum and reflects the rest, whatever the angle of incidence. A thin mirror, a
-parabolic mirror and the front surface of a bored mirror start with a fully reflecting coating (`ConstantR` of 100 %).
+of the light arriving at the surface above which the ghost focus analysis reports it as at risk. By default a surface
+has an ideal antireflective coating (`IdealAR`, no reflection) and an infinite LIDT, so it cannot be damaged. Further
+coatings are a constant reflectivity (`ConstantR`), the Fresnel reflection of an uncoated surface (`Fresnel`), and a
+`Separator`, which transmits a fixed ratio or a spectrum and reflects the rest, whatever the angle of incidence. A thin
+mirror, a parabolic mirror, a reflective grating and the front surface of a bored mirror start with a fully reflecting
+coating (`ConstantR` of 100 %); they send on what their coating reflects.
 
 In a ghost focus analysis every surface of a lens, a wedge, an ideal lens, a filter or a detector sends what its
 coating reflects back as a ghost. A surface that reflects nothing, as with `IdealAR`, sends no ghost.

@@ -246,7 +246,7 @@ not touch the loop:
 | `SplittingConfig` | `coatings/separator.rs` | a passive refraction with the reflectivity `1 − T(λ)` of the splitting configuration instead of the surface's coating; only the positioning of a beam splitter or a bored mirror uses it, for a neutral 50:50 split. It is the one effect that acts in a bore (see [Bores](#bores)) |
 | `FilterType` | `nodes/ideal_filter/filter_types/mod.rs` | a passive refraction, then the attenuation by the transmission (`Ray::filter_energy`) |
 | `ParaxialLens` | `nodes/paraxial_surface.rs` | a passive refraction, then the deflection of an ideal thin lens (`Ray::refract_paraxial`) |
-| `Diffraction` | `nodes/reflective_grating.rs` | the grating equation for one order (`Ray::diffract_at`); the whole energy goes into the order, and no hit is recorded |
+| `Diffraction` | `nodes/reflective_grating.rs` | the grating equation for one order (`Ray::diffract_at`); the order gets the share of the energy the coating reflects, and the hit is recorded with the arriving energy, whether the order propagates or not |
 
 At every surface the light is split into a transmitted and a reflected part. Which of them is the intended beam is
 bookkeeping of the node, not physics; the node states it as a `ReflectedPart`:
@@ -580,7 +580,7 @@ in `opossum_backend/src/document.rs` answers "not found" for a node that is not 
 | Bored mirror | `Geometry::singlet` with a flat rear face: an `Extruded` plate whose outline has a bore. Its surface ports put the inputs `mirror` and `through_bore` on the front and the rear face and the outputs `behind` and `in_front` on the rear and the front face, and declare no face splitting. Ray tracing, positioning and ghost focus are those of the beam splitter (`Splitter`), with the bore deciding what passes, except that the axis enters `through_bore` along the bore (see [Bores](#bores)). Its energy analysis is an error. |
 | Detectors | `Geometry::detector` gives the extent window. A window is no edge: the face reaches everywhere, so all light passes. `SurfaceHit::recorded` decides which hit points are recorded, and `record_within_window` cuts the recorded light to the window of the geometry. With an open optic shape there is no window, and everything is recorded. |
 | Ideal filter, paraxial surface | `Geometry::plane`. Their effects (`FilterType`, `ParaxialLens`) attenuate or deflect at the hit, so a ray that misses is neither. The paraxial surface may be unbounded. |
-| Grating | `Geometry::plane`. Its effect, `Diffraction`, sends the whole energy into one order, and the diffracted part is the intended beam (`ReflectedPart::Main`), like the reflection of a mirror. |
+| Grating | `Geometry::plane`. Its effect, `Diffraction`, sends the share of the energy its coating reflects into one order, and the diffracted part is the intended beam (`ReflectedPart::Main`), like the reflection of a mirror. |
 | Source, dummy, ray propagation visualizer | `Geometry::plane`. Source and visualizer are unbounded. A dummy is bounded only if it is given an optic shape, and then acts as an iris. None of them has an appearance, so none is drawn. A source declares only `output_1`. |
 | Group, reference | `create_geometry()` returns `None`, the surface ports are `SurfacePorts::NONE`, and `update_surfaces` does nothing. The nodes inside a group have their own geometry. A reference is traced through the node it refers to. |
 

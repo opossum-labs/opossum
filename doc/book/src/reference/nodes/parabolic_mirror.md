@@ -4,6 +4,8 @@
 
 ## Analysis
 
+For ray tracing analysis, incoming rays are reflected on the parabola and keep the share of the energy the coating of the `surface` reflects. For energy analysis, the spectrum is reflected by the coating, wavelength by wavelength at normal incidence.
+
 ## Ports
 
 `input_1`
@@ -28,3 +30,6 @@
 
 `optic shape`
 : Transversal extent of the mirror, measured parallel to the parent axis of the parabola, as catalogs state it for off-axis parabolas. It decides which rays are reflected: a ray outside of it is lost in every analysis (see [Optic shape](../nodes.md#optic-shape)). Defaults to a circle of 12.5 mm radius; `Open` is refused.
+
+`surface`
+: Coating and laser induced damage threshold of the mirror (see [Surfaces](../nodes.md#surfaces)), a fully reflecting coating (`ConstantR` of 100 %) by default. The light the coating does not reflect leaves no output.

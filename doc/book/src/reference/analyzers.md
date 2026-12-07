@@ -29,9 +29,10 @@ The following analyzers are implemented:
 
     This is the simplest analyzer. It just calculates the energy spectrum while passing through the optical system. Filter
     nodes attenuate the spectrum while beam splitter nodes divide the energy spectrum in two arms according to the splitting
-    config. On the other hand, many other nodes such as lenses or gratings do not influence the data during the pass. Hence,
-    this analyzer gives you rather limited information about an optical system. The advantage on the other side is that this
-    analyzer is really fast. The energy analyzer has no further configuration parameters.
+    config. Mirrors and gratings pass on the share their coating reflects, wavelength by wavelength at normal incidence, since
+    an energy analysis knows no angles. On the other hand, many other nodes such as lenses do not influence the data during
+    the pass. Hence, this analyzer gives you rather limited information about an optical system. The advantage on the other
+    side is that this analyzer is really fast. The energy analyzer has no further configuration parameters.
 
     The analyzer is also used to configure the properties of source ports. For the energy analyzer, the source port
     configuration provides the `Energy type`, `Wavelength`, `Energy`, and `Resolution` options.
@@ -78,6 +79,10 @@ The following analyzers are implemented:
     particularly important for high-energy laser systems, where even a small reflected fraction of the laser energy can correspond
     to several joules and may affect optical components and the overall system.If the `Max bounces` parameter is set to zero, no reflections are considered. However, this mode can still be useful because it allows analyzing the fluence of the primary beam (the main laser beam) on all optical surfaces and, for example, ensures that they all remain within safe limits.
 
+
+    A critical fluence is the fluence of the light arriving at a surface, weighed against the LIDT of the surface (see
+    [Surfaces](nodes.md#surfaces)): a mirror or a grating is at risk from the light it receives, whatever share its coating
+    reflects.
 
     The report shows the paths of the rays in a global ray propagation plot, colored by the number of reflections, and for each critical
     fluence the paths that lead to it. These plots show the setup from above, projected onto the xz plane. A reflection without energy,
