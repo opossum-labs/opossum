@@ -124,6 +124,26 @@ pub mod helper {
         assert_abs_diff_eq!(spectrum.total_energy(), 0.5);
         Ok(())
     }
+    /// Assert that an energy analysis sends on through a volume what the coatings of its entry and
+    /// its exit surface transmit: 90 % at the entry and 80 % at the exit leave 72 %.
+    pub fn test_energy_analysis_transmits_by_coatings<T: Default + AnalysisEnergy>() -> OpmResult<()>
+    {
+        let mut node = T::default();
+        let entry = node.face_of_port("input_1")?;
+        let exit = node.face_of_port("output_1")?;
+        node.set_coating(entry, &CoatingConstantR::new(percent!(10.0))?.into())?;
+        node.set_coating(exit, &CoatingConstantR::new(percent!(20.0))?.into())?;
+        let output = AnalysisEnergy::analyze(
+            &mut node,
+            LightResult::from([("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?))]),
+            &EnergyConfig::default(),
+        )?;
+        let Some(LightData::Energy(spectrum)) = output.get("output_1") else {
+            panic!("expected an energy spectrum at the output port");
+        };
+        assert_abs_diff_eq!(spectrum.total_energy(), 0.72, epsilon = 1e-12);
+        Ok(())
+    }
     /// Return the peak fluences a ghost focus analysis finds critical on a node: a beam of 1 J
     /// reaches its `input_1`, whose surface has the given coating and an LIDT far below any fluence.
     fn critical_peak_fluences<T: Analyzable + Clone + 'static>(

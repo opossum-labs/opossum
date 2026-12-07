@@ -308,6 +308,10 @@ mod test {
         test_analyze_empty::<CylindricLens>()
     }
     #[test]
+    fn energy_analysis_transmits_by_coatings() -> OpmResult<()> {
+        test_energy_analysis_transmits_by_coatings::<CylindricLens>()
+    }
+    #[test]
     fn analyze_wrong_port() -> OpmResult<()> {
         let mut node = CylindricLens::default();
         let mut input = LightResult::default();
