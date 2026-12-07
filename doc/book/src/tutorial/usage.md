@@ -171,7 +171,7 @@ Once the simulation finishes, you can close the simulation window.
 
 The analysis data has been written to your selected report directory. OPOSSUM generates an HTML report (e.g., `<report dir>/report_0.html`) which you can open in any web browser. It should look similar to this:
 
-![ninth step](../images/opossum_gui_first_steps_9.PNG)
+![ninth step](../images/opossum_gui_first_steps_9.png)
 
 ## Further Reading
 

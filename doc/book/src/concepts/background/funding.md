@@ -1,1 +1,0 @@
-# Funding &amp; Acknowledgments
