@@ -7,9 +7,8 @@ test.describe('Opossum checklist: 10. File lifecycle', () => {
   });
 
   test('new project clears the editor and the undo history', async ({ page }) => {
-    // Helpers to count all nodes and all connections on the screen
-    const nodes = page.locator('[data-testid^="node-"]');
-    const edges = page.locator('[data-testid^="edge-"]');
+    const nodes = page.locator('[data-testid^="node-"]:visible');
+    const edges = getEdges(page);
 
     // Add two nodes and connect them
     const node_0 = await addNode(page, 'Dummy', 0);
@@ -22,7 +21,7 @@ test.describe('Opossum checklist: 10. File lifecycle', () => {
     // File -> New Project: the dialog about unsaved changes appears
     await page.getByRole('button', { name: 'File', exact: true }).click();
     await page.getByText('New Project').click();
-    await expect(page.getByText('Unsaved Changes')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Unsaved Changes' })).toBeVisible();
 
     // Click "Yes" to discard the changes
     await page.getByRole('button', { name: 'Yes' }).click();

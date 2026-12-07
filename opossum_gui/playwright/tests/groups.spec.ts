@@ -8,7 +8,8 @@ test.describe('Opossum checklist: 4. Groups', () => {
 
   test.describe('Creating a group', () => {
     test('convert two connected nodes to a group, undo brings them back, redo creates the group again', async ({ page }) => {
-      const nodes = page.locator('[data-testid^="node-"]');
+     // Helpers to count all visible nodes and connections on the active canvas
+      const nodes = page.locator('[data-testid^="node-"]:visible');
       const edges = getEdges(page);
 
       const node_0 = await addNode(page, 'Dummy', 0);

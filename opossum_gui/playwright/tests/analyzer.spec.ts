@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { dragElementByOffset, addNode } from './helpers/editor_actions';
+import { dragElementByOffset, addNode, getNodeCanvasPos } from './helpers/editor_actions';
 
 test.describe('Opossum checklist: 7. Analyzer', () => {
 
@@ -15,7 +15,7 @@ test.describe('Opossum checklist: 7. Analyzer', () => {
     // Add the analyzer via Node -> Add Analyzer -> RayTracing
     await page.getByRole('button', { name: 'Node', exact: true }).click();
     await page.getByRole('button', { name: 'Add Analyzer' }).click();
-    await page.getByRole('button', { name: /ray\s?tracing/i }).click();
+    await page.getByRole('button', { name: 'RayTracing' }).click();
 
     // The analyzer appears and the analyzer panel is shown on the left
     await expect(analyzer).toBeVisible();
@@ -39,7 +39,7 @@ test.describe('Opossum checklist: 7. Analyzer', () => {
     // Add the analyzer via Node -> Add Analyzer -> RayTracing
     await page.getByRole('button', { name: 'Node', exact: true }).click();
     await page.getByRole('button', { name: 'Add Analyzer' }).click();
-    await page.getByRole('button', { name: /ray\s?tracing/i }).click();
+    await page.getByRole('button', { name: 'RayTracing' }).click();
     await expect(analyzer).toBeVisible();
 
     // Select the analyzer and press DELETE: it should be gone
@@ -62,7 +62,7 @@ test.describe('Opossum checklist: 7. Analyzer', () => {
     // Add the analyzer via Node -> Add Analyzer -> RayTracing
     await page.getByRole('button', { name: 'Node', exact: true }).click();
     await page.getByRole('button', { name: 'Add Analyzer' }).click();
-    await page.getByRole('button', { name: /ray\s?tracing/i }).click();
+    await page.getByRole('button', { name: 'RayTracing' }).click();
     await expect(analyzer).toBeVisible();
 
     // Locate the "Minimum ray energy" input inside the Ray Tracing section
@@ -95,34 +95,32 @@ test.describe('Opossum checklist: 7. Analyzer', () => {
     // Add the analyzer via Node -> Add Analyzer -> RayTracing
     await page.getByRole('button', { name: 'Node', exact: true }).click();
     await page.getByRole('button', { name: 'Add Analyzer' }).click();
-    await page.getByRole('button', { name: /ray\s?tracing/i }).click();
+    await page.getByRole('button', { name: 'RayTracing' }).click();
     await expect(analyzer).toBeVisible();
 
-    // Remember where the analyzer starts
-    const startBox = await analyzer.boundingBox();
-    expect(startBox).not.toBeNull();
+    // Read exact logical canvas position before dragging
+    const startPos = await getNodeCanvasPos(analyzer);
 
-    // Drag the analyzer to a new place and check that it really moved
+    // Drag the analyzer to a new place and verify it moved on the canvas
     await dragElementByOffset(page, analyzer, 200, 100);
-    const movedBox = await analyzer.boundingBox();
-    expect(movedBox).not.toBeNull();
-    expect(movedBox!.x).toBeGreaterThan(startBox!.x + 150);
-    expect(movedBox!.y).toBeGreaterThan(startBox!.y + 50);
+    const movedPos = await getNodeCanvasPos(analyzer);
+    expect(movedPos.x).toBeGreaterThan(startPos.x + 150);
+    expect(movedPos.y).toBeGreaterThan(startPos.y + 50);
 
-    // Press Ctrl+Z: the analyzer jumps back to where it started
+    // Press Ctrl+Z: the analyzer returns to its exact initial canvas coordinates
     await page.keyboard.press('Control+z');
     await expect(async () => {
-      const box = await analyzer.boundingBox();
-      expect(Math.abs(box!.x - startBox!.x)).toBeLessThan(5);
-      expect(Math.abs(box!.y - startBox!.y)).toBeLessThan(5);
+      const pos = await getNodeCanvasPos(analyzer);
+      expect(pos.x).toBeCloseTo(startPos.x, 2);
+      expect(pos.y).toBeCloseTo(startPos.y, 2);
     }).toPass();
 
-    // Press Ctrl+Y: the analyzer goes to the new place again
+    // Press Ctrl+Y: the analyzer moves back to its exact dragged canvas coordinates
     await page.keyboard.press('Control+y');
     await expect(async () => {
-      const box = await analyzer.boundingBox();
-      expect(Math.abs(box!.x - movedBox!.x)).toBeLessThan(5);
-      expect(Math.abs(box!.y - movedBox!.y)).toBeLessThan(5);
+      const pos = await getNodeCanvasPos(analyzer);
+      expect(pos.x).toBeCloseTo(movedPos.x, 2);
+      expect(pos.y).toBeCloseTo(movedPos.y, 2);
     }).toPass();
   });
 
@@ -133,7 +131,7 @@ test.describe('Opossum checklist: 7. Analyzer', () => {
     // Add the analyzer via Node -> Add Analyzer -> RayTracing
     await page.getByRole('button', { name: 'Node', exact: true }).click();
     await page.getByRole('button', { name: 'Add Analyzer' }).click();
-    await page.getByRole('button', { name: /ray\s?tracing/i }).click();
+    await page.getByRole('button', { name: 'RayTracing' }).click();
     await expect(analyzer).toBeVisible();
 
     // No source port yet, so the analyzer panel says so
@@ -165,7 +163,7 @@ test.describe('Opossum checklist: 7. Analyzer', () => {
     // Add the analyzer via Node -> Add Analyzer -> RayTracing
     await page.getByRole('button', { name: 'Node', exact: true }).click();
     await page.getByRole('button', { name: 'Add Analyzer' }).click();
-    await page.getByRole('button', { name: /ray\s?tracing/i }).click();
+    await page.getByRole('button', { name: 'RayTracing' }).click();
     await expect(analyzer).toBeVisible();
 
     // Add a source port node via Node -> Add Node -> Source port
