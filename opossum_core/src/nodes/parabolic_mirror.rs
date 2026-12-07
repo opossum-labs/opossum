@@ -511,9 +511,9 @@ mod test {
         nodes::{
             ParabolicMirror,
             test_helper::helper::{
-                test_energy_analysis_reflects_by_coating, test_optic_shape_absent_in_file,
-                test_reflections_beyond_optic_shape_are_lost, test_reflects_completely,
-                test_weak_reflections_are_warned_about,
+                test_critical_fluence_is_incident, test_energy_analysis_reflects_by_coating,
+                test_optic_shape_absent_in_file, test_reflections_beyond_optic_shape_are_lost,
+                test_reflects_completely, test_weak_reflections_are_warned_about,
             },
         },
         properties::Proptype,
@@ -1075,6 +1075,10 @@ mod test {
     #[test]
     fn energy_analysis_reflects_by_coating() -> OpmResult<()> {
         test_energy_analysis_reflects_by_coating::<ParabolicMirror>()
+    }
+    #[test]
+    fn critical_fluence_is_incident() -> OpmResult<()> {
+        test_critical_fluence_is_incident(|| Ok(ParabolicMirror::default()))
     }
     #[test]
     fn analysis_energy_no_input() -> OpmResult<()> {

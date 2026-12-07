@@ -383,7 +383,7 @@ impl AnalysisRayTrace for ReflectiveGrating {
 }
 
 /// Diffraction into one order of a grating (see [`Ray::diffract_at`]). The order gets the share of
-/// the energy the coating of the surface reflects, and the surface records no hit.
+/// the energy the coating of the surface reflects, and the surface records the arriving light.
 struct Diffraction {
     index: RefractiveIndexType,
     grating_vector: Vector3<f64>,
@@ -398,10 +398,7 @@ impl SurfaceEffect for Diffraction {
         coating: &dyn Coating,
     ) -> OpmResult<(Option<Ray>, Option<HitPoint>)> {
         let n2 = self.index.get_refractive_index(ray.wavelength())?;
-        Ok((
-            ray.diffract_at(hit, n2, coating, self.grating_vector, &self.order)?,
-            None,
-        ))
+        ray.diffract_at(hit, n2, coating, self.grating_vector, &self.order)
     }
     fn acts_in_bores(&self) -> bool {
         false
@@ -590,6 +587,12 @@ mod test {
         test_energy_analysis_reflects_by_coating::<ReflectiveGrating>()
     }
     #[test]
+    fn critical_fluence_is_incident() -> OpmResult<()> {
+        test_critical_fluence_is_incident(|| {
+            ReflectiveGrating::default().with_rot_from_littrow(nanometer!(1000.), degree!(0.))
+        })
+    }
+    #[test]
     fn analyze_wrong() -> OpmResult<()> {
         let mut node = ReflectiveGrating::default();
         let mut input = LightResult::default();
@@ -754,6 +757,18 @@ mod test {
         let path = stopped[0].position_history_with_current();
         assert_eq!(path.nrows(), 2, "from its start to the grating");
         assert_relative_eq!(stopped[0].position().z.value, 0.0, epsilon = 1e-12);
+        Ok(())
+    }
+    /// The grating records the light arriving at it also where its order does not propagate: the
+    /// light reaches its surface all the same.
+    #[test]
+    fn the_grating_records_the_light_an_evanescent_order_stops() -> OpmResult<()> {
+        let mut node = placed_at_origin::<ReflectiveGrating>()?;
+        diffracted_by(&mut node)?;
+        let surface = node
+            .get_optic_surface("input_1")
+            .expect("the grating has a surface");
+        assert!(!surface.hit_map().is_empty());
         Ok(())
     }
     /// The light of a ray an evanescent order stops is lost at the grating, stopped there, with

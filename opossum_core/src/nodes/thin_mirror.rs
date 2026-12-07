@@ -395,6 +395,10 @@ mod test {
         test_energy_analysis_reflects_by_coating::<ThinMirror>()
     }
     #[test]
+    fn critical_fluence_is_incident() -> OpmResult<()> {
+        test_critical_fluence_is_incident(|| Ok(ThinMirror::default()))
+    }
+    #[test]
     fn analyze_wrong() -> OpmResult<()> {
         let mut node = ThinMirror::default();
         let mut input = LightResult::default();

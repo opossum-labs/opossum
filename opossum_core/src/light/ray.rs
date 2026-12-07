@@ -463,7 +463,8 @@ impl Ray {
     /// # Returns
     ///
     /// The diffracted ray, or `None` if the diffraction order is not supported; this ray is
-    /// invalidated then.
+    /// invalidated then. And the [`HitPoint`] the surface records for the arriving light, if any,
+    /// whether the order is supported or not.
     ///
     /// # Errors
     ///
@@ -480,12 +481,13 @@ impl Ray {
         coating: &dyn Coating,
         grating_vector: Vector3<f64>,
         diffraction_order: &i32,
-    ) -> OpmResult<Option<Self>> {
+    ) -> OpmResult<(Option<Self>, Option<HitPoint>)> {
         if n2 < 1.0 || !n2.is_finite() {
             return Err(OpossumError::Other(
                 "the refractive index must be >=1.0 and finite".into(),
             ));
         }
+        let hit_point = hit.recorded_hit_point(self.energy())?;
         let surface_normal = hit.normal();
         // get correctly normalized k vector of ray
         let ray_dir_norm = self.dir.norm();
@@ -516,16 +518,16 @@ impl Ray {
             let reflectivity = coating.calc_reflectivity(self, surface_normal, n2)?;
             let k_perp_out = -k_perp.normalize() * k_perp_norm_out;
             self.turn_to((k_perp_out + k_para_out).normalize());
-            self.number_of_bounces += 1;
             self.scale_energy(reflectivity.value)?;
             //currently only reflection
-            let reflected_ray = self.clone();
+            let mut reflected_ray = self.clone();
+            reflected_ray.number_of_bounces += 1;
             self.e = joule!(0.);
-            Ok(Some(reflected_ray))
+            Ok((Some(reflected_ray), hit_point))
         } else {
             // diffraction order is not supported
             self.set_invalid();
-            Ok(None)
+            Ok((None, hit_point))
         }
     }
     /// Refract this [`Ray`] at a hit on a surface using Snellius' law.
@@ -594,13 +596,7 @@ impl Ray {
         reflected_ray.e = input_energy * reflectivity;
         reflected_ray.number_of_bounces += 1;
         self.refractive_index = n_refri_2;
-        // A detector records no hit outside its window.
-        let generated_hit_point = if hit.recorded() {
-            Some(HitPoint::new(hit.local_point(), input_energy)?)
-        } else {
-            None
-        };
-        Ok((Some(reflected_ray), generated_hit_point))
+        Ok((Some(reflected_ray), hit.recorded_hit_point(input_energy)?))
     }
     /// Attenuate a ray's energy by a given filter.
     ///
@@ -1185,7 +1181,7 @@ mod test {
         let hit = grating
             .intersect(SurfaceGeometry::FACE, &ray)
             .ok_or_else(|| OpossumError::Other("the ray missed the grating".into()))?;
-        let diffracted = ray.diffract_at(
+        let (diffracted, _) = ray.diffract_at(
             &hit,
             1.0,
             &CoatingConstantR::new(percent!(100.))?,
