@@ -127,3 +127,12 @@ export async function addNode(
   await expect(fallbackNode).toBeVisible();
   return fallbackNode;
 }
+
+/**
+ * Returns a locator matching all edge paths while excluding their inline distance input fields.
+ *
+ * @param page - The active Playwright Page instance.
+ */
+export function getEdges(page: Page): Locator {
+  return page.locator('[data-testid^="edge-"]:not([data-testid^="edge-input-"])');
+}

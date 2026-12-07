@@ -109,7 +109,7 @@ test.describe('Opossum checklist: 5. Cut / Copy / Paste', () => {
       await page.mouse.up();
 
       // Click the green "Convert to Group" button
-      await page.getByRole('button', { name: /convert to group/i }).click();
+      await page.getByRole('button', { name: 'Convert nodes to group' }).click();
       const group = nodes.filter({ hasText: 'new group' });
       await expect(group).toBeVisible();
       await expect(nodes).toHaveCount(1);
@@ -169,7 +169,7 @@ test.describe('Opossum checklist: 5. Cut / Copy / Paste', () => {
       await page.mouse.up();
 
       // Click the green "Convert to Group" button: this is the inner group
-      await page.getByRole('button', { name: /convert to group/i }).click();
+      await page.getByRole('button', { name: 'Convert nodes to group' }).click();
       const innerGroup = nodes.filter({ hasText: 'new group' });
       await expect(innerGroup).toBeVisible();
 
@@ -197,7 +197,7 @@ test.describe('Opossum checklist: 5. Cut / Copy / Paste', () => {
       await page.mouse.up();
 
       // Click the green "Convert to Group" button: this is the outer group
-      await page.getByRole('button', { name: /convert to group/i }).click();
+      await page.getByRole('button', { name: 'Convert nodes to group' }).click();
       await expect(nodes).toHaveCount(1);
 
       // Select the outer group, press Ctrl+C and Ctrl+V: a second outer group appears

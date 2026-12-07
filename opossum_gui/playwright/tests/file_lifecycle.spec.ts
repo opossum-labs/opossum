@@ -1,10 +1,8 @@
 import { test, expect } from '@playwright/test';
-import { connectElements, dragElementByOffset, addNode } from './helpers/editor_actions';
+import { connectElements, dragElementByOffset, addNode, getEdges } from './helpers/editor_actions';
 
 test.describe('Opossum checklist: 10. File lifecycle', () => {
-
   test.beforeEach(async ({ page }) => {
-    // Open the editor before every test
     await page.goto('/');
   });
 

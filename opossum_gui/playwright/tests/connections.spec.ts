@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { dragElementByOffset, connectElements, addNode } from './helpers/editor_actions';
+import { dragElementByOffset, connectElements, addNode, getEdges } from './helpers/editor_actions';
 
 test.describe('Opossum checklist: 2. Connections', () => {
 
@@ -10,7 +10,7 @@ test.describe('Opossum checklist: 2. Connections', () => {
 
   test('drag from an output port to an input port, a connection is created', async ({ page }) => {
     // Helper to count all connections on the screen
-    const edges = page.locator('[data-testid^="edge-"]');
+    const edges = getEdges(page);
 
     // Add two nodes
     const node_0 = await addNode(page, 'Dummy', 0);
@@ -35,7 +35,7 @@ test.describe('Opossum checklist: 2. Connections', () => {
   test('connect two nodes, undo removes the connection and redo restores it', async ({ page }) => {
     // Helpers to count all nodes and all connections on the screen
     const nodes = page.locator('[data-testid^="node-"]');
-    const edges = page.locator('[data-testid^="edge-"]');
+    const edges = getEdges(page);
 
     // Add two nodes
     const node_0 = await addNode(page, 'Dummy', 0);
@@ -68,7 +68,7 @@ test.describe('Opossum checklist: 2. Connections', () => {
   test('delete a connection, undo restores it', async ({ page }) => {
     // Helpers to count all nodes and all connections on the screen
     const nodes = page.locator('[data-testid^="node-"]');
-    const edges = page.locator('[data-testid^="edge-"]');
+    const edges = getEdges(page);
 
     // Add two nodes
     const node_0 = await addNode(page, 'Dummy', 0);

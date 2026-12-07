@@ -18,7 +18,7 @@ test.describe('Opossum checklist: 3. Port mappings', () => {
     await node_0.click();
     await node_1.click({ modifiers: ['Control'] });
     await page.getByRole('button', { name: 'Node', exact: true }).click();
-    await page.getByRole('button', { name: 'Convert to Group' }).click();
+    await page.getByRole('button', { name: 'Convert nodes to group' }).click();
 
     // In the root tab there is now only the group node
     const group = page.locator('[data-testid^="node-"]');

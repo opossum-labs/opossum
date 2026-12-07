@@ -65,26 +65,28 @@ test.describe('Opossum checklist: 7. Analyzer', () => {
     await page.getByRole('button', { name: /ray\s?tracing/i }).click();
     await expect(analyzer).toBeVisible();
 
-    // The setting "Max refractions" starts with 1000
-    const maxRefractions = page.getByRole('textbox', { name: 'Max refractions' });
-    await expect(maxRefractions).toHaveValue('1000');
+    // Locate the "Minimum ray energy" input inside the Ray Tracing section
+    const minEnergyInput = page.getByLabel('Minimum ray energy');
+    await expect(minEnergyInput).toBeVisible();
+    const initialValue = await minEnergyInput.inputValue();
 
-    // Change it to 500
-    await maxRefractions.click();
-    await maxRefractions.fill('500');
+    // Change it to 1 uJ
+    await minEnergyInput.click();
+    await minEnergyInput.fill('1 uJ');
     await page.keyboard.press('Enter');
-    await expect(maxRefractions).toHaveValue('500');
+    await expect(minEnergyInput).not.toHaveValue(initialValue);
+    const updatedValue = await minEnergyInput.inputValue();
 
     // Click the analyzer so the editor listens to the keyboard
     await analyzer.click();
 
     // Press Ctrl+Z: the panel shows the old value right away
     await page.keyboard.press('Control+z');
-    await expect(maxRefractions).toHaveValue('1000');
+    await expect(minEnergyInput).toHaveValue(initialValue);
 
     // Press Ctrl+Y: the panel shows the new value again
     await page.keyboard.press('Control+y');
-    await expect(maxRefractions).toHaveValue('500');
+    await expect(minEnergyInput).toHaveValue(updatedValue);
   });
 
   test('move an analyzer, undo restores the position and redo moves it again', async ({ page }) => {

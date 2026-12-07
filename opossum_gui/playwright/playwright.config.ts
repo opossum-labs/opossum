@@ -3,7 +3,7 @@ import path from 'path';
 import { defineConfig, devices } from '@playwright/test';
 
 // Define custom Playwright browsers directory allowed by AppLocker
-process.env.PLAYWRIGHT_BROWSERS_PATH = 'C:\\Users\\skrishna\\AppData\\Local\\0_gsi_executables\\ms-playwright';
+process.env.PLAYWRIGHT_BROWSERS_PATH = 'C:\\Users\\ueisenb\\AppData\\Local\\0_gsi_executables\\ms-playwright';
 
 export default defineConfig({
   // Directory where test artifacts (screenshots, videos, traces) will be saved
@@ -13,11 +13,11 @@ export default defineConfig({
   testDir: './tests',
 
   // Maximum execution time for a single test (2 minutes)
-timeout: 120 * 1000,
+timeout: 60 * 1000,
 
   // Maximum time for expect() assertions such as toBeVisible()
 expect: {
-  timeout: 20 * 1000,
+  timeout: 10 * 1000,
 },
 
 // Force tests to execute sequentially to prevent race conditions on the single backend instance
