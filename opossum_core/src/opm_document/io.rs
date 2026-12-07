@@ -168,10 +168,16 @@ impl OpmDocument {
     }
     /// Saves this [`OpmDocument`] to an `.opm` file at the specified path.
     ///
+    /// A model with a reference that cannot reach its target is refused before anything is
+    /// written (see [`NodeGroup::validate_references`](crate::nodes::NodeGroup::validate_references)),
+    /// so no file is produced that no analysis could run on.
+    ///
     /// # Errors
     ///
-    /// Returns an error if file creation, writing, or serialization fails.
+    /// Returns an error if a reference cannot reach its target, or if file creation, writing, or
+    /// serialization fails.
     pub fn save_to_file(&self, path: &Path) -> OpmResult<()> {
+        self.scenery.validate_references()?;
         let serialized = self.to_opm_file_string()?;
         let mut output = File::create(path).map_err(|e| {
             OpossumError::OpticScenery(format!(
@@ -438,6 +444,53 @@ mod tests {
             .map_err(|e| OpossumError::OpmDocument(format!("Failed to read metadata: {e}")))?
             .len();
         assert!(file_len > 0, "Saved .opm file is empty");
+        Ok(())
+    }
+
+    /// A model with a reference that cannot reach its target is not written: the error names the
+    /// reference, and no file is created.
+    #[test]
+    fn a_model_with_an_unresolvable_reference_is_not_saved() -> OpmResult<()> {
+        use crate::nodes::NodeReference;
+        let temp_dir = tempfile::tempdir()
+            .map_err(|e| OpossumError::OpmDocument(format!("Error creating temp dir: {e}")))?;
+        let target_path = temp_dir.path().join("document.opm");
+        let mut document = OpmDocument::default();
+        let mut group_a = NodeGroup::new("group_a");
+        let n_a = group_a.add_node(Dummy::new("node_a"))?;
+        let node_a = group_a.node(n_a)?;
+        let mut group_b = NodeGroup::new("group_b");
+        group_b.add_node(NodeReference::from_node(&node_a)?)?;
+        document.scenery_mut().add_node(group_a)?;
+        document.scenery_mut().add_node(group_b)?;
+
+        let error = document.save_to_file(&target_path).unwrap_err();
+        assert!(error.to_string().contains("'ref (node_a)'"), "{error}");
+        assert!(error.to_string().contains("cannot reach"), "{error}");
+        assert!(!target_path.exists(), "nothing may be written");
+        Ok(())
+    }
+
+    /// References that reach their target, from the target's own group or from a group enclosing
+    /// it, are saved.
+    #[test]
+    fn a_model_whose_references_resolve_is_saved() -> OpmResult<()> {
+        use crate::nodes::NodeReference;
+        let temp_dir = tempfile::tempdir()
+            .map_err(|e| OpossumError::OpmDocument(format!("Error creating temp dir: {e}")))?;
+        let target_path = temp_dir.path().join("document.opm");
+        let mut document = OpmDocument::default();
+        let mut group_a = NodeGroup::new("group_a");
+        let n_a = group_a.add_node(Dummy::new("node_a"))?;
+        let node_a = group_a.node(n_a)?;
+        group_a.add_node(NodeReference::from_node(&node_a)?)?;
+        document.scenery_mut().add_node(group_a)?;
+        document
+            .scenery_mut()
+            .add_node(NodeReference::from_node(&node_a)?)?;
+
+        document.save_to_file(&target_path)?;
+        assert!(target_path.is_file());
         Ok(())
     }
 

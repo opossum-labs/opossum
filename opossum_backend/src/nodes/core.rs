@@ -22,8 +22,7 @@ use crate::{
     app_state::AppState,
     error::BackEndErrorResponse,
     helper_functions::{
-        apply_and_push_undo, check_reference_target_not_nested, is_reference_target,
-        resolve_reference_chain, ron_or_json_response,
+        apply_and_push_undo, is_reference_target, resolve_reference_chain, ron_or_json_response,
     },
     undo::{
         Command, PatchAmplifierNodes, PatchAnalyzer, PatchNode, PatchPumpScenario,
@@ -521,7 +520,9 @@ pub async fn post_reference(
 
     let mut document = data.document.lock();
     let (referring_node, _) = resolve_reference_chain(&document, ref_node_info.referring_node())?;
-    check_reference_target_not_nested(document.scenery(), referring_node.uuid(), group_uuid)?;
+    document
+        .scenery()
+        .check_reference_placement(referring_node.uuid(), group_uuid)?;
     let mut node_reference = NodeReference::from_node(&referring_node)?;
 
     node_reference
@@ -1775,10 +1776,9 @@ mod test {
         );
     }
 
-    /// Regression test for the bug where creating a reference directly inside its own target group froze
-    /// the analyzer: analyzing a group holds its `Mutex` for the duration of its own recursive descent
-    /// into its members, so a `NodeReference` resolving back to an already-locked ancestor group
-    /// self-deadlocks. Asserts `post_reference` now rejects placing a reference to `G` inside `G` itself.
+    /// Regression test for the bug where a reference could be created directly inside its own target
+    /// group, where it can no longer reach its target, so no analysis can run. Asserts `post_reference`
+    /// rejects placing a reference to `G` inside `G` itself.
     #[actix_web::test]
     async fn test_post_reference_rejects_reference_into_own_target() {
         use opossum_core::nodes::NodeGroup;
@@ -1881,6 +1881,53 @@ mod test {
             resp.status(),
             StatusCode::CREATED,
             "a reference to a group placed as its sibling must still be allowed"
+        );
+    }
+
+    /// A reference created in a group that does not hold its target, here a group beside the target's,
+    /// could not reach the target: the request is refused, naming both places, and nothing is created.
+    #[actix_web::test]
+    async fn test_post_reference_rejects_reference_beside_its_target() {
+        use opossum_core::nodes::NodeGroup;
+
+        let app_state = Data::new(AppState::default());
+        let (lens, h_id) = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let mut g = NodeGroup::new("G");
+            let lens = g.add_node(Dummy::new("lens")).unwrap();
+            scenery.add_node(g).unwrap();
+            let h_id = scenery.add_node(NodeGroup::new("H")).unwrap();
+            (lens, h_id)
+        };
+
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_reference),
+        )
+        .await;
+        let req = test::TestRequest::post()
+            .uri(&format!("/{h_id}/references"))
+            .set_json(NewRefNode::new(lens, (0.0, 0.0)))
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = test::read_body(resp).await;
+        let body = String::from_utf8_lossy(&body);
+        assert!(
+            body.contains("> H' cannot reach '") && body.contains("> G > lens'"),
+            "{body}"
+        );
+        assert_eq!(
+            app_state
+                .document
+                .lock()
+                .scenery()
+                .with_group_node(h_id, NodeGroup::nr_of_nodes)
+                .unwrap(),
+            0,
+            "nothing may be created"
         );
     }
 

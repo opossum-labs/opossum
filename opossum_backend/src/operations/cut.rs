@@ -20,7 +20,7 @@ use uuid::Uuid;
 use super::upper_left_corner_of_nodes;
 use crate::{
     app_state::{AppState, NodeCacheItem},
-    document::apply_position_updates,
+    document::{apply_position_updates, with_references_kept_resolvable},
     error::BackEndErrorResponse,
     helper_functions::{
         lowest_common_ancestor_group, relocate_nodes_severing_external_links, sever_external_links,
@@ -327,7 +327,9 @@ pub(super) async fn post_cut_nodes(
         removed_connections,
         port_map_groups_changed,
         removed_port_mappings,
-    } = sever_or_relocate_sources(&mut document, target_group_id, groups_by_parent)?;
+    } = with_references_kept_resolvable(&mut document, |document| {
+        sever_or_relocate_sources(document, target_group_id, groups_by_parent)
+    })?;
     let relocated_set: HashSet<Uuid> = relocated_pairs.iter().map(|(id, _)| *id).collect();
 
     let (repositioned, mut position_inverses) = reposition_cut_nodes(
@@ -1141,10 +1143,9 @@ mod test {
     }
 
     /// Regression test for the bug where nothing stopped a reference to a group from being cut into that
-    /// very group - which deadlocks the analyzer (analyzing a group holds its `Mutex` for the duration of
-    /// its own recursive descent, so a reference resolving back to an already-locked ancestor
-    /// self-deadlocks). Builds `G` and a sibling `R = ref(G)` at the root, copies `R`, then asserts cutting
-    /// it into `G` is rejected and `R` stays at the root.
+    /// very group, where it can no longer reach its target, so no analysis can run. Builds `G` and a
+    /// sibling `R = ref(G)` at the root, copies `R`, then asserts cutting it into `G` is rejected and `R`
+    /// stays at the root.
     #[actix_web::test]
     async fn test_cut_reference_into_own_target_is_rejected() {
         use opossum_core::nodes::NodeGroup;
@@ -1298,6 +1299,61 @@ mod test {
             app.call(req).await.unwrap().status(),
             StatusCode::OK,
             "cutting a reference together with its own target as siblings must still be allowed"
+        );
+    }
+
+    /// Cutting a reference out of the group of its target into a group beside it would leave it unable
+    /// to reach the target: the cut is refused and the reference stays where it was.
+    #[actix_web::test]
+    async fn test_cut_reference_away_from_its_target_is_rejected() {
+        use opossum_core::nodes::{Dummy, NodeGroup};
+
+        let app_state = Data::new(AppState::default());
+        let (g_id, h_id, reference) = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let mut g = NodeGroup::new("G");
+            let lens = g.add_node(Dummy::new("lens")).unwrap();
+            let lens_ref = g.node(lens).unwrap();
+            let reference = g
+                .add_node(NodeReference::from_node(&lens_ref).unwrap())
+                .unwrap();
+            let g_id = scenery.add_node(g).unwrap();
+            let h_id = scenery.add_node(NodeGroup::new("H")).unwrap();
+            (g_id, h_id, reference)
+        };
+
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_copy_nodes)
+                .service(post_cut_nodes),
+        )
+        .await;
+        let req = test::TestRequest::post()
+            .uri("/copy_nodes")
+            .set_json(HashSet::from([reference]))
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        let req = test::TestRequest::post()
+            .uri("/cut_nodes")
+            .set_json((h_id, (50.0, 50.0)))
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert!(
+            app_state
+                .document
+                .lock()
+                .scenery()
+                .node_recursive(reference)
+                .is_ok_and(|(_, parent)| parent == g_id),
+            "the reference must stay in the group of its target"
         );
     }
 
