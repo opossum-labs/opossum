@@ -20,8 +20,9 @@ use super::upper_left_corner_of_nodes;
 use crate::{
     analyzers::light_new_source,
     app_state::{AppState, NodeCacheItem},
+    document::with_references_kept_resolvable,
     error::BackEndErrorResponse,
-    helper_functions::{build_connect_info, map_port, validate_relocated_references},
+    helper_functions::{build_connect_info, map_port},
     undo::{Command, PatchAmplifierNodes, PatchPumpScenario},
 };
 
@@ -194,7 +195,6 @@ pub(super) async fn post_paste_nodes(
     node_paste_info: web::Json<(Uuid, (f64, f64))>,
 ) -> Result<Json<PasteNodesResponse>, BackEndErrorResponse> {
     let (paste_group_id, node_pos) = node_paste_info.into_inner();
-    let paste_in_scenery = data.document.lock().scenery().node_attr().uuid() == paste_group_id;
 
     let copied_nodes = data.node_copy_cache.lock();
     let min_pos = upper_left_corner_of_nodes(&copied_nodes);
@@ -204,27 +204,33 @@ pub(super) async fn post_paste_nodes(
     let (copied_optical_nodes, copied_analyzer_nodes) =
         partition_cache(data.node_copy_cache.lock().iter().cloned());
 
-    let mut analyzers = Vec::new();
-    if paste_in_scenery {
-        for analyzer_dto in &copied_analyzer_nodes {
-            analyzers.push(copy_analyzer(&data, shift, &analyzer_dto.info));
-        }
-    }
-
     let mut document = data.document.lock();
-    let root_ids: Vec<Uuid> = copied_optical_nodes.iter().map(OpticRef::uuid).collect();
-    validate_relocated_references(document.scenery(), &root_ids, paste_group_id)?;
-
-    let PastedNodes {
-        grouped_node_infos,
-        grouped_connect_info,
-        node_id_link,
-    } = insert_copied_nodes(
-        document.scenery_mut(),
-        paste_group_id,
-        shift,
-        &copied_optical_nodes,
-    )?;
+    let paste_in_scenery = document.scenery().node_attr().uuid() == paste_group_id;
+    // Analyzers and nodes go in together, so a refused paste takes back both.
+    let (
+        analyzers,
+        PastedNodes {
+            grouped_node_infos,
+            grouped_connect_info,
+            node_id_link,
+        },
+    ) = with_references_kept_resolvable(&mut document, |document| {
+        let analyzers: Vec<AnalyzerItemDto> = if paste_in_scenery {
+            copied_analyzer_nodes
+                .iter()
+                .map(|analyzer_dto| copy_analyzer(document, shift, &analyzer_dto.info))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let pasted = insert_copied_nodes(
+            document.scenery_mut(),
+            paste_group_id,
+            shift,
+            &copied_optical_nodes,
+        )?;
+        Ok((analyzers, pasted))
+    })?;
 
     let mut amplifier_state_inverses = propagate_amplifier_state(&mut document, &node_id_link);
     let sources = document.scenery().find_source_ports()?;
@@ -405,22 +411,25 @@ fn remap_connections(
     }
 }
 
+/// Adds a copy of `analyzer` to `document`, moved by `shift`, for a paste into the scenery root; it
+/// takes the document already locked, so the paste adds analyzers and nodes as one change.
+///
+/// # Returns
+///
+/// The new analyzer under its fresh id.
 fn copy_analyzer(
-    data: &web::Data<AppState>,
+    document: &mut OpmDocument,
     shift: Point2<f64>,
     analyzer: &AnalyzerInfo,
 ) -> AnalyzerItemDto {
     let old_pos = analyzer.gui_position().unwrap_or_default();
     let new_pos = Point2::new(old_pos.x + shift.x, old_pos.y + shift.y);
-    let mut document = data.document.lock();
-
     let new_id = document.add_analyzer_with_position(
         analyzer.analyzer_type().clone(),
         Some((new_pos.x, new_pos.y)),
     );
 
     let new_info = document.analyzers().get(&new_id).cloned().unwrap();
-    drop(document);
     AnalyzerItemDto {
         id: new_id,
         info: new_info,
@@ -1213,6 +1222,176 @@ mod test {
             app.call(req).await.unwrap().status(),
             StatusCode::OK,
             "pasting a reference together with its own target as siblings must still be allowed"
+        );
+    }
+
+    /// A copy of a reference pasted into a group beside the group of its target could not reach the
+    /// target: the paste is refused and nothing is inserted.
+    #[actix_web::test]
+    async fn test_paste_reference_beside_its_target_is_rejected() {
+        use opossum_core::nodes::{Dummy, NodeGroup};
+
+        let app_state = Data::new(AppState::default());
+        let (h_id, reference) = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let mut g = NodeGroup::new("G");
+            let lens = g.add_node(Dummy::new("lens")).unwrap();
+            let lens_ref = g.node(lens).unwrap();
+            let reference = g
+                .add_node(NodeReference::from_node(&lens_ref).unwrap())
+                .unwrap();
+            scenery.add_node(g).unwrap();
+            let h_id = scenery.add_node(NodeGroup::new("H")).unwrap();
+            (h_id, reference)
+        };
+
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_copy_nodes)
+                .service(post_paste_nodes),
+        )
+        .await;
+        let req = test::TestRequest::post()
+            .uri("/copy_nodes")
+            .set_json(HashSet::from([reference]))
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        let req = test::TestRequest::post()
+            .uri("/paste_nodes")
+            .set_json((h_id, (0.0, 0.0)))
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            app_state
+                .document
+                .lock()
+                .scenery()
+                .with_group_node(h_id, NodeGroup::nr_of_nodes)
+                .unwrap(),
+            0,
+            "nothing may be inserted"
+        );
+    }
+
+    /// A copy of a reference pasted into a group beside its target, one level down, could not reach
+    /// the target above it: the paste is refused with a message and nothing is inserted.
+    #[actix_web::test]
+    async fn test_paste_reference_into_a_group_below_its_target_is_rejected() {
+        use opossum_core::nodes::{Dummy, NodeGroup};
+
+        let app_state = Data::new(AppState::default());
+        let (g_id, reference) = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let lens = scenery.add_node(Dummy::new("lens")).unwrap();
+            let lens_ref = scenery.node(lens).unwrap();
+            let reference = scenery
+                .add_node(NodeReference::from_node(&lens_ref).unwrap())
+                .unwrap();
+            let g_id = scenery.add_node(NodeGroup::new("G")).unwrap();
+            (g_id, reference)
+        };
+
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_copy_nodes)
+                .service(post_paste_nodes),
+        )
+        .await;
+        let req = test::TestRequest::post()
+            .uri("/copy_nodes")
+            .set_json(HashSet::from([reference]))
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        let req = test::TestRequest::post()
+            .uri("/paste_nodes")
+            .set_json((g_id, (0.0, 0.0)))
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = String::from_utf8(test::read_body(resp).await.to_vec()).unwrap();
+        assert!(
+            body.contains("cannot reach"),
+            "the refusal must say why: {body}"
+        );
+        assert_eq!(
+            app_state
+                .document
+                .lock()
+                .scenery()
+                .with_group_node(g_id, NodeGroup::nr_of_nodes)
+                .unwrap(),
+            0,
+            "nothing may be inserted"
+        );
+    }
+
+    /// A reference copied together with an analyzer, then pasted after its target was deleted, would
+    /// refer to nothing: the paste is refused as a whole, the analyzer included.
+    #[actix_web::test]
+    async fn test_refused_paste_leaves_no_analyzer_behind() {
+        use opossum_core::nodes::Dummy;
+
+        let app_state = Data::new(AppState::default());
+        let (root_id, lens, reference, analyzer) = {
+            let mut document = app_state.document.lock();
+            let analyzer = document.add_analyzer(AnalyzerType::Energy(EnergyConfig::default()));
+            let scenery = document.scenery_mut();
+            let lens = scenery.add_node(Dummy::new("lens")).unwrap();
+            let lens_ref = scenery.node(lens).unwrap();
+            let reference = scenery
+                .add_node(NodeReference::from_node(&lens_ref).unwrap())
+                .unwrap();
+            (scenery.node_attr().uuid(), lens, reference, analyzer)
+        };
+
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_copy_nodes)
+                .service(post_paste_nodes),
+        )
+        .await;
+        let req = test::TestRequest::post()
+            .uri("/copy_nodes")
+            .set_json(HashSet::from([reference, analyzer]))
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        app_state
+            .document
+            .lock()
+            .scenery_mut()
+            .delete_node(lens)
+            .unwrap();
+        let req = test::TestRequest::post()
+            .uri("/paste_nodes")
+            .set_json((root_id, (0.0, 0.0)))
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        let document = app_state.document.lock();
+        assert_eq!(document.analyzers().len(), 1, "no analyzer may be pasted");
+        assert_eq!(
+            document.scenery().nr_of_nodes(),
+            0,
+            "the deleted lens took its reference along, and nothing may be pasted"
         );
     }
 

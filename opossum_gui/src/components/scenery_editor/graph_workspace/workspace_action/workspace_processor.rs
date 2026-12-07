@@ -336,6 +336,7 @@ pub fn use_workspace_processor(
                             )
                             .await;
                         }
+                        focus_graph_canvas(group_id).await;
                     }
                     GraphsWorkspaceAction::ConvertToGroup { nodes, graph_id } => {
                         process_convert_nodes_to_group(
@@ -1286,6 +1287,33 @@ async fn process_get_editor_area(ws_handler: WorkSpaceSignalHandlers, graph_id: 
                 .set_graph_editor_area(graph_id, editor_area);
         }
     }
+}
+
+/// Gives the keyboard focus to the canvas of `graph_id` (the element `editor_<id>`) as soon as it is
+/// on screen, trying for up to 30 frames.
+///
+/// Opening a group hides the tab that held the focus; without this, Ctrl+C/X/V in the opened group
+/// would do nothing until the user clicks into it.
+///
+/// # Arguments
+///
+/// * `graph_id` - the graph whose canvas is to be focused.
+async fn focus_graph_canvas(graph_id: Uuid) {
+    let element_id = format!("editor_{}", graph_id.as_simple());
+    let js = format!(
+        r"
+        let tries = 0;
+        (function focusCanvas() {{
+            let el = document.getElementById('{element_id}');
+            if (el && el.offsetParent !== null) {{
+                el.focus({{ preventScroll: true }});
+            }} else if (++tries < 30) {{
+                requestAnimationFrame(focusCanvas);
+            }}
+        }})();
+        "
+    );
+    let _ = dioxus::document::eval(&js).await;
 }
 
 async fn process_jump_to_mapped_port(

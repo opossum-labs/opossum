@@ -13,7 +13,7 @@ use crate::components::scenery_editor::{
     node::Node,
 };
 use dioxus::{html::geometry::euclid::default::Point2D, prelude::*};
-use std::{collections::HashSet, path::PathBuf};
+use std::{collections::HashSet, path::PathBuf, rc::Rc};
 use uuid::Uuid;
 use web_time::Instant;
 
@@ -95,12 +95,13 @@ pub fn GraphViewEditor(
     use_context_provider(|| graph_state);
     let onwheel_handler = use_zoom();
     let onmousemove_handler = use_drag(current_mouse_pos);
-    let onmousedown_handler = use_on_mouse_down(
+    let mut onmousedown_handler = use_on_mouse_down(
         current_mouse_pos,
         last_auxiliary_click,
         ctrl_pressed,
         graph_id,
     );
+    let mut canvas = use_signal(|| None::<Rc<MountedData>>);
 
     let nodes_in_selection = use_memo(move || {
         let selection_box = *workspace.selection_box().read();
@@ -207,8 +208,19 @@ pub fn GraphViewEditor(
                     workspace_processor.send(GraphsWorkspaceAction::GetEditorArea(graph_id));
                 },
 
+                // Focusable and refocused on every press, so Ctrl+C/X/V reach the editor's key
+                // listener: the press handler's `prevent_default` keeps the browser from focusing.
+                tabindex: -1,
+                onmounted: move |evt| canvas.set(Some(evt.data())),
                 onwheel: onwheel_handler,
-                onmousedown: onmousedown_handler,
+                onmousedown: move |evt| {
+                    if let Some(element) = canvas() {
+                        spawn(async move {
+                            let _ = element.set_focus(true).await;
+                        });
+                    }
+                    onmousedown_handler(evt);
+                },
                 onmouseup: use_drag_end(workspace, Some(nodes_in_selection())),
                 onmousemove: onmousemove_handler,
                 GraphCanvasTransformLayer { graph_state,
