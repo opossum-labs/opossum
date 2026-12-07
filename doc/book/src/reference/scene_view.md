@@ -74,7 +74,7 @@ out, and the status line and the log say so.
 A component only knows where it is once the optical axis has been traced from a source, so the
 model needs a **source port**. Without one there is nothing to place: the view stays empty, and its
 status line says so. No analyzer is needed: the setup is placed the same for all of them (see
-[Geometry → Component Placement](../concepts/geometry.md#component-placement)), and an analyzer
+[Model geometry → Placement belongs to the model](../concepts/geometry.md#placement-belongs-to-the-model)), and an analyzer
 only adds the rays of its light — see [Whose light the view draws](#whose-light-the-view-draws).
 
 Components the axis does not reach — a block pasted next to the setup, say, or any other strand no

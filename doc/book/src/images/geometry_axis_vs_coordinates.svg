@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 690" width="900" height="690" font-family="Arial, Helvetica, sans-serif">
+  <title>The same setup described by absolute coordinates and along the optical axis</title>
+
+  <rect id="background" width="900" height="690" fill="#FFFFFF"/>
+
+  <!-- ===== Panel A: absolute coordinates ===== -->
+  <rect x="10" y="10" width="880" height="330" rx="16" fill="#FFFFFF" stroke="#BFD8E6" stroke-width="2.5"/>
+  <text x="30" y="40" font-size="20" font-weight="700" fill="#00549F">Absolute coordinates <tspan font-weight="400" font-size="17" fill="#1F3F63">— every component needs its own (x, y, z)</tspan></text>
+  <text x="875" y="40" font-size="15" fill="#6F8098" text-anchor="end">(x, y, z) in mm</text>
+
+  <!-- axes -->
+  <path d="M24 318 H58 M24 318 V284" fill="none" stroke="#6F8098" stroke-width="1.5"/>
+  <path d="M64 318 L56 314 V322 Z M24 278 L20 286 H28 Z" fill="#6F8098"/>
+  <text x="68" y="323" font-size="13" fill="#6F8098">z</text>
+  <text x="31" y="285" font-size="13" fill="#6F8098">y</text>
+
+  <!-- optical axis -->
+  <path d="M110 270 H410 L240.2 100.2 H720.2" fill="none" stroke="#6A5ACD" stroke-width="3" stroke-linejoin="round"/>
+  <g fill="#6A5ACD">
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(200 270)"/>
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(325.1 185.1) rotate(225)"/>
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(380 100.2)"/>
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(620 100.2)"/>
+  </g>
+
+  <!-- components -->
+  <rect x="84" y="257" width="26" height="26" rx="5" fill="#6A5ACD" stroke="#4B3DB0" stroke-width="1.5"/>
+  <text x="97" y="275" font-size="15" font-weight="700" fill="#FFFFFF" text-anchor="middle">S</text>
+  <path d="M395.5 305.1 L424.5 234.9 M225.7 135.3 L254.7 65.1" fill="none" stroke="#3A4A5C" stroke-width="5" stroke-linecap="round"/>
+  <path d="M510.2 62.2 Q524 100.2 510.2 138.2 Q496.4 100.2 510.2 62.2 Z" fill="#A9D5E2" stroke="#00549F" stroke-width="2"/>
+  <rect x="716" y="66" width="9" height="68" rx="2" fill="#CDEFF5" stroke="#1B8A9B" stroke-width="2"/>
+
+  <g font-size="15" font-weight="700" fill="#1E1E1E">
+    <text x="440" y="250">M1</text>
+    <text x="218" y="105" text-anchor="end">M2</text>
+    <text x="510" y="162" text-anchor="middle">Lens</text>
+    <text x="720" y="162" text-anchor="middle">Detector</text>
+  </g>
+  <g font-size="14" fill="#1F3F63" text-anchor="middle">
+    <text x="97" y="304">(0, 0, 0)</text>
+    <text x="410" y="328">(0, 0, 100)</text>
+    <text x="240" y="56">(0, 56.6, 43.4)</text>
+    <text x="510" y="56">(0, 56.6, 133.4)</text>
+    <text x="720" y="56">(0, 56.6, 203.4)</text>
+  </g>
+
+  <!-- ===== Panel B: along the optical axis ===== -->
+  <rect x="10" y="350" width="880" height="330" rx="16" fill="#FFFFFF" stroke="#BFD8E6" stroke-width="2.5"/>
+  <text x="30" y="380" font-size="20" font-weight="700" fill="#00549F">Along the optical axis <tspan font-weight="400" font-size="17" fill="#1F3F63">— distance and tilt from optic to optic, as on the optical table</tspan></text>
+
+  <!-- axes -->
+  <path d="M24 658 H58 M24 658 V624" fill="none" stroke="#6F8098" stroke-width="1.5"/>
+  <path d="M64 658 L56 654 V662 Z M24 618 L20 626 H28 Z" fill="#6F8098"/>
+  <text x="68" y="663" font-size="13" fill="#6F8098">z</text>
+  <text x="31" y="625" font-size="13" fill="#6F8098">y</text>
+
+  <!-- optical axis -->
+  <path d="M110 610 H410 L240.2 440.2 H720.2" fill="none" stroke="#6A5ACD" stroke-width="3" stroke-linejoin="round"/>
+  <g fill="#6A5ACD">
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(200 610)"/>
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(325.1 525.1) rotate(225)"/>
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(330 440.2)"/>
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(650 440.2)"/>
+  </g>
+
+  <!-- components -->
+  <rect x="84" y="597" width="26" height="26" rx="5" fill="#6A5ACD" stroke="#4B3DB0" stroke-width="1.5"/>
+  <text x="97" y="615" font-size="15" font-weight="700" fill="#FFFFFF" text-anchor="middle">S</text>
+  <path d="M395.5 645.1 L424.5 574.9 M225.7 475.3 L254.7 405.1" fill="none" stroke="#3A4A5C" stroke-width="5" stroke-linecap="round"/>
+  <path d="M510.2 402.2 Q524 440.2 510.2 478.2 Q496.4 440.2 510.2 402.2 Z" fill="#A9D5E2" stroke="#00549F" stroke-width="2"/>
+  <rect x="716" y="406" width="9" height="68" rx="2" fill="#CDEFF5" stroke="#1B8A9B" stroke-width="2"/>
+
+  <g font-size="15" font-weight="700" fill="#1E1E1E">
+    <text x="440" y="590">M1 <tspan font-weight="400" fill="#8A6A00">· tilt 22.5°</tspan></text>
+    <text x="218" y="445" text-anchor="end">M2 <tspan font-weight="400" fill="#8A6A00">· tilt 22.5°</tspan></text>
+    <text x="510" y="502" text-anchor="middle">Lens</text>
+    <text x="720" y="502" text-anchor="middle">Detector</text>
+  </g>
+  <g font-size="15" font-weight="700" fill="#4B3DB0">
+    <text x="260" y="600" text-anchor="middle">100 mm</text>
+    <text x="341" y="518">80 mm</text>
+    <text x="375" y="430" text-anchor="middle">90 mm</text>
+    <text x="615" y="430" text-anchor="middle">70 mm</text>
+  </g>
+</svg>

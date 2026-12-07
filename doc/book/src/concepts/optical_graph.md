@@ -22,19 +22,7 @@ roles:
 
 Everything else in OPOSSUM is a refinement of these three roles.
 
-## Following the optical axis
-
-Look at how an optical setup in a laser facility is actually laid out, and a
-pattern appears: the beam follows a defined **optical axis**, and the intended
-interactions happen one after another along it. The axis is not a straight line —
-every mirror bends it — but it is a single, ordered path that threads through the
-system in 3D space.
-
-OPOSSUM builds a setup the same way. You follow the optical axis the system itself
-defines and place components and detectors at their positions along it. Each
-element bends, splits, or reshapes the beam and hands it on to the next.
-
-### The design idea, not just a pile of objects
+## Capturing the design idea
 
 You could imagine describing a setup purely physically: drop the mechanical model
 of each component into 3D space with a position and an orientation, and let the
@@ -50,9 +38,16 @@ telescope, or that the light is *intended* to pass through the first and then th
 second. That intent — what connects to what, and in which order — is exactly what
 makes an optical system a *system*, and it is what the directed graph records.
 
+To capture it, we follow a pattern that appears in almost every optical setup in a
+laser facility: an **optical axis**. The axis is not a straight line — each element
+bends, splits, or reshapes the beam and hands it on to the next — but it is a
+single, ordered path that threads through the system in 3D space. How OPOSSUM
+places the components in space along this axis is the subject of
+[Model geometry](./geometry.md).
+
 ## Directed graphs as the model
 
-To capture that intent, OPOSSUM represents a setup as a
+OPOSSUM records that ordered path as a
 [directed graph](https://en.wikipedia.org/wiki/Directed_graph): a structure of
 **nodes** joined by **edges** that point from one node to the next.
 
