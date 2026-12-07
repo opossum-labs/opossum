@@ -38,13 +38,13 @@
   <rect x="760" y="105" width="110" height="50" rx="9" fill="#CDEFF5" stroke="#1B8A9B" stroke-width="1.5"/>
 
   <!-- ports; the inverted reference takes the light in at its output port -->
-  <g fill="#90EE90" stroke="#3A3A3A" stroke-width="1">
+  <g fill="#C5D8FF" stroke="#3A3A3A" stroke-width="1">
     <rect x="210" y="125" width="10" height="10"/>
     <rect x="390" y="125" width="10" height="10"/>
     <rect x="690" y="125" width="10" height="10"/>
     <rect x="750" y="125" width="10" height="10"/>
   </g>
-  <g fill="#ADD8E6" stroke="#3A3A3A" stroke-width="1">
+  <g fill="#CEFFD0" stroke="#3A3A3A" stroke-width="1">
     <rect x="150" y="125" width="10" height="10"/>
     <rect x="330" y="125" width="10" height="10"/>
     <rect x="510" y="125" width="10" height="10"/>

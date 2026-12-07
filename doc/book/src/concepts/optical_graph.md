@@ -118,15 +118,6 @@ reference to it. Bottom: the same system in 2D. The beam passes Lens 1 below its
 center, focuses onto the fold mirror in the Fourier plane, and returns through the
 upper half of the same lens, collimated again and displaced from the incoming beam.*
 
-> **Note:** A reference can only reach a node in its own group or in a group nested
-> inside it, and a reference to a group must not sit inside that group. Keep a
-> reference and its target in the same group, or place the reference in an outer
-> group that encloses the target. OPOSSUM rejects any edit that would break this
-> rule, and a model that breaks it can be neither saved nor analyzed. See the
-> [reference node](../reference/nodes/reference_node.md) reference for the exact
-> rules, and for passing a component inside a group a second time through a mapped
-> port.
-
 ## Analyzing the model
 
 Building the graph describes the system; it does not yet tell you anything about
@@ -136,7 +127,8 @@ question to ask of it. Because they are separate, the same model can answer many
 different questions without being rebuilt.
 
 An analyzer can feed its own input into the sources and read a particular kind of
-output back out. Among them:
+output back out. OPOSSUM offers three of them, each documented in full in the
+[analyzer reference](../reference/analyzers.md):
 
 - an **energy-flow** analysis that tracks how much light reaches each node (see
   [Amplification](./amplification.md) and [Absorption](./absorption.md) for what
@@ -147,5 +139,4 @@ output back out. Among them:
   the harmful foci they can form on optical surfaces.
 
 The [model geometry](./geometry.md) chapter describes how the nodes are placed in
-3D space so that the ray-based analyzers have something to trace through, and the
-[analyzer reference](../reference/analyzers.md) documents each analyzer in full.
+3D space so that the ray-based analyzers have something to trace through.
