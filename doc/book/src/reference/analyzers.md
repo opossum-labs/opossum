@@ -30,9 +30,11 @@ The following analyzers are implemented:
     This is the simplest analyzer. It just calculates the energy spectrum while passing through the optical system. Filter
     nodes attenuate the spectrum while beam splitter nodes divide the energy spectrum in two arms according to the splitting
     config. Mirrors and gratings pass on the share their coating reflects, wavelength by wavelength at normal incidence, since
-    an energy analysis knows no angles. On the other hand, many other nodes such as lenses do not influence the data during
-    the pass. Hence, this analyzer gives you rather limited information about an optical system. The advantage on the other
-    side is that this analyzer is really fast. The energy analyzer has no further configuration parameters.
+    an energy analysis knows no angles. Lenses, cylindric lenses and wedges lose at each of their two surfaces what its
+    coating reflects in the same way, between the ambient medium and their material; the absorption of the material is not
+    applied yet. Other nodes, such as detectors, do not influence the data during the pass. Hence, this analyzer gives you
+    rather limited information about an optical system. The advantage on the other side is that this analyzer is really
+    fast. The energy analyzer has no further configuration parameters.
 
     The analyzer is also used to configure the properties of source ports. For the energy analyzer, the source port
     configuration provides the `Energy type`, `Wavelength`, `Energy`, and `Resolution` options.

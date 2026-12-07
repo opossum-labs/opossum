@@ -200,7 +200,9 @@ has an ideal antireflective coating (`IdealAR`, no reflection) and an infinite L
 coatings are a constant reflectivity (`ConstantR`), the Fresnel reflection of an uncoated surface (`Fresnel`), and a
 `Separator`, which transmits a fixed ratio or a spectrum and reflects the rest, whatever the angle of incidence. A thin
 mirror, a parabolic mirror, a reflective grating and the front surface of a bored mirror start with a fully reflecting
-coating (`ConstantR` of 100 %); they send on what their coating reflects.
+coating (`ConstantR` of 100 %); they send on what their coating reflects. An energy analysis, which knows no angles,
+takes each coating at normal incidence: a lens, a cylindric lens and a wedge pass on what both of their surfaces
+transmit.
 
 In a ghost focus analysis every surface of a lens, a wedge, an ideal lens, a filter or a detector sends what its
 coating reflects back as a ghost. A surface that reflects nothing, as with `IdealAR`, sends no ghost.

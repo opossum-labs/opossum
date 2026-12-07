@@ -633,7 +633,7 @@ impl Spectrum {
     ) -> OpmResult<Self> {
         let mut transmitted = Vec::with_capacity(self.data.len());
         let mut reflected = Vec::with_capacity(self.data.len());
-        for &(wavelength, value) in self.data.iter() {
+        for &(wavelength, value) in &self.data {
             let wavelength_length = micrometer!(wavelength);
             let mut ray = Ray::origin_along_z(wavelength_length, joule!(1.0))?;
             ray.set_refractive_index(n1.get_refractive_index(wavelength_length)?)?;
