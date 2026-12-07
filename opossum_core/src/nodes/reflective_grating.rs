@@ -7,24 +7,12 @@ use crate::{
         ghostfocus::AnalysisGhostFocus,
         propagation_strategy::{MissedSurfaceStrategy, PropagationStrategy},
         raytrace::AnalysisRayTrace,
-    },
-    coatings::Coating,
-    core_optics::{
+    }, coatings::{Coating, CoatingConstantR}, core_optics::{
         NodeAttr, OpticNode, OpticNodeExt, PortType, SurfacePorts, hit_map::rays_hit_map::HitPoint,
         node_attr::HasNodeAttr, surface_effect::SurfaceEffect,
-    },
-    error::{OpmResult, OpossumError},
-    geometry::{
-        Geometry, SurfaceHit,
-        body::{OPTIC_SHAPE, default_square_optic_shape},
-    },
-    light::{LightData, LightRays, LightResult, Ray, Rays, rays::ReflectedPart},
-    nodes::NodeRegistration,
-    num_per_mm,
-    properties::{Proptype, validator::Validator},
-    radian,
-    refractive_index::{RefractiveIndexType, refr_index_vaccuum},
-    utils::to_f64,
+    }, error::{OpmResult, OpossumError}, geometry::{
+        Geometry, SurfaceGeometry, SurfaceHit, body::{OPTIC_SHAPE, default_square_optic_shape},
+    }, light::{LightData, LightRays, LightResult, Ray, Rays, rays::ReflectedPart}, nodes::NodeRegistration, num_per_mm, percent, properties::{Proptype, validator::Validator}, radian, refractive_index::{RefractiveIndexType, refr_index_vaccuum}, utils::to_f64,
 };
 use nalgebra::Vector3;
 use opm_macros_lib::OpmNode;
@@ -102,6 +90,11 @@ impl Default for ReflectiveGrating {
             .unwrap();
         let mut g = Self { node_attr };
         g.create_default_surface_properties().unwrap();
+        g.set_coating(
+            SurfaceGeometry::FACE,
+            &CoatingConstantR::new(percent!(100.0)).unwrap().into(),
+        )
+        .unwrap();
         g.update_surfaces().unwrap();
         g
     }
@@ -378,11 +371,11 @@ impl SurfaceEffect for Diffraction {
         &self,
         ray: &mut Ray,
         hit: &SurfaceHit,
-        _coating: &dyn Coating,
+        coating: &dyn Coating,
     ) -> OpmResult<(Option<Ray>, Option<HitPoint>)> {
         let n2 = self.index.get_refractive_index(ray.wavelength())?;
         Ok((
-            ray.diffract_at(hit, n2, self.grating_vector, &self.order)?,
+            ray.diffract_at(hit, n2, coating, self.grating_vector, &self.order)?,
             None,
         ))
     }

@@ -472,6 +472,7 @@ impl Ray {
         &mut self,
         hit: &SurfaceHit,
         n2: f64,
+        coating: &dyn Coating,
         grating_vector: Vector3<f64>,
         diffraction_order: &i32,
     ) -> OpmResult<Option<Self>> {
@@ -507,11 +508,16 @@ impl Ray {
         self.pos_hist.push(self.pos);
         self.pos = hit.point();
         if k_perp_norm_out.is_finite() {
+
+            let reflectivity = coating.calc_reflectivity(self, surface_normal, n2)?;
+
             let k_perp_out = -k_perp.normalize() * k_perp_norm_out;
             self.turn_to((k_perp_out + k_para_out).normalize());
             self.number_of_bounces += 1;
+            self.scale_energy(reflectivity.value)?;
             //currently only reflection
             let reflected_ray = self.clone();
+
             self.e = joule!(0.);
             Ok(Some(reflected_ray))
         } else {
@@ -756,14 +762,7 @@ impl Display for Ray {
 mod test {
     use super::*;
     use crate::{
-        coatings::{CoatingConstantR, IdealAR},
-        degree,
-        geometry::{Face, Geometry, SurfaceGeometry, SurfaceShape},
-        joule,
-        light::Spectrum,
-        millimeter, nanometer,
-        nodes::ideal_filter::{EdgeFilter, EdgeFilterType, FilterConst},
-        percent,
+        coatings::{CoatingConstantR, CoatingType, IdealAR, Coating}, degree, geometry::{Face, Geometry, SurfaceGeometry, SurfaceShape}, joule, light::Spectrum, millimeter, nanometer, nodes::ideal_filter::{EdgeFilter, EdgeFilterType, FilterConst}, percent,
     };
     use approx::{abs_diff_eq, assert_abs_diff_eq, assert_relative_eq, relative_eq};
     use itertools::izip;
@@ -1177,7 +1176,7 @@ mod test {
         let hit = grating
             .intersect(SurfaceGeometry::FACE, &ray)
             .ok_or_else(|| OpossumError::Other("the ray missed the grating".into()))?;
-        let diffracted = ray.diffract_at(&hit, 1.0, grating_vector, &1)?;
+        let diffracted = ray.diffract_at(&hit, 1.0,  &CoatingConstantR::new(percent!(100.))?, grating_vector, &1)?;
         let diffracted = diffracted
             .ok_or_else(|| OpossumError::Other("the first order is not supported".into()))?;
         let phase = lines_per_meter * 0.003 * wavelength.get::<millimeter>();
