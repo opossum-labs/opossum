@@ -1,9 +1,11 @@
 #![warn(missing_docs)]
 //! Module for creation and handling of optical spectra
 use crate::{
+    coatings::Coating,
     error::{OpmResult, OpossumError},
     generic_validators::{AllNormal, AllNotEmpty, AllPositive, SecondLarger, XNormal, YFinite},
-    light::lightdata::energy_data_builder::EnergyDataBuilder,
+    joule,
+    light::{Ray, lightdata::energy_data_builder::EnergyDataBuilder},
     micrometer,
     prelude::EnergyLaserLines,
     properties::Proptype,
@@ -13,6 +15,7 @@ use crate::{
 };
 use kahan::KahanSummator;
 use log::warn;
+use nalgebra::Vector3;
 use opm_macros_lib::EnsureValidated;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -598,6 +601,29 @@ impl Spectrum {
         }
         Ok(())
     }
+    /// Keep of this spectrum the share the given coating reflects: each wavelength is scaled by
+    /// the reflectivity of the coating at normal incidence, with vacuum on both sides.
+    ///
+    /// It lets an energy analysis, which knows no angles, apply the coating of a mirror. A coating
+    /// that does not depend on the angle reflects so at any angle; an uncoated surface between
+    /// equal media reflects nothing at all.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the coating states no reflectivity at a wavelength of the
+    /// spectrum.
+    pub fn reflect_by(&mut self, coating: &dyn Coating) -> OpmResult<()> {
+        let reflected = self
+            .data
+            .iter()
+            .map(|&(wavelength, value)| {
+                let ray = Ray::origin_along_z(micrometer!(wavelength), joule!(1.0))?;
+                let reflectivity = coating.calc_reflectivity(&ray, -Vector3::z(), 1.0)?;
+                Ok((wavelength, value * reflectivity.value))
+            })
+            .collect::<OpmResult<Vec<_>>>()?;
+        self.set_data(reflected)
+    }
     /// Modify and generate spectrum for a beamsplitter.
     ///
     /// Returns the reflected/split part as a new Spectrum.
@@ -868,6 +894,7 @@ mod test {
     use std::io::Write;
 
     use super::*;
+    use crate::coatings::SplittingConfig;
     use crate::prelude::{EdgeFilter, EdgeFilterType, SpectralFilterBuilder};
     use crate::{joule, nanometer};
     use crate::{
@@ -1480,6 +1507,47 @@ mod test {
         let split_spectrum = input_laser.split_by_spectrum(&longpass);
         assert_abs_diff_eq!(input_laser.total_energy(), 50.0, epsilon = 1.0e-8);
         assert_abs_diff_eq!(split_spectrum.total_energy(), 50.0, epsilon = 1.0e-8);
+        Ok(())
+    }
+    /// A separator transmitting below 1000 nm, between 500 nm and 1500 nm.
+    fn short_pass_separator() -> OpmResult<SplittingConfig> {
+        Ok(SplittingConfig::Spectrum(
+            EdgeFilter::new(
+                EdgeFilterType::ShortPass,
+                nanometer!(1000.0),
+                0.0..1.0,
+                None,
+                nanometer!(500.0)..nanometer!(1500.0),
+                nanometer!(1.0),
+            )?
+            .into(),
+        ))
+    }
+    /// A coating reflects each wavelength by its own reflectivity: a short pass separator keeps
+    /// the line above its edge and drops the one below.
+    #[test]
+    fn reflect_by_keeps_what_the_coating_reflects_at_each_wavelength() -> OpmResult<()> {
+        let mut spectrum = Spectrum::from_laser_lines(&EnergyLaserLines::new(
+            vec![
+                (nanometer!(950.0), joule!(1.0)),
+                (nanometer!(1050.0), joule!(1.0)),
+            ],
+            nanometer!(1.0),
+        )?)?;
+        spectrum.reflect_by(&short_pass_separator()?)?;
+        assert_abs_diff_eq!(spectrum.total_energy(), 1.0, epsilon = 1.0e-8);
+        let peak = spectrum.peak_wavelength().expect("a peak is left");
+        assert_abs_diff_eq!(peak.get::<nanometer>(), 1050.0, epsilon = 1.0e-6);
+        Ok(())
+    }
+    /// A coating that states no reflectivity at a wavelength of the spectrum fails.
+    #[test]
+    fn reflect_by_fails_where_the_coating_states_no_reflectivity() -> OpmResult<()> {
+        let mut spectrum = Spectrum::from_laser_lines(&EnergyLaserLines::new(
+            vec![(nanometer!(1600.0), joule!(1.0))],
+            nanometer!(1.0),
+        )?)?;
+        assert!(spectrum.reflect_by(&short_pass_separator()?).is_err());
         Ok(())
     }
 }

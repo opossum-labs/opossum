@@ -2,8 +2,11 @@
 //! Infinitely thin mirror with spherical or flat surface
 use crate::{
     analyzers::{
-        GhostFocusConfig, RayTraceConfig, energy::AnalysisEnergy, ghostfocus::AnalysisGhostFocus,
-        propagation_strategy::MissedSurfaceStrategy, raytrace::AnalysisRayTrace,
+        GhostFocusConfig, RayTraceConfig,
+        energy::{AnalysisEnergy, EnergyConfig},
+        ghostfocus::AnalysisGhostFocus,
+        propagation_strategy::MissedSurfaceStrategy,
+        raytrace::AnalysisRayTrace,
     },
     coatings::CoatingConstantR,
     core_optics::{
@@ -174,7 +177,16 @@ impl AnalysisGhostFocus for ThinMirror {
         Ok(out_light_rays)
     }
 }
-impl AnalysisEnergy for ThinMirror {}
+impl AnalysisEnergy for ThinMirror {
+    /// A mirror sends on what its coating reflects.
+    fn analyze(
+        &mut self,
+        incoming_data: LightResult,
+        _config: &EnergyConfig,
+    ) -> OpmResult<LightResult> {
+        self.reflect_incoming_energy(incoming_data)
+    }
+}
 impl AnalysisRayTrace for ThinMirror {
     fn analyze(
         &mut self,
@@ -377,6 +389,10 @@ mod test {
     fn analyze_empty() -> OpmResult<()> {
         test_analyze_empty::<ThinMirror>()?;
         Ok(())
+    }
+    #[test]
+    fn energy_analysis_reflects_by_coating() -> OpmResult<()> {
+        test_energy_analysis_reflects_by_coating::<ThinMirror>()
     }
     #[test]
     fn analyze_wrong() -> OpmResult<()> {

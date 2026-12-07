@@ -102,6 +102,24 @@ pub mod helper {
         assert!(output.is_empty());
         Ok(())
     }
+    /// Assert that an energy analysis sends on the share of the light that the coating of the
+    /// node's surface reflects: half of it for a coating reflecting 50 %.
+    pub fn test_energy_analysis_reflects_by_coating<T: Default + AnalysisEnergy>() -> OpmResult<()>
+    {
+        let mut node = T::default();
+        let face = node.face_of_port("input_1")?;
+        node.set_coating(face, &CoatingConstantR::new(percent!(50.0))?.into())?;
+        let output = AnalysisEnergy::analyze(
+            &mut node,
+            LightResult::from([("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?))]),
+            &EnergyConfig::default(),
+        )?;
+        let Some(LightData::Energy(spectrum)) = output.get("output_1") else {
+            panic!("expected an energy spectrum at the output port");
+        };
+        assert_abs_diff_eq!(spectrum.total_energy(), 0.5);
+        Ok(())
+    }
     pub fn test_analyze_wrong_data_type<T: Default + AnalysisRayTrace>(
         input_port_name: &str,
     ) -> OpmResult<()> {

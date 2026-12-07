@@ -3,7 +3,7 @@
 use crate::{
     analyzers::{
         GhostFocusConfig, RayTraceConfig,
-        energy::AnalysisEnergy,
+        energy::{AnalysisEnergy, EnergyConfig},
         ghostfocus::AnalysisGhostFocus,
         propagation_strategy::{MissedSurfaceStrategy, PropagationStrategy},
         raytrace::AnalysisRayTrace,
@@ -297,7 +297,16 @@ impl AnalysisGhostFocus for ReflectiveGrating {
         Ok(out_light_rays)
     }
 }
-impl AnalysisEnergy for ReflectiveGrating {}
+impl AnalysisEnergy for ReflectiveGrating {
+    /// A grating sends into its diffraction order what its coating reflects.
+    fn analyze(
+        &mut self,
+        incoming_data: LightResult,
+        _config: &EnergyConfig,
+    ) -> OpmResult<LightResult> {
+        self.reflect_incoming_energy(incoming_data)
+    }
+}
 impl AnalysisRayTrace for ReflectiveGrating {
     fn analyze(
         &mut self,
@@ -575,6 +584,10 @@ mod test {
     #[test]
     fn analyze_empty() -> OpmResult<()> {
         test_analyze_empty::<ReflectiveGrating>()
+    }
+    #[test]
+    fn energy_analysis_reflects_by_coating() -> OpmResult<()> {
+        test_energy_analysis_reflects_by_coating::<ReflectiveGrating>()
     }
     #[test]
     fn analyze_wrong() -> OpmResult<()> {
