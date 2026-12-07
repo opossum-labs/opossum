@@ -58,7 +58,8 @@ The following analyzers are implemented:
 
     The analyzer is also used to configure the properties of source ports. For the ray tracing analyzer, the source port
     configuration provides options for the `Ray type`, `Position distribution`, `Energy distribution`, and
-    `Spectral distribution`. The available ray types are `Collimated`, `Point`, and `Image`.
+    `Spectral distribution` (see [Source distributions](./source_distributions.md)). The available ray types are
+    `Collimated`, `Point`, and `Image`.
 
 
 - Ghost Focus Analysis

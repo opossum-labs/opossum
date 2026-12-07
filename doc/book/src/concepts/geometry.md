@@ -1,9 +1,7 @@
 # Model Geometry
 
 [Modeling optical systems](./optical_graph.md) described a setup as a graph: which component follows
-which. This chapter adds where they stand. A ray trace needs the place of every component in space,
-and OPOSSUM finds it not by coordinates but along the optical axis — the way a setup is built on an
-optical table.
+which. This chapter adds where they stand. Again, OPOSSUM utilizes the concept of the optical axis.
 
 ## Why an optical axis?
 
