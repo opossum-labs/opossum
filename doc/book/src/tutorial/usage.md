@@ -88,11 +88,11 @@ Set the **Center Thickness** to **3 mm**, the **Front Radius** to **60 mm**, and
 
 Repeat this step for the second lens: Set the **Center Thickness** to **3 mm**, the **Front Surface** to **Flat** (Plane), and the **Back Surface** to **-40 mm**.
 
-Finally, select the `Sourceport` node to configure the spectral properties. Navigate to `Properties -> Light definition -> Spectral distribution`. Change the `Rays spectral distribution` from "Gaussian" to "Laser Lines". This generates a monochromatic source (defaulting to 1054 nm) instead of a broad spectrum.
-
 ### Adding an Analyzer
 
 Although the optical setup is complete, we must define the analysis method. Select `Add Analyzer` from the `Node` menu and choose **RayTracing**. As implied, this node performs the ray tracing calculations. We will keep the default settings for this tutorial.
+
+The analyzer also defines the light the source sends in (see [Describing light](../concepts/describing_light.md)). Select the analyzer and look at `Sources Definitions`: it holds one entry for each source port, named after it. A new analyzer gives every source a collimated beam with a single laser line at the **Default Wavelength** of the [Application Settings](../reference/configuration.md#physics--model-settings), 1053 nm unless you changed it — a monochromatic source, just what this tutorial needs. To send a broad spectrum instead, you would open `Spectral Distribution` in the source's entry and choose `Gaussian` under `Rays Spectral Distribution`.
 
 ![sixth step](../images/opossum_gui_first_steps_6.PNG)
 
