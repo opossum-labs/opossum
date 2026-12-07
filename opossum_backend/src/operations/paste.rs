@@ -1281,6 +1281,63 @@ mod test {
         );
     }
 
+    /// A copy of a reference pasted into a group beside its target, one level down, could not reach
+    /// the target above it: the paste is refused with a message and nothing is inserted.
+    #[actix_web::test]
+    async fn test_paste_reference_into_a_group_below_its_target_is_rejected() {
+        use opossum_core::nodes::{Dummy, NodeGroup};
+
+        let app_state = Data::new(AppState::default());
+        let (g_id, reference) = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let lens = scenery.add_node(Dummy::new("lens")).unwrap();
+            let lens_ref = scenery.node(lens).unwrap();
+            let reference = scenery
+                .add_node(NodeReference::from_node(&lens_ref).unwrap())
+                .unwrap();
+            let g_id = scenery.add_node(NodeGroup::new("G")).unwrap();
+            (g_id, reference)
+        };
+
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_copy_nodes)
+                .service(post_paste_nodes),
+        )
+        .await;
+        let req = test::TestRequest::post()
+            .uri("/copy_nodes")
+            .set_json(HashSet::from([reference]))
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        let req = test::TestRequest::post()
+            .uri("/paste_nodes")
+            .set_json((g_id, (0.0, 0.0)))
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = String::from_utf8(test::read_body(resp).await.to_vec()).unwrap();
+        assert!(
+            body.contains("cannot reach"),
+            "the refusal must say why: {body}"
+        );
+        assert_eq!(
+            app_state
+                .document
+                .lock()
+                .scenery()
+                .with_group_node(g_id, NodeGroup::nr_of_nodes)
+                .unwrap(),
+            0,
+            "nothing may be inserted"
+        );
+    }
+
     /// A reference copied together with an analyzer, then pasted after its target was deleted, would
     /// refer to nothing: the paste is refused as a whole, the analyzer included.
     #[actix_web::test]
