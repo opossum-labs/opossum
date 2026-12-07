@@ -1,4 +1,4 @@
-# Material Catalogue & Asset Management
+# Material Catalog & Asset Management
 
 OPOSSUM manages optical materials (and future registerable assets such as coatings) through a **dual-catalog registry system** that separates shared upstream definitions from user-created or customized materials. Every asset is uniquely identified by a UUID and tracked with an append-only version history (v1, v2, …), ensuring that optical models remain reproducible while still allowing controlled updates across projects.
 
@@ -105,13 +105,4 @@ When a model material shares a UUID with an existing entry in the `user` catalog
 2. **Save as New (Rename):** Clones the material with a **new UUID**, assigns the entered name, publishes it as `v1` in the `user` catalog, and updates the referencing nodes in the model to point to the new UUID.  
 3. **Cancel:** Leaves both the `user` catalog and the optical model unchanged.
 
-## Developer Notes (`opossum_registry`)
-
-For developers extending OPOSSUM or writing Rust tools against `opossum_registry`:
-
-* **`AssetRegistry<T>`:** Central facade holding `official_loader` / `official_index` and `user_loader` / `user_index`. Lookup methods (`is_official`, `in_user_catalog`, `load`) treat `official` as the primary source of truth by UUID.  
-* **Enforced Invariants:**  
-  * `publish_to(CatalogSource::User, &mut asset)` rejects any asset whose UUID exists in `official_index`.  
-  * `delete_latest_version_from(CatalogSource::Official, id)` always returns an `OpossumError::Registry`.  
-  * `prepare_user_draft(id, version)` encapsulates the fork-vs-increment rule (`Official` → new UUID \+ `v0`; `User` → existing UUID \+ `v0`).  
-* **Failsafe Git Integration (`RegistrySync`):** Repository operations use pure-Rust `gix` on branch `main`. `open_registry_repo` automatically falls back to `gix::open_opts` with `Options::isolated()` if a user's global or system `.gitconfig` contains syntax errors or platform-specific paths that fail strict parsing.
+For developers, the registry behind the catalogs is described in [Material registry](./developers/material_registry.md).
