@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 670" width="1000" height="670" font-family="Arial, Helvetica, sans-serif">
+  <title>Folded telescope: the second pass through the lens is a reference node, shown as graph and as 2D view</title>
+
+  <rect id="background" width="1000" height="670" fill="#FFFFFF"/>
+
+  <!-- ===== Panel A: graph ===== -->
+  <rect x="10" y="10" width="980" height="210" rx="16" fill="#FFFFFF" stroke="#BFD8E6" stroke-width="2.5"/>
+  <text x="30" y="44" font-size="22" font-weight="700" fill="#00549F">Graph</text>
+
+  <!-- reference link -->
+  <path d="M635 104 C635 48 275 48 275 96" fill="none" stroke="#8A6A00" stroke-width="2" stroke-dasharray="5 4"/>
+  <path d="M275 104 L269.5 93 H280.5 Z" fill="#8A6A00"/>
+  <text x="455" y="55" font-size="16" font-style="italic" fill="#8A6A00" text-anchor="middle">refers to</text>
+
+  <!-- edges -->
+  <path d="M160 130 H201 M340 130 H381 M520 130 H561 M700 130 H741" fill="none" stroke="#D9342B" stroke-width="4"/>
+  <path fill="#D9342B" d="M210 130 L198 123.5 V136.5 Z M390 130 L378 123.5 V136.5 Z M570 130 L558 123.5 V136.5 Z M750 130 L738 123.5 V136.5 Z"/>
+  <g fill="#D9342B" fill-opacity="0.25">
+    <circle cx="180" cy="130" r="11"/>
+    <circle cx="360" cy="130" r="11"/>
+    <circle cx="540" cy="130" r="11"/>
+    <circle cx="720" cy="130" r="11"/>
+  </g>
+  <g fill="#D9342B" stroke="#FFFFFF" stroke-width="1.5">
+    <circle cx="180" cy="130" r="6.5"/>
+    <circle cx="360" cy="130" r="6.5"/>
+    <circle cx="540" cy="130" r="6.5"/>
+    <circle cx="720" cy="130" r="6.5"/>
+  </g>
+
+  <!-- nodes -->
+  <rect x="40" y="105" width="110" height="50" rx="9" fill="#6A5ACD" stroke="#4B3DB0" stroke-width="1.5"/>
+  <g fill="#FFE066" stroke="#B58900" stroke-width="1.5">
+    <rect x="220" y="105" width="110" height="50" rx="9"/>
+    <rect x="400" y="105" width="110" height="50" rx="9"/>
+  </g>
+  <rect x="580" y="105" width="110" height="50" rx="9" fill="#FFE066" stroke="#B58900" stroke-width="2" stroke-dasharray="6 4"/>
+  <rect x="760" y="105" width="110" height="50" rx="9" fill="#CDEFF5" stroke="#1B8A9B" stroke-width="1.5"/>
+
+  <!-- ports; the inverted reference takes the light in at its output port -->
+  <g fill="#90EE90" stroke="#3A3A3A" stroke-width="1">
+    <rect x="210" y="125" width="10" height="10"/>
+    <rect x="390" y="125" width="10" height="10"/>
+    <rect x="690" y="125" width="10" height="10"/>
+    <rect x="750" y="125" width="10" height="10"/>
+  </g>
+  <g fill="#ADD8E6" stroke="#3A3A3A" stroke-width="1">
+    <rect x="150" y="125" width="10" height="10"/>
+    <rect x="330" y="125" width="10" height="10"/>
+    <rect x="510" y="125" width="10" height="10"/>
+    <rect x="570" y="125" width="10" height="10"/>
+    <rect x="870" y="125" width="10" height="10"/>
+  </g>
+
+  <g font-weight="700" fill="#1E1E1E" text-anchor="middle">
+    <text x="95" y="136" font-size="17" fill="#FFFFFF">Source</text>
+    <text x="275" y="136" font-size="17">Lens 1</text>
+    <g font-size="16">
+      <text x="455" y="126">Fold</text>
+      <text x="455" y="145">mirror</text>
+    </g>
+    <text x="635" y="128" font-size="17">Lens 1</text>
+    <text x="815" y="136" font-size="17">Detector</text>
+  </g>
+  <text x="635" y="147" font-size="14" font-style="italic" fill="#1E1E1E" text-anchor="middle">reference</text>
+  <text x="635" y="178" font-size="15" font-style="italic" fill="#8A6A00" text-anchor="middle">inverted</text>
+
+  <!-- ===== Panel B: 2D view ===== -->
+  <rect x="10" y="235" width="980" height="425" rx="16" fill="#FFFFFF" stroke="#BFD8E6" stroke-width="2.5"/>
+  <text x="30" y="268" font-size="22" font-weight="700" fill="#00549F">2D view <tspan font-weight="400" font-size="18">(distances not to scale)</tspan></text>
+
+  <!-- lens axis -->
+  <path d="M165 440 H960" fill="none" stroke="#6F8098" stroke-width="1.5" stroke-dasharray="14 4 3 4"/>
+  <text x="170" y="433" font-size="14" fill="#6F8098">lens axis</text>
+
+  <!-- Fourier plane -->
+  <path d="M900 305 V585" fill="none" stroke="#00549F" stroke-width="1.5" stroke-dasharray="6 5"/>
+  <text x="900" y="298" font-size="16" fill="#00549F" text-anchor="middle">Fourier plane</text>
+
+  <!-- rays: in below the lens center, focus on the mirror, back above it -->
+  <g fill="none" stroke="#D9342B" stroke-width="2" stroke-linejoin="round">
+    <path d="M150 470 H329 L900 440 M150 500 H329 L900 440 M150 530 H329 L900 440"/>
+    <path d="M900 440 L329 410 H150 M900 440 L329 380 H150 M900 440 L329 350 H150"/>
+  </g>
+  <g fill="#D9342B">
+    <path d="M250 500 L238 494.5 V505.5 Z"/>
+    <path d="M238 380 L250 374.5 V385.5 Z"/>
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(614.5 470) rotate(-6)"/>
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(614.5 410) rotate(186)"/>
+  </g>
+
+  <!-- lens (plano-convex) -->
+  <path d="M334 325.7 H340 V554.3 H334 Q302 440 334 325.7 Z" fill="#A9D5E2" fill-opacity="0.75" stroke="#00549F" stroke-width="2"/>
+  <text x="329" y="314" font-size="17" font-weight="700" fill="#1E1E1E" text-anchor="middle">Lens 1</text>
+
+  <!-- fold mirror -->
+  <rect x="900" y="423.8" width="9" height="152.4" fill="#C9D6E3" stroke="#3A4A5C" stroke-width="1.5"/>
+  <path d="M909 438 l12 -10 M909 452 l12 -10 M909 466 l12 -10 M909 480 l12 -10 M909 494 l12 -10 M909 508 l12 -10 M909 522 l12 -10 M909 536 l12 -10 M909 550 l12 -10 M909 564 l12 -10" fill="none" stroke="#3A4A5C" stroke-width="1.2"/>
+  <g font-size="15" font-weight="700" fill="#1E1E1E">
+    <text x="932" y="497">Fold</text>
+    <text x="932" y="516">mirror</text>
+  </g>
+
+  <!-- source and detector -->
+  <rect x="40" y="465" width="110" height="70" rx="9" fill="#6A5ACD" stroke="#4B3DB0" stroke-width="1.5"/>
+  <rect x="40" y="345" width="110" height="70" rx="9" fill="#CDEFF5" stroke="#1B8A9B" stroke-width="1.5"/>
+  <g font-size="17" font-weight="700" text-anchor="middle">
+    <text x="95" y="506" fill="#FFFFFF">Source</text>
+    <text x="95" y="386" fill="#1E1E1E">Detector</text>
+  </g>
+
+  <!-- passes -->
+  <g font-size="15" fill="#1F3F63">
+    <text x="365" y="338">2nd pass: reference to Lens 1</text>
+    <text x="365" y="572">1st pass: Lens 1</text>
+  </g>
+
+  <!-- focal length -->
+  <g fill="none" stroke="#6F8098">
+    <path d="M340 560 V645 M900 590 V645" stroke-width="1"/>
+    <path d="M352 636 H888" stroke-width="1.5"/>
+  </g>
+  <path d="M340 636 L352 631 V641 Z M900 636 L888 631 V641 Z" fill="#6F8098"/>
+  <text x="620" y="628" font-size="18" font-weight="700" font-style="italic" fill="#1F3F63" text-anchor="middle">f</text>
+</svg>

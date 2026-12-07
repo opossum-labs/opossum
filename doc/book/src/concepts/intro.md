@@ -4,46 +4,88 @@
 
 ## What is OPOSSUM?
 
-**OPOSSUM** is a powerful software framework designed to simulate **large-scale optical systems**.
+OPOSSUM is a framework for simulating **laser-optical systems** — from a two-lens
+telescope on a bench to a high-energy laser facility with hundreds of components.
 
-Imagine your entire optical setup consisting of mirrors, lenses, filters, and prisms as a **network** or a **graph**. OPOSSUM uses this graph-based approach:
+Its guiding idea is **holistic design**. Instead of looking at one optic or one
+effect at a time, you describe the *entire* system as a single model: every light
+source, every component, down to the parameters that matter — surface curvatures,
+glass materials, coatings. You then let OPOSSUM's **analyzers** examine that one
+model in different ways: trace the energy flow, ray-trace the beam, hunt for ghost
+foci, and so on. You **build the system once and analyze it as often as you like**,
+without rebuilding it for every kind of question.
 
-* **Nodes:** Each interconnected node in the graph represents a single **optical component**.
-* **Analyzers:** On top of this model, we have specialized modules called **Analyzers**. These modules run specific types of simulations (e.g., raytracing, thermal analysis) on the exact same model.
+> OPOSSUM is young and under active development. Please feel free to use it — we
+> would be glad if you did. If you hit a bug, miss a feature, or think something
+> should work differently, we welcome your
+> [issues on GitHub](https://github.com/opossum-labs/opossum/issues).
 
-This approach lets you **build your optical model once and analyze it often** in many different ways without having to rebuild the system every time you switch simulation types.
+## Why holistic laser simulation?
 
-## Why OPOSSUM?
+Modern laser systems keep growing in scale and complexity, and the experiments
+they drive demand ever more precise laser parameters. Meeting those demands means
+**tightly tolerancing the whole system**.
 
-There are already many excellent, mostly commercial, tools available for optics simulation and calculation. So, why create another one?
+The hard part is usually not knowing *what* the experiment needs — the required
+output energy, pulse shape, spectrum, and focal spot are often well defined. The
+hard part is working out *how* to get there. Which chain of components, with which
+parameters, actually delivers those numbers at the end? That question is rarely
+obvious and almost never trivial.
 
-Existing solutions are great, but they often struggle with the complexity of **modern, large-scale systems**:
+It is made harder by the fact that, in a real system, parameters **couple**. A
+pulse stretcher, for example, does not only change the effective pulse duration;
+it can also imprint spatio-temporal couplings that reshape the spatio-angular
+distribution in the focal plane. Push on one parameter and another one moves. More
+often than not you cannot optimize parameters independently — you have to find a
+compromise, and to find it you have to see the whole picture at once.
 
-### The Challenge of Complexity
+That is what holistic simulation is for: carrying every small aberration through
+the entire system and describing how the subsystems couple, so that the final
+laser parameters you predict are realistic rather than the idealized output of one
+isolated stage.
 
-When designing state-of-the-art laser facilities, you often end up with **hundreds of optical components**. The laser beam path is no longer a simple, single line; it involves:
+## Why another simulation tool?
 
-* **Parallel Paths:** Beam splitters create multiple paths.
-* **Main and Side Paths:** There's usually a "main" path for the high-energy beam and several "side" paths for diagnostics and monitoring.
-* **Subsystems:** Facilities are broken down into distinct stages like a **frontend**, a **pre-amplifier**, a **main amplifier**, and a **target chamber**.
+There is no shortage of excellent software for modeling optical phenomena — so why
+build another one? The answer lies in the gaps the existing tools leave:
 
-### The Problem of Fragmentation
+- **Single-aspect tools.** Many do one thing extremely well — geometric ray
+  tracing, wavefront propagation, non-linear material effects, parasitic lasing,
+  straylight — but only that one thing.
+- **Thesis-ware.** A lot of code is written during a master's or PhD project and
+  quietly abandoned afterwards, once no successor needs it. What remains is often a
+  collection of scripts: powerful and highly customizable, perhaps, but hard to
+  use, hard to understand, and rarely documented or maintained.
+- **Closed source.** Some tools are commercial black boxes. You cannot see what
+  happens behind the curtain, and you usually cannot couple them to other codes to
+  build a broader picture of a setup.
+- **One model per tool.** Because of all this, modeling the full system means
+  rebuilding it in each tool and writing the interfaces between them yourself —
+  tedious, error-prone, and painful to keep in sync whenever the setup changes.
+- **Built for lens design, not lasers.** Most high-end optics software is tailored
+  to classical lens and objective design, which is not quite the same problem as a
+  large laser system.
+- **The comprehensive codes are out of reach.** The tools that *can* model
+  everything — such as the in-house codes at the National Ignition Facility or the
+  Laser Mégajoule — are not available in the public domain, neither to use nor even
+  to read.
 
-Existing tools typically only address **specific aspects** of an optical system:
+OPOSSUM is an attempt to unify all of this in one place. That is a great deal to
+take on, and likely the work of decades — but someone has to start.
 
-* Some are fantastic for pure **geometric optics (raytracing)**, but were originally built for smaller systems (like a single camera lens). Managing hundreds of optics or parallel beam lines in these tools can become a nightmare.
-* Others focus entirely on **non-linear material effects**, **wavefront propagation**, **parasitic lasing**, or **straylight simulation**.
+## What we envision
 
-### The Need for Unification
+OPOSSUM is built around a few commitments:
 
-In high-energy laser design, you must consider all these effects **at the same time**:
+- **Holistic modeling** — describe and analyze the complete system, with all its
+  coupled effects, in one place.
+- **Open source** — accessible to everyone, with nothing hidden behind a curtain.
+- **Documented and maintained** — so it does not become yet another abandoned
+  script collection.
+- **Design decoupled from analysis** — set a system up once, then analyze it in
+  many different ways without redefining it.
+- **A community** — users who put the tool to work, tell us what helps and what
+  does not, contribute code, and share their own models.
 
-* **Beam path** (geometric ray or Fourier optics)
-* **Temperature stability**
-* **Ghost focus formation**
-* **Thermal lensing effects**
-* ...and much more.
-
-Relying on fragmented tools means you constantly have to switch software and/or repeatedly remodel your system to simulate the next effect.
-
-**OPOSSUM is an approach to unifying this entire design workflow.** It offers a consistent, comprehensive environment to model and analyze the full complexity of your optical system.
+The next chapter, [Modeling optical systems](./optical_graph.md), shows how OPOSSUM
+turns a real optical setup into a model it can analyze.

@@ -10,8 +10,10 @@ Nodes form the building blocks of the optical model and normally represent optic
 
 - [Reference node](./nodes/reference_node.md)
 
-    A reference node refers to an already existing node in the model. Reference nodes are necessary in multi pass setups.
-    Another use case is the modeling of linear resonators. Keep a reference and the node it refers to in the same group:
+    A reference node refers to an already existing node in the model. Reference nodes are necessary in multi pass setups,
+    such as a folded telescope whose beam passes the same lens twice (see
+    [Modeling optical systems](../concepts/optical_graph.md#passing-a-component-twice-reference-nodes)).
+    Keep a reference and the node it refers to in the same group:
     a reference can only reach a target in its own group or a group nested inside it, not one in a parent or sibling
     group. A reference to a group must also not be placed inside that same group or any group nested within it (see
     [Reference node](./nodes/reference_node.md)).
