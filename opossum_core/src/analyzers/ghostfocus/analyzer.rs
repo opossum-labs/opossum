@@ -35,17 +35,28 @@ impl GhostFocusAnalyzer {
     }
 
     /// Adds a report for every critical fluence on the surfaces of the given group, its nested
-    /// groups included, to the given analysis report.
+    /// groups included, to the given analysis report. Each report names its node by its path in the
+    /// groups of the scenery ([`NodeGroup::node_path`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `scenery` - the analyzed scenery, which holds the rays of all its nested groups.
+    /// * `group` - the group: the scenery itself or one nested in it.
+    /// * `analysis_report` - the report to add to.
     ///
     /// # Errors
     ///
     /// This function returns an error if a report property cannot be created.
-    fn node_group_report(group: &NodeGroup, analysis_report: &mut AnalysisReport) -> OpmResult<()> {
+    fn node_group_report(
+        scenery: &NodeGroup,
+        group: &NodeGroup,
+        analysis_report: &mut AnalysisReport,
+    ) -> OpmResult<()> {
         for node_ref in group.graph().nodes() {
             if let Some(g) = node_ref.as_any().downcast_ref::<NodeGroup>() {
-                Self::node_group_report(g, analysis_report)?;
+                Self::node_group_report(scenery, g, analysis_report)?;
             } else {
-                let node_name = &node_ref.name().to_string();
+                let node_path = scenery.node_path(node_ref.uuid())?;
                 for (surface_name, surface) in node_ref.surfaces_with_hits() {
                     let hit_map = surface.hit_map();
                     let critical_positions = hit_map.critical_fluences();
@@ -55,12 +66,11 @@ impl GhostFocusAnalyzer {
                             critical_positions.iter().enumerate()
                         {
                             let critical_ghost_hist = GhostFocusHistory::from((
-                                group.accumulated_rays(),
+                                scenery.accumulated_rays(),
                                 *rays_uuid,
                                 *hist_idx,
                             ));
-                            let origin_str =
-                                critical_ghost_hist.rays_origin_report_str(group.graph());
+                            let origin_str = critical_ghost_hist.rays_origin_report_str(scenery);
                             let mut hit_map_props = Properties::default();
                             hit_map_props.create(
                                 "Origin",
@@ -97,7 +107,7 @@ impl GhostFocusAnalyzer {
                                     "{} critical fluence on surface '{}' of node '{}'",
                                     count_str(i + 1),
                                     surface_name,
-                                    node_name
+                                    node_path
                                 ),
                                 &Uuid::new_v4().as_simple().to_string(),
                                 hit_map_props,
@@ -140,13 +150,15 @@ impl Analyzer for GhostFocusAnalyzer {
                 scenery.set_inverted(true)?;
                 info!("Analyzing pass {bounce} (backward) ...");
             }
-            AnalysisGhostFocus::analyze(
+            // What leaves the scenery at an output port of its own ends there as well.
+            let leaving = AnalysisGhostFocus::analyze(
                 scenery,
                 LightRays::default(),
                 &config,
                 &mut ray_collection,
                 bounce,
             )?;
+            ray_collection.extend(leaving.into_values().flatten());
             scenery.set_inverted(false)?;
             scenery.clear_edges();
             for rays in &ray_collection {
@@ -169,7 +181,7 @@ impl Analyzer for GhostFocusAnalyzer {
         node_report.set_show_item(true);
         analysis_report.add_node_report(node_report);
 
-        Self::node_group_report(scenery, &mut analysis_report)?;
+        Self::node_group_report(scenery, scenery, &mut analysis_report)?;
         analysis_report.set_analysis_type("Ghost Focus Analysis");
         Ok(analysis_report)
     }
@@ -208,16 +220,18 @@ mod test_ghost_focus_analyzer {
     use super::*;
     use crate::{
         analyzers::Analyzer,
-        coatings::CoatingConstantR,
-        core_optics::{hit_map::fluence_estimator::FluenceEstimator, optic_node::Alignable},
+        coatings::{CoatingConstantR, CoatingType},
+        core_optics::{
+            OpticRef, hit_map::fluence_estimator::FluenceEstimator, optic_node::Alignable,
+        },
         degree,
-        geometry::Extruded,
+        geometry::{Extruded, SurfaceGeometry},
         joule,
         light::LightResult,
         millimeter,
         nodes::{
-            EnergyMeter, FluenceDetector, Lens, NodeGroup, SourcePort, SpotDiagram, ThinMirror,
-            round_collimated_ray_builder,
+            Dummy, EnergyMeter, FluenceDetector, IdealFilter, Lens, NodeGroup, ParaxialSurface,
+            SourcePort, SpotDiagram, ThinMirror, round_collimated_ray_builder,
             test_helper::helper::{
                 rays_at_meter, rays_recorded_by_meter, scenery_with_a_mirror_shrunk_behind_its_back,
             },
@@ -307,6 +321,84 @@ mod test_ghost_focus_analyzer {
         });
         Ok(())
     }
+    /// The global ray propagation plot shows the ghosts of a lens that reflects light, and none of
+    /// a lens with an ideal antireflective coating, whose reflections carry no energy.
+    #[test]
+    fn the_global_plot_shows_no_reflections_without_energy() -> OpmResult<()> {
+        for (coating, shows_ghosts) in [
+            (CoatingType::IdealAR, false),
+            (CoatingConstantR::new(percent!(20.0))?.into(), true),
+        ] {
+            let mut scenery = NodeGroup::default();
+            let source = scenery.add_node(SourcePort::default())?;
+            let mut lens = Lens::default();
+            for face in [Extruded::FRONT, Extruded::REAR] {
+                lens.set_coating(face, &coating)?;
+            }
+            let lens = scenery.add_node(lens)?;
+            let detector = scenery.add_node(SpotDiagram::default())?;
+            scenery.connect_nodes(source, "output_1", lens, "input_1", millimeter!(50.0))?;
+            scenery.connect_nodes(lens, "output_1", detector, "input_1", millimeter!(50.0))?;
+            let mut config = GhostFocusConfig::default();
+            config.map_source(
+                source,
+                round_collimated_ray_builder(millimeter!(5.0), joule!(1.0), 1)?,
+            );
+            let analyzer = GhostFocusAnalyzer::new(config);
+            analyzer.analyze(&mut scenery)?;
+            let report = analyzer.report(&scenery)?;
+            let Proptype::GhostFocusHistory(history) =
+                report.node_reports()[0].properties().get("propagation")?
+            else {
+                panic!("the report starts with the global ray propagation");
+            };
+            let (beam, ghosts) = history.rays_pos_history.split_at(1);
+            assert_ne!(beam.iter().flatten().flatten().count(), 0, "{coating:?}");
+            let nr_of_ghosts = ghosts.iter().flatten().flatten().count();
+            assert_eq!(nr_of_ghosts != 0, shows_ghosts, "{coating:?}");
+        }
+        Ok(())
+    }
+    /// A coated single surface sends its ghost back like the faces of a lens do: an ideal lens, a
+    /// filter, a detector and a dummy reflecting 10 % pass 90 % on and send 10 % back.
+    #[test]
+    fn a_coated_single_surface_sends_its_ghost_back() -> OpmResult<()> {
+        let coating: CoatingType = CoatingConstantR::new(percent!(10.0))?.into();
+        let mut nodes = [
+            OpticRef::new(Box::new(ParaxialSurface::new("lens", millimeter!(500.0))?)),
+            OpticRef::new(Box::new(IdealFilter::default())),
+            OpticRef::new(Box::new(SpotDiagram::default())),
+            OpticRef::new(Box::new(Dummy::default())),
+        ];
+        for node in &mut nodes {
+            node.set_coating(SurfaceGeometry::FACE, &coating)?;
+        }
+        for node in nodes {
+            let node_type = node.node_type().to_string();
+            let mut scenery = NodeGroup::default();
+            let source = scenery.add_node(SourcePort::default())?;
+            let node = scenery.add_node_ref(node)?;
+            let meter = scenery.add_node(EnergyMeter::default())?;
+            scenery.connect_nodes(source, "output_1", node, "input_1", millimeter!(50.0))?;
+            scenery.connect_nodes(node, "output_1", meter, "input_1", millimeter!(50.0))?;
+            let mut config = GhostFocusConfig::default();
+            config.map_source(
+                source,
+                round_collimated_ray_builder(millimeter!(5.0), joule!(1.0), 3)?,
+            );
+            reposition_in_vacuum(&mut scenery)?;
+            GhostFocusAnalyzer::new(config).analyze(&mut scenery)?;
+            let energies = scenery
+                .accumulated_rays()
+                .iter()
+                .map(|bundles| bundles.values().map(|rays| rays.total_energy().value).sum())
+                .collect::<Vec<f64>>();
+            assert_eq!(energies.len(), 2, "{node_type}: {energies:?}");
+            approx::assert_relative_eq!(energies[0], 0.9, epsilon = 1e-9);
+            approx::assert_relative_eq!(energies[1], 0.1, epsilon = 1e-9);
+        }
+        Ok(())
+    }
     /// A ghost focus analysis rebuilds the surfaces first, so it sees a component as its
     /// properties state it now, also when a property was changed without the node rebuilding its
     /// surfaces: a mirror shrunk to a radius of 5 mm reflects only the ray on its axis.
@@ -389,22 +481,212 @@ mod test_ghost_analysis_nested_groups_inversion {
             Analyzer,
             ghostfocus::{GhostFocusAnalyzer, config::GhostFocusConfig},
         },
-        coatings::CoatingConstantR,
-        core_optics::{NodeAttrExt, OpticNodeExt},
+        coatings::{CoatingConstantR, SplittingConfigBuilder},
+        core_optics::{NodeAttrExt, OpticNodeExt, node_attr::HasNodeAttr},
         distributions::{position::Hexapolar, spectral::LaserLines},
-        error::OpmResult,
+        error::{OpmResult, OpossumError},
         geometry::Extruded,
         joule,
         light::lightdata::ray_data_builder::RayDataBuilder,
         millimeter, nanometer,
-        nodes::{Dummy, Lens, NodeGroup, SourcePort, round_collimated_ray_builder},
+        nodes::{
+            BeamSplitter, Dummy, EnergyMeter, Lens, NodeGroup, SourcePort,
+            round_collimated_ray_builder,
+        },
         percent,
         prelude::{AnalyzerType, CollimatedSrc, OpmDocument, RayDataSource, RefrIndexConst},
         properties::{Proptype, proptype::format_value_with_prefix},
         radian,
+        reporting::node_report::NodeReport,
+        utils::test_helper::helper::reposition_in_vacuum,
     };
-    use uom::si::radiant_exposure::joule_per_square_centimeter;
+    use approx::assert_relative_eq;
+    use uom::si::{energy::joule, radiant_exposure::joule_per_square_centimeter};
     use uuid::Uuid;
+
+    /// A beam splitter transmitting 70 % of the light.
+    fn splitter() -> OpmResult<BeamSplitter> {
+        BeamSplitter::new("splitter", &SplittingConfigBuilder::FixedRatio(0.7))
+    }
+    /// Runs a ghost focus analysis of the beam alone, 1 J from `source`, and returns the analyzer
+    /// for its report.
+    fn analyze_the_beam(scenery: &mut NodeGroup, source: Uuid) -> OpmResult<GhostFocusAnalyzer> {
+        let mut config = GhostFocusConfig::default();
+        config.set_max_bounces(0);
+        config.map_source(
+            source,
+            round_collimated_ray_builder(millimeter!(5.0), joule!(1.0), 3)?,
+        );
+        reposition_in_vacuum(scenery)?;
+        let analyzer = GhostFocusAnalyzer::new(config);
+        analyzer.analyze(scenery)?;
+        Ok(analyzer)
+    }
+    /// A critical fluence on the reflected arm of a beam splitter names the source as its origin:
+    /// the reflection there is intended, the light came from the source.
+    #[test]
+    fn a_critical_fluence_behind_a_beam_splitter_names_the_source() -> OpmResult<()> {
+        let mut fragile = Lens::default();
+        fragile.node_attr_mut().set_name("fragile");
+        fragile.set_lidt(Extruded::FRONT, J_per_cm2!(1e-9))?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::new("laser"))?;
+        let beam_splitter = scenery.add_node(splitter()?)?;
+        let fragile = scenery.add_node(fragile)?;
+        let distance = millimeter!(50.0);
+        scenery.connect_nodes(source, "output_1", beam_splitter, "input_1", distance)?;
+        scenery.connect_nodes(
+            beam_splitter,
+            "out2_trans2_refl1",
+            fragile,
+            "input_1",
+            distance,
+        )?;
+        let report = analyze_the_beam(&mut scenery, source)?.report(&scenery)?;
+        let mut origins = Vec::new();
+        for node_report in report.node_reports() {
+            if node_report.name().ends_with("of node 'fragile'") {
+                let Proptype::String(origin) = node_report.properties().get("Origin")? else {
+                    panic!("a critical fluence report names its origin");
+                };
+                origins.push(origin.clone());
+            }
+        }
+        assert_eq!(origins, ["source 'laser'"]);
+        Ok(())
+    }
+    /// A critical fluence names its node by the groups around it: the same disk in two amplifier
+    /// stages gives two titles, one per stage.
+    #[test]
+    fn critical_fluences_on_same_named_nodes_in_two_groups_have_distinct_titles() -> OpmResult<()> {
+        let stage = |name: &str| -> OpmResult<NodeGroup> {
+            let mut disk = Lens::default();
+            disk.node_attr_mut().set_name("disk A");
+            disk.set_lidt(Extruded::FRONT, J_per_cm2!(1e-9))?;
+            let mut stage = NodeGroup::new(name);
+            let disk = stage.add_node(disk)?;
+            stage.map_input_port(disk, "input_1", "input_1")?;
+            stage.map_output_port(disk, "output_1", "output_1")?;
+            Ok(stage)
+        };
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::new("laser"))?;
+        let first = scenery.add_node(stage("Amp 1")?)?;
+        let second = scenery.add_node(stage("Amp 2")?)?;
+        let distance = millimeter!(50.0);
+        scenery.connect_nodes(source, "output_1", first, "input_1", distance)?;
+        scenery.connect_nodes(first, "output_1", second, "input_1", distance)?;
+        let report = analyze_the_beam(&mut scenery, source)?.report(&scenery)?;
+        let titles = report
+            .node_reports()
+            .iter()
+            .filter(|node_report| node_report.node_type() == "surface")
+            .map(NodeReport::name)
+            .collect::<Vec<_>>();
+        for stage in ["Amp 1", "Amp 2"] {
+            let node = format!("of node '{stage} / disk A'");
+            let named = titles.iter().filter(|title| title.ends_with(&node)).count();
+            assert_eq!(named, 1, "{stage}: {titles:?}");
+        }
+        Ok(())
+    }
+    /// The energy the energy meter `meter` of `scenery` measured, in J.
+    fn metered(scenery: &NodeGroup, meter: Uuid) -> OpmResult<f64> {
+        let node = scenery.node(meter)?;
+        let meter = node
+            .as_any()
+            .downcast_ref::<EnergyMeter>()
+            .ok_or_else(|| OpossumError::Other("no energy meter".into()))?;
+        Ok(meter
+            .get_energy()
+            .map_or(0.0, |energy| energy.get::<joule>()))
+    }
+    /// A group hands on the light of its output also when a node inside comes after the output
+    /// node: here a detector on the reflected arm of a beam splitter whose transmitted arm leaves
+    /// the group.
+    #[test]
+    fn a_group_hands_on_its_output_when_a_node_follows_the_output_node() -> OpmResult<()> {
+        let mut group = NodeGroup::new("pick-off");
+        let beam_splitter = group.add_node(splitter()?)?;
+        let pick_off = group.add_node(EnergyMeter::default())?;
+        group.connect_nodes(
+            beam_splitter,
+            "out2_trans2_refl1",
+            pick_off,
+            "input_1",
+            millimeter!(50.0),
+        )?;
+        group.map_input_port(beam_splitter, "input_1", "input_1")?;
+        group.map_output_port(beam_splitter, "out1_trans1_refl2", "output_1")?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let group = scenery.add_node(group)?;
+        let meter = scenery.add_node(EnergyMeter::default())?;
+        scenery.connect_nodes(source, "output_1", group, "input_1", millimeter!(50.0))?;
+        scenery.connect_nodes(group, "output_1", meter, "input_1", millimeter!(50.0))?;
+        analyze_the_beam(&mut scenery, source)?;
+        assert_relative_eq!(metered(&scenery, meter)?, 0.7, epsilon = 1e-9);
+        Ok(())
+    }
+    /// A group takes the light of each of its inputs, also at the input node that comes second:
+    /// the two arms of a beam splitter enter a group of two dummies, each with an output of its
+    /// own.
+    #[test]
+    fn a_group_takes_the_light_of_each_of_its_inputs() -> OpmResult<()> {
+        let mut group = NodeGroup::new("two arms");
+        let first = group.add_node(Dummy::new("first"))?;
+        let second = group.add_node(Dummy::new("second"))?;
+        group.map_input_port(first, "input_1", "input_1")?;
+        group.map_input_port(second, "input_1", "input_2")?;
+        group.map_output_port(first, "output_1", "output_1")?;
+        group.map_output_port(second, "output_1", "output_2")?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let beam_splitter = scenery.add_node(splitter()?)?;
+        let group = scenery.add_node(group)?;
+        let transmitted = scenery.add_node(EnergyMeter::default())?;
+        let reflected = scenery.add_node(EnergyMeter::default())?;
+        let distance = millimeter!(50.0);
+        scenery.connect_nodes(source, "output_1", beam_splitter, "input_1", distance)?;
+        scenery.connect_nodes(
+            beam_splitter,
+            "out1_trans1_refl2",
+            group,
+            "input_1",
+            distance,
+        )?;
+        scenery.connect_nodes(
+            beam_splitter,
+            "out2_trans2_refl1",
+            group,
+            "input_2",
+            distance,
+        )?;
+        scenery.connect_nodes(group, "output_1", transmitted, "input_1", distance)?;
+        scenery.connect_nodes(group, "output_2", reflected, "input_1", distance)?;
+        analyze_the_beam(&mut scenery, source)?;
+        assert_relative_eq!(metered(&scenery, transmitted)?, 0.7, epsilon = 1e-9);
+        assert_relative_eq!(metered(&scenery, reflected)?, 0.3, epsilon = 1e-9);
+        Ok(())
+    }
+    /// Light that leaves the scenery at an output port of its own ends there and is collected.
+    #[test]
+    fn light_leaving_the_scenery_at_an_output_port_is_collected() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let dummy = scenery.add_node(Dummy::default())?;
+        scenery.connect_nodes(source, "output_1", dummy, "input_1", millimeter!(50.0))?;
+        scenery.map_output_port(dummy, "output_1", "output_1")?;
+        analyze_the_beam(&mut scenery, source)?;
+        let collected = scenery
+            .accumulated_rays()
+            .iter()
+            .flat_map(|bundles| bundles.values())
+            .map(|rays| rays.total_energy().get::<joule>())
+            .sum::<f64>();
+        assert_relative_eq!(collected, 1.0, epsilon = 1e-9);
+        Ok(())
+    }
 
     fn create_doc(bounces: usize) -> OpmResult<OpmDocument> {
         let mut scenery = NodeGroup::new("Ghost focus nested group test");
@@ -634,6 +916,81 @@ mod test_ghost_analysis_nested_groups_inversion {
         config.map_source(sp, RayDataBuilder::default());
         doc.add_analyzer(AnalyzerType::GhostFocus(config));
         let _ = doc.analyze()?;
+        Ok(())
+    }
+    /// A critical fluence inside nested groups names where its light came from and shows its path:
+    /// the source for the beam, and the lens that reflected it as well for a ghost, each lens by
+    /// the groups around it.
+    #[test]
+    fn a_critical_fluence_in_a_nested_group_names_its_origin_and_shows_its_path() -> OpmResult<()> {
+        let fragile_lens = |name: &str| -> OpmResult<Lens> {
+            let mut lens = Lens::default();
+            lens.node_attr_mut().set_name(name);
+            for face in [Extruded::FRONT, Extruded::REAR] {
+                lens.set_coating(face, &CoatingConstantR::new(percent!(20.0))?.into())?;
+            }
+            lens.set_lidt(Extruded::FRONT, J_per_cm2!(1e-9))?;
+            Ok(lens)
+        };
+        let mut inner = NodeGroup::new("inner");
+        let back = inner.add_node(fragile_lens("back")?)?;
+        inner.map_input_port(back, "input_1", "input_1")?;
+        inner.map_output_port(back, "output_1", "output_1")?;
+        let mut outer = NodeGroup::new("outer");
+        let front = outer.add_node(fragile_lens("front")?)?;
+        let inner = outer.add_node(inner)?;
+        outer.connect_nodes(front, "output_1", inner, "input_1", millimeter!(10.0))?;
+        outer.map_input_port(front, "input_1", "input_1")?;
+        outer.map_output_port(inner, "output_1", "output_1")?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::new("laser"))?;
+        let outer = scenery.add_node(outer)?;
+        scenery.connect_nodes(source, "output_1", outer, "input_1", millimeter!(10.0))?;
+
+        let mut config = GhostFocusConfig::default();
+        config.map_source(
+            source,
+            round_collimated_ray_builder(millimeter!(5.0), joule!(1.0), 3)?,
+        );
+        let mut document = OpmDocument::new(scenery);
+        document.add_analyzer(AnalyzerType::GhostFocus(config));
+        let reports = document.analyze()?;
+
+        let (beam, by_front, by_back) = (
+            "source 'laser'",
+            "source 'laser', bounce 1 at node 'outer / front'",
+            "source 'laser', bounce 1 at node 'outer / inner / back'",
+        );
+        for (node, expected) in [
+            ("outer / front", vec![beam, by_front, by_back]),
+            ("outer / inner / back", vec![beam, by_back]),
+        ] {
+            let mut origins = Vec::new();
+            for report in reports[0].node_reports() {
+                if !report.name().ends_with(&format!("of node '{node}'")) {
+                    continue;
+                }
+                let Proptype::String(origin) = report.properties().get("Origin")? else {
+                    panic!("a critical fluence report names its origin");
+                };
+                let Proptype::GhostFocusHistory(history) =
+                    report.properties().get("Ray propagation")?
+                else {
+                    panic!("a critical fluence report shows the path of its light");
+                };
+                // the beam and one level per bounce named in the origin
+                let levels = origin.matches("bounce").count() + 1;
+                assert!(history.rays_pos_history.len() >= levels, "{node}: {origin}");
+                for (bounce, paths) in history.rays_pos_history.iter().take(levels).enumerate() {
+                    let paths = paths.iter().flatten().count();
+                    assert_ne!(paths, 0, "{node}: {origin}, bounce {bounce}");
+                }
+                origins.push(origin.as_str());
+            }
+            origins.sort_unstable();
+            origins.dedup();
+            assert_eq!(origins, expected, "{node}");
+        }
         Ok(())
     }
     #[test]

@@ -167,7 +167,7 @@ pub fn proptype_to_html(
         }
         Proptype::GhostFocusHistory(ghost_hist) => {
             let mut ghost_hist = ghost_hist.clone();
-            ghost_hist.plot_view_direction = Some(nalgebra::vector![1.0, 0.0, 0.0]);
+            ghost_hist.plot_view_direction = Some(nalgebra::Vector3::y());
             render_plotly_prop(&ghost_hist, id, property_name, report_number)
         }
         Proptype::WaveFrontData(_) | Proptype::FluenceData(_) => {
@@ -698,6 +698,20 @@ mod test {
         assert!(nested_html.contains("sub_key"));
         assert!(nested_html.contains("sub_val"));
 
+        Ok(())
+    }
+
+    /// A ghost focus history is plotted as seen from above, so its vertical axis shows x.
+    #[test]
+    fn a_ghost_focus_history_is_plotted_from_above() -> ReporterResult<()> {
+        let ray = nalgebra::MatrixXx3::from_row_slice(&meter!(0.0, 0.0, 0.0, 1.0, 2.0, 10.0));
+        let history = GhostFocusHistory {
+            rays_pos_history: vec![vec![vec![ray]]],
+            ..Default::default()
+        };
+        let html = proptype_to_html(&history.into(), "global", "propagation", 0)?;
+        assert!(html.contains("position in mm (z axis)"));
+        assert!(html.contains("position in mm (x axis)"));
         Ok(())
     }
 

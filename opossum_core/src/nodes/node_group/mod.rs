@@ -327,6 +327,34 @@ impl NodeGroup {
         Some(hierarchy)
     }
 
+    /// Returns the name of the node `node_id` behind the names of the groups around it, top-down
+    /// and joined by ` / `, e.g. `Amps / Amp 3 / disk A`; the name of this group is left out.
+    ///
+    /// A report names a node this way, since nodes in different groups may share a name.
+    ///
+    /// # Arguments
+    ///
+    /// * `node_id` - the node: a node in this group, however deep.
+    ///
+    /// # Returns
+    ///
+    /// The path of the node; its bare name for a node of this group, empty for this group itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OpossumError::OpticScenery`] if neither this group nor a group in it holds the
+    /// node.
+    pub fn node_path(&self, node_id: Uuid) -> OpmResult<String> {
+        let hierarchy = self.get_node_hierarchy_bottom_up(node_id)?;
+        let names = hierarchy
+            .iter()
+            .rev()
+            .skip(1)
+            .map(|(_, name)| name.as_str())
+            .collect::<Vec<_>>();
+        Ok(names.join(" / "))
+    }
+
     /// Checks that a reference to `target_id` may live in the group `home_group_id`.
     ///
     /// A reference reaches only the nodes of its own group and of the groups nested in it, so the
@@ -1296,6 +1324,47 @@ mod test {
         assert!(!outer.needs_ray_tubes());
         outer.add_node(inner)?;
         assert!(outer.needs_ray_tubes());
+        Ok(())
+    }
+    /// The hierarchy of a node is the node and every group around it, bottom-up to the root, found
+    /// by uuid also behind a group holding a node of the same name; the root alone for the root.
+    #[test]
+    fn the_hierarchy_of_a_node_names_every_group_around_it() -> OpmResult<()> {
+        let mut inner = NodeGroup::new("inner");
+        let leaf = inner.add_node(Dummy::new("leaf"))?;
+        let mut outer = NodeGroup::new("outer");
+        let inner = outer.add_node(inner)?;
+        let mut other = NodeGroup::new("other");
+        other.add_node(Dummy::new("leaf"))?;
+        let mut root = NodeGroup::new("root");
+        let top = root.add_node(Dummy::new("top"))?;
+        root.add_node(other)?;
+        let outer = root.add_node(outer)?;
+        let root_id = root.node_attr().uuid();
+        let named = |hierarchy: &[(Uuid, &str)]| {
+            hierarchy
+                .iter()
+                .map(|(uuid, name)| (*uuid, (*name).to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            root.get_node_hierarchy_bottom_up(leaf)?,
+            named(&[
+                (leaf, "leaf"),
+                (inner, "inner"),
+                (outer, "outer"),
+                (root_id, "root")
+            ])
+        );
+        assert_eq!(
+            root.get_node_hierarchy_bottom_up(top)?,
+            named(&[(top, "top"), (root_id, "root")])
+        );
+        assert_eq!(
+            root.get_node_hierarchy_bottom_up(root_id)?,
+            named(&[(root_id, "root")])
+        );
+        assert!(root.get_node_hierarchy_bottom_up(Uuid::new_v4()).is_err());
         Ok(())
     }
     /// The schema of a group describes what a group writes: every field it writes is in the

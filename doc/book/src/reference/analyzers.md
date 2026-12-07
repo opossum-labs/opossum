@@ -79,6 +79,16 @@ The following analyzers are implemented:
     to several joules and may affect optical components and the overall system.If the `Max bounces` parameter is set to zero, no reflections are considered. However, this mode can still be useful because it allows analyzing the fluence of the primary beam (the main laser beam) on all optical surfaces and, for example, ensures that they all remain within safe limits.
 
 
+    The report shows the paths of the rays in a global ray propagation plot, colored by the number of reflections, and for each critical
+    fluence the paths that lead to it. These plots show the setup from above, projected onto the xz plane. A reflection without energy,
+    such as that of an ideal antireflective coating, is not followed and does not show in the plots. Each critical fluence also names its
+    origin: the source and every reflection on the way, e.g. `source 'laser', bounce 1 at node 'lens'`. A component inside a group is
+    named by its path through the groups, e.g. `Amps / Amp 3 / disk A`, both in the title of a critical fluence and in its origin, so
+    components of the same name in different groups are told apart.
+
+    A ghost runs back the way its light came. A component that light passes twice, once more through a [reference](nodes/reference_node.md),
+    keeps the ghosts of both passages apart: each runs back along its own way.
+
     Additionally, it provides a `Fluence Estimator` option, which allows selecting the fluence estimator used for the analysis.
     With `Voronoi`, the default, the maps on the surfaces follow the ray tubes the source spans (see
     [Voronoi: fluence from ray tubes](../concepts/fluence.md#voronoi-fluence-from-ray-tubes)). A fluence detector keeps its own

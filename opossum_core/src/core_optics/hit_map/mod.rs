@@ -124,9 +124,10 @@ impl HitMap {
 
     /// Reset this [`HitMap`].
     ///
-    /// This functions clears all point of the map.
+    /// This functions clears all points of the map and its critical fluences.
     pub fn reset(&mut self) {
         self.hit_map.clear();
+        self.critical_fluence.clear();
     }
     /// Returns `true` the [`HitMap`] is empty.
     #[must_use]
@@ -619,6 +620,16 @@ mod test_hit_map {
         let first = hm.get_first_hitpoints().map(|hits| hits[0].position().x);
         assert_eq!(first, Some(meter!(0.0)));
         Ok(())
+    }
+
+    /// A reset forgets the critical fluences along with the hits, so a second analysis does not
+    /// report those of the first.
+    #[test]
+    fn reset_forgets_the_critical_fluences() {
+        let mut hm = HitMap::default();
+        hm.add_critical_fluence(Uuid::new_v4(), 0, FluenceData::default());
+        hm.reset();
+        assert!(hm.critical_fluences().is_empty());
     }
 
     /// Adds hits at the given points, at bounce 1, of a bundle spanning the ray tubes between

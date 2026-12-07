@@ -3,6 +3,7 @@ use crate::{
     core_optics::{hit_map::fluence_estimator::FluenceEstimator, optic_surface::OpticSurface},
     error::OpmResult,
     gain::{ActiveScenario, PumpConfig, PumpScenario},
+    joule,
     light::{LightAmount, Rays, lightdata::ray_data_builder::RayDataBuilder},
     material::Material,
     nodes::NodeGroup,
@@ -42,9 +43,30 @@ pub struct GhostFocusConfig {
     /// the analysis for its run; not saved to file.
     #[serde(skip)]
     ray_tubes: bool,
+    /// Which references lead to the node the analysis passes right now: none when it passes the
+    /// node itself, the id of the reference when it passes the node through one, and one id per
+    /// reference when references are nested, the outer one first. A ghost is stored under this
+    /// list and sent on only when the node is passed the same way again (see
+    /// [`OpticSurface::store_ghost`]). Set by the analysis; not saved to file.
+    #[serde(skip)]
+    references_passed: Vec<Uuid>,
 }
 
 impl GhostFocusConfig {
+    /// Returns this configuration for the pass through a reference to another node.
+    ///
+    /// The ghosts the node reflects there wait for the next pass through the same reference,
+    /// not for the next pass of the node itself.
+    ///
+    /// # Arguments
+    ///
+    /// * `reference` - the reference.
+    #[must_use]
+    pub fn through_reference(&self, reference: Uuid) -> Self {
+        let mut config = self.clone();
+        config.references_passed.push(reference);
+        config
+    }
     /// Returns the max bounces of this [`GhostFocusConfig`].
     #[must_use]
     pub const fn max_bounces(&self) -> usize {
@@ -138,6 +160,7 @@ impl Default for GhostFocusConfig {
             ambient_material: AssetRef::Inline(Material::vacuum()),
             active_pump_scenario: ActiveScenario::default(),
             ray_tubes: false,
+            references_passed: Vec::new(),
         }
     }
 }
@@ -157,16 +180,21 @@ impl PropagationStrategy for GhostFocusConfig {
     fn spreads_energy_over_cells(&self) -> bool {
         true
     }
+    /// The ghosts the surface reflected in the last pass of the same way.
+    fn take_ghosts(&self, surf: &mut OpticSurface) -> Vec<Rays> {
+        surf.take_ghosts(&self.references_passed)
+    }
     fn on_surface_interaction(
         &self,
         surf: &mut OpticSurface,
         rays: &mut Rays,
         reflected_rays: Rays,
-        backward: bool,
     ) -> OpmResult<LightAmount> {
-        // Ghost focus specific fluence evaluation and caching
         surf.evaluate_fluence_of_ray_bundle(rays, self.fluence_estimator())?;
-        surf.add_to_rays_cache(reflected_rays, backward);
+        // A reflection without energy, e.g. of an ideal antireflective coating, is no ghost.
+        if reflected_rays.total_energy() > joule!(0.0) {
+            surf.store_ghost(&self.references_passed, reflected_rays);
+        }
         Ok(LightAmount::default())
     }
     fn ambient_refractive_index(&self) -> crate::refractive_index::RefractiveIndexType {

@@ -169,7 +169,6 @@ impl AnalysisGhostFocus for IdealFilter {
             &filter_type,
             &mut rays_bundle,
             config,
-            false,
             ReflectedPart::Ghost,
         )?;
         Ok(LightRays::from([(out_port.clone(), rays_bundle)]))

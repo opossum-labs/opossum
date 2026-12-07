@@ -109,9 +109,20 @@ pub trait PropagationStrategy {
     /// in an analysis they do, while light that is only drawn is sent out as it is built.
     fn spreads_energy_over_cells(&self) -> bool;
 
+    /// Takes the ghosts a surface kept from the last pass for this one, before the surface acts
+    /// on the bundles of the pass: a ghost focus analysis sends each ghost on once (see
+    /// [`OpticSurface::take_ghosts`]). The default takes none.
+    ///
+    /// # Arguments
+    ///
+    /// * `surf` - the surface.
+    fn take_ghosts(&self, _surf: &mut OpticSurface) -> Vec<Rays> {
+        Vec::new()
+    }
+
     /// Hook executed immediately after a ray bundle interacts with a surface.
-    /// Allows the analyzer to perform specific tasks, like evaluating fluence, storing caching
-    /// data (e.g., for `GhostFocus`) or invalidating rays below an energy threshold.
+    /// Allows the analyzer to perform specific tasks, like evaluating fluence, keeping the ghost
+    /// for the next pass (e.g., for `GhostFocus`) or invalidating rays below an energy threshold.
     ///
     /// # Returns
     ///
@@ -127,7 +138,6 @@ pub trait PropagationStrategy {
         _surf: &mut OpticSurface,
         _rays: &mut Rays,
         _reflected_rays: Rays,
-        _backward: bool,
     ) -> OpmResult<LightAmount> {
         Ok(LightAmount::default())
     }

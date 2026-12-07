@@ -320,7 +320,8 @@ impl Geometry {
     /// parts is the intended beam is recorded on both (see [`ReflectedPart`]). The coating of the
     /// surface is built once for the whole bundle. A ray in a bore passes untouched, whatever the
     /// missed surface strategy, unless the effect acts there as well (see
-    /// [`SurfaceEffect::acts_in_bores`]).
+    /// [`SurfaceEffect::acts_in_bores`]). Each ray adds to its path whether the surface acted on
+    /// it (see [`RaySource::path`](crate::light::RaySource::path)).
     ///
     /// # Arguments
     ///
@@ -363,7 +364,10 @@ impl Geometry {
         for ray in rays.iter_mut().filter(|ray| ray.valid()) {
             let arriving = LightAmount::in_beam(ray);
             lost.add_arrived(arriving);
-            let Some(surface_hit) = self.intersect(face, ray) else {
+            let surface_hit = self.intersect(face, ray);
+            // before acting, so the reflected part inherits it
+            ray.record_surface_outcome(surface_hit.is_some_and(|hit| hit.is_acted_on_by(effect)));
+            let Some(surface_hit) = surface_hit else {
                 missed.apply_to(ray);
                 lost.add_lost(LossCause::Missed, arriving);
                 part.record_stop(ray, &mut reflected_rays);
@@ -400,8 +404,9 @@ impl Geometry {
     /// [`Geometry::interact`](crate::geometry::Geometry)).
     ///
     /// After each bundle, the analysis does what it does at a surface (see
-    /// [`PropagationStrategy::on_surface_interaction`]). Then the ghost reflections cached at the
-    /// surface for this direction are appended to the bundles.
+    /// [`PropagationStrategy::on_surface_interaction`]). Then the ghosts the surface kept from
+    /// the last pass for this one (see [`PropagationStrategy::take_ghosts`]) are appended to the
+    /// bundles: they leave the surface without acting on it again.
     ///
     /// # Arguments
     ///
@@ -409,7 +414,6 @@ impl Geometry {
     /// * `bundles` - the bundles of the analysis.
     /// * `effect` - what the surface does to a ray that hits it.
     /// * `part` - what the reflected part is to each bundle.
-    /// * `backward` - whether the light runs through the node backward.
     /// * `node` - the node of this component, which the reflected bundles originate from.
     /// * `strategy` - the analysis.
     ///
@@ -423,33 +427,28 @@ impl Geometry {
     ///
     /// This function returns an error if there is no such face, if the interaction fails or if the
     /// analysis fails at the surface (e.g. in its fluence evaluation).
-    #[allow(clippy::too_many_arguments)]
     pub fn propagate_rays(
         &mut self,
         face: FaceIndex,
         bundles: &mut Vec<Rays>,
         effect: &dyn SurfaceEffect,
         part: ReflectedPart,
-        backward: bool,
         node: Uuid,
         strategy: &dyn PropagationStrategy,
     ) -> OpmResult<LostLight> {
         let missed = strategy.missed_surface_strategy();
+        let ghosts = strategy.take_ghosts(self.surface_of_mut(face)?);
         let mut lost = LostLight::default();
         for rays in &mut *bundles {
             let (mut reflected, lost_here) =
                 self.interact_with_rays(face, rays, effect, part, missed)?;
             lost += lost_here;
             reflected.set_node_origin_uuid(node);
-            let dropped = strategy.on_surface_interaction(
-                self.surface_of_mut(face)?,
-                rays,
-                reflected,
-                backward,
-            )?;
+            let dropped =
+                strategy.on_surface_interaction(self.surface_of_mut(face)?, rays, reflected)?;
             lost.add_lost(LossCause::BelowThreshold, dropped);
         }
-        bundles.extend_from_slice(self.surface_of_mut(face)?.get_rays_cache(backward));
+        bundles.extend(ghosts);
         Ok(lost)
     }
 }
@@ -719,7 +718,7 @@ impl GeometryKind for SurfaceGeometry {
 mod test {
     use super::*;
     use crate::{
-        analyzers::RayTraceConfig,
+        analyzers::{GhostFocusConfig, RayTraceConfig},
         apertures::{Bore, CircleShape},
         coatings::{CoatingConstantR, CoatingType, SplittingConfig, SplittingConfigBuilder},
         core_optics::{hit_map::fluence_estimator::FluenceEstimator, surface_effect::Refraction},
@@ -1276,7 +1275,8 @@ mod test {
         )
     }
     /// Both parts of a ray split at a surface keep its place in the ray tubes of its source,
-    /// whichever part the node intends.
+    /// whichever part the node intends, and both take its path on with the surface that acted on
+    /// it.
     #[test]
     fn both_parts_of_a_split_ray_keep_its_source() -> OpmResult<()> {
         for part in [
@@ -1293,7 +1293,14 @@ mod test {
             rays.attach_mesh()?;
             let sources = rays
                 .iter()
-                .map(|ray| ray.source().cloned())
+                .map(|ray| {
+                    let mut source = ray.source().cloned();
+                    // the open plane acts on every ray
+                    if let Some(source) = &mut source {
+                        source.record_surface_outcome(true);
+                    }
+                    source
+                })
                 .collect::<Vec<_>>();
             let mut plane = coated(Geometry::plane(None), twenty_percent()?)?;
             let (reflected, _) = plane.interact_with_rays(
@@ -1633,6 +1640,23 @@ mod test {
         assert!(reflected.parent_id().is_none());
         Ok(())
     }
+    /// The second beam of a beam splitter is a bundle of its own that came from where the
+    /// incoming one came from: the reflection is intended, so origin and parent stay.
+    #[test]
+    fn a_second_beam_keeps_where_the_bundle_came_from() -> OpmResult<()> {
+        let mut rays = Rays::from(collimated_ray_along_z(nanometer!(1000.0))?);
+        let (node_uuid, parent_uuid) = (Uuid::new_v4(), Uuid::new_v4());
+        rays.set_node_origin_uuid(node_uuid);
+        rays.set_parent_uuid(parent_uuid);
+        rays.set_parent_node_split_idx(10);
+        let mut plane = tilted_splitting_plane()?;
+        let (reflected, _) = split(&mut plane, &mut rays, &SplittingConfig::Ratio(0.6))?;
+        assert_eq!(reflected.node_origin(), &Some(node_uuid));
+        assert_eq!(reflected.parent_id(), Some(parent_uuid));
+        assert_eq!(*reflected.parent_pos_split_idx(), 10);
+        assert_ne!(reflected.uuid(), rays.uuid());
+        Ok(())
+    }
     /// A short pass transmitting below 1000 nm, defined from 500 nm to 1500 nm.
     fn short_pass() -> OpmResult<EdgeFilter> {
         EdgeFilter::new(
@@ -1776,6 +1800,36 @@ mod test {
         assert_eq!(hits, Some(1), "only the ray on the material leaves a hit");
         Ok(())
     }
+    /// A surface that acts on some rays and lets others pass parts their paths: the rays on the
+    /// material take one path, those through the bore and beside the edge, which the surface lets
+    /// pass, another. The part the surface reflects keeps the path of its ray.
+    #[test]
+    fn a_surface_acting_on_some_rays_only_parts_their_paths() -> OpmResult<()> {
+        let mut ring = coated(ring_plane()?, CoatingConstantR::new(percent!(50.0))?.into())?;
+        let off_the_line = Ray::new_collimated(
+            millimeter!(3.0, 3.0, -10.0),
+            nanometer!(1000.0),
+            joule!(1.0),
+        )?;
+        let mut rays = Rays::from(vec![ray_at(0.0)?, ray_at(3.0)?, ray_at(6.0)?, off_the_line]);
+        rays.attach_mesh()?;
+        let (reflected, _) = ring.interact_with_rays(
+            FaceIndex::new(0),
+            &mut rays,
+            &Refraction(None),
+            ReflectedPart::Branch,
+            MissedSurfaceStrategy::Ignore,
+        )?;
+        let path = |ray: &Ray| ray.source().map(crate::light::RaySource::path);
+        let paths = rays.iter().map(path).collect::<Vec<_>>();
+        let (bore, material) = (paths[0], paths[1]);
+        assert!(bore.is_some() && material.is_some(), "{paths:?}");
+        assert_ne!(material, bore);
+        assert_eq!(paths, [bore, material, bore, material]);
+        let reflected = reflected.iter().map(path).collect::<Vec<_>>();
+        assert_eq!(reflected, [material; 2]);
+        Ok(())
+    }
     /// Light through the bore of a body passes both faces unbent, even where the strategy stops
     /// rays that miss them; light on the material is refracted into the glass.
     #[test]
@@ -1898,41 +1952,48 @@ mod test {
         assert_eq!(energies(&reflected), [joule!(0.5)]);
         Ok(())
     }
-    /// Propagate bundles forward through the passive surface of a face of a component, returning
-    /// the light lost there.
+    /// Propagate bundles through the passive surface of a face of a component, returning the
+    /// light lost there.
     fn propagate(
         geometry: &mut Geometry,
         face: FaceIndex,
         bundles: &mut Vec<Rays>,
-        config: &RayTraceConfig,
+        strategy: &dyn PropagationStrategy,
     ) -> OpmResult<LostLight> {
         geometry.propagate_rays(
             face,
             bundles,
             &Refraction(None),
             ReflectedPart::Ghost,
-            false,
             Uuid::new_v4(),
-            config,
+            strategy,
         )
     }
-    /// After the bundles, the ghost reflections cached at the surface for this direction join them.
+    /// In a ghost focus analysis, the ghost a surface reflects in one pass joins the bundles there
+    /// in the next pass of the same way, once; a pass through a reference to the node is another
+    /// way and leaves it waiting.
     #[test]
-    fn propagation_appends_the_ghost_reflections_cached_at_the_surface() -> OpmResult<()> {
-        let cached = Rays::from(vec![ray_at(0.0)?, ray_at(7.0)?]);
-        let mut plane = bounded_plane()?;
-        plane
-            .surface_of_mut(SurfaceGeometry::FACE)?
-            .set_forward_rays_cache(vec![cached.clone()]);
-        let mut bundles = vec![Rays::from(vec![ray_at(4.9)?, ray_at(5.1)?])];
-        propagate(
-            &mut plane,
-            SurfaceGeometry::FACE,
-            &mut bundles,
-            &RayTraceConfig::default(),
-        )?;
-        assert_eq!(bundles.len(), 2);
-        assert_eq!(bundles[1], cached);
+    fn a_ghost_joins_the_next_pass_of_the_same_way_once() -> OpmResult<()> {
+        let mut plane = coated(bounded_plane()?, twenty_percent()?)?;
+        let node_itself = GhostFocusConfig::default();
+        let through_a_reference = node_itself.through_reference(Uuid::new_v4());
+        // the bundles leaving a pass, and the ghost the pass reflected
+        let mut pass = |config: &GhostFocusConfig| -> OpmResult<(Vec<Rays>, Uuid)> {
+            let mut bundles = vec![Rays::from(ray_at(0.0)?)];
+            let arriving = bundles[0].uuid();
+            propagate(&mut plane, SurfaceGeometry::FACE, &mut bundles, config)?;
+            Ok((bundles, arriving))
+        };
+        let (leaving, first) = pass(&node_itself)?;
+        assert_eq!(leaving.len(), 1, "no ghost waits yet");
+        let (leaving, _) = pass(&through_a_reference)?;
+        assert_eq!(leaving.len(), 1, "the ghost waits for its own way");
+        let (leaving, second) = pass(&node_itself)?;
+        assert_eq!(leaving.len(), 2, "the ghost of the first pass joins");
+        assert_eq!(leaving[1].parent_id(), Some(first));
+        let (leaving, _) = pass(&node_itself)?;
+        assert_eq!(leaving.len(), 2, "only the ghost of the last pass joins");
+        assert_eq!(leaving[1].parent_id(), Some(second));
         Ok(())
     }
     /// A ray trace invalidates the rays the surface pass leaves below its energy threshold. The

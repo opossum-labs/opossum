@@ -24,7 +24,7 @@ However, the result strongly depends on grid resolution. A coarse grid smooths o
 
 The estimator `Voronoi`, the default `fluence estimator` of a [fluence detector](../reference/nodes/fluence_detector.md) and of a ghost focus analysis, follows the light from where it starts. At the source, every three neighboring rays span a triangle, a *ray tube*. The light inside a tube stays inside it: wherever its three rays go, the tube goes with them, stretched, shrunk or turned over. Wherever this handbook speaks of ray tubes, or of a map that follows them, it means a map of the estimator `Voronoi`; the name comes from the area each ray stands for at the source, its Voronoi cell there (see [The value at a corner](#the-value-at-a-corner)).
 
-On a surface, a tube is *alive* if all three of its rays arrived there. The map is drawn over the alive tubes only. A bore, an edge or an aperture that cuts the light tears the tubes across the cut: their rays arrive on different surfaces, and neither surface draws them. So where light was cut away, the map stays dark.
+On a surface, a tube is *alive* if all three of its rays arrived there. The map is drawn over the alive tubes only. A bore, an edge or an aperture that cuts the light tears the tubes across the cut: their rays arrive on different surfaces, and neither surface draws them. So where light was cut away, the map stays dark. The tear lasts: where light that passed beside a lens meets the light that went through it on a later surface, the tubes between the two stay torn (see [Sheets](#sheets)).
 
 ![Ray tubes from the source to the surfaces behind and in front of a bored mirror](../images/fluence_tubes_source_to_detector.svg)
 
@@ -66,6 +66,8 @@ A map built from the hits alone does not know which hits belonged together. A tr
 
 Rays of one wavelength that start side by side form one *sheet*, triangulated by where they start, seen along the axis of the source. Rays that start at one point in different directions, as from a point source or from one pixel of an image source, form a sheet of their own, triangulated by where their directions cross a plane across the axis of the source, where the distribution of a point source lies. A ray of such a sheet that does not point forward along the axis spans no tubes, and the log says so. Rays of different wavelengths never share a tube. Each sheet draws its own tubes, and the map is their sum.
 
+Rays that took different paths never share a tube either. A surface that acts on some rays and lets others pass, beside its edge or through a bore, sends them on different paths. Rays pass beside a surface when the missed surface strategy is `Ignore`, as it always is in a ghost focus analysis. Where light of two paths meets again on a later surface, it arrives as two sheets: no tube joins them across the cut, and where they overlap, their fluences add.
+
 The tubes are spanned before the light is turned or moved with the position of the source, so a turned source spans the tubes of an upright one.
 
 ![Two sheets of ray tubes and the map that adds them](../images/fluence_sheets_sum.svg)
@@ -76,9 +78,11 @@ Near a caustic, light folds over itself: rays from one side of the beam cross ra
 
 ![Light folding over itself behind a lens with spherical aberration](../images/fluence_caustic_fold.svg)
 
-Light that turns over as a whole does not fold. Behind a clean focus, or after a mirror, every tube arrives turned over alike, and there is no warning. A tube squashed flat, as at a line focus, counts as neither turned nor kept, since rounding decides its side.
+Light that turns over as a whole does not fold. After a mirror or behind a line focus, every tube arrives turned over alike; behind a round focus, every tube arrives turned by half a turn, which keeps it the right way round. Neither warns. A tube squashed flat, as at a line focus, counts as neither turned nor kept, since rounding decides its side.
 
-![Light turned over as a whole behind a clean focus](../images/fluence_clean_focus.svg)
+Only the light of one path can fold. Light that passed beside a lens may lie turned over on top of the light that went through it, but the two are separate sheets (see [Sheets](#sheets)), and the map does not warn.
+
+![Light turned over as a whole, as behind a mirror](../images/fluence_clean_focus.svg)
 
 ### When the tubes are built
 

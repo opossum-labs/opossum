@@ -72,6 +72,9 @@ target first, the reference adopts the target's position; when the light reaches
 the component), the reference is positioned from its own incoming beam and then places the target
 there. The reference's own `inverted` property decides the direction of the pass (see [Ports](#ports)).
 
+In a ghost focus analysis, the pass through the reference is a way of its own: a ghost the node
+reflects there runs back along the reference, apart from the ghosts of the node's own passage.
+
 ## Ports
 
 The ports of a reference node correspond to the ports of the node it refers to. When that node gains or loses a

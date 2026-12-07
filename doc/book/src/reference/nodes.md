@@ -201,6 +201,9 @@ reflectivity (`ConstantR`), the Fresnel reflection of an uncoated surface (`Fres
 transmits a fixed ratio or a spectrum and reflects the rest, whatever the angle of incidence. A thin mirror, a
 parabolic mirror and the front surface of a bored mirror start with a fully reflecting coating (`ConstantR` of 100 %).
 
+In a ghost focus analysis every surface of a lens, a wedge, an ideal lens, a filter or a detector sends what its
+coating reflects back as a ghost. A surface that reflects nothing, as with `IdealAR`, sends no ghost.
+
 A `Separator` belongs to a splitting surface, one at which the node follows both the transmitted and the reflected
 part of the light; today that is the surface of a beam splitter, whose coating is its split (see
 [Beam splitter](nodes/beam_splitter.md)). A splitting surface takes only a `Separator`, by default one that transmits
