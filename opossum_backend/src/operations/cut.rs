@@ -50,7 +50,7 @@ fn group_cut_nodes_by_parent(
 struct SeverOrRelocateOutcome {
     /// One inverse [`Command::MoveNodes`] per relocated (cross-group) source, moving those nodes back.
     move_inverses: Vec<Command>,
-    /// [`Command::AddEdge`]/port-map-cascade inverses restoring every torn-down link.
+    /// Edge and port-map-cascade inverses restoring every torn-down link, the last one first.
     restore_commands: Vec<Command>,
     /// `(node_id, source_group_id)` for every node that was relocated (i.e. wasn't already in the
     /// target group).
@@ -160,6 +160,8 @@ fn sever_or_relocate_sources(
 
     port_map_groups_changed.sort();
     port_map_groups_changed.dedup();
+    // Last torn down, first restored: an earlier connection may need a port that went later
+    restore_commands.reverse();
 
     Ok(SeverOrRelocateOutcome {
         move_inverses,
@@ -266,7 +268,9 @@ fn build_relocated_node_infos(
 /// ([`relocate_nodes_in_document`](crate::helper_functions::relocate_nodes_in_document)), which reroutes
 /// rather than severs boundary connections. A cut node already in `target_group_id` is only
 /// repositioned, not relocated (the common "cut and paste in the same scenery" case), but still has its
-/// external links severed the same way. Analyzers can only ever be repositioned at the scenery root. The
+/// external links severed the same way. A severed port mapping takes a port away from its group and from
+/// the references to it, and with it what is connected to or mapped from it there. Analyzers can only ever
+/// be repositioned at the scenery root. The
 /// whole gesture is one undo step ([`Command::Batch`]): the relocations' inverse [`Command::MoveNodes`]
 /// (move the nodes back) first, then the link restores ([`Command::AddEdge`] / [`Command::AddPortMap`],
 /// which reference the nodes back in their source group), then the reposition inverses - so undo/redo
@@ -1295,5 +1299,133 @@ mod test {
             StatusCode::OK,
             "cutting a reference together with its own target as siblings must still be allowed"
         );
+    }
+
+    /// Cutting a node whose port its group maps out of the group severs the mapping and takes the port
+    /// away from a reference to the group.
+    #[actix_web::test]
+    async fn test_cut_mapped_node_out_of_group_updates_the_ports_of_a_reference_to_it() {
+        use crate::test_helpers::{add_group_with_reference, port_names};
+        use opossum_core::core_optics::PortType;
+
+        let app_state = Data::new(AppState::default());
+        let mut document = app_state.document.lock();
+        let root_id = document.scenery().node_attr().uuid();
+        let [_, _, b, r] = add_group_with_reference(&mut document);
+        drop(document);
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_copy_nodes)
+                .service(post_cut_nodes),
+        )
+        .await;
+
+        let req = test::TestRequest::post()
+            .uri("/copy_nodes")
+            .set_json(HashSet::from([b]))
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        let req = test::TestRequest::post()
+            .uri("/cut_nodes")
+            .set_json((root_id, (500.0, 500.0)))
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+
+        assert_eq!(
+            port_names(&app_state.document.lock(), r, PortType::Output),
+            vec!["out_1"]
+        );
+    }
+
+    /// Cuts `node` out of its group into the scenery root of `app_state` and asserts that this removes and
+    /// reports `nr_removed` connections at the root, that undo brings them back and that redo removes them
+    /// again.
+    #[allow(clippy::future_not_send)]
+    async fn assert_cut_undo_redo_connections(
+        app_state: &Data<AppState>,
+        node: Uuid,
+        nr_removed: usize,
+    ) {
+        let root_id = app_state.document.lock().scenery().node_attr().uuid();
+        let nr_of_connections = || app_state.document.lock().scenery().connections().len();
+        let before = nr_of_connections();
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_copy_nodes)
+                .service(post_cut_nodes)
+                .service(undo_document)
+                .service(redo_document),
+        )
+        .await;
+        let req = test::TestRequest::post()
+            .uri("/copy_nodes")
+            .set_json(HashSet::from([node]))
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+
+        let req = test::TestRequest::post()
+            .uri("/cut_nodes")
+            .set_json((root_id, (500.0, 500.0)))
+            .to_request();
+        let response: CutNodesResponse = test::read_body_json(app.call(req).await.unwrap()).await;
+        assert_eq!(response.removed_connections.len(), nr_removed);
+        assert_eq!(nr_of_connections(), before - nr_removed);
+
+        for (uri, expected) in [("/undo", before), ("/redo", before - nr_removed)] {
+            let req = test::TestRequest::post().uri(uri).to_request();
+            assert_eq!(
+                app.call(req).await.unwrap().status(),
+                StatusCode::OK,
+                "{uri}"
+            );
+            assert_eq!(nr_of_connections(), expected, "{uri}");
+        }
+    }
+
+    /// Cutting a mapped node out of its group also removes the connection of a reference at the lost
+    /// port.
+    #[actix_web::test]
+    async fn test_cut_mapped_node_removes_the_connection_of_a_reference() {
+        use crate::test_helpers::{add_group_with_reference, connect_to_new_dummy};
+
+        let app_state = Data::new(AppState::default());
+        let mut document = app_state.document.lock();
+        let [_, _, b, r] = add_group_with_reference(&mut document);
+        connect_to_new_dummy(&mut document, r, "out_2");
+        drop(document);
+        assert_cut_undo_redo_connections(&app_state, b, 1).await;
+    }
+
+    /// A connection between two references to the same group hangs on two ports that one cut can take
+    /// away together, so undo has to bring both back before it connects them.
+    #[actix_web::test]
+    async fn test_undo_cut_restores_a_connection_between_two_references() {
+        use opossum_core::nodes::{Dummy, NodeGroup};
+
+        let app_state = Data::new(AppState::default());
+        let mut document = app_state.document.lock();
+        let scenery = document.scenery_mut();
+        let mut group = NodeGroup::new("G");
+        let node = group.add_node(Dummy::default()).unwrap();
+        group.map_input_port(node, "input_1", "in").unwrap();
+        group.map_output_port(node, "output_1", "out").unwrap();
+        let g = scenery.add_node(group).unwrap();
+        let [first, second] = [(); 2].map(|()| {
+            let reference = NodeReference::from_node(&scenery.node(g).unwrap()).unwrap();
+            scenery.add_node(reference).unwrap()
+        });
+        scenery
+            .connect_nodes(first, "out", second, "in", meter!(0.1))
+            .unwrap();
+        drop(document);
+        assert_cut_undo_redo_connections(&app_state, node, 1).await;
     }
 }

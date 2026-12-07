@@ -2192,4 +2192,66 @@ mod test {
         );
         assert_eq!(sources[0].uuid, src_uuid);
     }
+
+    /// Deleting a node whose port its group maps takes that port away from a reference to the group.
+    #[actix_web::test]
+    async fn test_delete_mapped_node_updates_the_ports_of_a_reference_to_its_group() {
+        use crate::test_helpers::{add_group_with_reference, port_names};
+        use opossum_core::core_optics::PortType;
+
+        let app_state = Data::new(AppState::default());
+        let [_, _, b, r] = add_group_with_reference(&mut app_state.document.lock());
+        let app =
+            test::init_service(App::new().app_data(app_state.clone()).service(delete_node)).await;
+
+        let req = test::TestRequest::delete()
+            .uri(&format!("/{b}"))
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+
+        assert_eq!(
+            port_names(&app_state.document.lock(), r, PortType::Output),
+            vec!["out_1"]
+        );
+    }
+
+    /// Undoing and redoing the deletion of a node whose port its group maps changes the group's ports,
+    /// so both refresh the tab the group stands in and the tab of a group holding a reference to it.
+    #[actix_web::test]
+    async fn test_undo_redo_delete_mapped_node_refreshes_the_graphs_showing_the_groups_ports() {
+        use crate::{
+            document::redo_document,
+            test_helpers::{
+                add_group_holding_reference_to, add_group_with_reference, refreshed_graph_ids,
+            },
+        };
+
+        let app_state = Data::new(AppState::default());
+        let mut document = app_state.document.lock();
+        let root_id = document.scenery().node_attr().uuid();
+        let [g, _, b, _] = add_group_with_reference(&mut document);
+        let holder = add_group_holding_reference_to(&mut document, g);
+        drop(document);
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state)
+                .service(delete_node)
+                .service(undo_document)
+                .service(redo_document),
+        )
+        .await;
+        let req = test::TestRequest::delete()
+            .uri(&format!("/{b}"))
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+
+        for uri in ["/undo", "/redo"] {
+            let req = test::TestRequest::post().uri(uri).to_request();
+            let response: UndoRedoResponse =
+                test::read_body_json(app.call(req).await.unwrap()).await;
+            let refreshed = refreshed_graph_ids(&response.changes);
+            assert!(refreshed.contains(&root_id), "{uri}: {refreshed:?}");
+            assert!(refreshed.contains(&holder), "{uri}: {refreshed:?}");
+        }
+    }
 }

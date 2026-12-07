@@ -49,6 +49,8 @@ pub async fn get_port_mappings(
 }
 
 /// Map a port of an internal node to a port of the group node.
+///
+/// References to the group take over the new port as well.
 #[utoipa::path(tag = "node",
     params(
         ("uuid" = Uuid, Path, description = "Uuid of a group whose port should be mapped"),
@@ -68,28 +70,31 @@ pub async fn post_port_mapping(
     let group_id = path.into_inner();
     let pmap_inf = port_mapping_request.into_inner();
 
+    let mut document = data.document.lock();
     let (inputs, outputs, delta) =
-        data.document
-            .lock()
-            .scenery_mut()
-            .with_group_node_mut(group_id, |g| {
-                let delta = match pmap_inf.port_type {
-                    PortType::Input => g.map_input_port(
-                        pmap_inf.internal_node_id,
-                        &pmap_inf.internal_port_name,
-                        &pmap_inf.external_port_name,
-                    )?,
-                    PortType::Output => g.map_output_port(
-                        pmap_inf.internal_node_id,
-                        &pmap_inf.internal_port_name,
-                        &pmap_inf.external_port_name,
-                    )?,
-                };
-                let ports = g.ports();
-                let inputs = ports.names(&PortType::Input);
-                let outputs = ports.names(&PortType::Output);
-                Ok::<(Vec<String>, Vec<String>, GraphDelta), OpossumError>((inputs, outputs, delta))
-            })??;
+        document.scenery_mut().with_group_node_mut(group_id, |g| {
+            let delta = match pmap_inf.port_type {
+                PortType::Input => g.map_input_port(
+                    pmap_inf.internal_node_id,
+                    &pmap_inf.internal_port_name,
+                    &pmap_inf.external_port_name,
+                )?,
+                PortType::Output => g.map_output_port(
+                    pmap_inf.internal_node_id,
+                    &pmap_inf.internal_port_name,
+                    &pmap_inf.external_port_name,
+                )?,
+            };
+            let ports = g.ports();
+            let inputs = ports.names(&PortType::Input);
+            let outputs = ports.names(&PortType::Output);
+            Ok::<(Vec<String>, Vec<String>, GraphDelta), OpossumError>((inputs, outputs, delta))
+        })??;
+    document
+        .scenery_mut()
+        .graph_mut()
+        .refresh_reference_ports()?;
+    drop(document);
 
     data.push_undo(Command::UndoGraph(Box::new(delta)));
 
@@ -98,6 +103,9 @@ pub async fn post_port_mapping(
 }
 
 /// Remove a port mapping from a group
+///
+/// References to every group whose port is removed this way lose the port as well, and with it what is
+/// connected to or mapped from it.
 #[utoipa::path(
     tag = "node",
     params(
@@ -191,5 +199,241 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// Regression test for issue #1375: a reference to a group kept the ports the group had when the
+    /// reference was made. Builds `root { G { A, B }, ref -> G }` with only `A.output_1` mapped as
+    /// `out_1`, maps `B.output_1` as `out_2` through the endpoint the GUI uses, and asserts that the
+    /// reference's ports, read the way the GUI reads them afterwards, hold both.
+    #[actix_web::test]
+    async fn test_post_port_mapping_updates_the_ports_of_a_reference_to_the_group() {
+        use crate::nodes::ports::get_ports;
+        use opossum_core::{
+            nodes::{Dummy, NodeGroup, NodeReference},
+            types::api_types::NodePortsResponse,
+        };
+        use std::collections::BTreeSet;
+
+        let app_state = create_test_state();
+        let (group_id, b_id, ref_id) = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let mut group = NodeGroup::new("G");
+            let a_id = group.add_node(Dummy::default()).unwrap();
+            let b_id = group.add_node(Dummy::default()).unwrap();
+            group.map_output_port(a_id, "output_1", "out_1").unwrap();
+            let group_id = scenery.add_node(group).unwrap();
+            let reference = NodeReference::from_node(&scenery.node(group_id).unwrap()).unwrap();
+            let ref_id = scenery.add_node(reference).unwrap();
+            drop(document);
+            (group_id, b_id, ref_id)
+        };
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state)
+                .service(post_port_mapping)
+                .service(get_ports),
+        )
+        .await;
+
+        let req = test::TestRequest::post()
+            .uri(&format!("/{group_id}/port_mappings"))
+            .set_json(AddPortMappingRequest {
+                internal_node_id: b_id,
+                internal_port_name: "output_1".into(),
+                external_port_name: "out_2".into(),
+                port_type: PortType::Output,
+            })
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::CREATED);
+
+        let req = test::TestRequest::get()
+            .uri(&format!("/{ref_id}/ports"))
+            .to_request();
+        let response: NodePortsResponse = test::read_body_json(app.call(req).await.unwrap()).await;
+        assert_eq!(
+            response.outputs,
+            BTreeSet::from(["out_1".to_string(), "out_2".to_string()])
+        );
+    }
+
+    /// Removing a port mapping of a group takes the port away from a reference to the group.
+    #[actix_web::test]
+    async fn test_remove_port_map_updates_the_ports_of_a_reference_to_the_group() {
+        use crate::test_helpers::{add_group_with_reference, port_names};
+
+        let app_state = create_test_state();
+        let [g, _, _, r] = add_group_with_reference(&mut app_state.document.lock());
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(remove_port_map),
+        )
+        .await;
+
+        let req = test::TestRequest::delete()
+            .uri(&format!(
+                "/{g}/port_mappings?external_port_name=out_2&port_type=Output"
+            ))
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+
+        assert_eq!(
+            port_names(&app_state.document.lock(), r, PortType::Output),
+            vec!["out_1"]
+        );
+    }
+
+    /// Undoing the removal of a port mapping gives a reference to the group the port back, and redoing
+    /// it takes the port away again.
+    #[actix_web::test]
+    async fn test_undo_redo_remove_port_map_updates_the_ports_of_a_reference_to_the_group() {
+        use crate::{
+            document::{redo_document, undo_document},
+            test_helpers::{add_group_with_reference, port_names},
+        };
+
+        let app_state = create_test_state();
+        let [g, _, _, r] = add_group_with_reference(&mut app_state.document.lock());
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(remove_port_map)
+                .service(undo_document)
+                .service(redo_document),
+        )
+        .await;
+        let req = test::TestRequest::delete()
+            .uri(&format!(
+                "/{g}/port_mappings?external_port_name=out_2&port_type=Output"
+            ))
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+
+        let req = test::TestRequest::post().uri("/undo").to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(
+            port_names(&app_state.document.lock(), r, PortType::Output),
+            vec!["out_1", "out_2"]
+        );
+
+        let req = test::TestRequest::post().uri("/redo").to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(
+            port_names(&app_state.document.lock(), r, PortType::Output),
+            vec!["out_1"]
+        );
+    }
+
+    /// Undoing and redoing the removal of a port mapping also refreshes the tab of a group that is
+    /// neither the mapped group nor its parent, but holds a reference to it.
+    #[actix_web::test]
+    async fn test_undo_redo_remove_port_map_refreshes_the_graph_holding_a_reference() {
+        use crate::{
+            document::{redo_document, undo_document},
+            test_helpers::{
+                add_group_holding_reference_to, add_group_with_reference, refreshed_graph_ids,
+            },
+        };
+        use opossum_core::types::api_types::UndoRedoResponse;
+
+        let app_state = create_test_state();
+        let mut document = app_state.document.lock();
+        let [g, ..] = add_group_with_reference(&mut document);
+        let holder = add_group_holding_reference_to(&mut document, g);
+        drop(document);
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state)
+                .service(remove_port_map)
+                .service(undo_document)
+                .service(redo_document),
+        )
+        .await;
+        let req = test::TestRequest::delete()
+            .uri(&format!(
+                "/{g}/port_mappings?external_port_name=out_2&port_type=Output"
+            ))
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+
+        for uri in ["/undo", "/redo"] {
+            let req = test::TestRequest::post().uri(uri).to_request();
+            let response: UndoRedoResponse =
+                test::read_body_json(app.call(req).await.unwrap()).await;
+            let refreshed = refreshed_graph_ids(&response.changes);
+            assert!(refreshed.contains(&holder), "{uri}: {refreshed:?}");
+        }
+    }
+
+    /// Removing a port mapping also removes and reports what hangs on the port at a reference: here the
+    /// mapping that exposes it on the group holding the reference, and the connection there. Undo and
+    /// redo, which still focus the group the mapping was removed from, restore and remove it again.
+    #[actix_web::test]
+    async fn test_remove_port_map_removes_the_links_of_a_reference_to_the_group() {
+        use crate::{
+            document::{redo_document, undo_document},
+            test_helpers::{
+                add_group_holding_reference_to, add_group_with_reference, connect_to_new_dummy,
+            },
+        };
+        use opossum_core::{
+            core_optics::node_attr::HasNodeAttr, types::api_types::UndoRedoResponse,
+        };
+
+        let app_state = create_test_state();
+        let mut document = app_state.document.lock();
+        let root_id = document.scenery().node_attr().uuid();
+        let [g, _, b, _] = add_group_with_reference(&mut document);
+        let holder = add_group_holding_reference_to(&mut document, g);
+        let held_ref = document
+            .scenery_mut()
+            .with_group_node_mut(holder, |h| {
+                let held_ref = h.nodes()[0].uuid();
+                h.map_output_port(held_ref, "out_2", "h_out").unwrap();
+                held_ref
+            })
+            .unwrap();
+        let dummy = connect_to_new_dummy(&mut document, holder, "h_out");
+        drop(document);
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(remove_port_map)
+                .service(undo_document)
+                .service(redo_document),
+        )
+        .await;
+        let nr_of_connections = || app_state.document.lock().scenery().connections().len();
+
+        let req = test::TestRequest::delete()
+            .uri(&format!(
+                "/{g}/port_mappings?external_port_name=out_2&port_type=Output"
+            ))
+            .to_request();
+        let response: RemovePortMapResponse =
+            test::read_body_json(app.call(req).await.unwrap()).await;
+        assert_eq!(
+            response.removed_port_mappings,
+            vec![
+                (g, b, "out_2".to_string(), PortType::Output),
+                (holder, held_ref, "h_out".to_string(), PortType::Output),
+            ]
+        );
+        assert_eq!(response.disconnected_connections.len(), 1);
+        let (group_id, edge) = &response.disconnected_connections[0];
+        assert_eq!(
+            (*group_id, edge.src_uuid(), edge.target_uuid()),
+            (root_id, holder, dummy)
+        );
+        assert_eq!(nr_of_connections(), 0);
+
+        for (uri, expected) in [("/undo", 1), ("/redo", 0)] {
+            let req = test::TestRequest::post().uri(uri).to_request();
+            let response: UndoRedoResponse =
+                test::read_body_json(app.call(req).await.unwrap()).await;
+            assert_eq!(nr_of_connections(), expected, "{uri}");
+            assert_eq!(response.jump.map(|jump| jump.graph_id), Some(g), "{uri}");
+        }
     }
 }

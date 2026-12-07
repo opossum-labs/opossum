@@ -35,7 +35,8 @@ struct PastedNodes {
 
 /// Copies `copied_optical_nodes` into `paste_group_id` (recursively, preserving group structure),
 /// replays their port maps and reference targets, and reconnects their captured internal connections
-/// through the fresh uuids.
+/// through the fresh uuids. A pasted reference is bound to its target before the target's port maps are
+/// replayed, so the references take over their targets' ports before any connection to them is made.
 fn insert_copied_nodes(
     scenery: &mut NodeGroup,
     paste_group_id: Uuid,
@@ -91,6 +92,7 @@ fn insert_copied_nodes(
         &node_id_link,
         &mut grouped_node_infos,
     )?;
+    scenery.graph_mut().refresh_reference_ports()?;
 
     for (group_id, (connections, is_root_group)) in &mut grouped_connections {
         let mapped_group_id_opt = if *is_root_group {
@@ -1495,5 +1497,52 @@ mod test {
                 "undo takes the copy's light away"
             );
         }
+    }
+
+    /// Regression test for a reference pasted together with the group it refers to: it was bound to the
+    /// pasted group before the group's port maps were replayed, and so came out without any port.
+    #[actix_web::test]
+    async fn test_paste_group_with_reference_gives_the_pasted_reference_the_groups_ports() {
+        use crate::test_helpers::{add_group_with_reference, port_names};
+        use opossum_core::core_optics::PortType;
+
+        let app_state = Data::new(AppState::default());
+        let mut document = app_state.document.lock();
+        let root_id = document.scenery().node_attr().uuid();
+        let [g, _, _, r] = add_group_with_reference(&mut document);
+        drop(document);
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_copy_nodes)
+                .service(post_paste_nodes),
+        )
+        .await;
+
+        let req = test::TestRequest::post()
+            .uri("/copy_nodes")
+            .set_json(HashSet::from([g, r]))
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        let req = test::TestRequest::post()
+            .uri("/paste_nodes")
+            .set_json((root_id, (500.0, 500.0)))
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+
+        let document = app_state.document.lock();
+        let pasted_reference = document
+            .scenery()
+            .nodes()
+            .iter()
+            .find(|n| n.node_type() == "reference" && n.uuid() != r)
+            .map(|n| n.uuid())
+            .expect("the reference must be pasted");
+        let pasted_outputs = port_names(&document, pasted_reference, PortType::Output);
+        drop(document);
+        assert_eq!(pasted_outputs, vec!["out_1", "out_2"]);
     }
 }

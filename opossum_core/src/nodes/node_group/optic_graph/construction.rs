@@ -185,7 +185,8 @@ impl OpticGraph {
                 ));
             }
         }
-        for (edge_idx, conn_info) in edges_to_remove {
+        // Highest index first: removing an edge moves the last one to its index
+        for (edge_idx, conn_info) in edges_to_remove.into_iter().rev() {
             self.g.remove_edge(edge_idx);
             delta.removed_connections.push(RemovedConnectionRecord {
                 parent_group_id: group_id,
@@ -196,10 +197,40 @@ impl OpticGraph {
         Ok(())
     }
 
+    /// Removes the connections and port mappings left at ports that no longer exist, in this graph and
+    /// all nested groups, after a change that took ports away from a group.
+    ///
+    /// A reference loses the ports its target loses. A removed mapping takes a port away from its group
+    /// in turn, and from the references to it, so this repeats until no further mapping goes.
+    ///
+    /// # Arguments
+    ///
+    /// * `group_id` - the uuid of the group this graph belongs to.
+    /// * `delta` - takes up what is removed; a port mapping comes after those it depended on.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if a reference cannot be brought up to date.
+    pub(in crate::nodes::node_group) fn remove_links_at_lost_ports(
+        &mut self,
+        group_id: Uuid,
+        delta: &mut GraphDeletionDelta,
+    ) -> OpmResult<()> {
+        loop {
+            self.refresh_reference_ports()?;
+            let nr_of_removed_mappings = delta.removed_port_mappings.len();
+            self.cleanup_orphan_connections_and_mappings(group_id, delta)?;
+            if delta.removed_port_mappings.len() == nr_of_removed_mappings {
+                return Ok(());
+            }
+        }
+    }
+
     /// Delete a node from this [`OpticGraph`].
     ///
     /// Deletes a node with the given [`Uuid`] from the graph. All edges connected to this node will be removed as well.
-    /// This function also deletes all nodes (and sub-nodes) that reference the given node.
+    /// This function also deletes all nodes (and sub-nodes) that reference the given node. What is left at
+    /// the ports lost this way is up to the caller (see `remove_links_at_lost_ports`).
     ///
     /// # Errors
     ///
@@ -307,9 +338,6 @@ impl OpticGraph {
                 "node with given uuid does not exist".into(),
             ));
         }
-
-        // Clean up connections or mappings orphaned by this deletion
-        self.cleanup_orphan_connections_and_mappings(current_group_id, &mut delta)?;
 
         Ok(delta)
     }

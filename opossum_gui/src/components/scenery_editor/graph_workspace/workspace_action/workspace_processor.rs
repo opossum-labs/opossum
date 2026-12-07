@@ -1984,6 +1984,9 @@ async fn process_drop_nodes_into_group(
     match api::drop_nodes_into_group(nodes.clone(), from_group_id, drop_group_id).await {
         Ok(response) => {
             ws_handler.nodes.remove_nodes(nodes, from_group_id);
+            if let Some(note) = response.note {
+                OPOSSUM_UI_LOGS.write().add_log(&note);
+            }
             // A moved node's connection to a sibling left behind, or to an external node via a
             // pre-existing port mapping, is preserved rather than dropped - rerouted through a new
             // mapping on the destination group (or reconnected directly if the other endpoint already

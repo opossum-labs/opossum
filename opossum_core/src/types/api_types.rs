@@ -506,6 +506,8 @@ pub struct MoveNodesResponse {
     /// same precise handling, since a purely additive refresh wouldn't otherwise notice a key that's
     /// simply gone.
     pub removed_port_mappings: Vec<(Uuid, Uuid, String, PortType)>,
+    /// A line for the user's log if references to the destination group now pass the moved nodes as well.
+    pub note: Option<String>,
 }
 
 /// Response payload after converting nodes into a new subgroup.
