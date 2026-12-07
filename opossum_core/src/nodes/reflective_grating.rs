@@ -7,12 +7,24 @@ use crate::{
         ghostfocus::AnalysisGhostFocus,
         propagation_strategy::{MissedSurfaceStrategy, PropagationStrategy},
         raytrace::AnalysisRayTrace,
-    }, coatings::{Coating, CoatingConstantR}, core_optics::{
+    },
+    coatings::{Coating, CoatingConstantR},
+    core_optics::{
         NodeAttr, OpticNode, OpticNodeExt, PortType, SurfacePorts, hit_map::rays_hit_map::HitPoint,
         node_attr::HasNodeAttr, surface_effect::SurfaceEffect,
-    }, error::{OpmResult, OpossumError}, geometry::{
-        Geometry, SurfaceGeometry, SurfaceHit, body::{OPTIC_SHAPE, default_square_optic_shape},
-    }, light::{LightData, LightRays, LightResult, Ray, Rays, rays::ReflectedPart}, nodes::NodeRegistration, num_per_mm, percent, properties::{Proptype, validator::Validator}, radian, refractive_index::{RefractiveIndexType, refr_index_vaccuum}, utils::to_f64,
+    },
+    error::{OpmResult, OpossumError},
+    geometry::{
+        Geometry, SurfaceGeometry, SurfaceHit,
+        body::{OPTIC_SHAPE, default_square_optic_shape},
+    },
+    light::{LightData, LightRays, LightResult, Ray, Rays, rays::ReflectedPart},
+    nodes::NodeRegistration,
+    num_per_mm, percent,
+    properties::{Proptype, validator::Validator},
+    radian,
+    refractive_index::{RefractiveIndexType, refr_index_vaccuum},
+    utils::to_f64,
 };
 use nalgebra::Vector3;
 use opm_macros_lib::OpmNode;
@@ -47,7 +59,10 @@ inventory::submit! {
 ///   - `name`
 ///   - `inverted`
 ///   - `line density`
+///   - `diffraction order`
 ///   - `optic shape`: the extent of the grating; a ray beyond it misses the grating
+///   - `surface`: its coating reflects the share of the energy that goes into the diffraction
+///     order; fully reflecting by default
 pub struct ReflectiveGrating {
     node_attr: NodeAttr,
 }
@@ -358,8 +373,8 @@ impl AnalysisRayTrace for ReflectiveGrating {
     }
 }
 
-/// Diffraction into one order of a grating (see [`Ray::diffract_at`]). The whole energy goes into
-/// the order, so the coating of the surface is not used, and the surface records no hit.
+/// Diffraction into one order of a grating (see [`Ray::diffract_at`]). The order gets the share of
+/// the energy the coating of the surface reflects, and the surface records no hit.
 struct Diffraction {
     index: RefractiveIndexType,
     grating_vector: Vector3<f64>,
@@ -662,9 +677,9 @@ mod test {
         };
         Ok((incoming, diffracted.clone()))
     }
-    /// The grating sends the whole energy into its diffraction order. The diffracted ray is the
-    /// intended beam, not a ghost: it continues the incoming bundle, carries no extra bounce and
-    /// keeps where it came from.
+    /// With its default coating, the grating sends the whole energy into its diffraction order.
+    /// The diffracted ray is the intended beam, not a ghost: it continues the incoming bundle,
+    /// carries no extra bounce and keeps where it came from.
     #[test]
     fn the_whole_energy_goes_into_the_diffracted_beam() -> OpmResult<()> {
         let mut node =
@@ -677,6 +692,21 @@ mod test {
         assert_eq!(ray.energy(), joule!(1.0));
         assert_eq!(ray.number_of_bounces(), 0);
         assert_eq!(ray.position_history()[(0, 2)], millimeter!(-10.0));
+        Ok(())
+    }
+    /// The coating of the grating decides how much of the energy goes into the diffraction order.
+    #[test]
+    fn the_coating_sets_the_energy_of_the_diffracted_beam() -> OpmResult<()> {
+        let mut node =
+            ReflectiveGrating::default().with_rot_from_littrow(nanometer!(1000.), degree!(0.))?;
+        node.set_coating(
+            SurfaceGeometry::FACE,
+            &CoatingConstantR::new(percent!(50.0))?.into(),
+        )?;
+        node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
+        let (_, diffracted) = diffracted_by(&mut node)?;
+        let ray = diffracted.iter().next().expect("one diffracted ray");
+        assert_eq!(ray.energy(), joule!(0.5));
         Ok(())
     }
     /// An order the grating cannot diffract into lets no light out, and the analysis warns, naming

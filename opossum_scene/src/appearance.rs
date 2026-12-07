@@ -145,8 +145,8 @@ impl Appearance {
     /// mirror. On glass, the coating lays a mirror over the glass: the metallic share rises towards
     /// 1 with it. A reflecting surface shows its appearance as far as its coating reflects: its
     /// metallic share and its opacity rise from a bare surface, not metallic and drawn faint but
-    /// still visible, to the appearance's own. Any other look stays as it is: a grating diffracts
-    /// regardless of its coating, and a detector or a filter acts by its own model.
+    /// still visible, to the appearance's own. Any other look stays as it is: a grating is drawn by
+    /// its lines, whatever its coating reflects, and a detector or a filter acts by its own model.
     ///
     /// # Arguments
     ///
@@ -290,8 +290,8 @@ mod test {
         assert!((metallic - 0.04).abs() < 1e-6);
         Ok(())
     }
-    /// A grating, a detector and a filter do not act through their coating, so it does not change
-    /// their look.
+    /// A grating is drawn by its lines, and a detector and a filter act by their own model, so a
+    /// coating does not change their look.
     #[test]
     fn other_looks_stay_as_they_are_under_a_coating() -> OpmResult<()> {
         let mirroring: CoatingType = CoatingConstantR::new(percent!(100.0))?.into();

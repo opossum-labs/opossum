@@ -447,12 +447,16 @@ impl Ray {
     /// wavelength and its incoming k-vector. The calculation follows the description of:
     /// <https://doc.comsol.com/5.5/doc/com.comsol.help.roptics/roptics_ug_optics.6.58.html>
     ///
+    /// The diffracted ray carries the share of the energy the coating reflects; this ray keeps
+    /// none.
+    ///
     /// # Arguments
     ///
     /// * `hit` - where the ray meets the surface (see
     ///   [`Geometry::intersect`](crate::geometry::Geometry::intersect)). The phase of the
     ///   structure is measured along the x axis of the face, from its vertex.
     /// * `n2` - the refractive index behind the surface.
+    /// * `coating` - the coating of the surface, whose reflectivity is the diffraction efficiency.
     /// * `grating_vector` - the grating vector, in the plane of the surface.
     /// * `diffraction_order` - the diffraction order.
     ///
@@ -463,7 +467,8 @@ impl Ray {
     ///
     /// # Errors
     ///
-    /// This function returns an error if the refractive index is invalid.
+    /// This function returns an error if the refractive index is invalid or the coating states no
+    /// reflectivity for the ray.
     ///
     /// # Panics
     ///
@@ -508,16 +513,13 @@ impl Ray {
         self.pos_hist.push(self.pos);
         self.pos = hit.point();
         if k_perp_norm_out.is_finite() {
-
             let reflectivity = coating.calc_reflectivity(self, surface_normal, n2)?;
-
             let k_perp_out = -k_perp.normalize() * k_perp_norm_out;
             self.turn_to((k_perp_out + k_para_out).normalize());
             self.number_of_bounces += 1;
             self.scale_energy(reflectivity.value)?;
             //currently only reflection
             let reflected_ray = self.clone();
-
             self.e = joule!(0.);
             Ok(Some(reflected_ray))
         } else {
@@ -762,7 +764,14 @@ impl Display for Ray {
 mod test {
     use super::*;
     use crate::{
-        coatings::{CoatingConstantR, CoatingType, IdealAR, Coating}, degree, geometry::{Face, Geometry, SurfaceGeometry, SurfaceShape}, joule, light::Spectrum, millimeter, nanometer, nodes::ideal_filter::{EdgeFilter, EdgeFilterType, FilterConst}, percent,
+        coatings::{CoatingConstantR, IdealAR},
+        degree,
+        geometry::{Face, Geometry, SurfaceGeometry, SurfaceShape},
+        joule,
+        light::Spectrum,
+        millimeter, nanometer,
+        nodes::ideal_filter::{EdgeFilter, EdgeFilterType, FilterConst},
+        percent,
     };
     use approx::{abs_diff_eq, assert_abs_diff_eq, assert_relative_eq, relative_eq};
     use itertools::izip;
@@ -1176,7 +1185,13 @@ mod test {
         let hit = grating
             .intersect(SurfaceGeometry::FACE, &ray)
             .ok_or_else(|| OpossumError::Other("the ray missed the grating".into()))?;
-        let diffracted = ray.diffract_at(&hit, 1.0,  &CoatingConstantR::new(percent!(100.))?, grating_vector, &1)?;
+        let diffracted = ray.diffract_at(
+            &hit,
+            1.0,
+            &CoatingConstantR::new(percent!(100.))?,
+            grating_vector,
+            &1,
+        )?;
         let diffracted = diffracted
             .ok_or_else(|| OpossumError::Other("the first order is not supported".into()))?;
         let phase = lines_per_meter * 0.003 * wavelength.get::<millimeter>();
