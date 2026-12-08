@@ -62,7 +62,7 @@ opossum_gui = { version = "0.9.0", path = "opossum_gui" }
 opossum_registry = { version = "0.9.0", path = "opossum_registry" }
 opossum_optimization = { version = "0.9.0", path = "opossum_optimization" }
 
-approx = "0.7"
+approx = "0.5.1"
 chrono = { version = "0.4.45", features = ["serde"] }
 itertools = "0.15.0"
 log = "0.4"

@@ -325,15 +325,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "approx"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b26ef1abb587d09002f7f3167b3fffc877cbcbb4639fb6c1a701579b4510757a"
-dependencies = [
- "paste",
-]
-
-[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5713,7 +5704,7 @@ version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adc43a60c217b0c6ff46e47f26911015ad8d2e5a8be1af668c67e370d99a4346"
 dependencies = [
- "approx 0.5.1",
+ "approx",
  "glam 0.30.10",
  "glam 0.31.1",
  "glam 0.32.1",
@@ -6195,7 +6186,7 @@ dependencies = [
 name = "opossum_core"
 version = "0.9.0"
 dependencies = [
- "approx 0.7.0",
+ "approx",
  "assert_matches",
  "chrono",
  "criterion",
@@ -6236,7 +6227,7 @@ dependencies = [
 name = "opossum_gui"
 version = "0.9.0"
 dependencies = [
- "approx 0.7.0",
+ "approx",
  "chrono",
  "dioxus",
  "dioxus-free-icons",
@@ -6274,7 +6265,7 @@ dependencies = [
 name = "opossum_optimization"
 version = "0.9.0"
 dependencies = [
- "approx 0.7.0",
+ "approx",
  "argmin",
  "argmin-math",
  "log",
@@ -6306,7 +6297,7 @@ dependencies = [
 name = "opossum_reporter"
 version = "0.9.0"
 dependencies = [
- "approx 0.7.0",
+ "approx",
  "askama 0.16.1",
  "colorous",
  "graphviz-pure",
@@ -6329,7 +6320,7 @@ dependencies = [
 name = "opossum_scene"
 version = "0.9.0"
 dependencies = [
- "approx 0.7.0",
+ "approx",
  "fastrand",
  "log",
  "nalgebra",
@@ -6389,7 +6380,7 @@ version = "0.7.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ddeed8580d347d2abf3dcf06a5f0b3dc020258338526b277847cd4248a70fc64"
 dependencies = [
- "approx 0.5.1",
+ "approx",
  "palette_derive",
  "palette_math",
  "phf 0.13.1",
@@ -8189,7 +8180,7 @@ version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1a7200d82ff1c7b4235efd12f11e2537a402c91cf83a5cb97ce80eef787fde7"
 dependencies = [
- "approx 0.5.1",
+ "approx",
  "num-complex",
  "num-traits",
  "wide",
