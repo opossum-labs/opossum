@@ -7,7 +7,6 @@ use crate::{
     core_optics::{NodeAttr, node_attr::HasNodeAttr, optic_surface::OpticSurface},
     error::OpmResult,
     geometry::FaceIndex,
-    light::Rays,
     properties::{Properties, Proptype},
     utils::geom_transformation::Isometry,
 };
@@ -57,7 +56,7 @@ pub trait NodeAttrExt {
     /// Returns an error if the property is undefined or if the value type does not match.
     fn set_property(&mut self, name: &str, proptype: Proptype) -> OpmResult<()>;
 
-    /// Resets the ray caches and hit maps of all optical surfaces belonging to this node.
+    /// Resets the waiting ghosts and the hit maps of all optical surfaces belonging to this node.
     fn reset_optic_surfaces(&mut self);
 
     /// Update node attributes of this node from the given [`NodeAttr`].
@@ -122,8 +121,7 @@ impl<T: ?Sized + HasNodeAttr> NodeAttrExt for T {
         let kind = geometry.kind_mut();
         for face in (0..kind.face_count()).map(FaceIndex::new) {
             if let Some(optic_surf) = kind.surface_mut(face) {
-                optic_surf.set_backwards_rays_cache(Vec::<Rays>::new());
-                optic_surf.set_forward_rays_cache(Vec::<Rays>::new());
+                optic_surf.clear_ghosts();
                 optic_surf.reset_hit_map();
             }
         }

@@ -22,8 +22,7 @@ use crate::{
     app_state::AppState,
     error::BackEndErrorResponse,
     helper_functions::{
-        apply_and_push_undo, check_reference_target_not_nested, is_reference_target,
-        resolve_reference_chain, ron_or_json_response,
+        apply_and_push_undo, is_reference_target, resolve_reference_chain, ron_or_json_response,
     },
     undo::{
         Command, PatchAmplifierNodes, PatchAnalyzer, PatchNode, PatchPumpScenario,
@@ -521,7 +520,9 @@ pub async fn post_reference(
 
     let mut document = data.document.lock();
     let (referring_node, _) = resolve_reference_chain(&document, ref_node_info.referring_node())?;
-    check_reference_target_not_nested(document.scenery(), referring_node.uuid(), group_uuid)?;
+    document
+        .scenery()
+        .check_reference_placement(referring_node.uuid(), group_uuid)?;
     let mut node_reference = NodeReference::from_node(&referring_node)?;
 
     node_reference
@@ -1775,10 +1776,9 @@ mod test {
         );
     }
 
-    /// Regression test for the bug where creating a reference directly inside its own target group froze
-    /// the analyzer: analyzing a group holds its `Mutex` for the duration of its own recursive descent
-    /// into its members, so a `NodeReference` resolving back to an already-locked ancestor group
-    /// self-deadlocks. Asserts `post_reference` now rejects placing a reference to `G` inside `G` itself.
+    /// Regression test for the bug where a reference could be created directly inside its own target
+    /// group, where it can no longer reach its target, so no analysis can run. Asserts `post_reference`
+    /// rejects placing a reference to `G` inside `G` itself.
     #[actix_web::test]
     async fn test_post_reference_rejects_reference_into_own_target() {
         use opossum_core::nodes::NodeGroup;
@@ -1881,6 +1881,53 @@ mod test {
             resp.status(),
             StatusCode::CREATED,
             "a reference to a group placed as its sibling must still be allowed"
+        );
+    }
+
+    /// A reference created in a group that does not hold its target, here a group beside the target's,
+    /// could not reach the target: the request is refused, naming both places, and nothing is created.
+    #[actix_web::test]
+    async fn test_post_reference_rejects_reference_beside_its_target() {
+        use opossum_core::nodes::NodeGroup;
+
+        let app_state = Data::new(AppState::default());
+        let (lens, h_id) = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let mut g = NodeGroup::new("G");
+            let lens = g.add_node(Dummy::new("lens")).unwrap();
+            scenery.add_node(g).unwrap();
+            let h_id = scenery.add_node(NodeGroup::new("H")).unwrap();
+            (lens, h_id)
+        };
+
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_reference),
+        )
+        .await;
+        let req = test::TestRequest::post()
+            .uri(&format!("/{h_id}/references"))
+            .set_json(NewRefNode::new(lens, (0.0, 0.0)))
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = test::read_body(resp).await;
+        let body = String::from_utf8_lossy(&body);
+        assert!(
+            body.contains("> H' cannot reach '") && body.contains("> G > lens'"),
+            "{body}"
+        );
+        assert_eq!(
+            app_state
+                .document
+                .lock()
+                .scenery()
+                .with_group_node(h_id, NodeGroup::nr_of_nodes)
+                .unwrap(),
+            0,
+            "nothing may be created"
         );
     }
 
@@ -2191,5 +2238,67 @@ mod test {
             "after delete+undo there must be exactly one source port, got {sources:?}"
         );
         assert_eq!(sources[0].uuid, src_uuid);
+    }
+
+    /// Deleting a node whose port its group maps takes that port away from a reference to the group.
+    #[actix_web::test]
+    async fn test_delete_mapped_node_updates_the_ports_of_a_reference_to_its_group() {
+        use crate::test_helpers::{add_group_with_reference, port_names};
+        use opossum_core::core_optics::PortType;
+
+        let app_state = Data::new(AppState::default());
+        let [_, _, b, r] = add_group_with_reference(&mut app_state.document.lock());
+        let app =
+            test::init_service(App::new().app_data(app_state.clone()).service(delete_node)).await;
+
+        let req = test::TestRequest::delete()
+            .uri(&format!("/{b}"))
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+
+        assert_eq!(
+            port_names(&app_state.document.lock(), r, PortType::Output),
+            vec!["out_1"]
+        );
+    }
+
+    /// Undoing and redoing the deletion of a node whose port its group maps changes the group's ports,
+    /// so both refresh the tab the group stands in and the tab of a group holding a reference to it.
+    #[actix_web::test]
+    async fn test_undo_redo_delete_mapped_node_refreshes_the_graphs_showing_the_groups_ports() {
+        use crate::{
+            document::redo_document,
+            test_helpers::{
+                add_group_holding_reference_to, add_group_with_reference, refreshed_graph_ids,
+            },
+        };
+
+        let app_state = Data::new(AppState::default());
+        let mut document = app_state.document.lock();
+        let root_id = document.scenery().node_attr().uuid();
+        let [g, _, b, _] = add_group_with_reference(&mut document);
+        let holder = add_group_holding_reference_to(&mut document, g);
+        drop(document);
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state)
+                .service(delete_node)
+                .service(undo_document)
+                .service(redo_document),
+        )
+        .await;
+        let req = test::TestRequest::delete()
+            .uri(&format!("/{b}"))
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+
+        for uri in ["/undo", "/redo"] {
+            let req = test::TestRequest::post().uri(uri).to_request();
+            let response: UndoRedoResponse =
+                test::read_body_json(app.call(req).await.unwrap()).await;
+            let refreshed = refreshed_graph_ids(&response.changes);
+            assert!(refreshed.contains(&root_id), "{uri}: {refreshed:?}");
+            assert!(refreshed.contains(&holder), "{uri}: {refreshed:?}");
+        }
     }
 }

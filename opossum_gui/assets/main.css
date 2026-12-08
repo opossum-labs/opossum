@@ -1060,6 +1060,18 @@ button.material-btn:hover{
     cursor: all-scroll;
 }
 
+/* Prevent accidental text selection and hover/cursor interference on distance inputs
+   while dragging a selection box, nodes, or edges on the canvas. */
+.canvas-dragging,
+.canvas-dragging * {
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.canvas-dragging .input-with-unit,
+.canvas-dragging .edge_distance_input {
+    pointer-events: none !important;
+}
 
 .optical-node {
     background-color: rgb(85, 85, 85);

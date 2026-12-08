@@ -11,8 +11,10 @@ Nodes form the building blocks of the optical model and normally represent optic
 - [Reference node](./nodes/reference_node.md)
 
     A reference node refers to an already existing node in the model. Reference nodes are necessary in multi pass setups.
-    Another use case is the modeling of linear resonators. A reference to a group must not be placed inside that same
-    group or any group nested within it (see [Reference node](./nodes/reference_node.md)).
+    Another use case is the modeling of linear resonators. Keep a reference and the node it refers to in the same group:
+    a reference can only reach a target in its own group or a group nested inside it, not one in a parent or sibling
+    group. A reference to a group must also not be placed inside that same group or any group nested within it (see
+    [Reference node](./nodes/reference_node.md)).
 
 ## Node Properties
 
@@ -193,11 +195,17 @@ node keeps them as one property per face, named after the face:
 | every other node except groups and references | `surface` |
 
 The coating decides which part of the light a surface reflects and which part it transmits; the LIDT is the fluence
-above which the ghost focus analysis reports the surface as at risk. By default a surface has an ideal antireflective
-coating (`IdealAR`, no reflection) and an infinite LIDT, so it cannot be damaged. Further coatings are a constant
-reflectivity (`ConstantR`), the Fresnel reflection of an uncoated surface (`Fresnel`), and a `Separator`, which
-transmits a fixed ratio or a spectrum and reflects the rest, whatever the angle of incidence. A thin mirror, a
-parabolic mirror and the front surface of a bored mirror start with a fully reflecting coating (`ConstantR` of 100 %).
+of the light arriving at the surface above which the ghost focus analysis reports it as at risk. By default a surface
+has an ideal antireflective coating (`IdealAR`, no reflection) and an infinite LIDT, so it cannot be damaged. Further
+coatings are a constant reflectivity (`ConstantR`), the Fresnel reflection of an uncoated surface (`Fresnel`), and a
+`Separator`, which transmits a fixed ratio or a spectrum and reflects the rest, whatever the angle of incidence. A thin
+mirror, a parabolic mirror, a reflective grating and the front surface of a bored mirror start with a fully reflecting
+coating (`ConstantR` of 100 %); they send on what their coating reflects. An energy analysis, which knows no angles,
+takes each coating at normal incidence: a lens, a cylindric lens and a wedge pass on what both of their surfaces
+transmit.
+
+In a ghost focus analysis every surface of a lens, a wedge, an ideal lens, a filter or a detector sends what its
+coating reflects back as a ghost. A surface that reflects nothing, as with `IdealAR`, sends no ghost.
 
 A `Separator` belongs to a splitting surface, one at which the node follows both the transmitted and the reflected
 part of the light; today that is the surface of a beam splitter, whose coating is its split (see

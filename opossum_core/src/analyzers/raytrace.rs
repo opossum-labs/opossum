@@ -309,7 +309,6 @@ impl PropagationStrategy for RayTraceConfig {
         _surf: &mut OpticSurface,
         rays: &mut Rays,
         _reflected_rays: Rays,
-        _backward: bool,
     ) -> OpmResult<LightAmount> {
         self.drop_weak_rays(rays)
     }

@@ -14,8 +14,9 @@ Since this element encloses a volume of material, it can be operated as an ampli
 
 - Energy Analysis
 
-    During energy analysis, besides the common behaviour, this element does not alter the incoming the incoming light.
-    The output is a copy of the input light. Above mentioned apertures are ignored.
+    During energy analysis, the light loses at the `front surface` and at the `rear surface` what their coatings reflect
+    (see [Surfaces](../nodes.md#surfaces)), wavelength by wavelength at normal incidence between the ambient medium and
+    the lens material. The absorption of the material is not applied yet, and the `optic shape` does not cut the light.
 
 - Ray tracing Analysis
 

@@ -463,15 +463,23 @@ impl fmt::Debug for RayMesh {
     }
 }
 
-/// Where a ray stands in the ray tubes of its source: the mesh and the index of the ray in the
-/// bundle the mesh was built from.
+/// Where a ray stands in the ray tubes of its source: the mesh, the index of the ray in the
+/// bundle the mesh was built from, and the path the ray took since.
+///
+/// The path tells rays apart that a surface acted on differently, as where some rays of a beam
+/// pass beside a lens and others through it: a fluence map draws no tube between rays of two
+/// paths (see the handbook, "Fluence").
 #[derive(Clone)]
 pub struct RaySource {
     mesh: Arc<RayMesh>,
     index: u32,
+    /// Whether each surface the ray met acted on it, mixed into one number. The rays of a bundle
+    /// meet the same surfaces in the same order, so two of them took the same path if their
+    /// paths are equal.
+    path: u64,
 }
 impl RaySource {
-    /// Creates a new [`RaySource`].
+    /// Creates a new [`RaySource`] of a ray that has met no surface yet.
     ///
     /// # Arguments
     ///
@@ -479,7 +487,31 @@ impl RaySource {
     /// * `index` - the index of the ray in that bundle.
     #[must_use]
     pub const fn new(mesh: Arc<RayMesh>, index: u32) -> Self {
-        Self { mesh, index }
+        Self {
+            mesh,
+            index,
+            path: 0,
+        }
+    }
+    /// Returns the path the ray took since its source: whether each surface it met acted on it.
+    #[must_use]
+    pub const fn path(&self) -> u64 {
+        self.path
+    }
+    /// Adds a surface the ray met to its path: whether the surface acted on it, or let it pass
+    /// beside it or through a bore. A surface calls it for every ray it meets.
+    ///
+    /// # Arguments
+    ///
+    /// * `acted_on` - whether the surface acted on the ray.
+    pub(crate) const fn record_surface_outcome(&mut self, acted_on: bool) {
+        // an odd factor loses nothing of the path so far and lets the order count: missed then
+        // hit differs from hit then missed
+        const FACTOR: u64 = 0x9e37_79b9_7f4a_7c15;
+        self.path = self
+            .path
+            .wrapping_mul(FACTOR)
+            .wrapping_add(if acted_on { 2 } else { 1 });
     }
     /// Returns the ray tubes of the bundle the ray was sent out in.
     #[must_use]
@@ -493,16 +525,17 @@ impl RaySource {
     }
 }
 impl PartialEq for RaySource {
-    /// Two rays stand at the same place if they have the same index in equal meshes; a shared
-    /// mesh is equal without being compared.
+    /// Two rays stand at the same place if they have the same index in equal meshes and took the
+    /// same path; a shared mesh is equal without being compared.
     fn eq(&self, other: &Self) -> bool {
-        self.index == other.index && self.mesh == other.mesh
+        self.index == other.index && self.path == other.path && self.mesh == other.mesh
     }
 }
 impl fmt::Debug for RaySource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RaySource")
             .field("index", &self.index)
+            .field("path", &self.path)
             .finish_non_exhaustive()
     }
 }

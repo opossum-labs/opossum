@@ -19,12 +19,13 @@ use crate::{
     utils::geom_transformation::Isometry,
 };
 use core::fmt::Debug;
+use std::collections::HashMap;
 
 /// An optical surface of a component
 ///
 /// One face of its geometry, with what the surface adds to it:
 /// its [`CoatingType`], its laser induced damage threshold (LIDT), and what an analysis records
-/// there (ray caches and a hit map).
+/// there (the ghosts waiting for the next pass and a hit map).
 ///
 /// The geometry holds one per face (see
 /// [`GeometryKind::surface`](crate::geometry::GeometryKind::surface)) and traces rays at it (see
@@ -34,8 +35,10 @@ pub struct OpticSurface {
     face: Face,
     coating: CoatingType,
     lidt: Fluence,
-    backward_rays_cache: Vec<Rays>,
-    forward_rays_cache: Vec<Rays>,
+    /// The ghosts this surface reflected in the last pass, waiting to be sent on in the next one.
+    /// The key is the list of references the analysis passed to reach the node, so each ghost
+    /// goes on only along its own way (see [`OpticSurface::store_ghost`]).
+    ghosts: HashMap<Vec<Uuid>, Vec<Rays>>,
     hit_map: HitMap,
 }
 impl From<Face> for OpticSurface {
@@ -45,7 +48,7 @@ impl From<Face> for OpticSurface {
     }
 }
 impl OpticSurface {
-    /// Creates a new [`OpticSurface`] with empty ray caches and an empty hit map.
+    /// Creates a new [`OpticSurface`] without ghosts and with an empty hit map.
     ///
     /// # Arguments
     ///
@@ -57,8 +60,7 @@ impl OpticSurface {
             face,
             coating: config.coating().clone(),
             lidt: config.lidt(),
-            backward_rays_cache: Vec::new(),
-            forward_rays_cache: Vec::new(),
+            ghosts: HashMap::new(),
             hit_map: HitMap::default(),
         }
     }
@@ -76,14 +78,36 @@ impl OpticSurface {
         self.coating = config.coating().clone();
         self.lidt = config.lidt();
     }
-    /// Gets a reference to the forward / backward rays cache of this [`OpticSurface`].
-    #[must_use]
-    pub const fn get_rays_cache(&self, get_back_ward_cache: bool) -> &Vec<Rays> {
-        if get_back_ward_cache {
-            &self.backward_rays_cache
-        } else {
-            &self.forward_rays_cache
-        }
+    /// Keeps a ghost reflected at this [`OpticSurface`] for the next pass of the same way.
+    ///
+    /// A node is passed once in each pass, and once more through each reference to it. A ghost
+    /// runs back the way its light came, so it waits for that way alone (see the handbook,
+    /// "Component geometry").
+    ///
+    /// # Arguments
+    ///
+    /// * `references_passed` - which references led to the node: none when the analysis passed
+    ///   the node itself, one id per reference otherwise, the outer one first.
+    /// * `ghost` - the ghost.
+    pub fn store_ghost(&mut self, references_passed: &[Uuid], ghost: Rays) {
+        self.ghosts
+            .entry(references_passed.to_vec())
+            .or_default()
+            .push(ghost);
+    }
+    /// Takes the ghosts reflected at this [`OpticSurface`] in the last pass of the same way (see
+    /// [`OpticSurface::store_ghost`]), so that each of them runs once.
+    ///
+    /// # Arguments
+    ///
+    /// * `references_passed` - which references lead to the node now, as for
+    ///   [`OpticSurface::store_ghost`].
+    pub fn take_ghosts(&mut self, references_passed: &[Uuid]) -> Vec<Rays> {
+        self.ghosts.remove(references_passed).unwrap_or_default()
+    }
+    /// Forgets the ghosts waiting at this [`OpticSurface`].
+    pub fn clear_ghosts(&mut self) {
+        self.ghosts.clear();
     }
     /// Sets the coating of this [`OpticSurface`].
     pub fn set_coating(&mut self, coating: CoatingType) {
@@ -93,23 +117,6 @@ impl OpticSurface {
     #[must_use]
     pub const fn coating(&self) -> &CoatingType {
         &self.coating
-    }
-
-    /// Sets the backwards rays cache of this [`OpticSurface`].
-    pub fn set_backwards_rays_cache(&mut self, backward_rays_cache: Vec<Rays>) {
-        self.backward_rays_cache = backward_rays_cache;
-    }
-    /// Sets the forward rays cache of this [`OpticSurface`].
-    pub fn set_forward_rays_cache(&mut self, forward_rays_cache: Vec<Rays>) {
-        self.forward_rays_cache = forward_rays_cache;
-    }
-    /// Adds a rays bundle to the rays cache of this [`OpticSurface`].
-    pub fn add_to_rays_cache(&mut self, rays: Rays, add_to_forward_cache: bool) {
-        if add_to_forward_cache {
-            self.forward_rays_cache.push(rays);
-        } else {
-            self.backward_rays_cache.push(rays);
-        }
     }
     /// Returns a reference to the hit map of this [`OpticSurface`].
     ///
@@ -151,7 +158,9 @@ impl OpticSurface {
 
     /// Evaluate the fluence of a given ray bundle on this surface: its fluence map of 101 × 101
     /// points. If the peak of the map surpasses the lidt, store the map with the critical fluence
-    /// parameters in the hitmap.
+    /// parameters in the hitmap. A surface with an infinite lidt cannot be damaged, so no map is
+    /// computed for it, and a map that cannot exceed the lidt is not drawn (see
+    /// [`RaysHitMap::fluence_map_above`]).
     ///
     /// # Errors
     ///
@@ -162,13 +171,16 @@ impl OpticSurface {
         rays: &Rays,
         estimator: &FluenceEstimator,
     ) -> OpmResult<()> {
+        if self.lidt.is_infinite() {
+            return Ok(());
+        }
         if let Some(rays_hit_map) = self.get_rays_hit_map(rays.bounce_lvl(), rays.uuid()) {
-            match rays_hit_map.calc_fluence_map((101, 101), estimator, None, None) {
-                Ok(map) if map.peak() > self.lidt => {
+            match rays_hit_map.fluence_map_above((101, 101), estimator, self.lidt) {
+                Ok(Some(map)) => {
                     self.hit_map
                         .add_critical_fluence(rays.uuid(), rays.ray_history_len(), map);
                 }
-                Ok(_) => {}
+                Ok(None) => {}
                 Err(error) => warn!(
                     "Could not estimate maximum fluence of ray bundle! Ray bundle will be ignored during calculation: {error}"
                 ),
@@ -208,7 +220,7 @@ impl Debug for OpticSurface {
 }
 #[cfg(test)]
 mod test {
-    use super::{Face, FluenceEstimator, HitPoint, Isometry, OpticSurface, SurfaceConfig};
+    use super::{Face, FluenceEstimator, HitPoint, Isometry, OpticSurface, SurfaceConfig, Uuid};
     use crate::{
         J_per_cm2,
         coatings::CoatingType,
@@ -230,8 +242,7 @@ mod test {
         let os = OpticSurface::from(plane());
         assert_eq!(os.face(), &plane());
         assert!(matches!(os.coating, CoatingType::IdealAR));
-        assert_eq!(os.backward_rays_cache.len(), 0);
-        assert_eq!(os.forward_rays_cache.len(), 0);
+        assert!(os.ghosts.is_empty());
         assert!(os.hit_map.is_empty());
         assert_eq!(os.lidt, J_per_cm2!(f64::INFINITY));
     }
@@ -258,52 +269,55 @@ mod test {
         assert_eq!(os.lidt, J_per_cm2!(2.5));
         assert_eq!(*os.lidt(), J_per_cm2!(2.5));
     }
+    /// A ghost waits for the way it was reflected on, and is taken once.
     #[test]
-    fn add_to_rays_cache() -> OpmResult<()> {
+    fn a_ghost_is_taken_once_by_the_way_it_waits_for() -> OpmResult<()> {
         let mut os = OpticSurface::from(plane());
-        let rays = Rays::from(Ray::new_collimated(
+        let ghost = Rays::from(Ray::new_collimated(
             meter!(0.0, 0.0, 0.0),
             nanometer!(1000.0),
             joule!(1.0),
         )?);
-        os.add_to_rays_cache(rays.clone(), true);
-        assert_eq!(os.backward_rays_cache.len(), 0);
-        assert_eq!(os.forward_rays_cache.len(), 1);
-        os.add_to_rays_cache(rays.clone(), false);
-        assert_eq!(os.backward_rays_cache.len(), 1);
-        assert_eq!(os.forward_rays_cache.len(), 1);
+        let reference = Uuid::new_v4();
+        let none = Vec::<Rays>::new();
+        os.store_ghost(&[reference], ghost.clone());
+        assert_eq!(os.take_ghosts(&[]), none);
+        assert_eq!(os.take_ghosts(&[reference]), vec![ghost.clone()]);
+        assert_eq!(os.take_ghosts(&[reference]), none);
+        os.store_ghost(&[], ghost);
+        os.clear_ghosts();
+        assert_eq!(os.take_ghosts(&[]), none);
         Ok(())
     }
+    /// A surface that cannot be damaged computes no fluence map, one with a finite LIDT does: a
+    /// bundle without ray tubes, whose Voronoi map fails with a warning, passes the first silently.
     #[test]
-    fn set_backwards_rays_cache() -> OpmResult<()> {
-        let mut os = OpticSurface::from(plane());
-        let rays = Rays::from(Ray::new_collimated(
-            meter!(0.0, 0.0, 0.0),
+    fn a_surface_with_an_infinite_lidt_computes_no_map() -> OpmResult<()> {
+        let rays = rays_along_z_from(
+            &[
+                meter!(0.0, 0.0, 0.0),
+                meter!(1.0, 0.0, 0.0),
+                meter!(0.0, 1.0, 0.0),
+            ],
             nanometer!(1000.0),
-            joule!(1.0),
-        )?);
-        os.set_backwards_rays_cache(vec![rays]);
-        assert_eq!(os.backward_rays_cache.len(), 1);
-        assert_eq!(os.forward_rays_cache.len(), 0);
-        os.set_backwards_rays_cache(vec![]);
-        assert_eq!(os.backward_rays_cache.len(), 0);
-        assert_eq!(os.forward_rays_cache.len(), 0);
-        Ok(())
-    }
-    #[test]
-    fn set_forwards_rays_cache() -> OpmResult<()> {
-        let mut os = OpticSurface::from(plane());
-        let rays = Rays::from(Ray::new_collimated(
-            meter!(0.0, 0.0, 0.0),
-            nanometer!(1000.0),
-            joule!(1.0),
-        )?);
-        os.set_forward_rays_cache(vec![rays]);
-        assert_eq!(os.backward_rays_cache.len(), 0);
-        assert_eq!(os.forward_rays_cache.len(), 1);
-        os.set_forward_rays_cache(vec![]);
-        assert_eq!(os.backward_rays_cache.len(), 0);
-        assert_eq!(os.forward_rays_cache.len(), 0);
+        )?;
+        for (lidt, failed_maps) in [(J_per_cm2!(f64::INFINITY), 0), (J_per_cm2!(1.0), 1)] {
+            let mut os = OpticSurface::from(plane());
+            os.set_lidt(lidt)?;
+            for ray in &rays {
+                let hit = HitPoint::new(ray.position(), ray.energy())?;
+                os.add_to_hit_map(hit, rays.bounce_lvl(), rays.uuid(), None)?;
+            }
+            testing_logger::setup();
+            os.evaluate_fluence_of_ray_bundle(&rays, &FluenceEstimator::Voronoi)?;
+            testing_logger::validate(|logs| {
+                let failed = logs
+                    .iter()
+                    .filter(|log| log.body.contains("Could not estimate maximum fluence"))
+                    .count();
+                assert_eq!(failed, failed_maps, "LIDT {lidt:?}");
+            });
+        }
         Ok(())
     }
     /// A bundle whose map peaks above the LIDT of the surface leaves its map there as a critical
@@ -336,19 +350,6 @@ mod test {
         assert!(map.peak() > J_per_cm2!(1e-9));
         assert_eq!(*map.estimator(), FluenceEstimator::Binning);
         assert_eq!(*history_position, rays.ray_history_len());
-        Ok(())
-    }
-    #[test]
-    fn get_rays_cache() -> OpmResult<()> {
-        let mut os = OpticSurface::from(plane());
-        let rays = Rays::from(Ray::new_collimated(
-            meter!(0.0, 0.0, 0.0),
-            nanometer!(1000.0),
-            joule!(1.0),
-        )?);
-        os.add_to_rays_cache(rays.clone(), true);
-        assert_eq!(os.get_rays_cache(true).len(), 0);
-        assert_eq!(os.get_rays_cache(false).len(), 1);
         Ok(())
     }
 }

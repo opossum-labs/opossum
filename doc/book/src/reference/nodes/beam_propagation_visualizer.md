@@ -2,7 +2,7 @@
 
 ![Beam propagation visualizer icon](../images/icons/node_propagation.svg)
 
-The Beam Propagation Visualizer is a virtual detector that plots the path of all incoming light rays in a 2D projection. It is an essential tool for debugging and understanding ray behavior in an optical system, especially for ray tracing and ghost focus analysis.
+The Beam Propagation Visualizer is a virtual detector that plots the path of all incoming light rays in a 2D projection. It is an essential tool for debugging and understanding ray behavior in an optical system, especially for ray tracing analysis.
 
 Rays of different wavelengths are automatically plotted in different colors for easy identification.
 
@@ -26,7 +26,7 @@ As a detector node, incoming light data is simply passed unmodified through the 
 
 - Ghost focus Analysis
 
-    In ghost focus analysis, this node generates a 2D plot as described above.
+    In ghost focus analysis, this node does not report anything. The report of the [ghost focus analyzer](../analyzers.md) shows the paths of all rays in its own global ray propagation plot.
 
 ## Ports
 

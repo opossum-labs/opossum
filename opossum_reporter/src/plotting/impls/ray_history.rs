@@ -5,13 +5,41 @@ use super::super::{
     PlotType, Plottable,
 };
 use crate::{ReporterError, ReporterResult};
-use nalgebra::MatrixXx2;
+use nalgebra::{MatrixXx2, Vector3};
 use opossum_core::{
     analyzers::ghostfocus::GhostFocusHistory,
     nodes::ray_propagation_visualizer::RayPositionHistories,
 };
 use plotters::style::RGBAColor;
 use uom::si::length::{millimeter, nanometer};
+
+/// Returns the labels of the horizontal and the vertical axis of a ray plot, so that the plot names
+/// the coordinates it shows.
+///
+/// # Arguments
+/// * `view_direction` - the direction the plot is seen along.
+///
+/// # Returns
+/// The labels, without a coordinate if the plot is seen along none of the coordinate axes.
+fn axis_labels(view_direction: Option<Vector3<f64>>) -> (String, String) {
+    let seen_along = |axis: Vector3<f64>| {
+        view_direction
+            .is_some_and(|direction| direction.normalize().cross(&axis).norm() < f64::EPSILON)
+    };
+    let (horizontal, vertical) = if seen_along(Vector3::x()) {
+        (" (z axis)", " (y axis)")
+    } else if seen_along(Vector3::y()) {
+        (" (z axis)", " (x axis)")
+    } else if seen_along(Vector3::z()) {
+        (" (x axis)", " (y axis)")
+    } else {
+        ("", "")
+    };
+    (
+        format!("position in mm{horizontal}"),
+        format!("position in mm{vertical}"),
+    )
+}
 
 impl Plottable for RayPositionHistories {
     fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> ReporterResult<()> {
@@ -21,9 +49,10 @@ impl Plottable for RayPositionHistories {
         } else {
             LegendMode::Hide
         };
+        let (x_label, y_label) = axis_labels(self.plot_view_direction);
         plt_params
-            .set(&PlotArgs::XLabel("position in mm (z axis)".into()))?
-            .set(&PlotArgs::YLabel("position in mm (y axis)".into()))?
+            .set(&PlotArgs::XLabel(x_label))?
+            .set(&PlotArgs::YLabel(y_label))?
             .set(&PlotArgs::PlotSize((1200, 1200)))?
             .set(&PlotArgs::AxisEqual(AxisScaling::Equal))?
             .set(&PlotArgs::PlotAutoSize(PlotSizing::Auto))?
@@ -123,9 +152,10 @@ impl Plottable for RayPositionHistories {
 
 impl Plottable for GhostFocusHistory {
     fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> ReporterResult<()> {
+        let (x_label, y_label) = axis_labels(self.plot_view_direction);
         plt_params
-            .set(&PlotArgs::XLabel("position in mm (z axis)".into()))?
-            .set(&PlotArgs::YLabel("position in mm (y axis)".into()))?
+            .set(&PlotArgs::XLabel(x_label))?
+            .set(&PlotArgs::YLabel(y_label))?
             .set(&PlotArgs::PlotSize((1200, 1200)))?
             .set(&PlotArgs::AxisEqual(AxisScaling::Equal))?
             .set(&PlotArgs::PlotAutoSize(PlotSizing::Auto))?
@@ -188,7 +218,7 @@ impl Plottable for GhostFocusHistory {
 mod test {
     use super::*;
     use crate::plotting::PltBackEnd;
-    use nalgebra::{MatrixXx3, Vector3};
+    use nalgebra::MatrixXx3;
     use opossum_core::{
         millimeter, nanometer, nodes::ray_propagation_visualizer::RayPositionHistorySpectrum,
     };
@@ -243,6 +273,39 @@ mod test {
                 .to_plot(Path::new("."), "rh_ok", PltBackEnd::Buf)?
                 .is_some()
         );
+        Ok(())
+    }
+    /// Both ray plots label their axes after the coordinates seen from the view direction. Seen
+    /// along none of the coordinate axes, they name none.
+    #[test]
+    fn the_axes_are_labeled_after_the_coordinates_shown() -> ReporterResult<()> {
+        let along = |axis: &str| format!("position in mm ({axis} axis)");
+        for (view_direction, x_label, y_label) in [
+            (Vector3::x(), along("z"), along("y")),
+            (2.0 * Vector3::y(), along("z"), along("x")),
+            (Vector3::z(), along("x"), along("y")),
+            (
+                Vector3::new(1.0, 1.0, 0.0),
+                "position in mm".into(),
+                "position in mm".into(),
+            ),
+        ] {
+            let rays = RayPositionHistories {
+                rays_pos_history: vec![],
+                plot_view_direction: Some(view_direction),
+                ray_transparency: 1.0,
+            };
+            let ghosts = GhostFocusHistory {
+                plot_view_direction: Some(view_direction),
+                ..Default::default()
+            };
+            for plot in [&rays as &dyn Plottable, &ghosts] {
+                let mut params = PlotParameters::default();
+                plot.add_plot_specific_params(&mut params)?;
+                assert_eq!(params.get_x_label(), x_label);
+                assert_eq!(params.get_y_label(), y_label);
+            }
+        }
         Ok(())
     }
 }

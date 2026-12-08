@@ -374,15 +374,16 @@ impl OpticGraph {
         Ok(light_result)
     }
 
-    /// Returns the (optical) distance to a connected predecessor node.
+    /// Returns the (optical) distance to a connected predecessor node: the distance of the
+    /// connection that ends at the given input port, also when another connection from the same
+    /// predecessor ends at another port of the node.
     ///
     /// # Errors
     ///
     /// Returns an [`OpossumError::Analysis`] if:
     /// - The target port is mapped externally, but its distance is not present in the external distances map.
     /// - The node with the given `node_id` does not exist in the graph.
-    /// - No connecting edge exists from any predecessor node.
-    /// - No connecting predecessor edge targets the specified `port_name`.
+    /// - No incoming connection ends at the specified `port_name`.
     pub fn distance_from_predecessor(&self, node_id: Uuid, port_name: &str) -> OpmResult<Length> {
         let portmap = if self.is_inverted() {
             &self.output_port_map
@@ -404,32 +405,15 @@ impl OpticGraph {
                 OpossumError::Analysis(format!("node with id {node_id} not found in graph"))
             })?;
 
-            let neighbors = self
-                .g
-                .neighbors_directed(idx, petgraph::Direction::Incoming);
-
-            let mut length = None;
-            for neighbor in neighbors {
-                let Some(connecting_edge_ref) = self.g.edges_connecting(neighbor, idx).next()
-                else {
-                    return Err(OpossumError::Analysis(
-                        "could not find connecting edge from predecessor".into(),
-                    ));
-                };
-
-                let connecting_edge = connecting_edge_ref.weight();
-                if connecting_edge.target_port() == port_name {
-                    length = Some(connecting_edge.distance());
-                }
-            }
-            length.map_or_else(
-                || {
-                    Err(OpossumError::Analysis(
-                        "did not find distance from predecessor to target port".into(),
+            self.g
+                .edges_directed(idx, Direction::Incoming)
+                .find(|edge| edge.weight().target_port() == port_name)
+                .map(|edge| *edge.weight().distance())
+                .ok_or_else(|| {
+                    OpossumError::Analysis(format!(
+                        "no connection ends at input port '{port_name}', so its distance from the predecessor is unknown"
                     ))
-                },
-                |length| Ok(*length),
-            )
+                })
         }
     }
 
@@ -626,6 +610,7 @@ mod test {
         core_optics::OpticNode,
         core_optics::PortType,
         light::spectrum_helper::create_he_ne_spec,
+        millimeter,
         nodes::{BeamSplitter, Dummy, NodeReference, SourcePort},
         utils::{geom_transformation::Isometry, test_helper::helper::check_logs},
     };
@@ -661,6 +646,38 @@ mod test {
         Ok(())
     }
 
+    /// Each input finds the distance of its own connection, also when two outputs of one node
+    /// feed two inputs of the same node: here both arms of a beam splitter enter a second one.
+    #[test]
+    fn each_input_finds_the_distance_of_its_own_connection() -> OpmResult<()> {
+        let mut graph = OpticGraph::default();
+        let splitter = graph.add_node(BeamSplitter::default())?;
+        let combiner = graph.add_node(BeamSplitter::default())?;
+        let (transmitted, reflected) = (millimeter!(30.0), millimeter!(70.0));
+        graph.connect_nodes(
+            splitter,
+            "out1_trans1_refl2",
+            combiner,
+            "input_1",
+            transmitted,
+        )?;
+        graph.connect_nodes(
+            splitter,
+            "out2_trans2_refl1",
+            combiner,
+            "input_2",
+            reflected,
+        )?;
+        assert_eq!(
+            graph.distance_from_predecessor(combiner, "input_1")?,
+            transmitted
+        );
+        assert_eq!(
+            graph.distance_from_predecessor(combiner, "input_2")?,
+            reflected
+        );
+        Ok(())
+    }
     #[test]
     fn analyze_empty() -> OpmResult<()> {
         let mut node = OpticGraph::default();

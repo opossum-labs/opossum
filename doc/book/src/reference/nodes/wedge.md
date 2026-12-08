@@ -11,6 +11,13 @@ medium is amplified accordingly. Without such an assignment the wedge is the pas
 described here. With flat surfaces and a suitable optic shape it is the closest match to a slab
 or disk amplifier head.
 
+## Analysis
+
+During energy analysis, the light loses at the `front surface` and at the `rear surface` what their
+coatings reflect (see [Surfaces](../nodes.md#surfaces)), wavelength by wavelength at normal incidence
+between the ambient medium and the wedge material. The absorption of the material is not applied yet,
+and the `optic shape` does not cut the light.
+
 ## Ports
 
 `input_1`

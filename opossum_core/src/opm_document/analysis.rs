@@ -34,6 +34,7 @@ impl OpmDocument {
         if self.analyzers.is_empty() {
             return Ok(());
         }
+        self.scenery.validate_references()?;
         self.metric_store.clear();
         self.vector_metric_store.clear();
         let runs = self.analysis_runs()?;
@@ -84,15 +85,20 @@ impl OpmDocument {
     /// An analyzer referring to [`PumpScenario`](crate::gain::PumpScenario)s runs once per scenario;
     /// an analyzer with no scenario specified runs once on the passive model.
     ///
+    /// A model with a reference that cannot reach its target is refused before it is placed (see
+    /// [`NodeGroup::validate_references`](crate::nodes::NodeGroup::validate_references)).
+    ///
     /// # Errors
     ///
-    /// Returns an error if an analyzer refers to a non-existent pump scenario, if the model cannot
-    /// be placed for an analysis that traces rays, or if an individual analyzer execution fails.
+    /// Returns an error if a reference cannot reach its target, if an analyzer refers to a
+    /// non-existent pump scenario, if the model cannot be placed for an analysis that traces rays,
+    /// or if an individual analyzer execution fails.
     pub fn analyze(&mut self) -> OpmResult<Vec<AnalysisReport>> {
         if self.analyzers.is_empty() {
             info!("No analyzer defined in document. Stopping here.");
             return Ok(vec![]);
         }
+        self.scenery.validate_references()?;
 
         let runs = self.analysis_runs()?;
         self.reposition_for_ray_tracing(&runs)?;
@@ -846,6 +852,39 @@ mod tests {
         let mut expected = vec![(first, lens), (second, reference)];
         expected.sort();
         assert_eq!(placing, expected);
+        Ok(())
+    }
+
+    /// An analysis refuses a model with a reference that cannot reach its target before it places
+    /// anything - here a second pass through a lens, put into a group beside it - with an error
+    /// naming the reference. This holds for `analyze` and `analyze_headless` alike.
+    #[test]
+    fn an_analysis_refuses_an_unresolvable_reference_before_placing_the_model() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let lens = scenery.add_node(Lens::default())?;
+        let mut second_pass = NodeGroup::new("second pass");
+        let lens_again = second_pass.add_node(NodeReference::from_node(&scenery.node(lens)?)?)?;
+        second_pass.map_input_port(lens_again, "input_1", "input_1")?;
+        let second_pass = scenery.add_node(second_pass)?;
+        scenery.connect_nodes(source, "output_1", lens, "input_1", millimeter!(100.0))?;
+        scenery.connect_nodes(lens, "output_1", second_pass, "input_1", millimeter!(50.0))?;
+        let mut document = OpmDocument::new(scenery);
+        let mut config = RayTraceConfig::default();
+        config.map_source(source, RayDataBuilder::default());
+        document.add_analyzer(AnalyzerType::RayTrace(config));
+
+        let error = document.analyze().unwrap_err();
+        assert!(error.to_string().contains("cannot reach"), "{error}");
+        let error = document.analyze_headless().unwrap_err();
+        assert!(error.to_string().contains("cannot reach"), "{error}");
+        assert!(
+            matches!(
+                document.scenery().node(lens)?.positioning(),
+                NodePositioning::Automatic(None)
+            ),
+            "the lens must not have been placed"
+        );
         Ok(())
     }
 

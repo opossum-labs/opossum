@@ -667,7 +667,8 @@ async fn delete_undo_history(data: web::Data<AppState>) -> impl Responder {
     HttpResponse::NoContent().finish()
 }
 /// Runs one undo or redo step: describes `command` for the GUI and computes its [`JumpTarget`], then
-/// applies it under a rollback guard, returning `(changes, jump, inverse)`.
+/// applies it under a rollback guard, returning `(changes, jump, inverse)`. A step can map or unmap a
+/// group's port, so the references keeping a copy of the ports are brought up to date afterwards.
 fn apply_history_step(
     data: &AppState,
     command: Command,
@@ -681,6 +682,10 @@ fn apply_history_step(
     } else {
         command.apply(&mut document)?
     };
+    document
+        .scenery_mut()
+        .graph_mut()
+        .refresh_reference_ports()?;
     drop(document);
     Ok((changes, jump, inverse))
 }
@@ -848,7 +853,17 @@ fn apply_one_position_update(
     }
 }
 
-fn with_rollback<T>(
+/// Applies `mutate` to `document`, for a change that can fail halfway and must not be left half done.
+///
+/// # Returns
+///
+/// What `mutate` returns.
+///
+/// # Errors
+///
+/// Returns the error of `mutate`, after restoring the document as it was, or an error if the document
+/// cannot be saved to or restored from a string.
+pub fn with_rollback<T>(
     document: &mut OpmDocument,
     mutate: impl FnOnce(&mut OpmDocument) -> Result<T, BackEndErrorResponse>,
 ) -> Result<T, BackEndErrorResponse> {
@@ -860,6 +875,54 @@ fn with_rollback<T>(
             Err(err)
         }
     }
+}
+
+/// Applies `mutate` to `document` like [`with_rollback`], and refuses the change, restoring the
+/// document, if it leaves a reference unable to reach the node it refers to that could reach it
+/// before (see [`NodeGroup::unresolvable_references`](opossum_core::nodes::NodeGroup::unresolvable_references)).
+///
+/// Every editor operation that adds nodes or moves them between groups runs through this, so no edit
+/// can turn the model into one that cannot be analyzed. References that were broken already, as in an
+/// old file, do not block an edit, so such a model can still be repaired. Undo and redo do not run
+/// through this: they bring back a state the model already had.
+///
+/// # Returns
+///
+/// What `mutate` returns.
+///
+/// # Errors
+///
+/// Returns the error of `mutate`, or [`OpossumError::OpticGroup`] naming every reference the change
+/// would leave unable to reach its target, after restoring the document as it was; or an error if
+/// the document cannot be saved to or restored from a string.
+pub fn with_references_kept_resolvable<T>(
+    document: &mut OpmDocument,
+    mutate: impl FnOnce(&mut OpmDocument) -> Result<T, BackEndErrorResponse>,
+) -> Result<T, BackEndErrorResponse> {
+    let unresolvable_before: Vec<Uuid> = document
+        .scenery()
+        .unresolvable_references()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    with_rollback(document, |document| {
+        let value = mutate(document)?;
+        let newly_unresolvable: Vec<String> = document
+            .scenery()
+            .unresolvable_references()
+            .into_iter()
+            .filter(|(id, _)| !unresolvable_before.contains(id))
+            .map(|(_, problem)| problem)
+            .collect();
+        if newly_unresolvable.is_empty() {
+            return Ok(value);
+        }
+        Err(OpossumError::OpticGroup(format!(
+            "this change would leave references that cannot reach the node they refer to - move a reference together with its target:\n  - {}",
+            newly_unresolvable.join("\n  - ")
+        ))
+        .into())
+    })
 }
 
 #[utoipa::path(tag = "document", request_body(content = String,

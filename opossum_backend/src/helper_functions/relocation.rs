@@ -10,9 +10,9 @@ use uuid::Uuid;
 use super::{
     connection_classification::{connect_from_info, split_sort_connections_from_document},
     connection_preservation::{
-        PreservedConnections, disconnect_moved_node_connections, reconnect_moved_node_connections,
+        GroupPortMaps, PreservedConnections, disconnect_moved_node_connections,
+        keep_names_of_handed_on_ports, reconnect_moved_node_connections,
     },
-    graph_lookup::validate_relocated_references,
     port_map_cascade::{PortMapCascadeRemoval, disconnect_exposed_port_cascades_for_node},
 };
 
@@ -52,6 +52,8 @@ pub struct RelocationOutcome {
     pub removed_connections: Vec<(Uuid, ConnectInfo)>,
     /// Connections/mappings re-established to keep links alive across the move (see [`PreservedConnections`]).
     pub preserved: PreservedConnections,
+    /// The inner one of the two groups if the move handed one of its ports on to another node.
+    pub group_handing_on_ports: Option<Uuid>,
 }
 
 /// Relocates `node_ids` from `from_group_id` to `to_group_id` in an already-locked document, **preserving
@@ -64,26 +66,27 @@ pub struct RelocationOutcome {
 ///
 /// This is the shared core of the forward move (`post_move_nodes`), its undo/redo (`apply_move_nodes`),
 /// and the cut operation - all three relocate a set of nodes between two groups in exactly this way.
+/// Whether a reference may end up unable to reach its target is for the caller to decide: the forward
+/// operations run this inside [`with_references_kept_resolvable`](crate::document::with_references_kept_resolvable),
+/// undo and redo do not.
 ///
 /// # Errors
 ///
-/// Returns an error if either group id doesn't resolve, a moved node's uuid can't be found, or the move
-/// would place a `NodeReference` inside its own target group (or a group nested within it) - see
-/// [`validate_relocated_references`].
+/// Returns an error if either group id doesn't resolve or a moved node's uuid can't be found.
 pub fn relocate_nodes_in_document(
     document: &mut OpmDocument,
     from_group_id: Uuid,
     to_group_id: Uuid,
     node_ids: &[Uuid],
 ) -> OpmResult<RelocationOutcome> {
-    validate_relocated_references(document.scenery(), node_ids, to_group_id)?;
-
     let connections = document
         .scenery()
         .with_group_node(from_group_id, NodeGroup::connections)?;
     let split = split_sort_connections_from_document(document, &connections, node_ids);
     let boundary_connections: Vec<ConnectInfo> =
         split.input.into_iter().chain(split.output).collect();
+    let ports_before =
+        GroupPortMaps::of_inner_group(document.scenery(), from_group_id, to_group_id)?;
 
     // Tear down anything the move would otherwise lose, before the nodes are removed from `from_group_id`
     // (this inspects what's currently mapped/connected there). What's captured here can only be
@@ -115,16 +118,23 @@ pub fn relocate_nodes_in_document(
             .with_group_node_mut(to_group_id, |g| connect_from_info(g, conn))??;
     }
 
-    let preserved = reconnect_moved_node_connections(
+    let mut preserved = reconnect_moved_node_connections(
         document.scenery_mut(),
         from_group_id,
         to_group_id,
         pending,
     )?;
+    let group_handing_on_ports = match &ports_before {
+        Some(before) => {
+            keep_names_of_handed_on_ports(document.scenery_mut(), before, &mut preserved)?
+        }
+        None => None,
+    };
 
     Ok(RelocationOutcome {
         removed_connections,
         preserved,
+        group_handing_on_ports,
     })
 }
 
@@ -270,18 +280,14 @@ pub struct CutRelocationOutcome {
 ///
 /// # Errors
 ///
-/// Returns an error if either group id doesn't resolve, a moved node's uuid can't be found, a
-/// severing / connection step fails, or the relocation would place a `NodeReference` inside its own
-/// target group (or a group nested within it) - see
-/// [`validate_relocated_references`].
+/// Returns an error if either group id doesn't resolve, a moved node's uuid can't be found, or a
+/// severing / connection step fails.
 pub fn relocate_nodes_severing_external_links(
     document: &mut OpmDocument,
     from_group_id: Uuid,
     to_group_id: Uuid,
     node_ids: &[Uuid],
 ) -> OpmResult<CutRelocationOutcome> {
-    validate_relocated_references(document.scenery(), node_ids, to_group_id)?;
-
     let SeveredLinksOutcome {
         removed_connections,
         cascades,

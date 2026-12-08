@@ -8,11 +8,10 @@ use uom::si::length::millimeter;
 use uuid::Uuid;
 
 use crate::{
-    core_optics::NodeAttrExt,
     error::{OpmResult, OpossumError},
     light::Rays,
     millimeter,
-    nodes::OpticGraph,
+    nodes::NodeGroup,
     prelude::Proptype,
     types::Vector3Schema,
 };
@@ -181,23 +180,30 @@ impl GhostFocusHistory {
         }
     }
 
-    /// Returns the report string for the critical ray origin in the ghost focus analysis
+    /// Returns where the light of this history came from, as the report of a critical fluence
+    /// names it, e.g. `source 'laser', bounce 1 at node 'Amp 3 / disk A'`: each node by its path in
+    /// the groups of the scenery ([`NodeGroup::node_path`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `scenery` - the analyzed scenery, whose nodes are named, also those in nested groups.
     #[must_use]
-    pub fn rays_origin_report_str(&self, graph: &OpticGraph) -> String {
-        let mut report_str = String::new();
+    pub fn rays_origin_report_str(&self, scenery: &NodeGroup) -> String {
+        let mut origins = Vec::new();
         for (bounce, rays_correlation) in self.ray_node_correlation.iter().enumerate() {
             for rays_origin in rays_correlation.values() {
-                if let Some(node_uuid) = rays_origin.node_origin {
-                    if bounce != 0 {
-                        report_str += format!("bounce {bounce} at node '").as_str();
-                    }
-                    if let Ok(opt_ref) = graph.node(node_uuid) {
-                        report_str += format!("{}', ", opt_ref.name()).as_str();
-                    }
+                if let Some(node_uuid) = rays_origin.node_origin
+                    && let Ok(name) = scenery.node_path(node_uuid)
+                {
+                    origins.push(if bounce == 0 {
+                        format!("source '{name}'")
+                    } else {
+                        format!("bounce {bounce} at node '{name}'")
+                    });
                 }
             }
         }
-        report_str
+        origins.join(", ")
     }
 }
 impl From<GhostFocusHistory> for Proptype {
@@ -681,7 +687,7 @@ mod test {
 
         let mut hist = GhostFocusHistory::default();
 
-        // Bounce 0 (primary): should NOT have "bounce 0 at node" prefix
+        // Bounce 0 (primary): the source of the light, not a bounce
         let mut corr0 = RaysNodeCorrelation::default();
         corr0.insert(Uuid::new_v4(), &RaysOrigin::new(None, Some(n1)));
         hist.ray_node_correlation.push(corr0);
@@ -691,15 +697,10 @@ mod test {
         corr1.insert(Uuid::new_v4(), &RaysOrigin::new(None, Some(n2)));
         hist.ray_node_correlation.push(corr1);
 
-        let report_str = hist.rays_origin_report_str(group.graph());
-
-        // Verify bounce 0 output formatting
-        assert!(report_str.contains("NodePrimary', "));
-        assert!(!report_str.contains("bounce 0 at node"));
-
-        // Verify bounce 1 output formatting
-        assert!(report_str.contains("bounce 1 at node 'NodeGhost', "));
-
+        assert_eq!(
+            hist.rays_origin_report_str(&group),
+            "source 'NodePrimary', bounce 1 at node 'NodeGhost'"
+        );
         Ok(())
     }
 }

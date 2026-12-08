@@ -1,7 +1,10 @@
 use crate::{
     analyzers::{
-        GhostFocusConfig, RayTraceConfig, energy::AnalysisEnergy, ghostfocus::AnalysisGhostFocus,
-        propagation_strategy::MissedSurfaceStrategy, raytrace::AnalysisRayTrace,
+        GhostFocusConfig, RayTraceConfig,
+        energy::{AnalysisEnergy, EnergyConfig},
+        ghostfocus::AnalysisGhostFocus,
+        propagation_strategy::MissedSurfaceStrategy,
+        raytrace::AnalysisRayTrace,
     },
     coatings::CoatingConstantR,
     core_optics::{
@@ -427,7 +430,16 @@ impl AnalysisGhostFocus for ParabolicMirror {
         Ok(out_light_rays)
     }
 }
-impl AnalysisEnergy for ParabolicMirror {}
+impl AnalysisEnergy for ParabolicMirror {
+    /// A mirror sends on what its coating reflects.
+    fn analyze(
+        &mut self,
+        incoming_data: LightResult,
+        config: &EnergyConfig,
+    ) -> OpmResult<LightResult> {
+        self.reflect_incoming_energy(incoming_data, config)
+    }
+}
 impl AnalysisRayTrace for ParabolicMirror {
     fn analyze(
         &mut self,
@@ -499,6 +511,7 @@ mod test {
         nodes::{
             ParabolicMirror,
             test_helper::helper::{
+                test_critical_fluence_is_incident, test_energy_analysis_reflects_by_coating,
                 test_optic_shape_absent_in_file, test_reflections_beyond_optic_shape_are_lost,
                 test_reflects_completely, test_weak_reflections_are_warned_about,
             },
@@ -1059,6 +1072,14 @@ mod test {
         Ok(())
     }
 
+    #[test]
+    fn energy_analysis_reflects_by_coating() -> OpmResult<()> {
+        test_energy_analysis_reflects_by_coating::<ParabolicMirror>()
+    }
+    #[test]
+    fn critical_fluence_is_incident() -> OpmResult<()> {
+        test_critical_fluence_is_incident(|| Ok(ParabolicMirror::default()))
+    }
     #[test]
     fn analysis_energy_no_input() -> OpmResult<()> {
         let mut node = ParabolicMirror::default();

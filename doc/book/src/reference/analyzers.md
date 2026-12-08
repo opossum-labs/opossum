@@ -29,9 +29,12 @@ The following analyzers are implemented:
 
     This is the simplest analyzer. It just calculates the energy spectrum while passing through the optical system. Filter
     nodes attenuate the spectrum while beam splitter nodes divide the energy spectrum in two arms according to the splitting
-    config. On the other hand, many other nodes such as lenses or gratings do not influence the data during the pass. Hence,
-    this analyzer gives you rather limited information about an optical system. The advantage on the other side is that this
-    analyzer is really fast. The energy analyzer has no further configuration parameters.
+    config. Mirrors and gratings pass on the share their coating reflects, wavelength by wavelength at normal incidence, since
+    an energy analysis knows no angles. Lenses, cylindric lenses and wedges lose at each of their two surfaces what its
+    coating reflects in the same way, between the ambient medium and their material; the absorption of the material is not
+    applied yet. Other nodes, such as detectors, do not influence the data during the pass. Hence, this analyzer gives you
+    rather limited information about an optical system. The advantage on the other side is that this analyzer is really
+    fast. The energy analyzer has no further configuration parameters.
 
     The analyzer is also used to configure the properties of source ports. For the energy analyzer, the source port
     configuration provides the `Energy type`, `Wavelength`, `Energy`, and `Resolution` options.
@@ -78,6 +81,20 @@ The following analyzers are implemented:
     particularly important for high-energy laser systems, where even a small reflected fraction of the laser energy can correspond
     to several joules and may affect optical components and the overall system.If the `Max bounces` parameter is set to zero, no reflections are considered. However, this mode can still be useful because it allows analyzing the fluence of the primary beam (the main laser beam) on all optical surfaces and, for example, ensures that they all remain within safe limits.
 
+
+    A critical fluence is the fluence of the light arriving at a surface, weighed against the LIDT of the surface (see
+    [Surfaces](nodes.md#surfaces)): a mirror or a grating is at risk from the light it receives, whatever share its coating
+    reflects.
+
+    The report shows the paths of the rays in a global ray propagation plot, colored by the number of reflections, and for each critical
+    fluence the paths that lead to it. These plots show the setup from above, projected onto the xz plane. A reflection without energy,
+    such as that of an ideal antireflective coating, is not followed and does not show in the plots. Each critical fluence also names its
+    origin: the source and every reflection on the way, e.g. `source 'laser', bounce 1 at node 'lens'`. A component inside a group is
+    named by its path through the groups, e.g. `Amps / Amp 3 / disk A`, both in the title of a critical fluence and in its origin, so
+    components of the same name in different groups are told apart.
+
+    A ghost runs back the way its light came. A component that light passes twice, once more through a [reference](nodes/reference_node.md),
+    keeps the ghosts of both passages apart: each runs back along its own way.
 
     Additionally, it provides a `Fluence Estimator` option, which allows selecting the fluence estimator used for the analysis.
     With `Voronoi`, the default, the maps on the surfaces follow the ray tubes the source spans (see

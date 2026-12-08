@@ -30,7 +30,7 @@ use crate::{
     },
     nodes::{
         NodeRegistration,
-        node_group::optic_graph::delta::{GraphDelta, RemovedPortMapping},
+        node_group::optic_graph::delta::{GraphDeletionDelta, GraphDelta, RemovedPortMapping},
     },
     properties::{Properties, Proptype},
     reporting::{
@@ -182,14 +182,36 @@ impl NodeGroup {
         Ok((uuid, delta))
     }
 
-    /// Delete a node from the graph.
+    /// Delete a node from the graph, along with the connections and port mappings left at ports that are
+    /// lost with it.
     ///
     /// # Errors
     /// Returns an error if the node does not exist or the graph is inverted.
     pub fn delete_node(&mut self, node_id: Uuid) -> OpmResult<GraphDelta> {
         let group_id = self.node_attr().uuid();
-        let deletion_delta = self.graph.delete_node_with_delta(node_id, group_id)?;
+        let mut deletion_delta = self.graph.delete_node_with_delta(node_id, group_id)?;
+        self.graph
+            .remove_links_at_lost_ports(group_id, &mut deletion_delta)?;
         Ok(GraphDelta::NodeDeleted(deletion_delta))
+    }
+
+    /// Removes the connections and port mappings left at ports that no longer exist, in this group and
+    /// all nested ones.
+    ///
+    /// Whoever takes a port away from a group calls this on the root afterwards: the references to the
+    /// group lose the port as well, wherever they are.
+    ///
+    /// # Returns
+    /// The removed connections and port mappings, each mapping after those it depended on; no nodes.
+    ///
+    /// # Errors
+    /// Returns an error if a reference cannot be brought up to date.
+    pub fn remove_links_at_lost_ports(&mut self) -> OpmResult<GraphDeletionDelta> {
+        let group_id = self.node_attr().uuid();
+        let mut removed = GraphDeletionDelta::default();
+        self.graph
+            .remove_links_at_lost_ports(group_id, &mut removed)?;
+        Ok(removed)
     }
 
     /// Remove a single node from the graph without cascading to reference nodes.
@@ -259,24 +281,196 @@ impl NodeGroup {
         result
     }
 
-    /// Returns the hierarchy of nodes starting from `node_id` bottom-up to the root group.
+    /// Returns the hierarchy of `node_id`: the node itself, then every group enclosing it, up to
+    /// this group, each with its name.
+    ///
+    /// It only borrows the nodes it walks past, so checks that ask it about many nodes on every
+    /// edit stay cheap.
+    ///
+    /// # Arguments
+    ///
+    /// * `node_id` - the uuid of the node whose hierarchy is wanted.
+    ///
+    /// # Returns
+    ///
+    /// The `(uuid, name)` pairs from `node_id` up to this group; only this group if `node_id` names it.
     ///
     /// # Errors
-    /// Returns an error if node resolution fails.
+    ///
+    /// Returns [`OpossumError::OpticScenery`] if `node_id` is neither this group nor a node inside it.
     pub fn get_node_hierarchy_bottom_up(&self, node_id: Uuid) -> OpmResult<Vec<(Uuid, String)>> {
-        let mut group_hierarchy = Vec::<(Uuid, String)>::new();
-        self.with_node_attr(node_id, |node_attr| {
-            group_hierarchy.push((node_id, node_attr.name().to_string()));
-        })?;
+        self.find_node_hierarchy(node_id).ok_or_else(|| {
+            OpossumError::OpticScenery(format!(
+                "node with id {node_id} is not part of group '{}'",
+                self.node_attr().name()
+            ))
+        })
+    }
 
-        if self.node_attr().uuid() != node_id {
-            let parent_id = self.node_recursive(node_id)?.1;
-            let group_vec = self.get_node_hierarchy_bottom_up(parent_id).map_err(|e| {
-                OpossumError::OpticGroup(format!("Error getting node hierarchy: {e}"))
-            })?;
-            group_hierarchy.extend(group_vec);
+    /// Recursive worker behind [`get_node_hierarchy_bottom_up`](Self::get_node_hierarchy_bottom_up):
+    /// the same hierarchy, or `None` if `node_id` is not part of this group.
+    fn find_node_hierarchy(&self, node_id: Uuid) -> Option<Vec<(Uuid, String)>> {
+        let mut hierarchy = if self.node_attr().uuid() == node_id {
+            Vec::new()
+        } else {
+            self.graph.nodes().into_iter().find_map(|node| {
+                node.as_any().downcast_ref::<Self>().map_or_else(
+                    || {
+                        (node.uuid() == node_id)
+                            .then(|| vec![(node_id, node.node_attr().name().to_string())])
+                    },
+                    |group| group.find_node_hierarchy(node_id),
+                )
+            })?
+        };
+        hierarchy.push((self.node_attr().uuid(), self.node_attr().name().to_string()));
+        Some(hierarchy)
+    }
+
+    /// Returns the name of the node `node_id` behind the names of the groups around it, top-down
+    /// and joined by ` / `, e.g. `Amps / Amp 3 / disk A`; the name of this group is left out.
+    ///
+    /// A report names a node this way, since nodes in different groups may share a name.
+    ///
+    /// # Arguments
+    ///
+    /// * `node_id` - the node: a node in this group, however deep.
+    ///
+    /// # Returns
+    ///
+    /// The path of the node; its bare name for a node of this group, empty for this group itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OpossumError::OpticScenery`] if neither this group nor a group in it holds the
+    /// node.
+    pub fn node_path(&self, node_id: Uuid) -> OpmResult<String> {
+        let hierarchy = self.get_node_hierarchy_bottom_up(node_id)?;
+        let names = hierarchy
+            .iter()
+            .rev()
+            .skip(1)
+            .map(|(_, name)| name.as_str())
+            .collect::<Vec<_>>();
+        Ok(names.join(" / "))
+    }
+
+    /// Checks that a reference to `target_id` may live in the group `home_group_id`.
+    ///
+    /// A reference reaches only the nodes of its own group and of the groups nested in it, so the
+    /// target must lie inside the home group; and the home group must not be the target or lie
+    /// inside it, or the target would contain its own reference. Creating, moving and saving a
+    /// reference all ask this one question, so the rule and its messages live here.
+    ///
+    /// # Arguments
+    ///
+    /// * `target_id` - the uuid of the node the reference refers to.
+    /// * `home_group_id` - the uuid of the group that holds, or is to hold, the reference.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OpossumError::OpticGroup`] if the home group is the target or lies inside it, or if
+    /// the target does not lie inside the home group; [`OpossumError::OpticScenery`] if either uuid
+    /// is not part of this group.
+    pub fn check_reference_placement(&self, target_id: Uuid, home_group_id: Uuid) -> OpmResult<()> {
+        self.reference_placement_problem(target_id, home_group_id)?
+            .map_or(Ok(()), |problem| Err(OpossumError::OpticGroup(problem)))
+    }
+
+    /// Worker behind [`check_reference_placement`](Self::check_reference_placement): what is wrong
+    /// with a reference to `target_id` in `home_group_id`, as plain text, or `None` if nothing is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OpossumError::OpticScenery`] if either uuid is not part of this group.
+    fn reference_placement_problem(
+        &self,
+        target_id: Uuid,
+        home_group_id: Uuid,
+    ) -> OpmResult<Option<String>> {
+        let home = self.get_node_hierarchy_bottom_up(home_group_id)?;
+        let target = self.get_node_hierarchy_bottom_up(target_id)?;
+        if home.iter().any(|(id, _)| *id == target_id) {
+            return Ok(Some(format!(
+                "a reference to '{}' cannot be placed in '{}', which is that node itself or lies inside it",
+                hierarchy_path(&target),
+                hierarchy_path(&home)
+            )));
         }
-        Ok(group_hierarchy)
+        if !target.iter().any(|(id, _)| *id == home_group_id) {
+            return Ok(Some(format!(
+                "a reference in '{}' cannot reach '{}': a reference only reaches nodes in its own group and in the groups nested inside it",
+                hierarchy_path(&home),
+                hierarchy_path(&target)
+            )));
+        }
+        Ok(None)
+    }
+
+    /// Returns every reference in this group's tree that cannot reach the node it refers to,
+    /// together with what is wrong with it.
+    ///
+    /// A reference is listed if its target lies outside the group holding it, if that group lies
+    /// inside its target (see [`check_reference_placement`](Self::check_reference_placement)), or if
+    /// its target is not part of the model at all. The editor compares this list before and after
+    /// an operation, so the operation can be refused if it adds to it.
+    ///
+    /// # Returns
+    ///
+    /// `(reference uuid, problem)` pairs, depth first in the order the nodes were added; empty if
+    /// every reference can reach its target.
+    #[must_use]
+    pub fn unresolvable_references(&self) -> Vec<(Uuid, String)> {
+        let mut unresolvable = Vec::new();
+        self.collect_unresolvable_references(self, &mut unresolvable);
+        unresolvable
+    }
+
+    /// Recursive worker behind [`unresolvable_references`](Self::unresolvable_references): checks
+    /// the references directly in this group against the whole model `root`, then descends.
+    fn collect_unresolvable_references(&self, root: &Self, unresolvable: &mut Vec<(Uuid, String)>) {
+        let home_group_id = self.node_attr().uuid();
+        for node in self.graph.nodes() {
+            if let Some(target_id) = node.referenced_node_id() {
+                let problem = root
+                    .reference_placement_problem(target_id, home_group_id)
+                    .unwrap_or_else(|_| {
+                        Some(format!(
+                            "the node it refers to (id {target_id}) is not part of the model"
+                        ))
+                    });
+                if let Some(problem) = problem {
+                    unresolvable.push((node.uuid(), format!("'{}': {problem}", node.name())));
+                }
+            }
+            if let Some(group) = node.as_any().downcast_ref::<Self>() {
+                group.collect_unresolvable_references(root, unresolvable);
+            }
+        }
+    }
+
+    /// Checks that every reference in this group's tree can reach the node it refers to.
+    ///
+    /// Saving a model and analyzing it call this, so a model with a reference that cannot be
+    /// resolved is refused before it is written or placed, not halfway through an analysis.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OpossumError::OpticGroup`] naming every such reference and what is wrong with it
+    /// (see [`unresolvable_references`](Self::unresolvable_references)).
+    pub fn validate_references(&self) -> OpmResult<()> {
+        let unresolvable = self.unresolvable_references();
+        if unresolvable.is_empty() {
+            return Ok(());
+        }
+        let list = unresolvable
+            .iter()
+            .map(|(_, problem)| problem.as_str())
+            .collect::<Vec<_>>()
+            .join("\n  - ");
+        Err(OpossumError::OpticGroup(format!(
+            "the model contains references that cannot reach the node they refer to:\n  - {list}"
+        )))
     }
 
     fn store_node_uuid_in_rays_bundle(&mut self, node_id: Uuid) -> OpmResult<()> {
@@ -1088,6 +1282,18 @@ impl JsonSchema for NodeGroup {
         DeserializedNode::json_schema(generator)
     }
 }
+
+/// Writes a hierarchy from [`NodeGroup::get_node_hierarchy_bottom_up`] as a path from the outermost
+/// group down to the node, e.g. `scenery > telescope > lens 1`, so a message can say where a node sits.
+fn hierarchy_path(hierarchy: &[(Uuid, String)]) -> String {
+    hierarchy
+        .iter()
+        .rev()
+        .map(|(_, name)| name.as_str())
+        .collect::<Vec<_>>()
+        .join(" > ")
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -1102,7 +1308,7 @@ mod test {
         joule,
         light::{LightResult, Ray, Rays},
         millimeter, nanometer,
-        nodes::{Dummy, EnergyMeter, SourcePort, test_helper::helper::*},
+        nodes::{Dummy, EnergyMeter, NodeReference, SourcePort, test_helper::helper::*},
         prelude::RayDataSource,
         utils::geom_transformation::Isometry,
     };
@@ -1118,6 +1324,47 @@ mod test {
         assert!(!outer.needs_ray_tubes());
         outer.add_node(inner)?;
         assert!(outer.needs_ray_tubes());
+        Ok(())
+    }
+    /// The hierarchy of a node is the node and every group around it, bottom-up to the root, found
+    /// by uuid also behind a group holding a node of the same name; the root alone for the root.
+    #[test]
+    fn the_hierarchy_of_a_node_names_every_group_around_it() -> OpmResult<()> {
+        let mut inner = NodeGroup::new("inner");
+        let leaf = inner.add_node(Dummy::new("leaf"))?;
+        let mut outer = NodeGroup::new("outer");
+        let inner = outer.add_node(inner)?;
+        let mut other = NodeGroup::new("other");
+        other.add_node(Dummy::new("leaf"))?;
+        let mut root = NodeGroup::new("root");
+        let top = root.add_node(Dummy::new("top"))?;
+        root.add_node(other)?;
+        let outer = root.add_node(outer)?;
+        let root_id = root.node_attr().uuid();
+        let named = |hierarchy: &[(Uuid, &str)]| {
+            hierarchy
+                .iter()
+                .map(|(uuid, name)| (*uuid, (*name).to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            root.get_node_hierarchy_bottom_up(leaf)?,
+            named(&[
+                (leaf, "leaf"),
+                (inner, "inner"),
+                (outer, "outer"),
+                (root_id, "root")
+            ])
+        );
+        assert_eq!(
+            root.get_node_hierarchy_bottom_up(top)?,
+            named(&[(top, "top"), (root_id, "root")])
+        );
+        assert_eq!(
+            root.get_node_hierarchy_bottom_up(root_id)?,
+            named(&[(root_id, "root")])
+        );
+        assert!(root.get_node_hierarchy_bottom_up(Uuid::new_v4()).is_err());
         Ok(())
     }
     /// The schema of a group describes what a group writes: every field it writes is in the
@@ -1381,6 +1628,29 @@ mod test {
         Ok(())
     }
 
+    /// Regression test for a deletion that orphans several connections at once: removing one moves
+    /// the last one to its index, so the next one was missed.
+    #[test]
+    fn delete_mapped_node_cleans_up_all_outer_connections() -> OpmResult<()> {
+        let mut outer_group = NodeGroup::new("outer_group");
+        let mut inner_group = NodeGroup::new("inner_group");
+        let n_inside = inner_group.add_node(Dummy::new("inside_node"))?;
+        inner_group.map_input_port(n_inside, "input_1", "ext_in")?;
+        inner_group.map_output_port(n_inside, "output_1", "ext_out")?;
+        let inner_id = outer_group.add_node(inner_group)?;
+        let n_before = outer_group.add_node(Dummy::new("before"))?;
+        let n_after = outer_group.add_node(Dummy::new("after"))?;
+        outer_group.connect_nodes(n_before, "output_1", inner_id, "ext_in", Length::zero())?;
+        outer_group.connect_nodes(inner_id, "ext_out", n_after, "input_1", Length::zero())?;
+
+        let delta = outer_group.delete_node(n_inside)?;
+        assert_eq!(outer_group.connections().len(), 0);
+
+        outer_group.apply_undo(&delta)?;
+        assert_eq!(outer_group.connections().len(), 2);
+        Ok(())
+    }
+
     #[test]
     fn delete_mapped_node_cleans_up_nested_outer_connections() -> OpmResult<()> {
         let mut top_group = NodeGroup::new("top_group");
@@ -1434,6 +1704,206 @@ mod test {
         assert_eq!(top_group.parent_group_id_or_self(inner_id)?, top_id);
         assert_eq!(top_group.parent_group_id_or_self(n_inside)?, inner_id);
         assert!(top_group.parent_group_id_or_self(Uuid::new_v4()).is_err());
+        Ok(())
+    }
+
+    /// The hierarchy runs from the node itself up to the root, each entry with its name, however
+    /// deep the node sits; the root reports only itself, and an unknown uuid is an error.
+    #[test]
+    fn get_node_hierarchy_bottom_up() -> OpmResult<()> {
+        let mut top_group = NodeGroup::new("top_group");
+        let top_id = top_group.node_attr().uuid();
+        let mut deep_group = NodeGroup::new("deep_group");
+        let n_deep = deep_group.add_node(Dummy::new("deep_node"))?;
+        let mut inner_group = NodeGroup::new("inner_group");
+        let deep_id = inner_group.add_node(deep_group)?;
+        let n_inside = inner_group.add_node(Dummy::new("inside_node"))?;
+        let inner_id = top_group.add_node(inner_group)?;
+        let n_top = top_group.add_node(Dummy::new("top_node"))?;
+
+        let entry = |id: Uuid, name: &str| (id, name.to_string());
+        assert_eq!(
+            top_group.get_node_hierarchy_bottom_up(n_deep)?,
+            vec![
+                entry(n_deep, "deep_node"),
+                entry(deep_id, "deep_group"),
+                entry(inner_id, "inner_group"),
+                entry(top_id, "top_group"),
+            ]
+        );
+        assert_eq!(
+            top_group.get_node_hierarchy_bottom_up(n_inside)?,
+            vec![
+                entry(n_inside, "inside_node"),
+                entry(inner_id, "inner_group"),
+                entry(top_id, "top_group"),
+            ]
+        );
+        assert_eq!(
+            top_group.get_node_hierarchy_bottom_up(inner_id)?,
+            vec![entry(inner_id, "inner_group"), entry(top_id, "top_group")]
+        );
+        assert_eq!(
+            top_group.get_node_hierarchy_bottom_up(n_top)?,
+            vec![entry(n_top, "top_node"), entry(top_id, "top_group")]
+        );
+        assert_eq!(
+            top_group.get_node_hierarchy_bottom_up(top_id)?,
+            vec![entry(top_id, "top_group")]
+        );
+        assert!(
+            top_group
+                .get_node_hierarchy_bottom_up(Uuid::new_v4())
+                .is_err()
+        );
+        Ok(())
+    }
+
+    /// A reference may sit in the group of its target or in any group enclosing it, since the
+    /// target lies inside its home group either way; a reference to a group may sit next to it.
+    #[test]
+    fn check_reference_placement_allows_a_target_inside_the_home_group() -> OpmResult<()> {
+        let mut top_group = NodeGroup::new("top_group");
+        let top_id = top_group.node_attr().uuid();
+        let mut inner_group = NodeGroup::new("inner_group");
+        let n_inside = inner_group.add_node(Dummy::new("inside_node"))?;
+        let inner_id = top_group.add_node(inner_group)?;
+        let n_top = top_group.add_node(Dummy::new("top_node"))?;
+
+        top_group.check_reference_placement(n_top, top_id)?;
+        top_group.check_reference_placement(n_inside, inner_id)?;
+        top_group.check_reference_placement(n_inside, top_id)?;
+        top_group.check_reference_placement(inner_id, top_id)?;
+        Ok(())
+    }
+
+    /// A reference cannot reach a target in a sibling group, nor one in a group enclosing its own.
+    #[test]
+    fn check_reference_placement_rejects_a_target_outside_the_home_group() -> OpmResult<()> {
+        let mut top_group = NodeGroup::new("top_group");
+        let mut group_a = NodeGroup::new("group_a");
+        let n_a = group_a.add_node(Dummy::new("node_a"))?;
+        top_group.add_node(group_a)?;
+        let b_id = top_group.add_node(NodeGroup::new("group_b"))?;
+        let n_top = top_group.add_node(Dummy::new("top_node"))?;
+
+        for target in [n_a, n_top] {
+            let error = top_group
+                .check_reference_placement(target, b_id)
+                .unwrap_err();
+            assert!(error.to_string().contains("cannot reach"), "{error}");
+        }
+        let error = top_group.check_reference_placement(n_a, b_id).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("'top_group > group_b' cannot reach 'top_group > group_a > node_a'"),
+            "the message names both places from the outermost group down: {error}"
+        );
+        Ok(())
+    }
+
+    /// A reference to a group cannot sit in that group or in a group nested in it: the group would
+    /// contain its own reference.
+    #[test]
+    fn check_reference_placement_rejects_a_home_inside_the_target() -> OpmResult<()> {
+        let mut top_group = NodeGroup::new("top_group");
+        let mut outer = NodeGroup::new("outer");
+        let nested_id = outer.add_node(NodeGroup::new("nested"))?;
+        let outer_id = top_group.add_node(outer)?;
+
+        for home in [outer_id, nested_id] {
+            let error = top_group
+                .check_reference_placement(outer_id, home)
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("itself or lies inside it"),
+                "{error}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A uuid that is not part of the group is an error, never a silent pass.
+    #[test]
+    fn check_reference_placement_rejects_unknown_nodes() -> OpmResult<()> {
+        let mut top_group = NodeGroup::new("top_group");
+        let top_id = top_group.node_attr().uuid();
+        let n_top = top_group.add_node(Dummy::new("top_node"))?;
+
+        assert!(
+            top_group
+                .check_reference_placement(Uuid::new_v4(), top_id)
+                .is_err()
+        );
+        assert!(
+            top_group
+                .check_reference_placement(n_top, Uuid::new_v4())
+                .is_err()
+        );
+        Ok(())
+    }
+
+    /// A reference to a node that was never added to the model.
+    fn reference_to_nowhere() -> OpmResult<NodeReference> {
+        NodeReference::from_node(&OpticRef::new(Box::new(Dummy::new("nowhere"))))
+    }
+
+    /// Every reference that cannot reach its target is listed, however deep it sits, in the order
+    /// the nodes were added; a reference in its target's group or above it is not.
+    #[test]
+    fn unresolvable_references_lists_those_that_cannot_reach_their_target() -> OpmResult<()> {
+        let mut top_group = NodeGroup::new("top_group");
+        let n_top = top_group.add_node(Dummy::new("top_node"))?;
+        let top_node = top_group.node(n_top)?;
+        let mut group_a = NodeGroup::new("group_a");
+        let n_a = group_a.add_node(Dummy::new("node_a"))?;
+        let node_a = group_a.node(n_a)?;
+        group_a.add_node(NodeReference::from_node(&node_a)?)?;
+        let mut group_b = NodeGroup::new("group_b");
+        let sideways = group_b.add_node(NodeReference::from_node(&node_a)?)?;
+        let upward = group_b.add_node(NodeReference::from_node(&top_node)?)?;
+        top_group.add_node(group_a)?;
+        top_group.add_node(group_b)?;
+        top_group.add_node(NodeReference::from_node(&node_a)?)?;
+        let dangling = top_group.add_node(reference_to_nowhere()?)?;
+
+        let listed: Vec<Uuid> = top_group
+            .unresolvable_references()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(listed, vec![sideways, upward, dangling]);
+        Ok(())
+    }
+
+    /// A model whose references all resolve passes; otherwise the error names each reference that
+    /// cannot reach its target and says why.
+    #[test]
+    fn validate_references_names_every_reference_that_cannot_reach_its_target() -> OpmResult<()> {
+        let mut top_group = NodeGroup::new("top_group");
+        let mut group_a = NodeGroup::new("group_a");
+        let n_a = group_a.add_node(Dummy::new("node_a"))?;
+        let node_a = group_a.node(n_a)?;
+        top_group.add_node(group_a)?;
+        top_group.add_node(NodeReference::from_node(&node_a)?)?;
+        top_group.validate_references()?;
+
+        let mut group_b = NodeGroup::new("group_b");
+        group_b.add_node(NodeReference::from_node(&node_a)?)?;
+        top_group.add_node(group_b)?;
+        top_group.add_node(reference_to_nowhere()?)?;
+        let message = top_group.validate_references().unwrap_err().to_string();
+        assert!(
+            message.contains(
+                "'ref (node_a)': a reference in 'top_group > group_b' cannot reach 'top_group > group_a > node_a'"
+            ),
+            "{message}"
+        );
+        assert!(
+            message.contains("'ref (nowhere)': the node it refers to"),
+            "{message}"
+        );
         Ok(())
     }
 }

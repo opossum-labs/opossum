@@ -178,8 +178,7 @@ impl AnalysisGhostFocus for ParaxialSurface {
             &lens,
             &mut rays_bundle,
             config,
-            false,
-            ReflectedPart::Main,
+            ReflectedPart::Ghost,
         )?;
         let mut out_light_rays = LightRays::default();
         out_light_rays.insert(out_port.clone(), rays_bundle);
@@ -210,7 +209,6 @@ impl AnalysisRayTrace for ParaxialSurface {
             &lens,
             &mut rays_bundle,
             config,
-            false,
             ReflectedPart::Ghost,
         )?;
         let mut light_result = LightResult::default();
@@ -373,6 +371,39 @@ mod test {
         for (ray, deflected) in rays.iter().zip([true, false]) {
             assert_eq!(ray.direction() != Vector3::z(), deflected);
         }
+        Ok(())
+    }
+    /// A ray passing an ideal lens in a ghost focus analysis keeps the path it took before, so the
+    /// report can draw it.
+    #[test]
+    fn a_passing_ray_keeps_its_path_in_a_ghost_focus_analysis() -> OpmResult<()> {
+        let mut node = placed_at_origin::<ParaxialSurface>()?;
+        let before = [millimeter!(0.0, 1.0, -30.0), millimeter!(0.0, 1.0, -20.0)];
+        let mut ray = Ray::new_collimated(
+            millimeter!(0.0, 1.0, -10.0),
+            nanometer!(1000.0),
+            joule!(1.0),
+        )?;
+        for position in before {
+            ray.add_to_pos_hist(position);
+        }
+        let output = AnalysisGhostFocus::analyze(
+            &mut node,
+            LightRays::from([("input_1".into(), vec![Rays::from(ray)])]),
+            &GhostFocusConfig::default(),
+            &mut Vec::new(),
+            0,
+        )?;
+        let Some(ray) = output
+            .get("output_1")
+            .and_then(|bundles| bundles.first())
+            .and_then(|bundle| bundle.iter().next())
+        else {
+            panic!("expected the ray at the output port");
+        };
+        let path = ray.position_history_with_current();
+        let z = path.column(2).iter().copied().collect::<Vec<_>>();
+        assert_eq!(z, [-30.0, -20.0, -10.0, 0.0].map(|z| millimeter!(z)));
         Ok(())
     }
     #[test]

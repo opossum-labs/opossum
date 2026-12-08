@@ -3,7 +3,8 @@
 //! A tube is alive on a surface if all three of its corners arrived there. The map is drawn over
 //! the alive tubes only, so where a bore or an edge cut the light away, it stays dark. Each edge
 //! of the alive tubes that no alive tube continues gets a margin of half a tube height: the light
-//! ends somewhere inside the torn tube, halfway on average (see the handbook, "Fluence").
+//! ends somewhere inside the torn tube, halfway on average (see the handbook, "Fluence"). A sheet
+//! holds the light of one path only: light beside a lens and light through it arrive in two.
 use std::ops::Range;
 
 use log::warn;
@@ -69,6 +70,14 @@ impl<'a> ArrivedSheet<'a> {
     /// Returns the fluence the given corner shows, if it shows one.
     fn fluence(&self, vertex: VertexHandle<'_, RayVertex>) -> Option<Fluence> {
         self.fluences.get(vertex.index()).copied().flatten()
+    }
+    /// Returns the largest fluence a corner of this sheet shows, `None` if no corner shows one.
+    ///
+    /// No point this sheet draws lies above it, unless the sheet folds over itself (see
+    /// [`ArrivedSheet::folds`]): a tube is drawn linearly between the fluences of its corners, and
+    /// a margin carries those of its edge (see [`ArrivedSheet::for_each_triangle`]).
+    pub fn largest_corner_fluence(&self) -> Option<Fluence> {
+        self.fluences.iter().flatten().copied().reduce(Fluence::max)
     }
     /// Returns where the three corners of the given tube arrived, if all of them did and the tube
     /// spans an area (see [`spans`]).
@@ -214,7 +223,8 @@ impl<'a> ArrivedSheet<'a> {
         }
     }
     /// Returns whether the light of this sheet folds over itself on the surface, as it does at a
-    /// caustic: some of its alive tubes arrived turned over and others did not.
+    /// caustic: some of its alive tubes arrived turned over and others did not. The sheet holds
+    /// the light of one path only, so its rays crossed on the way rather than parting at a cut.
     ///
     /// A tube squashed to less than a billionth of its area at the source counts as neither: it
     /// lies flat, as at a line focus, and rounding decides which way it turns.

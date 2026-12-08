@@ -67,7 +67,7 @@ pub fn use_workspace_processor(
                 match action {
                     GraphsWorkspaceAction::LoadFromFile(path) => {
                         // 1. Abort any running optimization/simulation session first
-                        let _ = api::post_abort_optimization().await;
+                        // let _ = api::post_abort_optimization().await;
                         // A freshly loaded document's scenario ids have nothing to do with whatever
                         // was active before - the old selection would silently point at nothing, or
                         // worse, at an unrelated scenario the new document happens to reuse the id
@@ -114,7 +114,7 @@ pub fn use_workspace_processor(
                     }
                     GraphsWorkspaceAction::DeleteRootScenery => {
                         // 1. Abort any running optimization/simulation session first
-                        let _ = api::post_abort_optimization().await;
+                        // let _ = api::post_abort_optimization().await;
                         *crate::ACTIVE_PUMP_SCENARIO.write() = None;
                         crate::ACTIVE_SCENARIO_GAIN_MODELS.write().clear();
                         // A reset document is genuinely empty (`OpmDocument::default()`), so clearing
@@ -138,7 +138,7 @@ pub fn use_workspace_processor(
                     }
                     GraphsWorkspaceAction::ResetAndInitializeRootScenery { name } => {
                         // 1. Abort any running optimization/simulation session first
-                        let _ = api::post_abort_optimization().await;
+                        // let _ = api::post_abort_optimization().await;
                         process_reset_and_initialize_root_scenery(
                             workspace,
                             workspace_handlers,
@@ -336,6 +336,7 @@ pub fn use_workspace_processor(
                             )
                             .await;
                         }
+                        focus_graph_canvas(group_id).await;
                     }
                     GraphsWorkspaceAction::ConvertToGroup { nodes, graph_id } => {
                         process_convert_nodes_to_group(
@@ -1288,6 +1289,33 @@ async fn process_get_editor_area(ws_handler: WorkSpaceSignalHandlers, graph_id: 
     }
 }
 
+/// Gives the keyboard focus to the canvas of `graph_id` (the element `editor_<id>`) as soon as it is
+/// on screen, trying for up to 30 frames.
+///
+/// Opening a group hides the tab that held the focus; without this, Ctrl+C/X/V in the opened group
+/// would do nothing until the user clicks into it.
+///
+/// # Arguments
+///
+/// * `graph_id` - the graph whose canvas is to be focused.
+async fn focus_graph_canvas(graph_id: Uuid) {
+    let element_id = format!("editor_{}", graph_id.as_simple());
+    let js = format!(
+        r"
+        let tries = 0;
+        (function focusCanvas() {{
+            let el = document.getElementById('{element_id}');
+            if (el && el.offsetParent !== null) {{
+                el.focus({{ preventScroll: true }});
+            }} else if (++tries < 30) {{
+                requestAnimationFrame(focusCanvas);
+            }}
+        }})();
+        "
+    );
+    let _ = dioxus::document::eval(&js).await;
+}
+
 async fn process_jump_to_mapped_port(
     root_scenery_id: ReadSignal<Uuid>,
     workspace: ReadStore<GraphsWorkspaceState>,
@@ -1984,6 +2012,9 @@ async fn process_drop_nodes_into_group(
     match api::drop_nodes_into_group(nodes.clone(), from_group_id, drop_group_id).await {
         Ok(response) => {
             ws_handler.nodes.remove_nodes(nodes, from_group_id);
+            if let Some(note) = response.note {
+                OPOSSUM_UI_LOGS.write().add_log(&note);
+            }
             // A moved node's connection to a sibling left behind, or to an external node via a
             // pre-existing port mapping, is preserved rather than dropped - rerouted through a new
             // mapping on the destination group (or reconnected directly if the other endpoint already
