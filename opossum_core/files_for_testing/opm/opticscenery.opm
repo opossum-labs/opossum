@@ -1,10 +1,11 @@
+#![enable(implicit_some)]
 #![enable(unwrap_variant_newtypes)]
 (
     opm_file_version: 0,
     scenery: (
         node_type: "group",
         name: "OpticScenery demo",
-        uuid: "a5d77c49-c034-4d74-ab75-a3ec62a0629e",
+        uuid: "3198d40e-58f4-4aa3-95d7-33a497514a41",
         props: {
             "expand view": Bool(false),
         },
@@ -13,7 +14,7 @@
                 (
                     node_type: "dummy",
                     name: "dummy1",
-                    uuid: "b2c380cd-77cc-4e31-967b-fef4a6492db7",
+                    uuid: "20ff49aa-0ab6-4311-aee3-885027053176",
                     props: {
                         "optic shape": OpticShape(Open),
                         "surface": SurfaceConfig(
@@ -24,7 +25,7 @@
                 (
                     node_type: "dummy",
                     name: "dummy2",
-                    uuid: "64d1f55d-4b04-48cf-9d1c-42adc0e5a7c1",
+                    uuid: "25d7dc9d-abf2-4d92-91e7-e2f5fc2956b9",
                     props: {
                         "optic shape": OpticShape(Open),
                         "surface": SurfaceConfig(
@@ -35,9 +36,9 @@
             ],
             edges: [
                 (
-                    src_id: "b2c380cd-77cc-4e31-967b-fef4a6492db7",
+                    src_id: "20ff49aa-0ab6-4311-aee3-885027053176",
                     src_port: "output_1",
-                    target_id: "64d1f55d-4b04-48cf-9d1c-42adc0e5a7c1",
+                    target_id: "25d7dc9d-abf2-4d92-91e7-e2f5fc2956b9",
                     target_port: "input_1",
                     distance: 0.0,
                 ),
@@ -45,7 +46,7 @@
         ),
     ),
     analyzers: {
-        "4bc00574-5e0b-4f27-83c4-a3125c907d06": (
+        "8b6191e7-43f5-429d-acc1-ba052ff6e3f9": (
             analyzer_type: RayTrace(
                 min_energy_per_ray: 1e-12,
                 missed_surface_strategy: Stop,

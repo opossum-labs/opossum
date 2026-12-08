@@ -921,8 +921,7 @@ mod tests {
         assert_eq!(
             roundtripped, original,
             "loading and re-saving the fixture must reproduce it byte-for-byte; if this is an \
-             intentional schema change, regenerate the fixture with `cargo run -p opossum_core \
-             --example all_nodes_roundtrip_fixture` and re-check it in"
+             intentional schema change, regenerate the fixture with `cargo xtask fixtures` and re-check it in"
         );
         Ok(())
     }

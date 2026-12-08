@@ -46,6 +46,8 @@ enum Commands {
         #[arg(short, long)]
         output_dir: Option<PathBuf>,
     },
+    /// Regenerate `.opm` test fixtures in `opossum_core/files_for_testing/opm`
+    Fixtures,
 }
 
 fn main() -> Result<(), anyhow::Error> {
@@ -63,6 +65,7 @@ fn main() -> Result<(), anyhow::Error> {
             };
             task_examples(&target_dir)?;
         }
+        Commands::Fixtures => task_fixtures()?,
     }
     Ok(())
 }
@@ -115,6 +118,23 @@ fn task_examples(output_dir: &Path) -> Result<(), anyhow::Error> {
         "\n✨ Examples generation completed in '{}'",
         output_dir.display()
     );
+    Ok(())
+}
+
+/// Standalone task to regenerate `.opm` test fixtures in `opossum_core`
+fn task_fixtures() -> Result<(), anyhow::Error> {
+    let sh = Shell::new()?;
+    let root = project_root()?;
+    let _dir_guard = sh.push_dir(&root);
+
+    println!("\n🧪 Regenerating OPM test fixtures...");
+    cmd!(
+        sh,
+        "cargo test -p opossum_core --test fixtures -- --ignored"
+    )
+    .run()?;
+
+    println!("\n✨ Test fixtures updated in 'opossum_core/files_for_testing/opm'");
     Ok(())
 }
 
