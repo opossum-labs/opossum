@@ -21,7 +21,7 @@ const EXAMPLES: &[&str] = &[
     "tutorial_10_ghostfocus",
     "tutorial_11_amplifier_const_gain",
     "tutorial_12_amplifier_gaussian_pump_fluence",
-    "tutorial_13_position_distributions"
+    "tutorial_13_position_distributions",
 ];
 
 #[derive(Parser)]
@@ -268,10 +268,12 @@ fn task_bundle() -> Result<(), anyhow::Error> {
     // 8. Windows-specific: Compile final EXE Installer using Inno Setup
     #[cfg(target_os = "windows")]
     {
-        println!("\n🛠️ Running Inno Setup Compiler (ISCC) for EXE Installer...");
+        let version = get_workspace_version(&root)?;
+        let version_arg = format!("/DAppVersion={version}");
+        println!("\n🛠️ Running Inno Setup Compiler (ISCC) for EXE Installer (v{version})...");
         cmd!(
             sh,
-            "'C:\\Program Files\\Inno Setup 7\\ISCC.exe' .\\installer.iss"
+            "'C:\\Program Files\\Inno Setup 7\\ISCC.exe' {version_arg} .\\installer.iss"
         )
         .run()?;
     }
@@ -290,4 +292,49 @@ fn get_host_target_triple() -> Result<String, anyhow::Error> {
         }
     }
     Err(anyhow::anyhow!("Could not determine target triple"))
+}
+
+/// Reads the package version from `[workspace.package]` in the root `Cargo.toml`.
+fn get_workspace_version(workspace_root: &Path) -> Result<String, anyhow::Error> {
+    let cargo_toml_path = workspace_root.join("Cargo.toml");
+    let content = fs::read_to_string(&cargo_toml_path)?;
+
+    let mut in_workspace_package = false;
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+
+        // Skip comments and empty lines
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+
+        // Track TOML section headers
+        if line.starts_with('[') && line.ends_with(']') {
+            in_workspace_package = line == "[workspace.package]";
+            continue;
+        }
+
+        if in_workspace_package
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "version"
+        {
+            // Strip inline comments and surrounding quotes
+            let clean_value = value
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"');
+
+            if !clean_value.is_empty() {
+                return Ok(clean_value.to_string());
+            }
+        }
+    }
+
+    Err(anyhow::anyhow!(
+        "Could not find `version` under `[workspace.package]` in {}",
+        cargo_toml_path.display()
+    ))
 }

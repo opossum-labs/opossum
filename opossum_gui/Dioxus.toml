@@ -1,5 +1,5 @@
 [application]
-name = "opossum_gui"
+name = "Opossum"
 icon = "assets/favicon.ico" # Controls window & EXE resource directly
 
 [web.app]
