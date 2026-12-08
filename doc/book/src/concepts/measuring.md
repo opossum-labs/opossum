@@ -18,6 +18,8 @@ The ghost focus analysis is a repeated ray trace. The first pass runs forward li
 trace; the light the surfaces reflect then runs back, the light reflected once more runs forward
 again, and so on, up to the number of reflections the analyzer is given (`Max bounces`).
 
+![The same graph in three analyses: a spectrum, a bundle of rays, or rays sorted by their reflections flows along the edges](../images/measuring_light_on_edges.svg)
+
 ## Detectors read the light off
 
 A detector measures the light that reaches it and passes it on unchanged. It changes nothing for the
@@ -55,6 +57,8 @@ infinite unless it is set, so a surface is checked only once its LIDT is known (
 [Surfaces](../reference/nodes.md#surfaces)). With no reflections allowed (`Max bounces` = 0), the same
 check covers the main beam on every surface.
 
+![A ghost focuses onto a window: its fluence, taken on its own, rises above the LIDT of the window, the main beam stays below](../images/measuring_critical_fluence.svg)
+
 ## The wavefront
 
 A wavefront is a surface of constant optical phase; the rays run perpendicular to it. A collimated
@@ -75,8 +79,11 @@ Two of these measurements — the fluence on a fluence detector and the fluence 
 ghost focus analysis — share a difficulty. Fluence is energy per area, but a ray has no area: where
 it hits, it is a point carrying a share of the energy. Counting the energy of the rays within some
 area gives a fluence that depends on how large that area is chosen and on how many rays happen to
-fall into it. The fluence therefore has to be reconstructed from where the rays land and what they
-carry. How OPOSSUM does that, and how far the result can be trusted, is the subject of
+fall into it.
+
+![Rays hit a surface as points: counting their energy in a square gives a fluence that depends on the square](../images/measuring_fluence_needs_area.svg)
+
+The fluence therefore has to be reconstructed from where the rays land and what they carry. How OPOSSUM does that, and how far the result can be trusted, is the subject of
 [Fluence calculations](./fluence.md).
 
 ## Further reading

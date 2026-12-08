@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 365" width="1000" height="365" font-family="Arial, Helvetica, sans-serif">
+  <title>A ghost focuses onto a window: its fluence, taken on its own, rises above the LIDT of the window, the main beam stays below</title>
+
+  <defs>
+    <clipPath id="above-lidt">
+      <rect x="560" y="90" width="400" height="76"/>
+    </clipPath>
+  </defs>
+
+  <rect id="background" width="1000" height="365" fill="#FFFFFF"/>
+  <path d="M500 30 V355" fill="none" stroke="#DCE3EC" stroke-width="1.5"/>
+
+  <!-- titles -->
+  <g text-anchor="middle">
+    <text x="250" y="50" font-size="18" font-weight="700" fill="#00549F">A ghost on a window</text>
+    <text x="250" y="72" font-size="14" fill="#1F3F63">a reflection in the lens runs back and focuses there</text>
+    <text x="750" y="50" font-size="18" font-weight="700" fill="#00549F">Fluence on the window</text>
+    <text x="750" y="72" font-size="14" fill="#1F3F63">each bundle on its own, against the LIDT</text>
+  </g>
+
+  <!-- ===== the setup ===== -->
+  <rect x="120" y="110" width="10" height="140" fill="#CDE8F0" stroke="#00549F" stroke-width="1.5"/>
+
+  <!-- main beam -->
+  <path d="M30 150 H380 L470 170 V190 L380 210 H30 Z" fill="#6A5ACD" fill-opacity="0.15"/>
+  <path d="M30 150 H380 L470 170 M30 210 H380 L470 190" fill="none" stroke="#6A5ACD" stroke-width="2"/>
+  <path d="M260 150 L250 145.5 V154.5 Z M260 210 L250 205.5 V214.5 Z" fill="#6A5ACD"/>
+
+  <!-- ghost -->
+  <path d="M378 152 L134 180 L378 208 Z" fill="#D64545" fill-opacity="0.18"/>
+  <path d="M378 152 L134 180 L378 208" fill="none" stroke="#B02A2A" stroke-width="2" stroke-dasharray="6 4"/>
+  <g fill="#B02A2A">
+    <path d="M0 0 L-10 -5 V5 Z" transform="translate(300 160.88) rotate(173.51)"/>
+    <path d="M0 0 L-10 -5 V5 Z" transform="translate(300 199.12) rotate(186.49)"/>
+    <circle cx="134" cy="180" r="4.5"/>
+  </g>
+  <path d="M134 169 V174 M134 186 V191 M145 180 H140 M141.8 172.2 L138.2 175.8 M141.8 187.8 L138.2 184.2" fill="none" stroke="#B02A2A" stroke-width="2" stroke-linecap="round"/>
+
+  <path d="M380 108 Q398 180 380 252 Q362 180 380 108 Z" fill="#A9D5E2" stroke="#00549F" stroke-width="2"/>
+
+  <g font-size="14" font-weight="700">
+    <text x="160" y="140" fill="#4B3DB0">bounce 0: main beam</text>
+    <text x="175" y="236" fill="#B02A2A">bounce 1: ghost</text>
+  </g>
+  <g font-size="14" font-weight="700" fill="#1E1E1E" text-anchor="middle">
+    <text x="125" y="272">window</text>
+    <text x="380" y="272">lens</text>
+  </g>
+
+  <!-- ===== fluence on the window ===== -->
+  <path d="M560 290 H955 M560 290 V108" fill="none" stroke="#6F8098" stroke-width="1.5"/>
+  <path d="M965 290 L955 285.5 V294.5 Z M560 98 L555.5 108 H564.5 Z" fill="#6F8098"/>
+  <g font-size="13" fill="#6F8098">
+    <text x="760" y="312" text-anchor="middle">position across the window</text>
+    <text x="572" y="106">fluence</text>
+  </g>
+
+  <!-- main beam: flat top below the LIDT -->
+  <path d="M600 290 C625 290 630 214 650 214 H870 C890 214 895 290 920 290 Z" fill="#6A5ACD" fill-opacity="0.12"/>
+  <path d="M600 290 C625 290 630 214 650 214 H870 C890 214 895 290 920 290" fill="none" stroke="#6A5ACD" stroke-width="2.5"/>
+
+  <!-- ghost: narrow peak above the LIDT -->
+  <path d="M700 290 C735 290 742 119 760 119 C778 119 785 290 820 290 Z" fill="#D64545" fill-opacity="0.55" clip-path="url(#above-lidt)"/>
+  <path d="M700 290 C735 290 742 119 760 119 C778 119 785 290 820 290" fill="none" stroke="#B02A2A" stroke-width="2.5"/>
+
+  <!-- LIDT -->
+  <path d="M560 166 H955" fill="none" stroke="#6F8098" stroke-width="2" stroke-dasharray="8 5"/>
+  <text x="955" y="158" font-size="13" font-weight="700" fill="#6F8098" text-anchor="end">LIDT</text>
+  <text x="776" y="116" font-size="14" font-weight="700" fill="#B02A2A">critical fluence</text>
+
+  <!-- legend -->
+  <path d="M560 340 H590" fill="none" stroke="#6A5ACD" stroke-width="2.5"/>
+  <text x="598" y="345" font-size="13" fill="#1F3F63">main beam (bounce 0)</text>
+  <path d="M760 340 H790" fill="none" stroke="#B02A2A" stroke-width="2.5"/>
+  <text x="798" y="345" font-size="13" fill="#1F3F63">ghost (bounce 1)</text>
+</svg>

@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 400" width="1000" height="400" font-family="Arial, Helvetica, sans-serif">
+  <title>Rays hit a surface as points: counting their energy in a square gives a fluence that depends on the square</title>
+
+  <rect id="background" width="1000" height="400" fill="#FFFFFF"/>
+
+  <text x="30" y="36" font-size="20" font-weight="700" fill="#00549F">A ray has no area</text>
+
+  <!-- the surface and the footprint of the beam -->
+  <rect x="40" y="60" width="300" height="300" fill="#F7F9FC" stroke="#B9C3D2" stroke-width="1.5"/>
+  <circle cx="190" cy="210" r="120" fill="#6A5ACD" fill-opacity="0.07" stroke="#6A5ACD" stroke-opacity="0.45" stroke-width="1.5" stroke-dasharray="5 4"/>
+
+  <!-- where the rays hit -->
+  <g fill="#6A5ACD">
+    <circle cx="198.6" cy="135.7" r="2.8"/>
+    <circle cx="107.7" cy="190.8" r="2.8"/>
+    <circle cx="194.0" cy="254.8" r="2.8"/>
+    <circle cx="270.7" cy="124.3" r="2.8"/>
+    <circle cx="283.8" cy="168.3" r="2.8"/>
+    <circle cx="118.4" cy="241.3" r="2.8"/>
+    <circle cx="165.2" cy="190.7" r="2.8"/>
+    <circle cx="267.5" cy="298.3" r="2.8"/>
+    <circle cx="175.0" cy="298.6" r="2.8"/>
+    <circle cx="193.6" cy="310.1" r="2.8"/>
+    <circle cx="292.2" cy="235.7" r="2.8"/>
+    <circle cx="243.3" cy="286.1" r="2.8"/>
+    <circle cx="190.2" cy="282.6" r="2.8"/>
+    <circle cx="227.3" cy="196.4" r="2.8"/>
+    <circle cx="211.2" cy="320.7" r="2.8"/>
+    <circle cx="263.6" cy="229.2" r="2.8"/>
+    <circle cx="182.5" cy="323.6" r="2.8"/>
+    <circle cx="272.2" cy="217.4" r="2.8"/>
+    <circle cx="219.8" cy="195.6" r="2.8"/>
+    <circle cx="103.9" cy="209.1" r="2.8"/>
+    <circle cx="194.7" cy="127.7" r="2.8"/>
+    <circle cx="305.8" cy="190.9" r="2.8"/>
+    <circle cx="211.7" cy="186.4" r="2.8"/>
+    <circle cx="120.1" cy="239.5" r="2.8"/>
+    <circle cx="93.3" cy="174.2" r="2.8"/>
+    <circle cx="302.1" cy="194.6" r="2.8"/>
+    <circle cx="208.4" cy="173.4" r="2.8"/>
+    <circle cx="140.8" cy="228.2" r="2.8"/>
+    <circle cx="191.6" cy="171.4" r="2.8"/>
+    <circle cx="141.4" cy="243.3" r="2.8"/>
+    <circle cx="151.0" cy="282.5" r="2.8"/>
+    <circle cx="226.3" cy="301.2" r="2.8"/>
+    <circle cx="129.3" cy="257.0" r="2.8"/>
+    <circle cx="235.0" cy="253.6" r="2.8"/>
+    <circle cx="215.7" cy="123.6" r="2.8"/>
+    <circle cx="287.8" cy="275.0" r="2.8"/>
+    <circle cx="132.4" cy="263.5" r="2.8"/>
+    <circle cx="277.7" cy="131.9" r="2.8"/>
+    <circle cx="103.1" cy="226.0" r="2.8"/>
+    <circle cx="214.3" cy="151.0" r="2.8"/>
+    <circle cx="299.9" cy="176.4" r="2.8"/>
+    <circle cx="139.2" cy="196.1" r="2.8"/>
+    <circle cx="235.8" cy="300.3" r="2.8"/>
+    <circle cx="181.1" cy="239.4" r="2.8"/>
+    <circle cx="302.4" cy="205.6" r="2.8"/>
+    <circle cx="125.6" cy="184.7" r="2.8"/>
+    <circle cx="186.2" cy="221.5" r="2.8"/>
+    <circle cx="119.0" cy="272.6" r="2.8"/>
+    <circle cx="122.3" cy="142.2" r="2.8"/>
+    <circle cx="196.2" cy="93.7" r="2.8"/>
+    <circle cx="183.9" cy="104.8" r="2.8"/>
+    <circle cx="169.7" cy="234.5" r="2.8"/>
+    <circle cx="304.6" cy="217.9" r="2.8"/>
+    <circle cx="105.5" cy="166.6" r="2.8"/>
+    <circle cx="182.1" cy="295.9" r="2.8"/>
+    <circle cx="140.4" cy="169.1" r="2.8"/>
+    <circle cx="294.4" cy="257.3" r="2.8"/>
+    <circle cx="160.8" cy="153.2" r="2.8"/>
+    <circle cx="169.6" cy="230.4" r="2.8"/>
+    <circle cx="292.6" cy="239.3" r="2.8"/>
+    <circle cx="171.2" cy="215.8" r="2.8"/>
+    <circle cx="172.0" cy="175.4" r="2.8"/>
+    <circle cx="119.3" cy="146.7" r="2.8"/>
+    <circle cx="244.0" cy="135.9" r="2.8"/>
+    <circle cx="237.5" cy="317.0" r="2.8"/>
+    <circle cx="130.6" cy="260.3" r="2.8"/>
+    <circle cx="130.5" cy="226.3" r="2.8"/>
+    <circle cx="242.2" cy="286.2" r="2.8"/>
+    <circle cx="240.1" cy="194.0" r="2.8"/>
+    <circle cx="187.9" cy="271.7" r="2.8"/>
+    <circle cx="126.4" cy="217.1" r="2.8"/>
+    <circle cx="87.4" cy="185.4" r="2.8"/>
+    <circle cx="160.3" cy="246.4" r="2.8"/>
+    <circle cx="179.2" cy="310.8" r="2.8"/>
+    <circle cx="236.7" cy="265.3" r="2.8"/>
+    <circle cx="106.7" cy="283.6" r="2.8"/>
+    <circle cx="260.2" cy="155.6" r="2.8"/>
+    <circle cx="234.6" cy="276.4" r="2.8"/>
+    <circle cx="121.8" cy="239.3" r="2.8"/>
+    <circle cx="157.4" cy="95.3" r="2.8"/>
+  </g>
+
+  <!-- counting squares -->
+  <g fill="none" stroke-width="2.5">
+    <rect x="150" y="160" width="100" height="100" stroke="#1B8A9B"/>
+    <rect x="137.5" y="110" width="30" height="30" stroke="#C77700"/>
+    <rect x="82.5" y="170" width="30" height="30" stroke="#B02A2A"/>
+  </g>
+  <g font-size="15" font-weight="700">
+    <text x="173" y="130" fill="#C77700">a</text>
+    <text x="77" y="190" fill="#B02A2A" text-anchor="end">b</text>
+    <text x="156" y="178" fill="#1B8A9B">c</text>
+  </g>
+
+  <!-- scale -->
+  <path d="M40 378 H140 M40 373 V383 M140 373 V383" fill="none" stroke="#6F8098" stroke-width="1.5"/>
+  <text x="150" y="383" font-size="13" fill="#6F8098">10 mm</text>
+
+  <!-- counting -->
+  <text x="400" y="92" font-size="16" font-weight="700" fill="#1F3F63">Fluence = energy / area, counted in a square</text>
+  <text x="400" y="116" font-size="14" fill="#1F3F63">80 rays, each carrying 1 mJ</text>
+
+  <g font-size="15" font-weight="700">
+    <text x="400" y="166" fill="#C77700">a</text>
+    <text x="400" y="211" fill="#B02A2A">b</text>
+    <text x="400" y="256" fill="#1B8A9B">c</text>
+  </g>
+  <g font-size="15" fill="#1F3F63">
+    <text x="426" y="166">3 × 3 mm, 0 rays</text>
+    <text x="426" y="211">3 × 3 mm, 3 rays</text>
+    <text x="426" y="256">10 × 10 mm, 16 rays</text>
+  </g>
+  <g font-size="15" fill="#6F8098">
+    <text x="680" y="166">→</text>
+    <text x="680" y="211">→</text>
+    <text x="680" y="256">→</text>
+  </g>
+  <g font-size="15" font-weight="700" fill="#1F3F63">
+    <text x="710" y="166">0 mJ/cm²</text>
+    <text x="710" y="211">33 mJ/cm²</text>
+    <text x="710" y="256">16 mJ/cm²</text>
+  </g>
+  <path d="M400 282 H940" fill="none" stroke="#DCE3EC" stroke-width="1.5"/>
+  <text x="426" y="310" font-size="15" fill="#4B3DB0">the beam itself: 80 mJ on 4.52 cm²</text>
+  <g font-size="15" fill="#6F8098"><text x="680" y="310">→</text></g>
+  <text x="710" y="310" font-size="15" font-weight="700" fill="#4B3DB0">17.7 mJ/cm²</text>
+
+  <text x="400" y="356" font-size="15" font-weight="700" fill="#00549F">The result depends on the square, not only on the light.</text>
+</svg>
