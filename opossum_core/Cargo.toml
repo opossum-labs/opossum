@@ -69,14 +69,6 @@ criterion = { version = "0.8.0", features = ["html_reports"] }
 tempfile.workspace = true
 trybuild = "1.0"
 
-[[example]]
-name = "hhts"
-path = "examples/hhts/hhts.rs"
-
-[[example]]
-name = "grating_examples"
-path = "examples/grating_examples/grating_examples.rs"
-
 [[bench]]
 name = "fluence_estimator"
 harness = false

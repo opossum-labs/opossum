@@ -21,19 +21,19 @@ icon = [
 
 # Example files generated dynamically into the workspace target directory
 resources = [
-    "../target/opm_examples/workshop_00_kepler_paraxial.opm",
-    "../target/opm_examples/workshop_01_kepler_real_lenses.opm",
-    "../target/opm_examples/workshop_02_kepler_chromatism.opm",
-    "../target/opm_examples/workshop_03_kepler_wavefront.opm",
-    "../target/opm_examples/workshop_04_kepler_imaging_point.opm",
-    "../target/opm_examples/workshop_06_geometry_mirrors.opm",
-    "../target/opm_examples/workshop_07_geometry_shifted_lens.opm",
-    "../target/opm_examples/workshop_08_reference_node.opm",
-    "../target/opm_examples/workshop_09_phelix.opm",
-    "../target/opm_examples/workshop_10_multi_path.opm",
-    "../target/opm_examples/workshop_11_ghostfocus.opm",
-    "../target/opm_examples/amplifier_const_gain_chain.opm",
-    "../target:opm_examples/amplifier_gaussian_pump_fluence.opm"
+    "../target/opm_examples/tutorial_00_kepler_paraxial.opm",
+    "../target/opm_examples/tutorial_01_kepler_real_lenses.opm",
+    "../target/opm_examples/tutorial_02_kepler_chromatism.opm",
+    "../target/opm_examples/tutorial_03_kepler_wavefront.opm",
+    "../target/opm_examples/tutorial_04_kepler_imaging_point.opm",
+    "../target/opm_examples/tutorial_05_geometry_mirrors.opm",
+    "../target/opm_examples/tutorial_06_geometry_shifted_lens.opm",
+    "../target/opm_examples/tutorial_07_reference_node.opm",
+    "../target/opm_examples/tutorial_08_phelix_laser.opm",
+    "../target/opm_examples/tutorial_09_multi_path.opm",
+    "../target/opm_examples/tutorial_10_ghostfocus.opm",
+    "../target/opm_examples/tutorial_11_amplifier_const_gain.opm",
+    "../target/opm_examples/tutorial_12_amplifier_gaussian_pump_fluence.opm"
 ]
 
 # Sidecar binaries staged inside the workspace target directory (Workaround for Dioxus bundling)

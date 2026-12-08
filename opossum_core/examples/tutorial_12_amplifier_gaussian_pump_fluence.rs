@@ -20,7 +20,7 @@
 //! Run with
 //!
 //! ```bash
-//! cargo run -p opossum_core --example amplifier_gaussian_pump_fluence
+//! cargo run -p opossum_core --example tutorial_12_amplifier_gaussian_pump_fluence
 //! ```
 use opossum_core::{
     core_optics::{NodeAttrExt, hit_map::fluence_estimator::FluenceEstimator},
@@ -121,6 +121,6 @@ fn main() -> OpmResult<()> {
     // Read the output directory from the environment, fallback to playground
     let out_dir = env::var("OPOSSUM_EXAMPLES_OUT_DIR")
         .unwrap_or_else(|_| "./opossum_core/playground".to_string());
-    let out_path = Path::new(&out_dir).join("amplifier_gaussian_pump_fluence.opm");
+    let out_path = Path::new(&out_dir).join("tutorial_12_amplifier_gaussian_pump_fluence.opm");
     document.save_to_file(&out_path)
 }

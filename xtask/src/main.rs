@@ -8,19 +8,19 @@ use xshell::{Shell, cmd};
 
 /// List of all example targets defined in `opossum_core`
 const EXAMPLES: &[&str] = &[
-    "workshop_00_kepler_paraxial",
-    "workshop_01_kepler_real_lenses",
-    "workshop_02_kepler_chromatism",
-    "workshop_03_kepler_wavefront",
-    "workshop_04_kepler_imaging_point",
-    "workshop_06_geometry_mirrors",
-    "workshop_07_geometry_shifted_lens",
-    "workshop_08_reference_node",
-    "workshop_09_phelix",
-    "workshop_10_multi_path",
-    "workshop_11_ghostfocus",
-    "amplifier_const_gain_chain",
-    "amplifier_gaussian_pump_fluence",
+    "tutorial_00_kepler_paraxial",
+    "tutorial_01_kepler_real_lenses",
+    "tutorial_02_kepler_chromatism",
+    "tutorial_03_kepler_wavefront",
+    "tutorial_04_kepler_imaging_point",
+    "tutorial_05_geometry_mirrors",
+    "tutorial_06_geometry_shifted_lens",
+    "tutorial_07_reference_node",
+    "tutorial_08_phelix_laser",
+    "tutorial_09_multi_path",
+    "tutorial_10_ghostfocus",
+    "tutorial_11_amplifier_const_gain",
+    "tutorial_12_amplifier_gaussian_pump_fluence",
 ];
 
 #[derive(Parser)]
