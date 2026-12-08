@@ -10,6 +10,7 @@
   - [Materials](./concepts/materials.md)
   - [Absorption](./concepts/absorption.md)
   - [Amplification](./concepts/amplification.md)
+  - [What is measured?](./concepts/measuring.md)
   - [Fluence calculations](./concepts/fluence.md)
 - [Tutorial](./tutorial/tutorial.md)
   - [Installation](./tutorial/installation.md)
