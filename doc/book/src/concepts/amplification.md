@@ -39,6 +39,8 @@ scenario, so the same chain at full and at half pump power is a single run and t
 be compared directly. A component no scenario mentions behaves exactly like the passive optic it is,
 which is why adding amplification to OPOSSUM changed no existing model's result.
 
+![One model analyzed at three pump scenarios, with one report each](../images/amplification_operating_points.svg)
+
 ## Gain models
 
 The gain model a scenario assigns to a component decides what the gain may depend on. Two models are
@@ -82,6 +84,8 @@ path through the medium — a voxel-exact integration. The path is the ray's rea
 not an on-axis approximation, so off-axis and angled rays see the correct medium thickness
 automatically.
 
+![Constant gain gives every ray the same factor; small signal gain depends on where and along which path a ray crosses the pump shape](../images/amplification_gain_models.svg)
+
 **Pump profiles.** The pump source defines only the *shape* β — the peak gain coefficient g₀ is
 stated once on the model. A constant pump is the shapeless case: β = 1 throughout the medium, no
 grid needed, and the model integrates over the exact chord each ray travels. An analytic pump
@@ -120,6 +124,8 @@ more than it may sound: a ghost is dangerous because of the fluence it carries o
 ghost that has crossed an amplifier more often than the main beam carries correspondingly more of
 it. Counting those passes as unamplified would understate exactly the hazard the analysis exists to
 find.
+
+![A multipass amplifier and a ghost both pick up the gain on every pass through the head](../images/amplification_every_pass.svg)
 
 ## Absorption and gain together
 
