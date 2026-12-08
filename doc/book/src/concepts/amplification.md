@@ -1,11 +1,11 @@
 # Amplification
 
-Laser systems do not only transport light, they make more of it. This section explains how an
-amplifying component is represented in OPOSSUM and why it is split across two places instead of
-one. For the settings themselves see [Pump scenarios](../reference/pump_scenarios.md); for the
-steps to set one up, see [Model an amplifier](../howto%20guides/model_an_amplifier.md). Its passive
-counterpart — energy a real medium takes *out* of the beam — is covered in
-[Absorption](./absorption.md), and the two are designed to act together.
+Laser systems do not only transport light, they make more of it. Where
+[absorption](./absorption.md) takes energy *out* of the beam, an amplifier adds energy to it. This
+section explains how an amplifying component is represented in OPOSSUM and why it is split across
+two places instead of one. For the settings themselves see
+[Pump scenarios](../reference/pump_scenarios.md); for the steps to set one up, see
+[Model an amplifier](../howto%20guides/model_an_amplifier.md).
 
 ## There is no amplifier node
 
@@ -23,8 +23,8 @@ condition of the same hardware.
 
 The two halves of an amplifier are therefore kept apart:
 
-**The hardware** — the geometry of the component and the material it is made of — belongs to the
-node, is drawn on the canvas and travels with the model.
+**The hardware** — the geometry of the component and the [material](./materials.md) it is made of —
+belongs to the node, is drawn on the canvas and travels with the model.
 
 **The operating point** — how hard a component is driven during one particular analysis — belongs
 to a *pump scenario*, which is a property of the document rather than of any node. A scenario is
@@ -106,13 +106,29 @@ through. That makes multi-pass counting exact — a ray that traverses the mediu
 accumulates three times the single-pass gain — but it overstates the gain for strong pulses, where
 the first pass depletes the medium for subsequent ones.
 
+## Absorption and gain together
+
+A doped gain medium is the case where both effects act at once, and they come from different places:
+the **gain** comes from the dopant and is set by the [pump scenario](../reference/pump_scenarios.md),
+while the [**absorption**](./absorption.md) is a property of the surrounding **host material**. In a
+real amplifier head the doped glass still absorbs at the signal wavelength; representing that
+faithfully means letting the two coexist.
+
+OPOSSUM applies them together on a single traversal of the medium. Both act multiplicatively on the
+ray energy and commute, so the net factor over one pass is simply their product — the gain
+exp(∫ g₀ × β ds) from the dopant times the transmittance T(λ, L) of the host material.
+
+A component may carry either effect, both, or neither. With neither it is the passive optic it always
+was; with only a host-material absorption it attenuates but does not amplify; with a gain model named
+by the scenario *and* an absorbing host material it does both at once.
+
 ## What comes next
 
-The monochromatic small signal model has two idealisations: the signal is too weak to deplete the
+The monochromatic small signal model has two idealizations: the signal is too weak to deplete the
 medium, and the gain does not depend on wavelength. Later models lift one at a time.
 
 Spectral gain first: a real gain medium amplifies some wavelengths more than others.
-This is manifested in the spectroscopic properties of a material. This behaviour can already be implemented for the small signal gain model
+This is manifested in the spectroscopic properties of a material. This behavior can already be implemented for the small signal gain model.
 
 Saturation second: a strong pulse changes the inversion as it passes through. The first part of the
 pulse sees more gain than the last, because the population inversion the front extracted is no
