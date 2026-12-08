@@ -39,7 +39,20 @@ scenario, so the same chain at full and at half pump power is a single run and t
 be compared directly. A component no scenario mentions behaves exactly like the passive optic it is,
 which is why adding amplification to OPOSSUM changed no existing model's result.
 
-## The "ideal" amplifier
+## Gain models
+
+The gain model a scenario assigns to a component decides what the gain may depend on. Two models are
+available today:
+
+| | Constant gain | Monochromatic small signal gain |
+|---|---|---|
+| Depends on the path through the medium | no | yes |
+| Depends on where a ray crosses the pumped region | no | yes |
+| Depends on the wavelength | no | no |
+| Saturates | no | no |
+| Usable in an energy flow analysis | yes | no, refused |
+
+### The "ideal" amplifier
 
 The simplest gain model available today is a constant one: it multiplies the energy passing through
 the medium by a fixed factor. That factor is independent of wavelength, independent of the path
@@ -51,20 +64,7 @@ for laying out a chain and seeing where the energy of a system ends up, and the 
 designing a single amplifier head. Saturation, in particular, is absent: an ideal amplifier will
 happily turn a joule into a kilojoule if the factor says so.
 
-## Every pass through the medium counts
-
-The factor applies once per traversal of the medium, not once per analysis. Sending light through
-the same head several times — a multipass amplifier, modeled with
-[reference nodes](../reference/nodes/reference_node.md) — applies it once per pass.
-
-The same is true in a [ghost focus analysis](../reference/analyzers.md). A stray reflection that
-runs back through a pumped head picks up the gain on that pass just like the main beam. This matters
-more than it may sound: a ghost is dangerous because of the fluence it carries onto a surface, and a
-ghost that has crossed an amplifier more often than the main beam carries correspondingly more of
-it. Counting those passes as unamplified would understate exactly the hazard the analysis exists to
-find.
-
-## The monochromatic small signal gain model
+### The monochromatic small signal gain model
 
 The constant gain model is deliberately unphysical — it is a bookkeeping tool. The monochromatic
 small signal gain model is the first step towards a physical description of a laser amplifier.
@@ -102,9 +102,24 @@ incorrect result.
 
 **Still ideal.** This model is called *small signal* because it assumes the signal is too weak to
 change the inversion. The gain field is built from the pump alone and is not modified as rays pass
-through. That makes multi-pass counting exact — a ray that traverses the medium three times
-accumulates three times the single-pass gain — but it overstates the gain for strong pulses, where
-the first pass depletes the medium for subsequent ones.
+through. That overstates the gain for strong pulses, where the first pass depletes the medium for
+subsequent ones.
+
+## Every pass through the medium counts
+
+Whichever model applies, the gain acts once per traversal of the medium, not once per analysis: the
+constant factor, or the factor exp(∫ g₀ × β ds) along the path of that pass. Sending light through
+the same head several times — a multipass amplifier, modeled with
+[reference nodes](../reference/nodes/reference_node.md) — applies it once per pass. Neither model
+lets a pass deplete the medium, so a later pass sees the same medium as the first: a ray that
+crosses the head three times along the same path picks up the single-pass gain three times.
+
+The same is true in a [ghost focus analysis](../reference/analyzers.md). A stray reflection that
+runs back through a pumped head picks up the gain on that pass just like the main beam. This matters
+more than it may sound: a ghost is dangerous because of the fluence it carries onto a surface, and a
+ghost that has crossed an amplifier more often than the main beam carries correspondingly more of
+it. Counting those passes as unamplified would understate exactly the hazard the analysis exists to
+find.
 
 ## Absorption and gain together
 
@@ -127,8 +142,8 @@ by the scenario *and* an absorbing host material it does both at once.
 The monochromatic small signal model has two idealizations: the signal is too weak to deplete the
 medium, and the gain does not depend on wavelength. Later models lift one at a time.
 
-Spectral gain first: a real gain medium amplifies some wavelengths more than others.
-This is manifested in the spectroscopic properties of a material. This behavior can already be implemented for the small signal gain model.
+Spectral gain first: a real gain medium amplifies some wavelengths more than others. This is
+manifested in the spectroscopic properties of a material.
 
 Saturation second: a strong pulse changes the inversion as it passes through. The first part of the
 pulse sees more gain than the last, because the population inversion the front extracted is no
