@@ -54,6 +54,7 @@
       - [Position distributions](./reference/source_distributions/position_distributions.md)
       - [Energy distributions](./reference/source_distributions/energy_distributions.md)
       - [Spectral distributions](./reference/source_distributions/spectral_distributions.md)
+    - [Fluence estimators](./reference/fluence_estimators.md)
     - [Pump scenarios](./reference/pump_scenarios.md)
     - [Interfacing with external code](./reference/interfacing.md)
   - [Mathematical derivations](./reference/derivations.md)

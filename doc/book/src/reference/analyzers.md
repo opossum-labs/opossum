@@ -99,6 +99,6 @@ The following analyzers are implemented:
 
     Additionally, it provides a `Fluence Estimator` option, which allows selecting the fluence estimator used for the analysis.
     With `Voronoi`, the default, the maps on the surfaces follow the ray tubes the source spans (see
-    [Voronoi: fluence from ray tubes](../concepts/fluence.md#voronoi-fluence-from-ray-tubes)). A fluence detector keeps its own
+    [Voronoi: fluence from ray tubes](./fluence_estimators.md#voronoi-fluence-from-ray-tubes)). A fluence detector keeps its own
     `fluence estimator`. For further details on the available fluence estimators and their differences, see the
-    [Fluence Estimators](../concepts/fluence.md) section.
+    [Fluence Estimators](./fluence_estimators.md) section.

@@ -1,6 +1,6 @@
 # Fluence uncertainty
 
-This page explains where the error of a Voronoi fluence map, which follows the ray tubes of its source (see [Voronoi: fluence from ray tubes](../../concepts/fluence.md#voronoi-fluence-from-ray-tubes)), comes from, and how a [fluence detector](../nodes/fluence_detector.md) estimates it with its property `error estimates` switched on: the map `Fluence uncertainty` and the value `Peak fluence uncertainty`. [Fluence calculations](../../concepts/fluence.md#uncertainty) describes the same in words.
+This page explains where the error of a Voronoi fluence map, which follows the ray tubes of its source (see [Voronoi: fluence from ray tubes](../fluence_estimators.md#voronoi-fluence-from-ray-tubes)), comes from, and how a [fluence detector](../nodes/fluence_detector.md) estimates it with its property `error estimates` switched on: the map `Fluence uncertainty` and the value `Peak fluence uncertainty`. [Fluence estimators](../fluence_estimators.md#uncertainty) describes the same in words.
 
 ## In short
 
@@ -15,7 +15,7 @@ This page explains where the error of a Voronoi fluence map, which follows the r
 
 ![How the map deviates from the light, and how the estimate tries to catch it](../../images/fluence_uncertainty_estimate.svg)
 
-*The figure from [Fluence calculations](../../concepts/fluence.md#uncertainty): a cut through a Gaussian beam, with rays one σ apart.*
+*The figure from [Fluence estimators](../fluence_estimators.md#uncertainty): a cut through a Gaussian beam, with rays one σ apart.*
 
 ### Between two rays
 
@@ -90,15 +90,15 @@ For the Gaussian beam with 7 rings above, the peak of the map lies 0.187 J/cm² 
 ## What the estimate rests on
 
 - The fluence is smooth inside the alive tubes.
-- The values at the rays are the real fluence there. Without optics between the source and the surface, this holds exactly, since an analysis gives each ray the value of its source's distribution times the area it stands for (see [The value at a corner](../../concepts/fluence.md#the-value-at-a-corner)). Behind optics it holds only approximately (see below).
-- The light does not fold over itself on the surface (see [Folds and caustics](../../concepts/fluence.md#folds-and-caustics)).
+- The values at the rays are the real fluence there. Without optics between the source and the surface, this holds exactly, since an analysis gives each ray the value of its source's distribution times the area it stands for (see [The value at a corner](../fluence_estimators.md#the-value-at-a-corner)). Behind optics it holds only approximately (see below).
+- The light does not fold over itself on the surface (see [Folds and caustics](../fluence_estimators.md#folds-and-caustics)).
 - The light forms one sheet. Where sheets overlap, their maps add up, and their estimates with them.
 
 ## What it does not cover
 
 - **The values at the rays behind optics.** A ray's value is divided by how much its tubes spread out on the way, $D_{det}/D_{src}$. That spread is averaged over the tubes around the ray, not taken at the ray itself. The resulting error is of the first order in $h$, and of the second where the tubes lie symmetrically around the ray. $U$ does not contain it.
 - **The edges of the light.** Margins have no estimate, because the light ends there and is not smooth. Where it ends is known only to half a tube; `Energy in edge margins` tells how much energy lies in that uncertain strip.
-- **The outermost ring of a beam.** A ray with fewer than five neighbors, or with neighbors that do not surround it, gets no curvature. Its tubes take the mean over their other corners, which are measured further inside. That can overshoot where the curvature changes fast, as at 7.5 mm in the cut under [Too few rays](../../concepts/fluence.md#too-few-rays). A tube with no measured corner has no estimate.
+- **The outermost ring of a beam.** A ray with fewer than five neighbors, or with neighbors that do not surround it, gets no curvature. Its tubes take the mean over their other corners, which are measured further inside. That can overshoot where the curvature changes fast, as at 7.5 mm in the cut under [Too few rays](../fluence_estimators.md#too-few-rays). A tube with no measured corner has no estimate.
 - **Folds and overlapping light.** Where the light folds over itself, where sheets overlap, or where a margin reaches across a gap narrower than a tube onto other light, the peak of the map can lie above the real peak.
 - **Anything finer than the rays.** The estimate works if the light changes little from one ray to the next, that is, if $f''' h$ is small compared to $f''$. A structure narrower than the spacing of the rays does not show in their values, and no estimate built from them can see it.
 - **Other estimators.** Only Voronoi maps get an estimate; KDE and binning report none.
