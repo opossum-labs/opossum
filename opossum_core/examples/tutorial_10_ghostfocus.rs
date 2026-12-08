@@ -166,7 +166,7 @@ fn main() -> OpmResult<()> {
     // Read the output directory from the environment, fallback to playground.
     let out_dir = env::var("OPOSSUM_EXAMPLES_OUT_DIR")
         .unwrap_or_else(|_| "./opossum_core/playground".to_string());
-    let out_path = Path::new(&out_dir).join("workshop_11_ghostfocus.opm");
+    let out_path = Path::new(&out_dir).join("tutorial_10_ghostfocus.opm");
 
     // Save the complete optical system.
     // The generated file can later be opened in the OPOSSUM framework for

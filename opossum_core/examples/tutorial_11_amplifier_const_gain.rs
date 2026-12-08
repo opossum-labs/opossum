@@ -20,7 +20,7 @@
 //! Run with
 //!
 //! ```bash
-//! cargo run -p opossum_core --example amplifier_const_gain_chain
+//! cargo run -p opossum_core --example tutorial_11_amplifier_const_gain
 //! ```
 use opossum_core::{
     gain::{ConstGain, GainModel},
@@ -102,7 +102,7 @@ fn main() -> OpmResult<()> {
     // Read the output directory from the environment, fallback to playground
     let out_dir = env::var("OPOSSUM_EXAMPLES_OUT_DIR")
         .unwrap_or_else(|_| "./opossum_core/playground".to_string());
-    let out_path = Path::new(&out_dir).join("amplifier_const_gain_chain.opm");
+    let out_path = Path::new(&out_dir).join("tutorial_11_amplifier_const_gain.opm");
 
     // 1 J in, so the meter reads the chain's overall gain directly: 20 J at full power, 5 J at half.
     document.save_to_file(&out_path)

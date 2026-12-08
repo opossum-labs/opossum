@@ -88,7 +88,7 @@ fn main() -> OpmResult<()> {
     // Read the output directory from the environment, fallback to playground.
     let out_dir = env::var("OPOSSUM_EXAMPLES_OUT_DIR")
         .unwrap_or_else(|_| "./opossum_core/playground".to_string());
-    let out_path = Path::new(&out_dir).join("workshop_06_geometry_mirrors.opm");
+    let out_path = Path::new(&out_dir).join("tutorial_05_geometry_mirrors.opm");
 
     // Save the complete optical system and its analyzer as an OPM file.
     doc.save_to_file(&out_path)

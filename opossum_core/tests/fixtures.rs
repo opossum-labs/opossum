@@ -1,20 +1,51 @@
-//! Generates the `.opm` fixture used by the `opm_document::test::all_nodes_roundtrip_is_stable`
-//! regression test: every registered node type (plus a nested group with mapped ports and a reference
-//! node into it) and every analyzer type, so a load -> re-save round trip exercises the whole model
-//! schema at once.
+//! Ignored test targets used as fixture generators for `.opm` reference files in
+//! `opossum_core/files_for_testing/opm/`.
 //!
-//! Regenerate with `cargo run -p opossum_core --example all_nodes_roundtrip_fixture` after adding a new
-//! node/analyzer type or changing the serialized schema, then re-check in the resulting
-//! `files_for_testing/opm/all_nodes_roundtrip.opm`.
-use opossum_core::prelude::*;
-use std::path::Path;
+//! Regenerate all fixtures via:
+//! `cargo xtask fixtures`
+//! or directly via:
+//! `cargo test -p opossum_core --test fixtures -- --ignored`
 
+use opossum_core::prelude::*;
+use std::{fs, path::PathBuf};
+
+/// Returns the path to `opossum_core/files_for_testing/opm/<filename>` and ensures
+/// that the target directory exists.
+fn fixture_output_path(filename: &str) -> OpmResult<PathBuf> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("files_for_testing/opm");
+    fs::create_dir_all(&dir).map_err(|err| {
+        OpossumError::OpmDocument(format!("Failed to create fixture directory: {err}"))
+    })?;
+    Ok(dir.join(filename))
+}
+
+/// Regenerates `files_for_testing/opm/opticscenery.opm`.
+#[test]
+#[ignore = "fixture generator; run via `cargo xtask fixtures`"]
+fn generate_opticscenery_fixture() -> OpmResult<()> {
+    let mut scenery = NodeGroup::new("OpticScenery demo");
+    let node1 = scenery.add_node(Dummy::new("dummy1"))?;
+    let node2 = scenery.add_node(Dummy::new("dummy2"))?;
+    scenery.connect_nodes(node1, "output_1", node2, "input_1", millimeter!(0.0))?;
+
+    let mut doc = OpmDocument::new(scenery);
+    doc.add_analyzer(AnalyzerType::RayTrace(RayTraceConfig::default()));
+
+    let out_path = fixture_output_path("opticscenery.opm")?;
+    doc.save_to_file(&out_path)
+}
+
+/// Regenerates `files_for_testing/opm/all_nodes_roundtrip.opm` used by the
+/// `opm_document::test::all_nodes_roundtrip_is_stable` regression test: every registered node type
+/// (plus a nested group with mapped ports and a reference node into it) and every analyzer type,
+/// so a load -> re-save round trip exercises the whole model schema at once.
 // One long, linear chain of node construction and wiring by design (it mirrors the fixture file it
 // produces one-to-one); splitting it into helpers would obscure that rather than clarify it.
 #[allow(clippy::too_many_lines)]
-fn main() -> OpmResult<()> {
+#[test]
+#[ignore = "fixture generator; run via `cargo xtask fixtures`"]
+fn generate_all_nodes_roundtrip_fixture() -> OpmResult<()> {
     let mut scenery = NodeGroup::new("All node types round-trip test");
-
     let src = scenery.add_node(SourcePort::default())?;
     let beam_splitter = scenery.add_node(BeamSplitter::default())?;
     let cylindric_lens = scenery.add_node(CylindricLens::default())?;
@@ -23,16 +54,18 @@ fn main() -> OpmResult<()> {
     let wedge = scenery.add_node(Wedge::default())?;
     let dummy = scenery.add_node(Dummy::default())?;
 
-    // A nested group with a single mapped input and a single mapped output port, spliced into the main
-    // chain - regression coverage for issue #1144 (a group with mapped ports used to vanish on reload).
+    // A nested group with a single mapped input and a single mapped output port, spliced into the
+    // main chain - regression coverage for issue #1144 (a group with mapped ports used to vanish on
+    // reload).
     let mut inner = NodeGroup::new("Nested Group");
     let n_in = inner.add_node(Dummy::new("nested dummy in"))?;
     let n_out = inner.add_node(Dummy::new("nested dummy out"))?;
     inner.connect_nodes(n_in, "output_1", n_out, "input_1", millimeter!(5.0))?;
     inner.map_input_port(n_in, "input_1", "input_1")?;
     inner.map_output_port(n_out, "output_1", "output_1")?;
-    // A reference into the nested group. Captured before `inner` is moved into `scenery` below - the
-    // `OpticRef` shares the underlying node regardless of which parent group it ends up in.
+
+    // A reference into the nested group. Captured before `inner` is moved into `scenery` below -
+    // the `OpticRef` shares the underlying node regardless of which parent group it ends up in.
     let n_in_ref = inner.node_recursive(n_in)?.0;
     let inner_group = scenery.add_node(inner)?;
     let _reference = scenery.add_node(NodeReference::from_node(&n_in_ref)?)?;
@@ -157,9 +190,10 @@ fn main() -> OpmResult<()> {
 
     let mut doc = OpmDocument::new(scenery);
 
-    // One of each analyzer type, each mapped to the single source port. Every `source_map` therefore
-    // has exactly one entry, which keeps its RON output stable across runs (a `HashMap` with more than
-    // one entry has no guaranteed iteration order, which would make the round-trip fixture flaky).
+    // One of each analyzer type, each mapped to the single source port. Every `source_map`
+    // therefore has exactly one entry, which keeps its RON output stable across runs (a `HashMap`
+    // with more than one entry has no guaranteed iteration order, which would make the round-trip
+    // fixture flaky).
     let mut energy_config = EnergyConfig::default();
     energy_config.map_source(src, EnergyDataBuilder::default());
     doc.add_analyzer(AnalyzerType::Energy(energy_config));
@@ -173,7 +207,6 @@ fn main() -> OpmResult<()> {
     ghost_config.map_source(src, ray_builder);
     doc.add_analyzer(AnalyzerType::GhostFocus(ghost_config));
 
-    doc.save_to_file(Path::new(
-        "./opossum_core/files_for_testing/opm/all_nodes_roundtrip.opm",
-    ))
+    let out_path = fixture_output_path("all_nodes_roundtrip.opm")?;
+    doc.save_to_file(&out_path)
 }

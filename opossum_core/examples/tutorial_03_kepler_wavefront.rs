@@ -148,7 +148,7 @@ fn main() -> OpmResult<()> {
     // Read the output directory from the environment, falling back to the playground directory.
     let out_dir = env::var("OPOSSUM_EXAMPLES_OUT_DIR")
         .unwrap_or_else(|_| "./opossum_core/playground".to_string());
-    let out_path = Path::new(&out_dir).join("workshop_03_kepler_wavefront.opm");
+    let out_path = Path::new(&out_dir).join("tutorial_03_kepler_wavefront.opm");
 
     // Save the complete optical system to an OPM file.
     // The saved file can be reopened in the framework for visualization or analysis.
