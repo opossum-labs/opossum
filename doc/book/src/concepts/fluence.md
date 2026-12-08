@@ -36,6 +36,12 @@ the bells up. The map is smooth and never noisy. OPOSSUM chooses the width of th
 spread and the number of the hits; with few rays they are wide and the peak comes out low, so the
 peak of a KDE map is a lower bound.
 
+![The same rays turned into a fluence map by binning, by Voronoi and by KDE](../images/fluence_estimators_same_rays.svg)
+
+*The same 37 rays of a Gaussian beam, whose center lies between the rays. Binning, with about half a
+ray per cell, shows noise and a peak 38 % too high. Voronoi runs linearly between the rays and misses
+the peak between them by 4 %. KDE is smooth, but its wide kernel takes 18 % off the peak.*
+
 ## How Far a Peak Can Be Trusted
 
 The peak fluence is often the number that matters most, and it is also the most fragile one. A map
