@@ -52,7 +52,7 @@ impl OpticGraph {
         let mut group_output = LightRays::default();
         let is_inverted = self.is_inverted();
 
-        let mut guard = InvertGraphGuard::new(self, is_inverted)?;
+        let mut guard = InvertGraphGuard::new(self, is_inverted);
 
         if !guard.is_single_tree() {
             warn!("group contains unconnected sub-trees. Analysis might not be complete.");

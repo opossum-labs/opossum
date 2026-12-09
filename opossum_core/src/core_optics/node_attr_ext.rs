@@ -29,8 +29,12 @@ pub trait NodeAttrExt {
     /// Return all custom properties of this optical node.
     fn properties(&self) -> &Properties;
 
-    /// Returns `true` if the node should be analyzed in reverse direction.
+    /// Returns `true` if the node is turned around: its own orientation, as the user set it.
     fn inverted(&self) -> bool;
+
+    /// Returns `true` if the light passes the node from its outputs to its inputs now (see
+    /// [`NodeAttr::passes_inverted`]).
+    fn passes_inverted(&self) -> bool;
 
     /// Get the local alignment (decenter, tilt) of an optical node.
     ///
@@ -89,6 +93,10 @@ impl<T: ?Sized + HasNodeAttr> NodeAttrExt for T {
 
     fn inverted(&self) -> bool {
         self.node_attr().inverted()
+    }
+
+    fn passes_inverted(&self) -> bool {
+        self.node_attr().passes_inverted()
     }
 
     fn alignment(&self) -> Option<Isometry> {

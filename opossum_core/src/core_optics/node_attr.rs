@@ -164,6 +164,10 @@ pub struct NodeAttr {
     positioning: NodePositioning,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     inverted: bool,
+    /// Whether the pass running now goes against the node's own orientation, as a reference
+    /// turned the other way or an inverted group passes it. Never stored.
+    #[serde(skip)]
+    pass_reversed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     alignment: Option<Isometry>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -199,6 +203,7 @@ impl NodeAttr {
             runtime_geometry: None,
             positioning: NodePositioning::Automatic(None),
             inverted: false,
+            pass_reversed: false,
             alignment: None,
             align_like_node_at_distance: None,
             uuid: Uuid::new_v4(),
@@ -218,10 +223,19 @@ impl NodeAttr {
         &self.node_type
     }
 
-    /// Returns whether this node is physically inverted in the optical chain.
+    /// Returns whether this node is turned around in the optical chain: its own orientation, as
+    /// the user set it.
     #[must_use]
     pub const fn inverted(&self) -> bool {
         self.inverted
+    }
+
+    /// Returns whether the light passes this node from its outputs to its inputs now: its own
+    /// orientation, or the other way while a pass runs against it (see
+    /// [`NodeAttr::reverse_pass`]).
+    #[must_use]
+    pub const fn passes_inverted(&self) -> bool {
+        self.inverted != self.pass_reversed
     }
 
     /// Sets a property of this [`NodeAttr`].
@@ -362,6 +376,15 @@ impl NodeAttr {
     /// Sets the inversion flag for this node.
     pub const fn set_inverted(&mut self, inverted: bool) {
         self.inverted = inverted;
+    }
+
+    /// Turns the direction of the pass running now through this node, leaving its orientation as
+    /// it is; a second call restores the pass.
+    ///
+    /// References and inverted groups need it: they pass a component the other way without
+    /// turning the component itself.
+    pub const fn reverse_pass(&mut self) {
+        self.pass_reversed = !self.pass_reversed;
     }
 
     /// Returns a reference to the stored optic ports of this [`NodeAttr`].

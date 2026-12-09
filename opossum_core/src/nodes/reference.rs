@@ -138,7 +138,7 @@ impl OpticNode for NodeReference {
     }
     fn ports(&self) -> OpticPorts {
         let mut ports = self.ports.clone();
-        if self.inverted() {
+        if self.passes_inverted() {
             ports.set_inverted(true);
         }
         ports

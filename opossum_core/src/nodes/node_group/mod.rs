@@ -1206,6 +1206,12 @@ impl OpticNode for NodeGroup {
         Ok(())
     }
 
+    /// A group passed the other way walks its graph the other way too.
+    fn reverse_pass(&mut self) {
+        self.node_attr_mut().reverse_pass();
+        self.graph.set_is_inverted(self.node_attr.passes_inverted());
+    }
+
     /// A group follows the ray tubes if one of its nodes does.
     fn needs_ray_tubes(&self) -> bool {
         self.graph

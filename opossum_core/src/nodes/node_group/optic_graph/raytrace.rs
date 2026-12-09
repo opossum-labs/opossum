@@ -46,7 +46,7 @@ impl OpticGraph {
         mut ray_ends: Option<&mut Vec<Rays>>,
     ) -> OpmResult<LightResult> {
         let is_inverted = self.is_inverted();
-        let mut guard = InvertGraphGuard::new(self, is_inverted)?;
+        let mut guard = InvertGraphGuard::new(self, is_inverted);
 
         if !guard.is_single_tree() {
             warn!("group contains unconnected sub-trees. Analysis might not be complete.");
@@ -504,12 +504,12 @@ impl OpticGraph {
             else {
                 continue;
             };
-            let inverted = self.g[successor].inverted();
+            let inverted = self.g[successor].passes_inverted();
             let passed = self.passed_node_mut(successor)?;
             let Some(placed) = passed.positioning().effective_position().copied() else {
                 continue;
             };
-            if passed.inverted() != inverted {
+            if passed.passes_inverted() != inverted {
                 warn!(
                     "{node_info} cannot be placed in front of {passed}: the light would pass it against the way it is placed"
                 );
@@ -559,7 +559,7 @@ impl OpticGraph {
     /// Returns the frame in which the optical axis leaves the node at `idx` through its output
     /// port `port` when the node sits at the origin and the axis enters it through its first
     /// connected input: the node's own response to the axis, alignment included. A reference
-    /// answers for the node it refers to, turned the way the reference is.
+    /// answers for the node it refers to, passed the way the reference is.
     ///
     /// # Arguments
     ///
@@ -598,12 +598,14 @@ impl OpticGraph {
             return Ok(None);
         };
         let wavelength = self.feeding_wavelength(idx)?;
-        let inverted = self.g[idx].inverted();
+        let inverted = self.g[idx].passes_inverted();
         let mut probe = self.passed_node_mut(idx)?.clone();
         if probe.create_geometry()?.is_none() {
             return Ok(None);
         }
-        probe.set_inverted(inverted)?;
+        if probe.passes_inverted() != inverted {
+            probe.reverse_pass();
+        }
         probe.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         let frame = probe.axis_entrance_frame(&entrance)?;
         let mut axis = Ray::new_collimated(millimeter!(0.0, 0.0, 0.0), wavelength, joule!(1.0))?;
@@ -2007,6 +2009,45 @@ mod test {
         let expected = (n * alpha.sin()).asin() - alpha;
         assert_relative_eq!(bend(false)?, expected, max_relative = 1e-6);
         assert_relative_eq!(bend(true)?, expected, max_relative = 1e-6);
+        Ok(())
+    }
+    /// A tilted and decentered lens passed back through an inverted reference behind a 0° mirror
+    /// stays where its forward pass placed it: the return pass enters it through `output_1`, and
+    /// neither during nor after that pass does the lens move.
+    #[test]
+    fn a_double_pass_through_an_inverted_reference_leaves_the_lens_in_place() -> OpmResult<()> {
+        let lens = Lens::default()
+            .with_decenter(millimeter!(0.0, 1.0, 0.0))?
+            .with_tilt(degree!(1.0, 0.0, 0.0))?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let lens = scenery.add_node(lens)?;
+        let mirror = scenery.add_node(ThinMirror::default())?;
+        let mut back = NodeReference::from_node(&scenery.node(lens)?)?;
+        back.set_inverted(true)?;
+        let back = scenery.add_node(back)?;
+        let screen = scenery.add_node(Dummy::default())?;
+        scenery.connect_nodes(source, "output_1", lens, "input_1", millimeter!(100.0))?;
+        scenery.connect_nodes(lens, "output_1", mirror, "input_1", millimeter!(100.0))?;
+        scenery.connect_nodes(mirror, "output_1", back, "output_1", millimeter!(100.0))?;
+        scenery.connect_nodes(back, "input_1", screen, "input_1", millimeter!(100.0))?;
+        position_from_source(&mut scenery, source)?;
+        let placed = scenery.node(lens)?.effective_node_iso();
+        assert!(placed.is_some(), "the forward pass places the lens");
+
+        let graph = scenery.graph_mut();
+        let back = graph
+            .node_idx_by_uuid(back)
+            .ok_or_else(|| OpossumError::Other("reference not added".into()))?;
+        let (during, entry) = graph.evaluate_node_or_reference(back, |node| {
+            Ok((
+                node.effective_node_iso(),
+                node.ports().names(&PortType::Input),
+            ))
+        })?;
+        assert_eq!(entry, vec!["output_1".to_owned()]);
+        assert_eq!(during, placed, "during the return pass");
+        assert_eq!(scenery.node(lens)?.effective_node_iso(), placed, "after it");
         Ok(())
     }
 }

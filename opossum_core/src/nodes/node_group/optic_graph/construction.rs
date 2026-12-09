@@ -664,25 +664,19 @@ impl OpticGraph {
         Ok(())
     }
 
-    /// Inverts the [`OpticGraph`].
+    /// Inverts the [`OpticGraph`]: reverses its connections and the pass through each of its
+    /// nodes, leaving their orientation as it is; a second call restores the graph.
     ///
-    /// # Errors
-    ///
-    /// This function will return an error if trying to invert a graph containing a non-invertible node.
-    pub fn invert_graph(&mut self) -> OpmResult<()> {
+    /// An inverted group is walked this way, as the light passes it from its outputs to its
+    /// inputs.
+    pub fn invert_graph(&mut self) {
         for node in self.g.node_weights_mut() {
-            let node_to_be_inverted = !node.inverted();
-            node.set_inverted(node_to_be_inverted).map_err(|_| {
-                OpossumError::OpticGroup(
-                    "group cannot be inverted because it contains a non-invertable node".into(),
-                )
-            })?;
+            node.reverse_pass();
         }
         for edge in self.g.edge_weights_mut() {
             edge.inverse();
         }
         self.g.reverse();
-        Ok(())
     }
 
     fn external_nodes(&self, port_type: PortType) -> Vec<NodeIndex> {
