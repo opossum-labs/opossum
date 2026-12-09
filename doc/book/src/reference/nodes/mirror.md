@@ -2,27 +2,48 @@
 
 ![Mirror icon](../images/icons/node_mirror.svg)
 
-This node represents a perfect mirror, which can be flat or spherically curved. Note, that it only represents the *mirror surface* thus being a thin mirror. Hence it only has one input and one output port and does not provide a "leakage" output. 
+A thin mirror, flat or spherically curved: only the mirror surface, without a substrate. It has one
+input and one output; the light its coating does not reflect leaves no output.
 
 ## Analysis
 
-For ray tracing analysis, incoming rays are deflected according to the laws of reflection and keep the share of the energy the coating of the `surface` reflects. For energy analysis, the spectrum is reflected by the coating, wavelength by wavelength at normal incidence.
+Energy
+: The spectrum leaves with the share the coating of the `surface` reflects, wavelength by wavelength
+  at normal incidence. The `optic shape` does not cut the light.
+
+Ray tracing
+: Rays within the `optic shape` are reflected according to the law of reflection and keep the share
+  of their energy the coating reflects. An untilted mirror reflects the light straight back; turned
+  by 45° about its y axis (`Yaw` in the `Alignment` section), it deflects it by 90°. A ray outside the
+  `optic shape` is lost, whatever the analyzer's missed surface strategy, since the mirror has no
+  output for it.
+
+Ghost focus
+: As in ray tracing. The light arriving at the mirror is checked against the LIDT of its `surface`,
+  whatever share of it the coating reflects.
 
 ## Ports
 
 `input_1`
-: Input port.
+: The light arriving at the mirror.
 
 `output_1`
-: Light ouput. This port delivers reflected light data from the port `input_1`.
+: The light it reflects.
 
 ## Properties
 
-`curvature`
-: The radius of curvature of the mirror surface. A negative value corresponds to a concave (= focussing) mirror while a positive value corresponds to a convex (= defocussing) mirror. A value of `+infinity` or `-infinity` represents a flat mirror. The curved surface must reach the edge of the `optic shape`: for a radius below 12.5 mm, reduce the optic shape first.
+`radius of curvature`
+: The radius of curvature of the mirror surface: negative for a concave (focusing) mirror, positive
+  for a convex (defocusing) one, `+infinity` or `-infinity` for a flat mirror, the default. It must
+  not be zero, and the surface must reach the edge of the `optic shape`: for a radius below 12.5 mm,
+  reduce the optic shape first.
 
 `optic shape`
-: Transversal extent of the mirror. It decides which rays are reflected: a ray outside of it is lost in every analysis, since the mirror has no output for it (see [Optic shape](../nodes.md#optic-shape)). Defaults to a circle of 12.5 mm radius; `Open` and a bore are refused. A mirror with a hole for the beam to pass is a [bored mirror](bored_mirror.md).
+: The extent of the mirror, a circle of 12.5 mm radius by default; `Open` and a bore are refused (see
+  [Optic shape](../nodes.md#optic-shape)). A mirror with a hole for part of the beam to pass is a
+  [bored mirror](bored_mirror.md).
 
 `surface`
-: Coating and laser induced damage threshold of the mirror (see [Surfaces](../nodes.md#surfaces)), a fully reflecting coating (`ConstantR` of 100 %) by default. The light the coating does not reflect leaves no output.
+: Coating and laser induced damage threshold of the mirror (see [Surfaces](../nodes.md#surfaces)): a
+  fully reflecting coating (`ConstantR` of 100 %) and an infinite LIDT by default. A `Separator` is
+  refused.
