@@ -90,3 +90,6 @@ The fluence therefore has to be reconstructed from where the rays land and what 
 
 * The analyzers, their settings and their reports: [Analyzers](../reference/analyzers.md).
 * Coatings and the LIDT of a surface: [Surfaces](../reference/nodes.md#surfaces).
+
+*Next: [Fluence calculations](./fluence.md) shows how OPOSSUM reconstructs the fluence from rays, and
+how far it can be trusted.*

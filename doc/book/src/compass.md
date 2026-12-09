@@ -20,7 +20,20 @@ See [How‑to Guides](./howto%20guides/howto%20guide.md).
 - **Reference** — Comprehensive, in‑depth documentation of the software.
 See the [reference](./reference/reference.md).
 
-Suggested reading order: Introduction → Concepts (first chapters only) → Tutorials → How‑to Guides → Concepts (further chapters) → Reference.
+Suggested reading order:
+
+1. The [introduction](./start/introduction.md).
+2. The first three concept chapters, which the tutorial builds on:
+   [Modeling optical systems](./concepts/optical_graph.md), [Model geometry](./concepts/geometry.md)
+   and [Describing light](./concepts/describing_light.md).
+3. The [tutorial](./tutorial/tutorial.md).
+4. The remaining concept chapters — [Materials](./concepts/materials.md),
+   [Absorption](./concepts/absorption.md), [Amplification](./concepts/amplification.md),
+   [What is measured?](./concepts/measuring.md) and [Fluence calculations](./concepts/fluence.md) —
+   each before the how-to guides that build on it, for example Amplification before
+   [Model an amplifier](./howto%20guides/model_an_amplifier.md).
+5. The [how-to guides](./howto%20guides/howto%20guide.md), and the [reference](./reference/reference.md)
+   whenever exact rules are needed.
 
 ## Funding
 

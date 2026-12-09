@@ -55,7 +55,7 @@ OPOSSUM records that ordered path as a
 - **Edges** are the light handed from one node to the next along the optical axis,
   and they set the distance the light travels between the two. What an edge
   carries depends on the analysis: a spectrum for the energy analysis, a bundle of
-  rays for ray tracing.
+  rays for ray tracing (see [Describing light](./describing_light.md)).
 
 Because the edges are directed, the graph records not just *which* elements are
 present but the *order* in which the light is meant to meet them — the design idea
@@ -125,13 +125,17 @@ An analyzer can feed its own input into the sources and read a particular kind o
 output back out. OPOSSUM offers three of them, each documented in full in the
 [analyzer reference](../reference/analyzers.md):
 
-- an **energy-flow** analysis that tracks how much light reaches each node (see
-  [Amplification](./amplification.md) and [Absorption](./absorption.md) for what
-  adds and removes energy along the way);
+- an **energy-flow** analysis that tracks how much light reaches each node;
 - **ray tracing**, which propagates rays through the system to produce wavefront
   measurements, spot diagrams, and [fluence maps](./fluence.md);
 - a **ghost-focus** analysis that follows unintentionally reflected rays to find
   the harmful foci they can form on optical surfaces.
 
-The [model geometry](./geometry.md) chapter describes how the nodes are placed in
-3D space so that the ray-based analyzers have something to trace through.
+What each of them carries along the edges, and what the detectors read off, is the
+subject of [What is measured?](./measuring.md). On the way, the
+[material](./materials.md) of a component takes energy from the light
+([Absorption](./absorption.md)), and a pumped medium adds energy to it
+([Amplification](./amplification.md)).
+
+*Next: [Model geometry](./geometry.md) places the nodes in 3D space, so that the
+ray-based analyzers have something to trace through.*

@@ -60,3 +60,6 @@ continuous quantity such as the energy per area is the subject of
   shows in a spot diagram —, [energy](../reference/source_distributions/energy_distributions.md) and
   [spectral distributions](../reference/source_distributions/spectral_distributions.md).
 * Setting the light of an analyzer: [Analyzers](../reference/analyzers.md).
+
+*Next: [Materials](./materials.md) explains what the components the light passes are made of, and
+why that decides much of what happens to it.*

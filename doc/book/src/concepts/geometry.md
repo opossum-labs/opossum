@@ -92,3 +92,6 @@ The placement belongs to the model, not to an analysis: every analyzer examines 
 
 * How positions are set in the GUI: [Positioning nodes](../tutorial/usage.md#positioning-nodes).
 * The exact rules of the positioning run: [Positioning](../reference/positioning.md).
+
+*Next: with the model built and placed, [Describing light](./describing_light.md) turns to what
+flows through it.*

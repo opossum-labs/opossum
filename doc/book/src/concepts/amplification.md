@@ -155,3 +155,6 @@ Saturation second: a strong pulse changes the inversion as it passes through. Th
 pulse sees more gain than the last, because the population inversion the front extracted is no
 longer available to the tail. The Frantz–Nodvik model captures this depletion — the gain is then a
 function of the fluence the pulse has already delivered, not just of the local inversion.
+
+*Next: with the model, the light and what the components do to it in place,
+[What is measured?](./measuring.md) turns to what an analysis gives back.*

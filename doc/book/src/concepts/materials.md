@@ -50,3 +50,6 @@ that can be repeated exactly.
 * The properties of a material and the absorption models: [Materials](../reference/materials.md).
 * Working with the catalogs — browsing, creating, editing and synchronizing materials:
   [Material catalog](../reference/material_catalogue.md).
+
+*Next: [Absorption](./absorption.md) shows how the material of a component takes energy from the
+light.*

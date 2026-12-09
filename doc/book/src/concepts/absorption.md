@@ -39,3 +39,5 @@ Absorption is currently evaluated during **ray tracing**, where every ray carrie
 path length. An [energy flow analysis](../reference/analyzers.md) carries neither, so a
 path-length-dependent absorption cannot be evaluated there yet. That step is left for a later stage,
 once a nominal path length is defined for the energy analysis.
+
+*Next: [Amplification](./amplification.md) turns to media that add energy to the light instead.*
