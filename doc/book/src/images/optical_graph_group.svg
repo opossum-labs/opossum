@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 460" width="1000" height="460" font-family="Arial, Helvetica, sans-serif">
+  <title>A group node bundles a subgraph; ports of its inner nodes are mapped to the group</title>
+
+  <rect id="background" width="1000" height="460" fill="#FFFFFF"/>
+
+  <!-- zoom into the group -->
+  <path d="M400 105 H550 L960 170 H40 Z" fill="#22B3C8" fill-opacity="0.12"/>
+  <rect x="40" y="170" width="920" height="270" rx="14" fill="#F3FAFC" stroke="#22B3C8" stroke-width="2.5"/>
+  <text x="60" y="204" font-size="20" font-weight="700" fill="#00549F">Inside the group “Telescope”</text>
+
+  <!-- top level: edges -->
+  <g fill="none" stroke="#6A5ACD" stroke-width="4">
+    <path d="M270 80 H381 M560 80 H671"/>
+  </g>
+  <path fill="#6A5ACD" d="M390 80 L378 73.5 V86.5 Z M680 80 L668 73.5 V86.5 Z"/>
+
+  <!-- inside: edge and port mappings -->
+  <path d="M380 310 H581" fill="none" stroke="#6A5ACD" stroke-width="4"/>
+  <path fill="#6A5ACD" d="M590 310 L578 303.5 V316.5 Z"/>
+  <path d="M45 310 H250 M720 310 H955" fill="none" stroke="#22B3C8" stroke-width="2.5" stroke-dasharray="6 5"/>
+  <g font-size="15" font-style="italic" fill="#1B8A9B" text-anchor="middle">
+    <text x="147" y="298">port mapping</text>
+    <text x="837" y="298">port mapping</text>
+  </g>
+
+  <!-- light packets -->
+  <g fill="#6A5ACD" fill-opacity="0.25">
+    <circle cx="325" cy="80" r="11"/>
+    <circle cx="615" cy="80" r="11"/>
+    <circle cx="485" cy="310" r="11"/>
+  </g>
+  <g fill="#6A5ACD" stroke="#FFFFFF" stroke-width="1.5">
+    <circle cx="325" cy="80" r="6.5"/>
+    <circle cx="615" cy="80" r="6.5"/>
+    <circle cx="485" cy="310" r="6.5"/>
+  </g>
+
+  <!-- top level: nodes; the second frame marks the group -->
+  <rect x="150" y="55" width="110" height="50" rx="9" fill="#6A5ACD" stroke="#4B3DB0" stroke-width="1.5"/>
+  <rect x="405" y="50" width="150" height="50" rx="9" fill="#FFF3C4" stroke="#B58900" stroke-width="1.5"/>
+  <rect x="400" y="55" width="150" height="50" rx="9" fill="#FFE066" stroke="#22B3C8" stroke-width="3.5"/>
+  <rect x="690" y="55" width="110" height="50" rx="9" fill="#CDEFF5" stroke="#1B8A9B" stroke-width="1.5"/>
+  <text x="480" y="38" font-size="15" font-style="italic" fill="#8A6A00" text-anchor="middle">group node</text>
+
+  <!-- inside: nodes -->
+  <g fill="#FFE066" stroke="#B58900" stroke-width="1.5">
+    <rect x="260" y="285" width="110" height="50" rx="9"/>
+    <rect x="600" y="285" width="110" height="50" rx="9"/>
+  </g>
+
+  <!-- input ports -->
+  <g fill="#C5D8FF" stroke="#3A3A3A" stroke-width="1">
+    <rect x="390" y="75" width="10" height="10"/>
+    <rect x="680" y="75" width="10" height="10"/>
+    <rect x="35" y="305" width="10" height="10"/>
+    <rect x="250" y="305" width="10" height="10"/>
+    <rect x="590" y="305" width="10" height="10"/>
+  </g>
+  <!-- output ports -->
+  <g fill="#CEFFD0" stroke="#3A3A3A" stroke-width="1">
+    <rect x="260" y="75" width="10" height="10"/>
+    <rect x="550" y="75" width="10" height="10"/>
+    <rect x="800" y="75" width="10" height="10"/>
+    <rect x="370" y="305" width="10" height="10"/>
+    <rect x="710" y="305" width="10" height="10"/>
+    <rect x="955" y="305" width="10" height="10"/>
+  </g>
+  <g font-size="14" fill="#1F3F63">
+    <text x="36" y="340">group port</text>
+    <text x="964" y="340" text-anchor="end">group port</text>
+  </g>
+
+  <!-- labels -->
+  <g font-weight="700" fill="#1E1E1E" text-anchor="middle">
+    <text x="205" y="86" font-size="17" fill="#FFFFFF">Source</text>
+    <text x="475" y="86" font-size="18">Telescope</text>
+    <g font-size="16">
+      <text x="745" y="76">Spot</text>
+      <text x="745" y="95">diagram</text>
+    </g>
+    <text x="315" y="316" font-size="17">Lens 1</text>
+    <text x="655" y="316" font-size="17">Lens 2</text>
+  </g>
+</svg>

@@ -4,8 +4,8 @@ This page follows the shape of a component from the properties a user enters to 
 is written for developers. The first part explains the concepts. The second part follows two components through the
 code from start to end, and the last part lists where to change what.
 
-For how components are placed along the optical axis, see [Model geometry](../geometry.md). For what the optic shape
-means to a user, see [Optic shape](../../reference/nodes.md#optic-shape).
+For how components are placed along the optical axis, see [Model geometry](../../concepts/geometry.md). For what the optic shape
+means to a user, see [Optic shape](../nodes.md#optic-shape).
 
 ## Part 1: Concepts
 
@@ -581,7 +581,7 @@ in `opossum_backend/src/document.rs` answers "not found" for a node that is not 
 | Detectors | `Geometry::detector` gives the extent window. A window is no edge: the face reaches everywhere, so all light passes. `SurfaceHit::recorded` decides which hit points are recorded, and `record_within_window` cuts the recorded light to the window of the geometry. With an open optic shape there is no window, and everything is recorded. |
 | Ideal filter, paraxial surface | `Geometry::plane`. Their effects (`FilterType`, `ParaxialLens`) attenuate or deflect at the hit, so a ray that misses is neither. The paraxial surface may be unbounded. |
 | Grating | `Geometry::plane`. Its effect, `Diffraction`, sends the share of the energy its coating reflects into one order, and the diffracted part is the intended beam (`ReflectedPart::Main`), like the reflection of a mirror. |
-| Source, dummy, ray propagation visualizer | `Geometry::plane`. Source and visualizer are unbounded. A dummy is bounded only if it is given an optic shape, and then acts as an iris. None of them has an appearance, so none is drawn. A source declares only `output_1`. |
+| Source, dummy, ray propagation visualizer | `Geometry::plane`. Source and visualizer are unbounded. A dummy is bounded only if it is given an optic shape. None of them has an appearance, so none is drawn. A source declares only `output_1`. |
 | Group, reference | `create_geometry()` returns `None`, the surface ports are `SurfacePorts::NONE`, and `update_surfaces` does nothing. The nodes inside a group have their own geometry. A reference is traced through the node it refers to. |
 
 ### One analysis run, in order

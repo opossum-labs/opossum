@@ -1,50 +1,52 @@
-# Source_port
+# Source port
 
-![Source_port logo](../images/icons/node_source.svg)
+![Source port icon](../images/icons/node_source.svg)
+
+A source port marks where light enters the model. Which light enters there is not set at the source
+port but in each analyzer, so the same model can be analyzed with different light (see
+[Describing light](../../concepts/describing_light.md)). Where the setup stands, on the other hand,
+follows from the source ports: the components are placed along the optical axis that starts there
+(see [Model geometry](../../concepts/geometry.md)). A source port is no optical component.
 
 ## Analysis
 
-The Source Port marks where light enters the optical system. What light enters there is not defined by the Source Port itself but by each Analyzer; where the setup stands is defined by the Source Port alone.
+Energy
+: Sends out the spectrum the analyzer defines for this source. If the analyzer defines no light for
+  it, the source sends out none, and the log says so.
 
-The Source Port is no optical component. In a ghost focus analysis, light running back to it ends on its plane, so the plot shows its way up to the source; the Source Port sends back no ghosts and is not checked against a damage threshold.
+Ray tracing
+: Sends out the rays the analyzer defines for this source, starting at the source port. If the
+  analyzer defines no light for it, the source sends out none, and the log says so.
+
+Ghost focus
+: Sends out the rays of the analyzer in the first pass. Light running back to the source ends on its
+  plane, so the plots show its way up to the source. The source port sends back no ghosts and is not
+  checked against a damage threshold.
+
+## Positioning
+
+A source port is placed absolutely, at the origin, by default (`Position Strategy` `Absolute`). With
+`Automatic`, it stands in front of the component it feeds (see
+[Positioning → Sources in Front of a Component](../positioning.md#sources-in-front-of-a-component)).
+A beam that an analyzer starts off the axis enters the setup off the axis; it does not move the setup.
 
 ## Ports
 
-`input_1`
-: Input port. This port is not used by the Source Port.
-
 `output_1`
-: Light output. This port delivers the light data defined by the associated Analyzer.
-
+: The light the analyzer defines for this source.
 
 ## Properties
 
 `alignment wavelength`
-: The wavelength of the optical axis this source places the setup with, 1054 nm by default. It decides where a grating or a wedge sends the axis, and with it where the components after them stand. Each source has its own, so a pump and a signal can each be aligned at theirs. Changing it moves the setup; the light an analysis sends in is not changed by it. See [Geometry → Component Placement](../../concepts/geometry.md#component-placement).
+: The wavelength of the optical axis this source places the setup with, 1054 nm by default; it must
+  be positive and finite. It decides where a grating or a wedge sends the axis, and with it where the
+  components after them stand. Each source has its own, so a pump and a signal can each be aligned at
+  theirs. Changing it moves the setup; the light an analysis sends in is not changed by it (see
+  [Positioning → The reference ray](../positioning.md#the-reference-ray)).
 
-Like every node, the Source Port has a `Position`: absolute at the origin by default, or automatic, in front of the component it feeds (see [Geometry → Sources in Front of a Component](../../concepts/geometry.md#sources-in-front-of-a-component)).
+`surface`
+: Present as on every node with a surface, but without effect: the source port neither reflects nor
+  is checked against a damage threshold.
 
-The following source parameters are configured in the associated Analyzer:
-
-`ray type`
-: Ray type, which can be Collimated, Point, or Image.
-
-`ray tracing`
-: Ray tracing properties, including position, spectral, and energy distributions.
-
-`ghost focus analyzer`
-: A similar set of source configuration options are available in the Ghost Focus Analyzer, providing a consistent workflow across analyzers.
-
-
-If multiple Source Ports are used in the same optical setup, each Source Port can be assigned a unique name, allowing different Analyzers to reference different source definitions.
-
-The Source Port separates the source definition from the optical model by storing all source configuration in the associated Analyzer. This allows the same optical system to be evaluated with different source configurations without modifying the optical model. Every Analyzer examines the same setup: the light it defines does not move any component.
-
-For example, the same optical setup can be used with:
-
-* A Ray Tracing Analyzer using one set of source parameters.
-* An Energy Analyzer using a different source configuration.
-* Multiple Source Ports to evaluate different source images or optical paths simultaneously.
-* A Wavefront Analyzer using the same optical configuration without modifying the model.
-
-Because the source definition is managed by the Analyzer, the optical system only needs to be created once. Different Analyzers can apply their own source configurations to the same optical setup without duplicating or rebuilding the optical model.
+The light itself — ray type, position, energy and spectral distribution — is set in each analyzer
+(see [Analyzers](../analyzers.md) and [Source distributions](../source_distributions.md)).

@@ -70,7 +70,7 @@ For example, if a light source or signal needs to be split into multiple paths, 
 
 Each connection displays a numeric value representing the spatial separation between the connected nodes (the distance along the optical axis). For a detailed discussion on element placement, please refer to the [Concepts](../concepts/concepts.md) section. For this example, set the distance between the sourceport and the first lens to **10 mm**, and the distance between the two lenses to **200 mm**.
 
-A connection into a reference node usually shows no distance: the reference takes the placement of the node it refers to, so a distance would change nothing. The field appears only where the distance does place something — when the light reaches the reference before the node it refers to, or when a source with an automatic position stands in front of it (see [Geometry → Multi-pass and Reference Nodes](../concepts/geometry.md#multi-pass-and-reference-nodes)). Whether it does depends on the whole model, so the editor takes the answer from the placement OPOSSUM makes after every change, with or without a 3D view (see [Geometry → Placing While You Edit](../concepts/geometry.md#placing-while-you-edit)). The fields follow a moment after an edit; until the model you loaded has been placed, every connection into a reference shows its distance.
+A connection into a reference node usually shows no distance: the reference takes the placement of the node it refers to, so a distance would change nothing. The field appears only where the distance does place something — when the light reaches the reference before the node it refers to, or when a source with an automatic position stands in front of it (see [Positioning → Multi-pass and Reference Nodes](../reference/positioning.md#multi-pass-and-reference-nodes)). Whether it does depends on the whole model, so the editor takes the answer from the placement OPOSSUM makes after every change, with or without a 3D view (see [Placing While You Edit](#placing-while-you-edit)). The fields follow a moment after an edit; until the model you loaded has been placed, every connection into a reference shows its distance.
 
 While you connect nodes, the graph also shows where the placement goes wrong: the node where it stops is framed red, the nodes it does not place amber, and so are the groups and tabs holding them. A node not yet connected to a source is framed amber too, until it is.
 
@@ -95,11 +95,11 @@ Set the **Center Thickness** to **3 mm**, the **Front Radius** to **60 mm**, and
 
 Repeat this step for the second lens: Set the **Center Thickness** to **3 mm**, the **Front Surface** to **Flat** (Plane), and the **Back Surface** to **-40 mm**.
 
-Finally, select the `Sourceport` node to configure the spectral properties. Navigate to `Properties -> Light definition -> Spectral distribution`. Change the `Rays spectral distribution` from "Gaussian" to "Laser Lines". This generates a monochromatic source (defaulting to 1054 nm) instead of a broad spectrum.
-
 ### Adding an Analyzer
 
 Although the optical setup is complete, we must define the analysis method. Select `Add Analyzer` from the `Node` menu and choose **RayTracing**. As implied, this node performs the ray tracing calculations. We will keep the default settings for this tutorial.
+
+The analyzer also defines the light the source sends in (see [Describing light](../concepts/describing_light.md)). Select the analyzer and look at `Sources Definitions`: it holds one entry for each source port, named after it. A new analyzer gives every source a collimated beam with a single laser line at the **Default Wavelength** of the [Application Settings](../reference/configuration.md#physics--model-settings), 1053 nm unless you changed it — a monochromatic source, just what this tutorial needs. To send a broad spectrum instead, you would open `Spectral Distribution` in the source's entry and choose `Gaussian` under `Rays Spectral Distribution`.
 
 ![sixth step](../images/opossum_gui_first_steps_6.PNG)
 
@@ -113,6 +113,136 @@ Detector nodes are typically "transparent"—they have no thickness and do not a
 For now, connect the detectors and set a distance of **50 mm** between the last lens and the spot diagram, so we can see the light propagate slightly beyond the second lens.
 
 ![seventh step](../images/opossum_gui_first_steps_7.PNG)
+
+# Positioning nodes
+
+OPOSSUM places every node in 3D space by following the optical axis from the source: the distance of each connection says how far along the axis the next node stands. [Model geometry](../concepts/geometry.md) explains the idea, and [Positioning](../reference/positioning.md) lists the exact rules. This section shows how positions look and how they are set in the GUI.
+
+## Along the optical axis
+
+Consider the following diagram:
+
+![geometry1](../images/geometry_1.PNG)
+
+In this example:
+
+* The **Source port** is placed at `(0mm, 0mm, 0mm)`.
+* The **Lens** is placed at `(0mm, 0mm, 100mm)`.
+
+Crucially, the optical axis follows physical laws regarding reflection and refraction. For example, if we place a mirror in the beamline:
+
+![geometry2](../images/geometry_2.PNG)
+
+The situation is as follows:
+
+1. The **Source port** is at `(0mm, 0mm, 0mm)`.
+2. The **Mirror** is placed at `(0mm, 0mm, 100mm)`.
+
+By default, a mirror node has an alignment of 0°. This means the light (and thus the optical axis) is reflected directly back towards the source. If a lens is connected after the mirror with a distance of 100 mm, it is placed along this *reflected* optical axis. Consequently, the lens would land back at `(0mm, 0mm, 0mm)`, facing the opposite direction.
+
+To deflect the reflected beam by 90°, the mirror must be turned by 45°. This is done in the `Node Editor` panel under the `Alignment` section: set **Pitch** (the rotation about the x axis) to **45°**, and the reflected beam runs along +y. **Yaw** (the rotation about the y axis) would send it sideways along x instead; **Roll** turns the mirror about the beam and does not deflect it.
+
+![geometry3](../images/geometry_3.PNG)
+
+With this setting, the components are placed as follows:
+
+| Component | Position            |
+|-----------|---------------------|
+| Source    | (0mm, 0mm, 0mm)     |
+| Mirror    | (0mm, 0mm, 100mm)   |
+| Lens      | (0mm, 100mm, 100mm) |
+
+## Absolute positions
+
+Consider the following example:
+
+![geometry4](../images/geometry_4.PNG)
+
+In this model:
+
+1. The `Sourceport` is at the origin `(0, 0, 0)` by default.
+2. The `Lens` has the `Position Strategy` of its `Position` section set to `Absolute`, with explicit coordinates `(0mm, 0mm, 200mm)`.
+
+The rules for such a component are listed under [Absolute Placement](../reference/positioning.md#absolute-placement).
+
+Switching a component's `Position Strategy` to `Absolute` in the `Node Editor` starts it where the positioning placed it, so it stays where it stands and its coordinates can be edited from there. A component the positioning did not place starts at the absolute position it last had.
+
+## Placing While You Edit
+
+The GUI places the model again after every change, whether a 3D view is open or not, and the editor works with that placement: it decides which connection distances are offered (see [Connecting Nodes](#connecting-nodes)), and a component switched to an absolute position starts from it (see [Absolute positions](#absolute-positions)).
+
+Where the placement goes wrong, the graph shows it:
+
+* A node where the optical axis is lost — it misses the node, say, or a grating cannot pass it on (see [Misaligned Absolute Components](../reference/positioning.md#misaligned-absolute-components)) — gets a red frame. If nodes come after it, the positioning stops there. If nothing does, the axis just ends there and the rest of the model is placed all the same.
+* The nodes it does not place — those after a stop, and any strand no source feeds — get an amber frame.
+* A group holding such a node is framed as well, red if it holds a node where the axis is lost. So is the tab of every graph holding one, with a dot after its name.
+
+Hovering a frame or a dot tells what it means; on a red one it also gives the reason. Why the positioning stops is noted in the log as well, once each time the reason changes. A group changes none of this: a setup is framed, and the positioning stops, exactly as it would without the group. A model without a source port cannot be placed at all and shows no frames: it is still being built.
+
+# Positioning nodes
+
+OPOSSUM places every node in 3D space by following the optical axis from the source: the distance of each connection says how far along the axis the next node stands. [Model geometry](../concepts/geometry.md) explains the idea, and [Positioning](../reference/positioning.md) lists the exact rules. This section shows how positions look and how they are set in the GUI.
+
+## Along the optical axis
+
+Consider the following diagram:
+
+![geometry1](../images/geometry_1.PNG)
+
+In this example:
+
+* The **Source port** is placed at `(0mm, 0mm, 0mm)`.
+* The **Lens** is placed at `(0mm, 0mm, 100mm)`.
+
+Crucially, the optical axis follows physical laws regarding reflection and refraction. For example, if we place a mirror in the beamline:
+
+![geometry2](../images/geometry_2.PNG)
+
+The situation is as follows:
+
+1. The **Source port** is at `(0mm, 0mm, 0mm)`.
+2. The **Mirror** is placed at `(0mm, 0mm, 100mm)`.
+
+By default, a mirror node has an alignment of 0°. This means the light (and thus the optical axis) is reflected directly back towards the source. If a lens is connected after the mirror with a distance of 100 mm, it is placed along this *reflected* optical axis. Consequently, the lens would land back at `(0mm, 0mm, 0mm)`, facing the opposite direction.
+
+To deflect the reflected beam by 90°, the mirror must be turned by 45°. This is done in the `Node Editor` panel under the `Alignment` section: set **Pitch** (the rotation about the x axis) to **45°**, and the reflected beam runs along +y. **Yaw** (the rotation about the y axis) would send it sideways along x instead; **Roll** turns the mirror about the beam and does not deflect it.
+
+![geometry3](../images/geometry_3.PNG)
+
+With this setting, the components are placed as follows:
+
+| Component | Position            |
+|-----------|---------------------|
+| Source    | (0mm, 0mm, 0mm)     |
+| Mirror    | (0mm, 0mm, 100mm)   |
+| Lens      | (0mm, 100mm, 100mm) |
+
+## Absolute positions
+
+Consider the following example:
+
+![geometry4](../images/geometry_4.PNG)
+
+In this model:
+
+1. The `Sourceport` is at the origin `(0, 0, 0)` by default.
+2. The `Lens` has the `Position Strategy` of its `Position` section set to `Absolute`, with explicit coordinates `(0mm, 0mm, 200mm)`.
+
+The rules for such a component are listed under [Absolute Placement](../reference/positioning.md#absolute-placement).
+
+Switching a component's `Position Strategy` to `Absolute` in the `Node Editor` starts it where the positioning placed it, so it stays where it stands and its coordinates can be edited from there. A component the positioning did not place starts at the absolute position it last had.
+
+## Placing While You Edit
+
+The GUI places the model again after every change, whether a 3D view is open or not, and the editor works with that placement: it decides which connection distances are offered (see [Connecting Nodes](#connecting-nodes)), and a component switched to an absolute position starts from it (see [Absolute positions](#absolute-positions)).
+
+Where the placement goes wrong, the graph shows it:
+
+* A node where the optical axis is lost — it misses the node, say, or a grating cannot pass it on (see [Misaligned Absolute Components](../reference/positioning.md#misaligned-absolute-components)) — gets a red frame. If nodes come after it, the positioning stops there. If nothing does, the axis just ends there and the rest of the model is placed all the same.
+* The nodes it does not place — those after a stop, and any strand no source feeds — get an amber frame.
+* A group holding such a node is framed as well, red if it holds a node where the axis is lost. So is the tab of every graph holding one, with a dot after its name.
+
+Hovering a frame or a dot tells what it means; on a red one it also gives the reason. Why the positioning stops is noted in the log as well, once each time the reason changes. A group changes none of this: a setup is framed, and the positioning stops, exactly as it would without the group. A model without a source port cannot be placed at all and shows no frames: it is still being built.
 
 ### Undo and Redo
 
@@ -177,7 +307,7 @@ Once the simulation finishes, you can close the simulation window.
 
 The analysis data has been written to your selected report directory. OPOSSUM generates an HTML report (e.g., `<report dir>/report_0.html`) which you can open in any web browser. It should look similar to this:
 
-![ninth step](../images/opossum_gui_first_steps_9.PNG)
+![ninth step](../images/opossum_gui_first_steps_9.png)
 
 ## Further Reading
 

@@ -17,7 +17,7 @@ button.
 | Grant / funding reference | grant agreement No 101095207 | funding reference 13F1041 |
 | Duration | 4 years (Task 3.4, led by GSI) | 5 years |
 | Group | GSI (Plasma physics group / PHELIX) | GSI Plasma physics group / LASE-FUSE |
-| Work during funding period | Project start; core graph model and ray-tracing capabilities | Graphical User Interface, amplification modeling, material catalogue |
+| Work during funding period | Project start; core graph model and ray-tracing capabilities | Graphical User Interface, amplification modeling, material catalog |
 
 The GitHub [Milestones](https://github.com/opossum-labs/opossum/milestones) group
 the tracked work; the "Work during funding period" row links each funding source

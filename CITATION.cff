@@ -4,7 +4,7 @@
 #
 # NOTE: CFF 1.2.0 has no native funding field. Funding sources (THRILL and
 # further projects) are documented in the handbook's Funding section and in
-# README.md, not here. See doc/book/src/concepts/introduction/funding.md.
+# README.md, not here. See doc/book/src/start/funding.md.
 cff-version: 1.2.0
 title: >-
   OPOSSUM — Open-source Optics Simulation Software and Unified Modeler

@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 380" width="1020" height="380" font-family="Arial, Helvetica, sans-serif">
+  <title>An optical system as a directed graph: nodes joined by edges that carry the light</title>
+
+  <rect id="background" width="1020" height="380" fill="#FFFFFF"/>
+
+  <!-- light as data -->
+  <path d="M325 102 V178" fill="none" stroke="#6A5ACD" stroke-width="2" stroke-dasharray="4 4"/>
+  <rect x="225" y="40" width="200" height="62" rx="10" fill="#F1EFFC" stroke="#6A5ACD" stroke-width="2"/>
+  <text x="325" y="66" font-size="20" font-weight="700" fill="#4B3DB0" text-anchor="middle">light = data</text>
+  <text x="325" y="90" font-size="17" fill="#4B3DB0" text-anchor="middle">spectrum, rays, …</text>
+
+  <!-- edges -->
+  <g fill="none" stroke="#6A5ACD" stroke-width="4">
+    <path d="M140 190 H171 M310 190 H341 M480 190 H511"/>
+    <path d="M650 190 C670 190 668 178 681 178"/>
+    <path d="M820 178 C850 178 842 100 861 100"/>
+    <path d="M820 202 C850 202 842 280 861 280"/>
+  </g>
+  <path fill="#6A5ACD" d="M180 190 L168 183.5 V196.5 Z M350 190 L338 183.5 V196.5 Z M520 190 L508 183.5 V196.5 Z M690 178 L678 171.5 V184.5 Z M870 100 L858 93.5 V106.5 Z M870 280 L858 273.5 V286.5 Z"/>
+
+  <!-- light packets -->
+  <g fill="#6A5ACD" fill-opacity="0.25">
+    <circle cx="155" cy="190" r="11"/>
+    <circle cx="325" cy="190" r="11"/>
+    <circle cx="495" cy="190" r="11"/>
+    <circle cx="845" cy="139" r="11"/>
+    <circle cx="845" cy="241" r="11"/>
+  </g>
+  <g fill="#6A5ACD" stroke="#FFFFFF" stroke-width="1.5">
+    <circle cx="155" cy="190" r="6.5"/>
+    <circle cx="325" cy="190" r="6.5"/>
+    <circle cx="495" cy="190" r="6.5"/>
+    <circle cx="845" cy="139" r="6.5"/>
+    <circle cx="845" cy="241" r="6.5"/>
+  </g>
+
+  <!-- source -->
+  <rect x="20" y="165" width="110" height="50" rx="9" fill="#6A5ACD" stroke="#4B3DB0" stroke-width="1.5"/>
+  <!-- modifiers -->
+  <g fill="#FFE066" stroke="#B58900" stroke-width="1.5">
+    <rect x="190" y="165" width="110" height="50" rx="9"/>
+    <rect x="360" y="165" width="110" height="50" rx="9"/>
+    <rect x="700" y="165" width="110" height="50" rx="9"/>
+  </g>
+  <!-- detectors -->
+  <g fill="#CDEFF5" stroke="#1B8A9B" stroke-width="1.5">
+    <rect x="530" y="165" width="110" height="50" rx="9"/>
+    <rect x="880" y="75" width="110" height="50" rx="9"/>
+    <rect x="880" y="255" width="110" height="50" rx="9"/>
+  </g>
+
+  <!-- input ports -->
+  <g fill="#C5D8FF" stroke="#3A3A3A" stroke-width="1">
+    <rect x="180" y="185" width="10" height="10"/>
+    <rect x="350" y="185" width="10" height="10"/>
+    <rect x="520" y="185" width="10" height="10"/>
+    <rect x="690" y="173" width="10" height="10"/>
+    <rect x="690" y="197" width="10" height="10"/>
+    <rect x="870" y="95" width="10" height="10"/>
+    <rect x="870" y="275" width="10" height="10"/>
+  </g>
+  <!-- output ports -->
+  <g fill="#CEFFD0" stroke="#3A3A3A" stroke-width="1">
+    <rect x="130" y="185" width="10" height="10"/>
+    <rect x="300" y="185" width="10" height="10"/>
+    <rect x="470" y="185" width="10" height="10"/>
+    <rect x="640" y="185" width="10" height="10"/>
+    <rect x="810" y="173" width="10" height="10"/>
+    <rect x="810" y="197" width="10" height="10"/>
+    <rect x="990" y="95" width="10" height="10"/>
+    <rect x="990" y="275" width="10" height="10"/>
+  </g>
+
+  <!-- labels -->
+  <g font-weight="700" fill="#1E1E1E" text-anchor="middle">
+    <text x="75" y="196" font-size="17" fill="#FFFFFF">Source</text>
+    <text x="245" y="196" font-size="17">Lens 1</text>
+    <text x="415" y="196" font-size="17">Lens 2</text>
+    <g font-size="16">
+      <text x="585" y="186">Energy</text>
+      <text x="585" y="205">meter</text>
+      <text x="755" y="186">Beam</text>
+      <text x="755" y="205">splitter</text>
+      <text x="935" y="96">Spot</text>
+      <text x="935" y="115">diagram</text>
+      <text x="935" y="276">Fluence</text>
+      <text x="935" y="295">detector</text>
+    </g>
+  </g>
+
+  <!-- legend -->
+  <g font-size="16" fill="#1F3F63">
+    <rect x="20" y="338" width="34" height="22" rx="5" fill="#6A5ACD" stroke="#4B3DB0" stroke-width="1.5"/>
+    <text x="62" y="354">light source</text>
+    <rect x="190" y="338" width="34" height="22" rx="5" fill="#FFE066" stroke="#B58900" stroke-width="1.5"/>
+    <text x="232" y="354">modifier</text>
+    <rect x="340" y="338" width="34" height="22" rx="5" fill="#CDEFF5" stroke="#1B8A9B" stroke-width="1.5"/>
+    <text x="382" y="354">detector</text>
+    <rect x="520" y="344" width="10" height="10" fill="#C5D8FF" stroke="#3A3A3A" stroke-width="1"/>
+    <text x="538" y="354">input port</text>
+    <rect x="650" y="344" width="10" height="10" fill="#CEFFD0" stroke="#3A3A3A" stroke-width="1"/>
+    <text x="668" y="354">output port</text>
+    <path d="M790 349 H831" fill="none" stroke="#6A5ACD" stroke-width="4"/>
+    <path d="M842 349 L830 342.5 V355.5 Z" fill="#6A5ACD"/>
+    <text x="852" y="354">edge</text>
+  </g>
+</svg>

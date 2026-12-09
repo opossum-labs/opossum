@@ -1,10 +1,13 @@
-# Reference node
+# Reference
 
-![Reference node icon](../images/icons/node_unknown.svg)
+![Reference icon](../images/icons/node_unknown.svg)
 
-## Key Usage Considerations
+A reference stands for a node the light passes once more, as in a folded telescope or a multipass
+amplifier (see
+[Passing a component twice](../../concepts/optical_graph.md#passing-a-component-twice-reference-nodes)).
+It is not analyzed on its own: the light passes the node it refers to, its *target*, a second time.
 
-### Where a reference and its target may sit
+## Where a reference and its target may sit
 
 A reference finds the node it refers to by searching **only its own group and the groups nested
 within it** — downward, never up into a group further out and never sideways into another branch of
@@ -26,7 +29,7 @@ OPOSSUM keeps to this rule at every step, so a model whose references cannot all
 is never created:
 
 - **The editor** refuses an edit that would leave a reference unable to reach its target, naming the
-  reference and both places: creating the reference, dragging a node into or out of a group (the
+  reference, the group it sits in and its target: creating the reference, dragging a node into or out of a group (the
   reference or its target alike), cutting, pasting, and converting a selection to a group. To put a
   reference and its target into another group, move them **together**, in one selection.
 - **Saving** refuses a model with such a reference, so no `.opm` file is written that no analysis
@@ -40,61 +43,61 @@ can be edited, as long as an edit does not leave a further reference unable to r
 it can be neither saved nor analyzed until the reference is moved to its target (or the target to
 the reference).
 
-### Passing a grouped component a second time
-
-Grouping a subsystem — a telescope, an amplifier stage — does not stop you from passing one of its
-components a second time from outside. Rather than reaching into the group from the side, put the
-reference **inside the group, next to the node it refers to**, and make its free port available at
-the group's boundary with [Map Port to Group](../../tutorial/usage.md#connecting-a-group). Outside,
-the beam is connected to that group port; inside, it passes the referenced component again. The
-group stays self-contained: everything its optics do happens inside it, and the rest of the model
-sees only its ports.
-
-For example, if the beam is coupled into a grouped telescope near its focus and passes the first lens
-of the telescope again, the reference to that lens goes inside the telescope group, and its input
-port is mapped to the group.
-
-### Ray tracing a reference next to its target
-
-A ray trace cannot follow a component that is passed twice in a row — a reference placed directly
-behind (or directly in front of) the node it refers to, with nothing between them. A ray needs an
-element between the two passes to turn it back, so the analysis stops with *"… is passed twice in a
-row …"*. Insert the optics that actually fold the beam (a mirror, a return path) between the node
-and its reference. An energy-flow analysis has no such restriction.
-
 ## Analysis
 
-A reference is not analyzed on its own. Every analysis — energy flow, ray tracing, and ghost-focus
-— delegates to the node it refers to, so the reference contributes exactly what a second pass
-through that node would. It also shares that node's place in space: when the light reaches the
-target first, the reference adopts the target's position; when the light reaches the reference first
-(a *forward* reference, as in a double pass where the beam is referenced before it returns through
-the component), the reference is positioned from its own incoming beam and then places the target
-there. The reference's own `inverted` property decides the direction of the pass (see [Ports](#ports)).
+Energy
+: The light passes the target a second time: the reference contributes exactly what a second pass
+  through the target would.
 
-In a ghost focus analysis, the pass through the reference is a way of its own: a ghost the node
-reflects there runs back along the reference, apart from the ghosts of the node's own passage.
+Ray tracing
+: As in the energy analysis. A model cannot be placed, though, if the same component is passed twice
+  in a row — a reference directly behind or in front of its target, or two references to the same
+  node one after the other, with nothing between them: a ray needs something between the passes to
+  turn it back. Placing the model then stops with *"… is passed twice in a row, which only an energy
+  analysis can follow …"*. Insert the optics that actually fold the beam (a mirror, a return path)
+  between the two passes.
+
+Ghost focus
+: As in ray tracing, including that restriction, since the model is placed the same way. The pass
+  through the reference is a way of its own: a ghost the target reflects there runs back along the
+  reference, apart from the ghosts of the target's own passage.
+
+## Positioning
+
+A reference shares the place of its target. When the light reaches the target first, the reference
+takes over the target's position. When the light reaches the reference first (a *forward*
+reference, as in a double pass where the beam is referenced before it returns through the
+component), the reference is placed from its own incoming beam and then places the target there.
 
 ## Ports
 
-The ports of a reference node correspond to the ports of the node it refers to. When that node gains or loses a
-port, for example because a port of a group is mapped or unmapped, the reference gains or loses it as well. What is
-connected to a lost port of the reference, or mapped from it to a group, is removed along with the port. Undo brings it
-back.
+The ports of a reference are those of its target. When the target gains or loses a port, for
+example because a port of a group is mapped or unmapped, the reference gains or loses it as well.
+What is connected to a lost port of the reference, or mapped from it to a group, is removed along
+with the port. Undo brings it back.
 
-A reference to a group follows the group. If you drag a node into the group, light passing the reference passes that
-node as well. Two cases matter for the ports of the reference:
+The direction of the pass is set by the reference's own `inverted` property: it alone swaps the
+inputs and outputs of the reference. Whether the target is `inverted` does not matter.
 
-- The dragged node takes over a port of the group, for example because it was connected behind the group and leads on to
-  another node. The port keeps its name, so the reference stays connected, and the log tells that the reference now
-  passes the dragged node as well.
-- A port of the group disappears, for example because the dragged node leads on to nothing. If the reference is still
-  connected at that port, or the port is mapped to a group there, the node is not moved and the log names what to
-  disconnect first.
+A reference to a group follows the group. If you drag a node into the group, light passing the
+reference passes that node as well. Two cases matter for the ports of the reference:
 
-Whether the referenced node is `inverted` does not matter. Light passes the referenced node in the direction the
-reference's own `inverted` property sets, so only that property swaps the inputs and outputs of the reference.
+- The dragged node takes over a port of the group, for example because it was connected behind the
+  group and leads on to another node. The port keeps its name, so the reference stays connected, and
+  the log tells that the reference now passes the dragged node as well.
+- A port of the group disappears, for example because the dragged node leads on to nothing. If the
+  reference is still connected at that port, or the port is mapped to a group there, the move is
+  refused with an error that names what to disconnect first.
+
+To pass a single component inside a group a second time from outside, put the reference **inside
+the group, next to its target**, and map the reference's free port to the group (see
+[Connecting a group](../../tutorial/usage.md#connecting-a-group)). Outside, the beam is connected to
+that group port; inside, it passes the target again. The group stays self-contained: everything its
+optics do happens inside it. For example, if the beam is coupled into a grouped telescope near its
+focus and passes the first lens of the telescope again, the reference to that lens goes inside the
+telescope group, and its input port is mapped to the group.
 
 ## Properties
 
-This node type has no specific properties itself. All properties of this node correspond to the original node it refers to.
+A reference has no properties of its own to set: it acts with those of its target. It stores which
+node it refers to (`reference id`), which is set when the reference is created.
