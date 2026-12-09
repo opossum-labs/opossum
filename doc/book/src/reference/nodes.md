@@ -1,6 +1,6 @@
 # Nodes
 
-Nodes form the building blocks of the optical model and normally represent optical components. Nodes are configured through properties (see below) and can be connected by edges. Furthermore, nodes might contain an "inner state" (which cannot be modified directly). This is interesting (in the future) for simulating effects like depletion or simply accumulating energy on an energy meter during multiple passes etc... In addition, there are two special nodes
+Nodes form the building blocks of the optical model and normally represent optical components. Nodes are configured through properties (see below) and can be connected by edges. Furthermore, nodes might contain an "inner state" (which cannot be modified directly). This is interesting (in the future) for simulating effects like depletion or simply accumulating energy on an energy meter during multiple passes etc... In addition, there are three special nodes
 
 - [Group node](./nodes/node_group.md)
 
@@ -17,6 +17,14 @@ Nodes form the building blocks of the optical model and normally represent optic
     a reference can only reach a target in its own group or a group nested inside it, not one in a parent or sibling
     group. A reference to a group must also not be placed inside that same group or any group nested within it (see
     [Reference node](./nodes/reference_node.md)).
+
+- [Dummy](./nodes/dummy.md)
+
+    A dummy passes the light on unchanged. Given an `optic shape`, it acts as an iris.
+
+The pages of the individual nodes are sorted by the role a node plays:
+[Sources and special nodes](./nodes/sources.md), [Modifiers](./nodes/modifiers.md) and
+[Detectors](./nodes/detectors.md).
 
 ## Node Properties
 
