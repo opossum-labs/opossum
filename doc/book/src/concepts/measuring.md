@@ -36,10 +36,10 @@ rays:
 |---|---|---|
 | [Energy meter](../reference/nodes/energy_meter.md) | the energy that arrives | any analysis |
 | [Spectrometer](../reference/nodes/spectrometer.md) | the spectrum that arrives | any analysis |
-| [Spot diagram](../reference/nodes/spot_diagram.md) | where the rays hit, their centroid and the beam radius | rays |
-| [Wavefront monitor](../reference/nodes/wavefront_monitor.md) | the wavefront and its deviation from a flat one | rays |
+| [Spot diagram](../reference/nodes/spot_diagram.md) | where the rays hit, their centroid and the beam radius | ray tracing |
+| [Wavefront monitor](../reference/nodes/wavefront_monitor.md) | the wavefront and its deviation from a flat one | ray tracing |
 | [Fluence detector](../reference/nodes/fluence_detector.md) | the energy per area — the fluence map — and its peak | rays |
-| [Beam propagation visualizer](../reference/nodes/beam_propagation_visualizer.md) | the paths of the rays up to it, projected onto a plane | ray tracing |
+| [Ray propagation](../reference/nodes/beam_propagation_visualizer.md) | the paths of the rays up to it, projected onto a plane | ray tracing |
 
 ## Ghost focus measures every surface
 

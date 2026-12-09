@@ -1,50 +1,50 @@
-# Beam propagation visualizer
+# Ray propagation
 
-![Beam propagation visualizer icon](../images/icons/node_propagation.svg)
+![Ray propagation icon](../images/icons/node_propagation.svg)
 
-The Beam Propagation Visualizer is a virtual detector that plots the path of all incoming light rays in a 2D projection. It is an essential tool for debugging and understanding ray behavior in an optical system, especially for ray tracing analysis.
-
-Rays of different wavelengths are automatically plotted in different colors for easy identification.
-
-## Key Usage Considerations
-
-- **Placement**: This node only visualizes the ray history up to its own position. For a complete view of a system, you should typically place it at the very end of your optical network graph.
-
-- **Multi-Path Systems**: When used in a system with components like beamsplitters, the visualizer will only plot the rays for the specific path it is on.
+A detector that plots the paths of the rays reaching it, from their source up to this node, projected
+onto a plane. It passes all light on. Since the rays carry the way they took, the plot shows only the
+light on the branch the node sits on, and only up to this node: to see a whole setup, place it at
+the end.
 
 ## Analysis
 
-As a detector node, incoming light data is simply passed unmodified through the node.
+Energy
+: Plots nothing: the report says that a propagation plot needs rays.
 
-- Energy Analysis
+Ray tracing
+: Plots the paths of the arriving rays, projected onto the plane given by the `view direction`. Rays
+  of different wavelengths are drawn in different colors, with a color bar when there are more than
+  five wavelengths.
 
-    In energy analysis, this node does not report anything.
+Ghost focus
+: Plots nothing; its report stays empty. The report of the [ghost focus analyzer](../analyzers.md)
+  draws the paths of all rays in a plot of its own.
 
-- Ray tracing Analysis
+## Report
 
-    In ray tracing analysis, this node generates a 2D plot as described above.
-
-- Ghost focus Analysis
-
-    In ghost focus analysis, this node does not report anything. The report of the [ghost focus analyzer](../analyzers.md) shows the paths of all rays in its own global ray propagation plot.
+`Ray plot`
+: The projected paths of the rays.
 
 ## Ports
 
-- `input_1`
+`input_1`
+: The light arriving at the node.
 
-    Input port
-
-- `output_1`
-
-    Light ouput. This port delivers a copy of the light data from the port `input_1`.
+`output_1`
+: The light passed on.
 
 ## Properties
 
-- `view direction`
+`view direction`
+: The normal of the plane the paths are projected onto, (1, 0, 0) by default, so that the plot shows
+  the y-z plane.
 
-    The generated plot shows the 2D projection of the ray propagation. This parameter determines the projection plane defined by a normal vector. Default
-    is the yz plane.
+`ray transparency`
+: The opacity of the drawn rays, between 0 and 1, 0.4 by default. Lower values help with dense,
+  overlapping beams.
 
-- `ray transparency`
-
-    Sets the alpha (transparency) of the plotted rays. Useful for visualizing dense or overlapping beams. Must be in the interval [0.0,1.0]. The default value is 0.4.
+`surface`
+: Coating and laser induced damage threshold of the node's plane (see
+  [Surfaces](../nodes.md#surfaces)). By default an ideal antireflective coating and an infinite LIDT,
+  so that the node passes the light on unchanged.
