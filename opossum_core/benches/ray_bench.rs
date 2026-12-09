@@ -4,13 +4,13 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use nalgebra::{Point3, vector};
 use num_traits::Zero;
 use opossum_core::{
-    coatings::IdealAR,
+    coatings::{CoatingConstantR, IdealAR},
     degree,
     error::OpossumError,
     geometry::{Face, Geometry, SurfaceGeometry, SurfaceShape},
     joule,
     light::Ray,
-    millimeter, nanometer,
+    millimeter, nanometer, percent,
     utils::geom_transformation::Isometry,
 };
 use uom::si::f64::Length;
@@ -130,6 +130,7 @@ fn bench_diffract_on_periodic_structure(c: &mut Criterion) {
                     std::hint::black_box(cloned_ray.diffract_at(
                         &hit,
                         n2,
+                        &CoatingConstantR::new(percent!(100.0)).unwrap(),
                         grating_vector,
                         &diffraction_order,
                     ))?;

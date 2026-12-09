@@ -10,6 +10,11 @@ keywords.workspace = true
 categories.workspace = true
 publish = true
 readme = "README.md"
+default-run = "opossum"
+
+[[bin]]
+name = "opossum"
+path = "src/main.rs"
 
 [dependencies]
 # Workspace dependencies

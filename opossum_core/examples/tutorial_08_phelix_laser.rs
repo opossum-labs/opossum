@@ -382,7 +382,7 @@ fn main() -> OpmResult<()> {
     // Read the output directory from the environment, fallback to playground
     let out_dir = env::var("OPOSSUM_EXAMPLES_OUT_DIR")
         .unwrap_or_else(|_| "./opossum_core/playground".to_string());
-    let out_path = Path::new(&out_dir).join("workshop_09_phelix.opm");
+    let out_path = Path::new(&out_dir).join("tutorial_08_phelix_laser.opm");
 
     // Save the complete optical system to a file.
     // This file can be reopened in the framework for visualization or analysis.
