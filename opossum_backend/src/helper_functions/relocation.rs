@@ -144,8 +144,7 @@ pub fn relocate_nodes_in_document(
 /// to re-create at the destination.
 pub struct SeveredLinksOutcome {
     /// Every direct connection in `group_id`'s graph between a member of `node_ids` and a node outside
-    /// it, paired with `group_id`. Reported to the GUI and restored on undo (one
-    /// [`Command::AddEdge`](crate::undo::Command::AddEdge) each).
+    /// it, paired with `group_id`. Reported to the GUI and restored on undo.
     pub removed_connections: Vec<(Uuid, ConnectInfo)>,
     /// The outward port-map chains torn down - flattened for the GUI response via
     /// [`split_cascades_for_response`](crate::helper_functions::split_cascades_for_response) and turned

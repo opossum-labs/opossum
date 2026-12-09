@@ -573,7 +573,7 @@ mod tests {
     fn test_skip_unknown_node_type_during_deserialization() -> OpmResult<()> {
         let ron_data = r#"#![enable(unwrap_variant_newtypes)]
 (
-    opm_file_version: 0,
+    opm_file_version: 1,
     scenery: (
         node_type: "group",
         name: "test",
@@ -624,7 +624,7 @@ mod tests {
     fn test_skip_invalid_edge_connection() -> OpmResult<()> {
         let ron_data = r#"#![enable(unwrap_variant_newtypes)]
 (
-    opm_file_version: 0,
+    opm_file_version: 1,
     scenery: (
         node_type: "group",
         name: "test",
@@ -673,7 +673,7 @@ mod tests {
     fn test_load_nested_group_with_mapped_ports() -> OpmResult<()> {
         let ron_data = r#"#![enable(unwrap_variant_newtypes)]
 (
-    opm_file_version: 0,
+    opm_file_version: 1,
     scenery: (
         node_type: "group",
         name: "test",
@@ -767,7 +767,7 @@ mod tests {
     fn test_corrupt_node_property_falls_back_to_default_and_warns() -> OpmResult<()> {
         let ron_data = r#"#![enable(unwrap_variant_newtypes)]
 (
-    opm_file_version: 0,
+    opm_file_version: 1,
     scenery: (
         node_type: "group",
         name: "test",
@@ -863,7 +863,7 @@ mod tests {
     fn test_load_source_port_with_empty_transform() -> OpmResult<()> {
         let ron_data = r#"#![enable(unwrap_variant_newtypes)]
 (
-    opm_file_version: 0,
+    opm_file_version: 1,
     scenery: (
         node_type: "group",
         name: "test",
@@ -908,7 +908,7 @@ mod tests {
     fn test_deserialize_node_with_asymmetric_ports() -> OpmResult<()> {
         let ron_data = r#"#![enable(unwrap_variant_newtypes)]
 (
-    opm_file_version: 0,
+    opm_file_version: 1,
     scenery: (
         node_type: "group",
         name: "test",

@@ -157,7 +157,7 @@ impl PumpScenario {
     ///
     /// # Returns
     ///
-    /// The node's pump source, or [`PumpSource::None`] if this scenario does not pump it.
+    /// The node's pump source, or [`PumpSource::Unpumped`] if this scenario does not pump it.
     #[must_use]
     pub fn pump_source(&self, node_id: Uuid) -> PumpSource {
         self.config(node_id).pump()
@@ -190,7 +190,7 @@ impl PumpScenario {
     /// # Arguments
     ///
     /// * `node_id` - the node to configure.
-    /// * `pump` - how its medium is pumped, or [`PumpSource::None`] to leave it unpumped.
+    /// * `pump` - how its medium is pumped, or [`PumpSource::Unpumped`] to leave it unpumped.
     pub fn set_pump_source(&mut self, node_id: Uuid, pump: PumpSource) {
         self.update(node_id, |config| config.set_pump(pump));
     }

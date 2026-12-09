@@ -152,7 +152,7 @@ impl OpmDocument {
     /// alone; running one on the live document would therefore freeze whatever the drawing happened
     /// to be asked for into the model itself. The copy is a plain [`Clone`] of the scenery, which
     /// copies every node; the rest of the document places nothing and is not copied. It is
-    /// positioned exactly as an analysis positions the model (see [`NodeGroup::reposition`]).
+    /// positioned exactly as an analysis positions the model.
     ///
     /// The placement is the setup's own, the same whichever analyzer examines it: see
     /// [`positioning_config`](Self::positioning_config). Without a source port there is nothing

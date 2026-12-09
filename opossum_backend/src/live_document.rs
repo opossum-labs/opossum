@@ -27,8 +27,8 @@ struct Revised {
 /// Every change of the document needs that access, whoever makes it - a request, an undo, a file
 /// loaded over it, or the optimizer writing its results from a background thread - so anything
 /// derived from the document can tell by the revision whether it still matches (see
-/// [`LastPositioning`](crate::positioning::LastPositioning)). Mutable access that changes nothing
-/// raises it all the same; that only costs deriving something once more.
+/// [`LastPositioning`]. Mutable access that changes nothing raises it all the same; that only 
+/// costs deriving something once more.
 #[derive(Debug, Default)]
 pub struct LiveDocument(Mutex<Revised>);
 

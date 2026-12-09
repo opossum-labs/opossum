@@ -33,7 +33,7 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 /// Current version of the `.opm` file format schema.
-pub const CURRENT_OPM_FILE_VERSION: u32 = 0;
+pub const CURRENT_OPM_FILE_VERSION: u32 = 1;
 /// Key identifying a cached scalar detector metric: `(analyzer_id, node_id, metric_name)`.
 pub type MetricStoreKey = (Uuid, Uuid, String);
 /// Map for storing analyzer-specific scalar detector metrics.

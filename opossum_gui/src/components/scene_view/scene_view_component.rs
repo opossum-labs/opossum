@@ -32,7 +32,7 @@ use crate::{
 
 /// Show the model's components in three dimensions.
 ///
-/// The component holds the object list itself and hands it to [`GlbViewer`], which works out the
+/// The component holds the object list itself and hands it to [`GlbViewer()`], which works out the
 /// smallest set of updates from one list to the next. That is why the list is rebuilt wholesale on
 /// every refresh rather than patched here: rebuilding it is cheap, and an object whose id, source
 /// and transform are unchanged produces no update at all.
@@ -463,7 +463,8 @@ pub fn SceneView() -> Element {
                     // must never receive a selection box.
                     for object in objects.write().iter_mut() {
                         object.selected =
-                            !is_ray_object(&object.id) && Some(&object.id) == picked.id.as_ref();
+                            !is_ray_object(&object.id) && Some(&object.id) == picked.id.as_ref()
+                            && Some(&object.id) == picked.id.as_ref();
                     }
                     if let Some(Ok((fetched, _))) = &*manifest.read()
                         && let Some(action) = action_for_pick(&picked, fetched)

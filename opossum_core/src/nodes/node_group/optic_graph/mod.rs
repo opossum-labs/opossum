@@ -20,8 +20,6 @@
 //! * [`raytrace`]: Forward ray tracing simulations and automated 3D node isometry positioning.
 //! * [`serialization`]: Custom serialization and deserialization handling with tolerant
 //!   node loading and cross-hierarchy reference proxy resolution.
-//! * [`visualization`]: Graphviz DOT formatting utilities for optical system diagrams.
-
 mod analysis;
 mod construction;
 pub mod delta;

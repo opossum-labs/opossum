@@ -2,8 +2,7 @@
 //!
 //! Where a ray hits a component is answered by its geometry (see
 //! [`Geometry::intersect`](crate::geometry::Geometry::intersect)); what the surface then does to the
-//! ray is a [`SurfaceEffect`]. The component brings both together (see
-//! [`Geometry::interact`](crate::geometry::Geometry::interact)).
+//! ray is a [`SurfaceEffect`]. The component brings both together.
 
 use crate::{
     coatings::Coating, core_optics::hit_map::rays_hit_map::HitPoint, error::OpmResult,

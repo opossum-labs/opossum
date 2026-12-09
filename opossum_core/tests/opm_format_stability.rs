@@ -270,7 +270,7 @@ fn golden_v1_fixture_loads_without_errors() -> opossum_core::error::OpmResult<()
     }
 
     let loaded = OpmDocument::from_file(fixture_path)?;
-    assert_eq!(loaded.opm_file_version(), 0);
+    assert_eq!(loaded.opm_file_version(), CURRENT_OPM_FILE_VERSION);
     assert!(!loaded.scenery().nodes().is_empty());
     Ok(())
 }

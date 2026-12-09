@@ -1,11 +1,11 @@
 #![enable(implicit_some)]
 #![enable(unwrap_variant_newtypes)]
 (
-    opm_file_version: 0,
+    opm_file_version: 1,
     scenery: (
         node_type: "group",
         name: "Root Scenery",
-        uuid: "bc486783-86ae-4fa0-a5ef-ae52c23bdbbc",
+        uuid: "62e53a6c-9ace-44b2-800c-10c162ea5c62",
         props: {
             "expand view": Bool(false),
         },
@@ -14,8 +14,9 @@
                 (
                     node_type: "source port",
                     name: "source port",
-                    uuid: "f9f3ae74-b6a5-498c-8d4d-a50e67f3c5a3",
+                    uuid: "e213506d-e811-46b7-abe1-68bcd3ab669b",
                     props: {
+                        "alignment wavelength": Length(1.054e-6),
                         "surface": SurfaceConfig(
                             coating: IdealAR,
                         ),
@@ -25,7 +26,7 @@
                 (
                     node_type: "group",
                     name: "Telescope",
-                    uuid: "65b23d90-5647-4b0c-8e7b-49fa67baafa9",
+                    uuid: "8b901f08-3ca2-46e3-9e9b-398bbf57a5b9",
                     props: {
                         "expand view": Bool(false),
                     },
@@ -34,12 +35,12 @@
                             (
                                 node_type: "lens",
                                 name: "Input Lens",
-                                uuid: "c276bf86-9156-4251-b03d-1f0e4568fae8",
+                                uuid: "4411cc91-189a-47f0-9e88-db4fae2cc56a",
                                 props: {
                                     "front radius of curvature": RadiusOfCurvature(0.1),
                                     "rear radius of curvature": RadiusOfCurvature(-0.1),
                                     "center thickness": Length(0.01),
-                                    "material": Material("992a6c6b-a2fb-4c97-b65e-0c0576ca2fff"),
+                                    "material": Material("2728135b-faef-40e4-bf55-1f2f9d1f7504"),
                                     "optic shape": OpticShape(Bounded(
                                         shape: Circle(
                                             radius: 0.0125,
@@ -56,12 +57,12 @@
                             (
                                 node_type: "lens",
                                 name: "Exit Lens",
-                                uuid: "018370c1-4185-463b-9945-4e937c5f22b5",
+                                uuid: "dd8d3e6b-7856-4b42-8a02-b9b21829ca21",
                                 props: {
                                     "front radius of curvature": RadiusOfCurvature(0.2),
                                     "rear radius of curvature": RadiusOfCurvature(-0.2),
                                     "center thickness": Length(0.015),
-                                    "material": Material("992a6c6b-a2fb-4c97-b65e-0c0576ca2fff"),
+                                    "material": Material("2728135b-faef-40e4-bf55-1f2f9d1f7504"),
                                     "optic shape": OpticShape(Bounded(
                                         shape: Circle(
                                             radius: 0.0125,
@@ -78,25 +79,25 @@
                         ],
                         edges: [
                             (
-                                src_id: "c276bf86-9156-4251-b03d-1f0e4568fae8",
+                                src_id: "4411cc91-189a-47f0-9e88-db4fae2cc56a",
                                 src_port: "output_1",
-                                target_id: "018370c1-4185-463b-9945-4e937c5f22b5",
+                                target_id: "dd8d3e6b-7856-4b42-8a02-b9b21829ca21",
                                 target_port: "input_1",
                                 distance: 0.25,
                             ),
                         ],
                         input_map: {
-                            "telescope_in": ("c276bf86-9156-4251-b03d-1f0e4568fae8", "input_1"),
+                            "telescope_in": ("4411cc91-189a-47f0-9e88-db4fae2cc56a", "input_1"),
                         },
                         output_map: {
-                            "telescope_out": ("018370c1-4185-463b-9945-4e937c5f22b5", "output_1"),
+                            "telescope_out": ("dd8d3e6b-7856-4b42-8a02-b9b21829ca21", "output_1"),
                         },
                     ),
                 ),
                 (
                     node_type: "beam splitter",
                     name: "Splitter",
-                    uuid: "0af48f2e-86d7-479f-8d45-7a56f3bfb903",
+                    uuid: "1291a893-256e-446c-a9ce-a3d4adf86967",
                     props: {
                         "optic shape": OpticShape(Bounded(
                             shape: Circle(
@@ -111,12 +112,12 @@
                 (
                     node_type: "cylindric lens",
                     name: "cylindric lens",
-                    uuid: "c05532a0-98a6-4d43-af6c-fc0ce4045b47",
+                    uuid: "2d404004-8111-415d-a944-1b6c501e9ca4",
                     props: {
                         "front radius of curvature": RadiusOfCurvature(0.5),
                         "rear radius of curvature": RadiusOfCurvature(-0.5),
                         "center thickness": Length(0.01),
-                        "material": Material("723771e1-14fa-4b15-916a-46068765713f"),
+                        "material": Material("2728135b-faef-40e4-bf55-1f2f9d1f7504"),
                         "optic shape": OpticShape(Bounded(
                             shape: Rectangle(
                                 side_length: (0.02, 0.03),
@@ -133,10 +134,10 @@
                 (
                     node_type: "wedge",
                     name: "wedge",
-                    uuid: "cfe433f9-2cbc-4dff-8335-f7c2b2bf3d54",
+                    uuid: "97816288-08b3-41b3-8af9-a61ef2b89323",
                     props: {
                         "center thickness": Length(0.01),
-                        "material": Material("ecb14dfe-5a3c-4348-b153-b4cd5331f881"),
+                        "material": Material("2728135b-faef-40e4-bf55-1f2f9d1f7504"),
                         "wedge": Angle(0.0),
                         "optic shape": OpticShape(Bounded(
                             shape: Circle(
@@ -154,7 +155,7 @@
                 (
                     node_type: "mirror",
                     name: "mirror",
-                    uuid: "32e82a20-bbae-4e35-881c-fc4110cf9aa9",
+                    uuid: "f86507e8-32ea-4e26-a602-13809b254269",
                     props: {
                         "radius of curvature": RadiusOfCurvature(inf),
                         "optic shape": OpticShape(Bounded(
@@ -172,7 +173,7 @@
                 (
                     node_type: "parabolic mirror",
                     name: "parabolic mirror",
-                    uuid: "14f33821-3eb6-4faa-aa0d-ecee3eea417c",
+                    uuid: "253e450d-251f-40ca-836c-ba37da609a13",
                     props: {
                         "focal length": Length(1.0),
                         "off-axis angle": Angle(0.0),
@@ -193,7 +194,7 @@
                 (
                     node_type: "reflective grating",
                     name: "reflective grating",
-                    uuid: "2b1393b5-25d1-4332-ab84-a8a3aca55e18",
+                    uuid: "017ac83d-3993-4174-a439-55c8d383256d",
                     props: {
                         "line density": LinearDensity(1740000.0),
                         "diffraction order": I32(-1),
@@ -203,7 +204,9 @@
                             ),
                         )),
                         "surface": SurfaceConfig(
-                            coating: IdealAR,
+                            coating: ConstantR(
+                                reflectivity: 1.0,
+                            ),
                         ),
                     },
                     alignment: (
@@ -213,11 +216,11 @@
                 (
                     node_type: "bored mirror",
                     name: "bored mirror",
-                    uuid: "eb468e1d-4cbd-48d3-99ae-922bab0f89c6",
+                    uuid: "eb7f6b45-8550-401d-9198-63a37f334854",
                     props: {
                         "radius of curvature": RadiusOfCurvature(inf),
                         "center thickness": Length(0.006),
-                        "material": Material("03f4b80a-7cbd-454f-866f-49c86234bd2e"),
+                        "material": Material("b4a55176-3135-4078-a8fa-a0c3a4639840"),
                         "optic shape": OpticShape(Bounded(
                             shape: Circle(
                                 radius: 0.0125,
@@ -243,7 +246,7 @@
                 (
                     node_type: "paraxial surface",
                     name: "Paraxial",
-                    uuid: "5fff9d71-0319-4954-aafa-daef29569422",
+                    uuid: "a98cb7a9-82a2-478d-975d-a8954370d413",
                     props: {
                         "focal length": Length(0.5),
                         "optic shape": OpticShape(Bounded(
@@ -259,7 +262,7 @@
                 (
                     node_type: "ideal filter",
                     name: "ideal filter",
-                    uuid: "4f21fd7a-b249-4258-beb4-c211f5814737",
+                    uuid: "9366fb6c-e993-4d14-bcae-02755e61280b",
                     props: {
                         "filter type builder": FilterTypeBuilder(Constant(
                             transmission: 1.0,
@@ -277,7 +280,7 @@
                 (
                     node_type: "dummy",
                     name: "dummy",
-                    uuid: "960c57f2-ce1f-4821-8f3c-009a067c481e",
+                    uuid: "7a708bbe-261c-4fc5-b82b-7120f496aa42",
                     props: {
                         "optic shape": OpticShape(Open),
                         "surface": SurfaceConfig(
@@ -288,15 +291,15 @@
                 (
                     node_type: "reference",
                     name: "ref (dummy)",
-                    uuid: "57e95b1a-6a22-442d-97d7-77f3b5afc56f",
+                    uuid: "add660d5-c2e8-4fc8-ab6e-608180c099dd",
                     props: {
-                        "reference id": Uuid("960c57f2-ce1f-4821-8f3c-009a067c481e"),
+                        "reference id": Uuid("7a708bbe-261c-4fc5-b82b-7120f496aa42"),
                     },
                 ),
                 (
                     node_type: "spot diagram",
                     name: "spot diagram",
-                    uuid: "99cefd55-a4a0-43e4-b864-6ab6c741fa3f",
+                    uuid: "82cb181c-ea2e-484b-8c72-1e1c4b519f30",
                     props: {
                         "plot aperture": Bool(false),
                         "optic shape": OpticShape(Bounded(
@@ -312,7 +315,7 @@
                 (
                     node_type: "wavefront monitor",
                     name: "wavefront monitor",
-                    uuid: "d907afd6-1604-4a8e-9f95-f23f348fd518",
+                    uuid: "acca590c-06a4-4fef-8aab-816f3bc4e35e",
                     props: {
                         "remove tilt": Bool(false),
                         "optic shape": OpticShape(Bounded(
@@ -330,9 +333,10 @@
                 (
                     node_type: "fluence detector",
                     name: "fluence detector",
-                    uuid: "5efa8b9c-cae4-413a-8671-841d0efd500d",
+                    uuid: "baea73a0-0b88-4dcc-ac55-87e494b37a8b",
                     props: {
                         "fluence estimator": FluenceEstimator(Voronoi),
+                        "error estimates": Bool(false),
                         "optic shape": OpticShape(Bounded(
                             shape: Rectangle(
                                 side_length: (0.025, 0.025),
@@ -346,7 +350,7 @@
                 (
                     node_type: "energy meter",
                     name: "energy meter",
-                    uuid: "34cb3873-a6d6-4a47-af60-94a5ddeadac5",
+                    uuid: "ab68c5c6-072f-4a42-a87c-622925d3e967",
                     props: {
                         "meter type": MeterType(IdealEnergyMeter),
                         "optic shape": OpticShape(Bounded(
@@ -362,7 +366,7 @@
                 (
                     node_type: "spectrometer",
                     name: "spectrometer",
-                    uuid: "d46c1c79-68dc-49f8-b3e9-7a6497a51ff7",
+                    uuid: "1ae2ed0a-da68-47ac-b5d7-3050e5f90b12",
                     props: {
                         "spectrometer type": SpectrometerType(Ideal),
                         "optic shape": OpticShape(Bounded(
@@ -378,7 +382,7 @@
                 (
                     node_type: "ray propagation",
                     name: "ray propagation",
-                    uuid: "43bde447-d2da-4c33-88bb-ae9359642876",
+                    uuid: "5d3fe793-0e56-4f5c-8975-82db1b0fdf0b",
                     props: {
                         "view direction": Vec3(1.0, 0.0, 0.0),
                         "ray transparency": F64(0.4),
@@ -390,143 +394,141 @@
             ],
             edges: [
                 (
-                    src_id: "f9f3ae74-b6a5-498c-8d4d-a50e67f3c5a3",
+                    src_id: "e213506d-e811-46b7-abe1-68bcd3ab669b",
                     src_port: "output_1",
-                    target_id: "65b23d90-5647-4b0c-8e7b-49fa67baafa9",
+                    target_id: "8b901f08-3ca2-46e3-9e9b-398bbf57a5b9",
                     target_port: "telescope_in",
                     distance: 0.05,
                 ),
                 (
-                    src_id: "65b23d90-5647-4b0c-8e7b-49fa67baafa9",
+                    src_id: "8b901f08-3ca2-46e3-9e9b-398bbf57a5b9",
                     src_port: "telescope_out",
-                    target_id: "0af48f2e-86d7-479f-8d45-7a56f3bfb903",
+                    target_id: "1291a893-256e-446c-a9ce-a3d4adf86967",
                     target_port: "input_1",
                     distance: 0.02,
                 ),
                 (
-                    src_id: "0af48f2e-86d7-479f-8d45-7a56f3bfb903",
+                    src_id: "1291a893-256e-446c-a9ce-a3d4adf86967",
                     src_port: "out1_trans1_refl2",
-                    target_id: "c05532a0-98a6-4d43-af6c-fc0ce4045b47",
+                    target_id: "2d404004-8111-415d-a944-1b6c501e9ca4",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "c05532a0-98a6-4d43-af6c-fc0ce4045b47",
+                    src_id: "2d404004-8111-415d-a944-1b6c501e9ca4",
                     src_port: "output_1",
-                    target_id: "cfe433f9-2cbc-4dff-8335-f7c2b2bf3d54",
+                    target_id: "97816288-08b3-41b3-8af9-a61ef2b89323",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "cfe433f9-2cbc-4dff-8335-f7c2b2bf3d54",
+                    src_id: "97816288-08b3-41b3-8af9-a61ef2b89323",
                     src_port: "output_1",
-                    target_id: "32e82a20-bbae-4e35-881c-fc4110cf9aa9",
+                    target_id: "f86507e8-32ea-4e26-a602-13809b254269",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "32e82a20-bbae-4e35-881c-fc4110cf9aa9",
+                    src_id: "f86507e8-32ea-4e26-a602-13809b254269",
                     src_port: "output_1",
-                    target_id: "14f33821-3eb6-4faa-aa0d-ecee3eea417c",
+                    target_id: "253e450d-251f-40ca-836c-ba37da609a13",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "14f33821-3eb6-4faa-aa0d-ecee3eea417c",
+                    src_id: "253e450d-251f-40ca-836c-ba37da609a13",
                     src_port: "output_1",
-                    target_id: "2b1393b5-25d1-4332-ab84-a8a3aca55e18",
+                    target_id: "017ac83d-3993-4174-a439-55c8d383256d",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "2b1393b5-25d1-4332-ab84-a8a3aca55e18",
+                    src_id: "017ac83d-3993-4174-a439-55c8d383256d",
                     src_port: "output_1",
-                    target_id: "5fff9d71-0319-4954-aafa-daef29569422",
+                    target_id: "a98cb7a9-82a2-478d-975d-a8954370d413",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "5fff9d71-0319-4954-aafa-daef29569422",
+                    src_id: "a98cb7a9-82a2-478d-975d-a8954370d413",
                     src_port: "output_1",
-                    target_id: "4f21fd7a-b249-4258-beb4-c211f5814737",
+                    target_id: "9366fb6c-e993-4d14-bcae-02755e61280b",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "4f21fd7a-b249-4258-beb4-c211f5814737",
+                    src_id: "9366fb6c-e993-4d14-bcae-02755e61280b",
                     src_port: "output_1",
-                    target_id: "960c57f2-ce1f-4821-8f3c-009a067c481e",
+                    target_id: "7a708bbe-261c-4fc5-b82b-7120f496aa42",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "960c57f2-ce1f-4821-8f3c-009a067c481e",
+                    src_id: "7a708bbe-261c-4fc5-b82b-7120f496aa42",
                     src_port: "output_1",
-                    target_id: "57e95b1a-6a22-442d-97d7-77f3b5afc56f",
+                    target_id: "add660d5-c2e8-4fc8-ab6e-608180c099dd",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "57e95b1a-6a22-442d-97d7-77f3b5afc56f",
+                    src_id: "add660d5-c2e8-4fc8-ab6e-608180c099dd",
                     src_port: "output_1",
-                    target_id: "d907afd6-1604-4a8e-9f95-f23f348fd518",
+                    target_id: "acca590c-06a4-4fef-8aab-816f3bc4e35e",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "d907afd6-1604-4a8e-9f95-f23f348fd518",
+                    src_id: "acca590c-06a4-4fef-8aab-816f3bc4e35e",
                     src_port: "output_1",
-                    target_id: "99cefd55-a4a0-43e4-b864-6ab6c741fa3f",
+                    target_id: "82cb181c-ea2e-484b-8c72-1e1c4b519f30",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "99cefd55-a4a0-43e4-b864-6ab6c741fa3f",
+                    src_id: "82cb181c-ea2e-484b-8c72-1e1c4b519f30",
                     src_port: "output_1",
-                    target_id: "5efa8b9c-cae4-413a-8671-841d0efd500d",
+                    target_id: "baea73a0-0b88-4dcc-ac55-87e494b37a8b",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "5efa8b9c-cae4-413a-8671-841d0efd500d",
+                    src_id: "baea73a0-0b88-4dcc-ac55-87e494b37a8b",
                     src_port: "output_1",
-                    target_id: "34cb3873-a6d6-4a47-af60-94a5ddeadac5",
+                    target_id: "ab68c5c6-072f-4a42-a87c-622925d3e967",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "34cb3873-a6d6-4a47-af60-94a5ddeadac5",
+                    src_id: "ab68c5c6-072f-4a42-a87c-622925d3e967",
                     src_port: "output_1",
-                    target_id: "d46c1c79-68dc-49f8-b3e9-7a6497a51ff7",
+                    target_id: "1ae2ed0a-da68-47ac-b5d7-3050e5f90b12",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "d46c1c79-68dc-49f8-b3e9-7a6497a51ff7",
+                    src_id: "1ae2ed0a-da68-47ac-b5d7-3050e5f90b12",
                     src_port: "output_1",
-                    target_id: "43bde447-d2da-4c33-88bb-ae9359642876",
+                    target_id: "5d3fe793-0e56-4f5c-8975-82db1b0fdf0b",
                     target_port: "input_1",
                     distance: 0.01,
                 ),
                 (
-                    src_id: "0af48f2e-86d7-479f-8d45-7a56f3bfb903",
+                    src_id: "1291a893-256e-446c-a9ce-a3d4adf86967",
                     src_port: "out2_trans2_refl1",
-                    target_id: "eb468e1d-4cbd-48d3-99ae-922bab0f89c6",
-                    target_port: "input_1",
+                    target_id: "eb7f6b45-8550-401d-9198-63a37f334854",
+                    target_port: "mirror",
                     distance: 0.03,
                 ),
             ],
         ),
     ),
     analyzers: {
-        "c61c1795-5eac-4916-a3f9-738e1f2f2a06": (
+        "d87612cc-e135-4db8-adb6-a6ab2c5500e5": (
             analyzer_type: RayTrace(
                 min_energy_per_ray: 1e-12,
-                max_number_of_bounces: 1000,
-                max_number_of_refractions: 1000,
                 missed_surface_strategy: Stop,
                 source_map: {
-                    "f9f3ae74-b6a5-498c-8d4d-a50e67f3c5a3": (
+                    "e213506d-e811-46b7-abe1-68bcd3ab669b": (
                         source: Collimated(
                             pos_dist: Hexapolar(
                                 nr_of_rings: 3,
@@ -543,12 +545,12 @@
                 },
             ),
         ),
-        "18698c97-2bd8-4fc5-aed0-d4b3e420f927": (
+        "3a7154f6-770b-492d-804c-a5c1df3d4590": (
             analyzer_type: GhostFocus(
                 max_bounces: 1,
                 fluence_estimator: Voronoi,
                 source_map: {
-                    "f9f3ae74-b6a5-498c-8d4d-a50e67f3c5a3": (
+                    "e213506d-e811-46b7-abe1-68bcd3ab669b": (
                         source: Collimated(
                             pos_dist: Hexapolar(
                                 nr_of_rings: 3,
@@ -567,10 +569,10 @@
         ),
     },
     pump_scenarios: {
-        "2f1bf135-43e7-46dd-a137-016bfaa2ff91": (
+        "ccb84b00-86a2-48e2-baa9-50e038d1c4ee": (
             name: "Main Pump",
             configs: {
-                "cfe433f9-2cbc-4dff-8335-f7c2b2bf3d54": (
+                "97816288-08b3-41b3-8af9-a61ef2b89323": (
                     gain_model: Const(
                         gain: 1.5,
                     ),
@@ -580,54 +582,83 @@
         ),
     },
     amplifier_nodes: [
-        "c05532a0-98a6-4d43-af6c-fc0ce4045b47",
-        "cfe433f9-2cbc-4dff-8335-f7c2b2bf3d54",
+        "2d404004-8111-415d-a944-1b6c501e9ca4",
+        "97816288-08b3-41b3-8af9-a61ef2b89323",
     ],
     embedded_materials: {
-        "992a6c6b-a2fb-4c97-b65e-0c0576ca2fff": (
+        "2728135b-faef-40e4-bf55-1f2f9d1f7504": (
             header: (
                 schema_version: 1,
-                id: "992a6c6b-a2fb-4c97-b65e-0c0576ca2fff",
-                version: 0,
+                id: "2728135b-faef-40e4-bf55-1f2f9d1f7504",
+                version: 1,
                 name: "N-BK7",
                 manufacturer: "Schott",
+                description: "Optical glass imported from Schott catalog",
             ),
             optical: (
-                refractive_index: Const(
-                    refractive_index: 1.5068,
+                refractive_index: Sellmeier1(
+                    coefficients: (
+                        k1: 1.03961212,
+                        k2: 0.231792344,
+                        k3: 1.01046945,
+                        l1: 0.00600069867,
+                        l2: 0.0200179144,
+                        l3: 103.560653,
+                    ),
+                    wvl_range: (
+                        start: 3.0000000000000004e-7,
+                        end: 2.5e-6,
+                    ),
+                ),
+                absorption: CatalogTransmittance(
+                    reference_thickness: 0.01,
+                    spectrum: (
+                        data: (
+                            values: [
+                                (0.29, 0.063),
+                                (0.3, 0.292),
+                                (0.31, 0.574),
+                                (0.32, 0.77),
+                                (0.334, 0.905),
+                                (0.35, 0.967),
+                                (0.365, 0.988),
+                                (0.37, 0.991),
+                                (0.38, 0.993),
+                                (0.39, 0.996),
+                                (0.4, 0.997),
+                                (0.405, 0.997),
+                                (0.42, 0.997),
+                                (0.436, 0.997),
+                                (0.46, 0.997),
+                                (0.5, 0.998),
+                                (0.546, 0.998),
+                                (0.58, 0.998),
+                                (0.62, 0.998),
+                                (0.66, 0.998),
+                                (0.7, 0.998),
+                                (1.06, 0.999),
+                                (1.53, 0.992),
+                                (1.97, 0.933),
+                                (2.325, 0.793),
+                                (2.5, 0.665),
+                            ],
+                        ),
+                    ),
                 ),
             ),
-        ),
-        "723771e1-14fa-4b15-916a-46068765713f": (
-            header: (
-                schema_version: 1,
-                id: "723771e1-14fa-4b15-916a-46068765713f",
-                version: 0,
-                name: "lens material",
+            thermal: (
+                thermal_conductivity: 1.114,
+                expansion_coefficient: 7.1e-6,
             ),
-            optical: (
-                refractive_index: Const(
-                    refractive_index: 1.5,
-                ),
+            mechanical: (
+                density: 2510.0,
+                youngs_modulus: 82000000000.0,
             ),
         ),
-        "ecb14dfe-5a3c-4348-b153-b4cd5331f881": (
+        "b4a55176-3135-4078-a8fa-a0c3a4639840": (
             header: (
                 schema_version: 1,
-                id: "ecb14dfe-5a3c-4348-b153-b4cd5331f881",
-                version: 0,
-                name: "lens material",
-            ),
-            optical: (
-                refractive_index: Const(
-                    refractive_index: 1.5,
-                ),
-            ),
-        ),
-        "03f4b80a-7cbd-454f-866f-49c86234bd2e": (
-            header: (
-                schema_version: 1,
-                id: "03f4b80a-7cbd-454f-866f-49c86234bd2e",
+                id: "b4a55176-3135-4078-a8fa-a0c3a4639840",
                 version: 0,
                 name: "mirror substrate",
             ),
@@ -642,7 +673,7 @@
         free_variables: [
             (
                 address: SurfaceCurvature(
-                    node_id: "c276bf86-9156-4251-b03d-1f0e4568fae8",
+                    node_id: "4411cc91-189a-47f0-9e88-db4fae2cc56a",
                     property_name: "front radius of curvature",
                 ),
                 bounds: (
@@ -656,8 +687,8 @@
         operands: [
             Metric(
                 source: Observable(
-                    analyzer_id: "c61c1795-5eac-4916-a3f9-738e1f2f2a06",
-                    node_id: "99cefd55-a4a0-43e4-b864-6ab6c741fa3f",
+                    analyzer_id: "d87612cc-e135-4db8-adb6-a6ab2c5500e5",
+                    node_id: "82cb181c-ea2e-484b-8c72-1e1c4b519f30",
                     metric_name: "rms beam radius",
                 ),
                 target: 0.0,

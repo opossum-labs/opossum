@@ -1,5 +1,3 @@
-# profile = "codegen"
-
 [env]
 RUST_TEST_THREADS = "1"
 

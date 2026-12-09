@@ -45,7 +45,7 @@ use dioxus::desktop::{tao::window::ResizeDirection, use_window};
 ///
 /// The listener (see [`build_shortcut_listener_js`]) suppresses the browser default only for our own
 /// combos and posts the matched shortcut's index back over the `dioxus.send` channel; here we map that
-/// index to its [`ShortCutAction`] and dispatch it.
+/// index to its [`crate::components::short_cuts::ShortCutAction`] and dispatch it.
 fn use_global_shortcuts(process_command: impl FnMut(AppCommand) + Clone + 'static) {
     let shortcuts: Vec<&'static Shortcut> = SHORTCUTS.values().collect();
     use_future(move || {
