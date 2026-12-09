@@ -50,7 +50,6 @@
   - [Edges](./reference/edges.md)
   - [Materials](./reference/materials.md)
   - [Material catalog](./reference/material_catalogue.md)
-  - [Physical processes, Subsystems and Components](./reference/optical_components_effects.md)
   - [Model analysis](./reference/model_analysis.md)
     - [Analyzers](./reference/analyzers.md)
     - [Source distributions](./reference/source_distributions.md)
