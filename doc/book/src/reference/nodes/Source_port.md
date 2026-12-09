@@ -4,8 +4,9 @@
 
 A source port marks where light enters the model. Which light enters there is not set at the source
 port but in each analyzer, so the same model can be analyzed with different light (see
-[Describing light](../../concepts/describing_light.md)). Where the setup stands, on the other hand, is
-set by the source ports alone. A source port is no optical component.
+[Describing light](../../concepts/describing_light.md)). Where the setup stands, on the other hand,
+follows from the source ports: the components are placed along the optical axis that starts there
+(see [Model geometry](../../concepts/geometry.md)). A source port is no optical component.
 
 ## Analysis
 

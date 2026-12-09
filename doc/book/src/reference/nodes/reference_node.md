@@ -29,7 +29,7 @@ OPOSSUM keeps to this rule at every step, so a model whose references cannot all
 is never created:
 
 - **The editor** refuses an edit that would leave a reference unable to reach its target, naming the
-  reference and both places: creating the reference, dragging a node into or out of a group (the
+  reference, the group it sits in and its target: creating the reference, dragging a node into or out of a group (the
   reference or its target alike), cutting, pasting, and converting a selection to a group. To put a
   reference and its target into another group, move them **together**, in one selection.
 - **Saving** refuses a model with such a reference, so no `.opm` file is written that no analysis
@@ -50,14 +50,17 @@ Energy
   through the target would.
 
 Ray tracing
-: As in the energy analysis. A ray trace cannot follow a target that is passed twice in a row,
-  though: if the reference sits directly behind or directly in front of its target, with nothing
-  between them, the analysis stops with *"… is passed twice in a row …"*. Insert the optics that
-  actually fold the beam (a mirror, a return path) between the target and its reference.
+: As in the energy analysis. A model cannot be placed, though, if the same component is passed twice
+  in a row — a reference directly behind or in front of its target, or two references to the same
+  node one after the other, with nothing between them: a ray needs something between the passes to
+  turn it back. Placing the model then stops with *"… is passed twice in a row, which only an energy
+  analysis can follow …"*. Insert the optics that actually fold the beam (a mirror, a return path)
+  between the two passes.
 
 Ghost focus
-: As in ray tracing. The pass through the reference is a way of its own: a ghost the target reflects
-  there runs back along the reference, apart from the ghosts of the target's own passage.
+: As in ray tracing, including that restriction, since the model is placed the same way. The pass
+  through the reference is a way of its own: a ghost the target reflects there runs back along the
+  reference, apart from the ghosts of the target's own passage.
 
 ## Positioning
 
@@ -83,8 +86,8 @@ reference passes that node as well. Two cases matter for the ports of the refere
   group and leads on to another node. The port keeps its name, so the reference stays connected, and
   the log tells that the reference now passes the dragged node as well.
 - A port of the group disappears, for example because the dragged node leads on to nothing. If the
-  reference is still connected at that port, or the port is mapped to a group there, the node is not
-  moved and the log names what to disconnect first.
+  reference is still connected at that port, or the port is mapped to a group there, the move is
+  refused with an error that names what to disconnect first.
 
 To pass a single component inside a group a second time from outside, put the reference **inside
 the group, next to its target**, and map the reference's free port to the group (see
