@@ -27,12 +27,12 @@ inventory::submit! {
 #[opm_node("gray")]
 /// A fake / dummy component without any optical functionality.
 ///
-/// Any incoming light is transparently forwarded without any modification. It is mainly used for
+/// With its default surface, incoming light is forwarded unchanged. It is mainly used for
 /// development and debugging purposes. In addition, it can be used as an "optical terminal" of a
 /// [`NodeGroup`](crate::nodes::NodeGroup) such as the "input hole" of a camera box which does not really
 /// represent an optically active component. However, this way a group can be positioned in a scenery.
-/// A [`Dummy`] is unbounded by default; given an optic shape it acts as an iris, which a ray outside
-/// misses.
+/// A [`Dummy`] is unbounded by default; given an optic shape, a ray outside of it misses the dummy
+/// and follows the analyzer's missed surface strategy.
 ///
 /// Geometrically, a [`Dummy`] node consists of a single flat surface.
 ///
@@ -246,9 +246,10 @@ mod test {
         Ok(())
     }
 
-    /// Bounded by an optic shape, a dummy is an iris: a ray outside it misses the dummy.
+    /// Bounded by an optic shape, a dummy is missed by a ray outside it, which the default missed
+    /// surface strategy `Stop` then loses.
     #[test]
-    fn a_bounded_dummy_is_an_iris() -> OpmResult<()> {
+    fn a_ray_beyond_a_bounded_dummy_is_lost_under_stop() -> OpmResult<()> {
         test_rays_beyond_optic_shape_are_lost::<Dummy>()
     }
 

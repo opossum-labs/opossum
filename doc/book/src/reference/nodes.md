@@ -2,13 +2,13 @@
 
 Nodes form the building blocks of the optical model and normally represent optical components. Nodes are configured through properties (see below) and can be connected by edges. Furthermore, nodes might contain an "inner state" (which cannot be modified directly). This is interesting (in the future) for simulating effects like depletion or simply accumulating energy on an energy meter during multiple passes etc... In addition, there are three special nodes
 
-- [Group node](./nodes/node_group.md)
+- [Group](./nodes/node_group.md)
 
     A (sequential) group node contains a nested directed graph of other nodes or even further group nodes.
     This allows for struturing the model by modeling subsystems. Each group defines external ports by mapping
     input and / or output ports of internal nodes.
 
-- [Reference node](./nodes/reference_node.md)
+- [Reference](./nodes/reference_node.md)
 
     A reference node refers to an already existing node in the model. Reference nodes are necessary in multi pass setups,
     such as a folded telescope whose beam passes the same lens twice (see
@@ -20,7 +20,8 @@ Nodes form the building blocks of the optical model and normally represent optic
 
 - [Dummy](./nodes/dummy.md)
 
-    A dummy passes the light on unchanged. Given an `optic shape`, it acts as an iris.
+    A dummy is a single flat plane without optical function. With its default surface, it passes
+    the light on unchanged.
 
 The pages of the individual nodes are sorted by the role a node plays:
 [Sources and special nodes](./nodes/sources.md), [Modifiers](./nodes/modifiers.md) and
@@ -181,8 +182,8 @@ default. Light outside the window passes on unrecorded, and the log and the repo
 the size of the actual sensor, or to `Open` to record all light. The [paraxial surface](nodes/paraxial_surface.md) is
 an idealization and may be unbounded as well. Every other component refuses `Open`.
 
-**Iris.** A [dummy](nodes/dummy.md) passes light unchanged and is unbounded (`Open`) by default. Given an optic
-shape, it acts as an iris: a ray outside of it misses the dummy and follows the rules above.
+**Dummy.** A [dummy](nodes/dummy.md) is unbounded (`Open`) by default. Given an optic shape, a ray outside of it
+misses the dummy and follows the rules above.
 
 Only the optic shape limits light; ports and surfaces carry no aperture. Sources, ray propagation
 visualizers and groups are idealized or abstract nodes and have no optic shape. To limit the beam of a source, place
