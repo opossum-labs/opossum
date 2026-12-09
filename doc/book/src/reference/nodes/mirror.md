@@ -14,7 +14,8 @@ Energy
 Ray tracing
 : Rays within the `optic shape` are reflected according to the law of reflection and keep the share
   of their energy the coating reflects. An untilted mirror reflects the light straight back; turned
-  by 45° about its y axis (`Yaw` in the `Alignment` section), it deflects it by 90°. A ray outside the
+  by 45° about its y axis (`Yaw` in the `Alignment` section), it deflects the reflected light by 90°.
+  A ray outside the
   `optic shape` is lost, whatever the analyzer's missed surface strategy, since the mirror has no
   output for it.
 

@@ -133,7 +133,7 @@ The situation is as follows:
 
 By default, a mirror node has an alignment of 0°. This means the light (and thus the optical axis) is reflected directly back towards the source. If a lens is connected after the mirror with a distance of 100 mm, it is placed along this *reflected* optical axis. Consequently, the lens would land back at `(0mm, 0mm, 0mm)`, facing the opposite direction.
 
-To model a 90° beam deflection, the mirror must be rotated. This is done in the `Node Editor` panel under the `Alignment` section. For a 90° turn, set **Roll** (the rotation around the X-axis) to **45°**.
+To deflect the reflected beam by 90°, the mirror must be turned by 45°. This is done in the `Node Editor` panel under the `Alignment` section: set **Pitch** (the rotation about the x axis) to **45°**, and the reflected beam runs along +y. **Yaw** (the rotation about the y axis) would send it sideways along x instead; **Roll** turns the mirror about the beam and does not deflect it.
 
 ![geometry3](../images/geometry_3.PNG)
 

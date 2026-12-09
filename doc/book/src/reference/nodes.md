@@ -148,9 +148,9 @@ why. A notch cut into the edge cannot be stated.
 axis of the bore, and its offset is where that axis crosses the plane of the edge. Untilted, the bore runs along the
 axis of the component. `Tilt angle` leans it towards `Tilt direction`, a direction in the plane of the edge: 0° leans
 it towards x, 90° towards y, and a negative angle leans it the other way. An angle of 0 leaves the bore upright,
-whatever the direction. A bore through a component turned by a `Roll` of r runs along the beam arriving at the node
-with a direction of 90° and an angle of r; through one turned by a `Pitch` of p, with a direction of 180° and an angle
-of p. An angle of 90° or more is refused, and the bore has to lie within the edge on every face it passes. Light that
+whatever the direction. A bore through a component turned by a `Pitch` of α runs along the beam arriving at the node
+with a direction of 90° and an angle of α; through one turned by a `Yaw` of β, with a direction of 180° and an angle
+of β. An angle of 90° or more is refused, and the bore has to lie within the edge on every face it passes. Light that
 enters the bore but runs into its wall is lost (see [Bored mirror](nodes/bored_mirror.md)).
 
 In the node editor, choosing another kind of edge starts a fresh edge of that kind and keeps the bore; if the bore
