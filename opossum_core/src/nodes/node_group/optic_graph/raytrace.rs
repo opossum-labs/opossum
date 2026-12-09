@@ -994,7 +994,7 @@ mod test {
         millimeter, nanometer,
         nodes::{
             BeamSplitter, Dummy, IdealFilter, Lens, NodeGroup, NodeReference, ParaxialSurface,
-            ReflectiveGrating, SourcePort, SpotDiagram, ThinMirror,
+            ReflectiveGrating, SourcePort, SpotDiagram, ThinMirror, Wedge,
             ideal_filter::{FilterConst, FilterTypeBuilder},
             round_collimated_ray_builder,
         },
@@ -1045,17 +1045,49 @@ mod test {
             scenery.connect_nodes(upstream, "output_1", node, "input_1", millimeter!(100.0))?;
             upstream = node;
         }
+        position_from_source(&mut scenery, source)?;
+        Ok(scenery)
+    }
+    /// Position `scenery` along the optical axis of its source `source`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if positioning fails.
+    fn position_from_source(scenery: &mut NodeGroup, source: Uuid) -> OpmResult<()> {
         let mut config = RayTraceConfig::default();
         config.map_source(
             source,
             round_collimated_ray_builder(millimeter!(10.0), joule!(1.0), 1)?,
         );
         AnalysisRayTrace::calc_node_positions(
-            &mut scenery,
+            scenery,
             LightResult::default(),
             &config.for_positioning(),
         )?;
-        Ok(scenery)
+        Ok(())
+    }
+    /// Put a source 100 mm in front of port `entry` of the node `first` of `scenery` and a screen
+    /// 100 mm behind its port `exit`, and position the scenery.
+    ///
+    /// # Returns
+    ///
+    /// The positioned scenery and where the screen was placed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if positioning fails or does not place the screen.
+    fn place_screen_behind_port(
+        mut scenery: NodeGroup,
+        first: Uuid,
+        (entry, exit): (&str, &str),
+    ) -> OpmResult<(NodeGroup, Isometry)> {
+        let source = scenery.add_node(SourcePort::default())?;
+        let screen = scenery.add_node(Dummy::default())?;
+        scenery.connect_nodes(source, "output_1", first, entry, millimeter!(100.0))?;
+        scenery.connect_nodes(first, exit, screen, "input_1", millimeter!(100.0))?;
+        position_from_source(&mut scenery, source)?;
+        let screen = placement(&scenery, screen)?;
+        Ok((scenery, screen))
     }
     /// Put a source in front of and a screen behind the given row of nodes, 100 mm apart, and
     /// position the row.
@@ -1903,6 +1935,78 @@ mod test {
                 .is_some_and(|ray| (distance_between(ray.position(), rear) - 0.01).abs() < 1e-9)
         });
         assert!(ends_behind_the_lens, "the axis ends at the second pass");
+        Ok(())
+    }
+    /// Assert that the default lens placed at `lens` stands turned around on the optical axis,
+    /// with the vertex of its rear face, where the axis enters, 100 mm along it.
+    fn assert_turned_around_on_the_axis(lens: &Isometry) {
+        assert_relative_eq!(
+            lens.transform_vector_f64(&Vector3::z()),
+            -Vector3::z(),
+            epsilon = 1e-12
+        );
+        let rear_vertex = lens.transform_point(&millimeter!(0.0, 0.0, 10.0));
+        assert_relative_eq!(rear_vertex.x.value, 0.0, epsilon = 1e-12);
+        assert_relative_eq!(rear_vertex.y.value, 0.0, epsilon = 1e-12);
+        assert_relative_eq!(rear_vertex.z.value, 0.1, epsilon = 1e-12);
+    }
+    /// A lens the light passes inverted on its first pass is placed by it, turned around, and the
+    /// axis leaves it through its front face, running on straight to the screen 100 mm behind it.
+    ///
+    /// Regression test: the lens stood as if passed forward, so the axis missed its front face.
+    #[test]
+    fn an_inverted_lens_reached_first_stands_turned_around_on_the_axis() -> OpmResult<()> {
+        let mut lens = Lens::default();
+        lens.set_inverted(true)?;
+        let mut scenery = NodeGroup::default();
+        let lens = scenery.add_node(lens)?;
+        let (scenery, screen) = place_screen_behind_port(scenery, lens, ("output_1", "input_1"))?;
+        assert_turned_around_on_the_axis(&placement(&scenery, lens)?);
+        assert_relative_eq!(screen.translation().z.value, 0.21, epsilon = 1e-12);
+        assert_relative_eq!(
+            screen.transform_vector_f64(&Vector3::z()),
+            Vector3::z(),
+            epsilon = 1e-12
+        );
+        Ok(())
+    }
+    /// An inverted reference the light reaches before the lens it refers to places that lens
+    /// turned around, as an inverted lens of its own is placed.
+    #[test]
+    fn an_inverted_reference_reached_first_turns_the_lens_it_places() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let lens = scenery.add_node(Lens::default())?;
+        let mut reference = NodeReference::from_node(&scenery.node(lens)?)?;
+        reference.set_inverted(true)?;
+        let reference = scenery.add_node(reference)?;
+        let (scenery, _) = place_screen_behind_port(scenery, reference, ("output_1", "input_1"))?;
+        assert_turned_around_on_the_axis(&placement(&scenery, lens)?);
+        Ok(())
+    }
+    /// An inverted wedge bends the axis as much as a forward one: entered square to its tilted
+    /// rear face, the axis meets the front face at the wedge angle α, as it meets the rear face on
+    /// a forward pass. Both bend it by `asin(n·sin α) − α`.
+    #[test]
+    fn an_inverted_wedge_bends_the_axis_as_much_as_a_forward_one() -> OpmResult<()> {
+        let bend = |inverted: bool| -> OpmResult<f64> {
+            let mut wedge =
+                Wedge::new("wedge", millimeter!(10.0), degree!(5.0), Material::n_bk7())?;
+            wedge.set_inverted(inverted)?;
+            let mut scenery = NodeGroup::default();
+            let wedge = scenery.add_node(wedge)?;
+            let ports = if inverted {
+                ("output_1", "input_1")
+            } else {
+                ("input_1", "output_1")
+            };
+            let (_, screen) = place_screen_behind_port(scenery, wedge, ports)?;
+            Ok(screen.transform_vector_f64(&Vector3::z()).z.acos())
+        };
+        let n = Material::n_bk7().refractive_index(SourcePort::default_alignment_wavelength()?)?;
+        let alpha = 5.0_f64.to_radians();
+        let expected = (n * alpha.sin()).asin() - alpha;
+        assert_relative_eq!(bend(false)?, expected, max_relative = 1e-6);
+        assert_relative_eq!(bend(true)?, expected, max_relative = 1e-6);
         Ok(())
     }
 }

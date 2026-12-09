@@ -26,7 +26,7 @@ use crate::{
     core_optics::{optic_surface::OpticSurface, surface_effect::SurfaceEffect},
     error::{OpmResult, OpossumError},
     geometry::{
-        Assembly, Extruded, Face, FaceIndex, ParametricSolid, Rim, SurfaceShape, body::Body,
+        Assembly, Extruded, Face, FaceIndex, ParametricSolid, Rim, Side, SurfaceShape, body::Body,
     },
     light::{LightAmount, LossCause, LostLight, Ray, Rays, rays::ReflectedPart},
     material::Material,
@@ -261,6 +261,33 @@ impl Geometry {
     #[must_use]
     pub fn face(&self, face: FaceIndex) -> Option<&Face> {
         self.kind().surface(face).map(OpticSurface::face)
+    }
+    /// Return the frame in which the optical axis enters this geometry through one of its faces:
+    /// at the vertex of the face, along its normal into the solid.
+    ///
+    /// The positioning places a node on the axis by this frame, so a solid entered through its
+    /// rear face, as an inverted node is, stands turned around.
+    ///
+    /// # Arguments
+    ///
+    /// * `face` - the number of the face the axis enters through.
+    ///
+    /// # Returns
+    ///
+    /// The frame of the face, turned about its y axis if the solid lies in front of the face; or
+    /// `None` for a single surface, which has no inside to enter, or if there is no such face.
+    #[must_use]
+    pub fn axis_entrance_frame(&self, face: FaceIndex) -> Option<Isometry> {
+        let side = self.kind().as_body()?.side(face)?;
+        let frame = *self.face(face)?.frame();
+        Some(match side {
+            Side::Behind => frame,
+            Side::InFront => frame.append(&Isometry::new_from_view(
+                Point3::origin(),
+                -Vector3::z(),
+                Vector3::y(),
+            )),
+        })
     }
     /// Return every optic surface of this geometry with the number of its face, in the order the
     /// faces are numbered.

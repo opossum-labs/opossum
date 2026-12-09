@@ -406,9 +406,12 @@ pub trait AnalysisRayTrace: OpticNode {
     /// Return the local frame from which the optical axis enters the given input port.
     ///
     /// During the positioning run the node's isometry is derived from the observed world frame `W`
-    /// of the entering axis ray as `F = W ∘ L⁻¹`, where `L` is this frame. An ordinary node's axis
-    /// enters along local +z through the local origin, so `L` is the identity and `F = W`. A node
-    /// whose inputs do not share that convention overrides this — see
+    /// of the entering axis ray as `F = W ∘ L⁻¹`, where `L` is this frame. The axis enters a solid
+    /// at the vertex of the face its port sits on, along the face's normal into the solid (see
+    /// [`Geometry::axis_entrance_frame`](crate::geometry::Geometry::axis_entrance_frame)): through
+    /// the front face that is the identity, through the rear face, as an inverted node is entered,
+    /// the node stands turned around. Any other node is entered along local +z through its origin.
+    /// A node whose inputs do not share that convention overrides this — see
     /// [`BeamSplitter`](crate::nodes::BeamSplitter), whose second input arrives mirrored on the
     /// splitting plane, and [`BoredMirror`](crate::nodes::BoredMirror), whose rear input arrives
     /// along its bore.
@@ -419,14 +422,20 @@ pub trait AnalysisRayTrace: OpticNode {
     ///
     /// # Returns
     ///
-    /// The local entrance frame; the identity for every ordinary node.
+    /// The local entrance frame; the identity for a node without a solid or a port without a face.
     ///
     /// # Errors
     ///
-    /// This function returns an error if the node cannot tell where the axis enters the port.
+    /// This function returns an error if the node cannot tell where the axis enters the port, or
+    /// if its geometry cannot be built.
     fn axis_entrance_frame(&self, port_name: &str) -> OpmResult<Isometry> {
-        let _ = port_name;
-        Ok(Isometry::identity())
+        let Some(face) = self.surface_ports().face_of(port_name) else {
+            return Ok(Isometry::identity());
+        };
+        Ok(self
+            .create_geometry()?
+            .and_then(|geometry| geometry.axis_entrance_frame(face))
+            .unwrap_or_else(Isometry::identity))
     }
 }
 
@@ -435,10 +444,10 @@ mod test {
     use super::*;
     use crate::{
         core_optics::hit_map::fluence_estimator::FluenceEstimator,
-        joule, millimeter,
+        degree, joule, millimeter,
         nodes::{
-            Dummy, EnergyMeter, FluenceDetector, ParaxialSurface, SourcePort,
-            round_collimated_ray_builder,
+            CylindricLens, Dummy, EnergyMeter, FluenceDetector, Lens, ParaxialSurface, SourcePort,
+            Wedge, round_collimated_ray_builder,
             test_helper::helper::{
                 rays_at_meter, rays_recorded_by_meter,
                 scenery_with_a_mirror_changed_behind_its_back,
@@ -450,6 +459,7 @@ mod test {
         utils::test_helper::helper::{check_logs, reposition_in_vacuum},
     };
     use approx::assert_relative_eq;
+    use nalgebra::Vector3;
     #[test]
     fn config_default() {
         let rt_conf = RayTraceConfig::default();
@@ -798,6 +808,43 @@ mod test {
                 "'dummy1' (dummy) cannot be placed: no optical axis reaches it, and it stands in front of nothing it feeds. Skipping.",
                 "'dummy2' (dummy) cannot be placed: no optical axis reaches it, and it stands in front of nothing it feeds. Skipping.",
             ],
+        );
+        Ok(())
+    }
+    /// Assert that the optical axis enters `node` along its own axis through `input_1`, and
+    /// through `output_1` at the vertex of its rear face, 10 mm along z, square to that face and
+    /// heading into the solid. The rear face is tilted by `tilt` radian about x.
+    fn assert_entered_into_the_solid(node: &impl AnalysisRayTrace, tilt: f64) -> OpmResult<()> {
+        assert_eq!(node.axis_entrance_frame("input_1")?, Isometry::identity());
+        let entrance = node.axis_entrance_frame("output_1")?;
+        let at = entrance.translation();
+        let at = Vector3::new(at.x.value, at.y.value, at.z.value);
+        assert_relative_eq!(at, Vector3::new(0.0, 0.0, 0.01), epsilon = 1e-12);
+        assert_relative_eq!(
+            entrance.transform_vector_f64(&Vector3::z()),
+            Vector3::new(0.0, tilt.sin(), -tilt.cos()),
+            epsilon = 1e-12
+        );
+        assert_relative_eq!(
+            entrance.transform_vector_f64(&Vector3::y()),
+            Vector3::new(0.0, tilt.cos(), tilt.sin()),
+            epsilon = 1e-12
+        );
+        Ok(())
+    }
+    /// The optical axis enters a solid at the vertex of the face its port sits on, heading into
+    /// the solid: through the front face along the node's own axis, through the rear face turned
+    /// around, square to the rear face even where it is tilted, as on a wedge. A single surface
+    /// has no inside to enter, so it is entered along its own axis through either port.
+    #[test]
+    fn the_axis_enters_a_solid_through_the_face_of_its_port_heading_into_it() -> OpmResult<()> {
+        assert_entered_into_the_solid(&Lens::default(), 0.0)?;
+        assert_entered_into_the_solid(&CylindricLens::default(), 0.0)?;
+        let wedge = Wedge::new("wedge", millimeter!(10.0), degree!(5.0), Material::n_bk7())?;
+        assert_entered_into_the_solid(&wedge, 5.0_f64.to_radians())?;
+        assert_eq!(
+            Dummy::default().axis_entrance_frame("output_1")?,
+            Isometry::identity()
         );
         Ok(())
     }
