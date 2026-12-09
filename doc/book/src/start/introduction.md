@@ -20,6 +20,14 @@ without rebuilding it for every kind of question.
 > should work differently, we welcome your
 > [issues on GitHub](https://github.com/opossum-labs/opossum/issues).
 
+## Who is it for?
+
+OPOSSUM is meant for the people who design, build and run laser systems: laser engineers,
+researchers and the operators of laser facilities, whether the system is a large facility or a
+smaller setup on its own or within a larger installation. It aims to be usable without expertise in
+simulation software, so that newcomers to laser system modeling can work with it as well as
+experienced engineers and scientists.
+
 ## Why holistic laser simulation?
 
 Modern laser systems keep growing in scale and complexity, and the experiments
