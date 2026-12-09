@@ -62,8 +62,10 @@ check covers the main beam on every surface.
 ## The wavefront
 
 A wavefront is a surface of constant optical phase; the rays run perpendicular to it. A collimated
-beam has a flat wavefront, and an ideal lens turns it into a sphere that converges to the focus. Real
-components bend the wavefront away from such an ideal shape. These deviations, the aberrations, keep
+beam has a flat wavefront, and an ideal lens turns it into a sphere that converges to the focus. A
+point source, or any diverging beam, has a spherical wavefront that grows from its center. Real
+components bend the wavefront away from such an ideal shape, through the design of their surfaces as
+well as through manufacturing tolerances and alignment errors. These deviations, the aberrations, keep
 a beam from focusing to the smallest possible spot; in a laser system they decide how tightly the
 beam can be focused at the end of the chain.
 
