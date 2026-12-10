@@ -94,7 +94,7 @@ In addition, nodes have a set of attributes that are common to all of them. Howe
 
 1. 3D location
 
-   Each node can have information about its location in 3D space determined as XYZ coordinates with respect to a given global origin. Which point of the node stands there is its [anchor point](../concepts/geometry.md#anchor-point). This attribute together with the orientation information (see next point) can be used for doing a 3D ray-trace analysis or simply for visualization.
+   Each node can have information about its location in 3D space determined as XYZ coordinates with respect to a given global origin. Which point of the node stands there is its [anchor point](../concepts/geometry.md#the-anchor-point). This attribute together with the orientation information (see next point) can be used for doing a 3D ray-trace analysis or simply for visualization.
 
 1. 3D orientation
 
