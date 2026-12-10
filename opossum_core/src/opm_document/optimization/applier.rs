@@ -1,0 +1,79 @@
+use crate::{
+    error::OpmResult,
+    opm_document::{OpmDocument, optimization::ParameterAddress},
+    utils::geom_transformation::{AlignmentAxis, Isometry},
+};
+use uom::si::{
+    angle::radian,
+    f64::{Angle, Length},
+    length::meter,
+};
+
+impl OpmDocument {
+    /// Applies a scalar value to the specified target parameter address in this document.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the target node, property, or connection cannot be resolved or updated.
+    pub fn set_parameter_value(&mut self, address: &ParameterAddress, value: f64) -> OpmResult<()> {
+        match address {
+            ParameterAddress::NodeProperty {
+                node_id,
+                property_name,
+            } => self.scenery_mut().with_node_attr_mut(*node_id, |attr| {
+                attr.properties_mut().set_internal_f64(property_name, value)
+            })?,
+
+            ParameterAddress::SurfaceCurvature {
+                node_id,
+                property_name,
+            } => {
+                // Curvature c [1/m] -> Radius of curvature R [m]
+                let radius_m = if value.abs() < 1e-12 {
+                    f64::INFINITY
+                } else {
+                    1.0 / value
+                };
+                self.scenery_mut().with_node_attr_mut(*node_id, |attr| {
+                    attr.properties_mut()
+                        .set_internal_f64(property_name, radius_m)
+                })?
+            }
+            ParameterAddress::ConnectionDistance { src_id, src_port } => {
+                let distance = Length::new::<meter>(value);
+                let (_, parent_group_id) = self.scenery().node_recursive(*src_id)?;
+                self.scenery_mut()
+                    .with_group_node_mut(parent_group_id, |group| {
+                        group
+                            .update_connection_distance(*src_id, src_port, distance)
+                            .map(|_| ())
+                    })?
+            }
+            ParameterAddress::NodeAlignment { node_id, axis } => {
+                self.scenery_mut().with_node_attr_mut(*node_id, |attr| {
+                    let mut alignment = attr.alignment().unwrap_or_else(Isometry::identity);
+                    match axis {
+                        AlignmentAxis::Translation(t_axis) => {
+                            alignment
+                                .set_translation_of_axis(*t_axis, Length::new::<meter>(value))?;
+                        }
+                        AlignmentAxis::Rotation(r_axis) => {
+                            alignment.set_rotation_of_axis(*r_axis, Angle::new::<radian>(value))?;
+                        }
+                    }
+                    attr.set_alignment(alignment);
+                    Ok(())
+                })?
+            }
+        }
+    }
+
+    /// Rebuilds all optical surfaces across the model after parameter updates.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the underlying node surfaces cannot be rebuilt.
+    pub fn finalize_parameter_update(&mut self) -> OpmResult<()> {
+        self.scenery_mut().rebuild_surfaces()
+    }
+}

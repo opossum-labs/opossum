@@ -4,8 +4,8 @@ use opossum_core::{
     core_optics::{NodeAttr, NodeAttrExt, OpticRef, node_attr::HasNodeAttr},
     error::OpmResult,
     nodes::{ConnectionInfo, NodeGroup},
-    opm_document::OpmDocument,
-    prelude::{PortType, Proptype},
+    opm_document::{OpmDocument, relocation::is_reference_target},
+    prelude::Proptype,
     types::api_types::{ConnectInfo, NodeInfo},
 };
 use uuid::Uuid;
@@ -78,20 +78,6 @@ pub fn collect_group_connections(
     scenery.with_group_node(group_id, opossum_core::nodes::NodeGroup::connections)
 }
 
-/// Returns whether `node_id` names a reference node (i.e. one carrying a "reference id" property).
-///
-/// A node that cannot be resolved counts as "not a reference" rather than erroring - callers only
-/// use this to enrich a [`ConnectInfo`]'s `is_reference` flag for the GUI, where a missing target
-/// is not worth failing the whole request for.
-#[must_use]
-pub fn is_reference_target(scenery: &NodeGroup, node_id: Uuid) -> bool {
-    scenery
-        .with_node_attr(node_id, |attr| {
-            attr.properties().get("reference id").is_ok()
-        })
-        .unwrap_or(false)
-}
-
 /// Returns `connections` of the model `scenery` as the GUI shows them, each marked when it leads
 /// into a reference (see [`is_reference_target`]).
 #[must_use]
@@ -140,20 +126,6 @@ pub fn resolve_reference_chain(
 ///
 /// Returns an error under the same conditions as [`NodeGroup::map_input_port`] /
 /// [`NodeGroup::map_output_port`].
-pub fn map_port(
-    g: &mut NodeGroup,
-    port_type: PortType,
-    node_id: Uuid,
-    internal_name: &str,
-    external_name: &str,
-) -> OpmResult<()> {
-    match port_type {
-        PortType::Input => g.map_input_port(node_id, internal_name, external_name)?,
-        PortType::Output => g.map_output_port(node_id, internal_name, external_name)?,
-    };
-    Ok(())
-}
-
 /// The chain of group ids from `uuid` up to (and including) the scenery root: `[uuid, parent, ..., root]`.
 ///
 /// # Errors

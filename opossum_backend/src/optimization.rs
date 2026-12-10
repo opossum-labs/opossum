@@ -1,12 +1,16 @@
 use crate::{
     app_state::{AppState, OptimizationStatus},
     error::BackEndErrorResponse,
-    undo::{Command, OptimizationUndo},
+    helper_functions::encode_delta,
 };
 use actix_web::{HttpResponse, Responder, get, http::header, post, web};
-use opossum_core::opm_document::{
-    OpmDocument, OptimizationConfig,
-    optimization::{OptimizationProgressEvent, ParameterAddress},
+use opossum_core::{
+    opm_document::{
+        OpmDocument, OptimizationConfig,
+        delta::DocumentDelta,
+        optimization::{OptimizationProgressEvent, ParameterAddress},
+    },
+    types::api_types::EncodedDocumentDelta,
 };
 use opossum_optimization::{OpticOptimizer, ParameterApplier, SchemaExtractor};
 use std::collections::HashMap;
@@ -165,7 +169,7 @@ fn apply_results_and_record_undo(
     app_state: &AppState,
     optimized_parameters: &HashMap<ParameterAddress, f64>,
     original_values: &HashMap<ParameterAddress, f64>,
-) {
+) -> Option<EncodedDocumentDelta> {
     let mut diff = HashMap::new();
     {
         let mut doc = app_state.document.lock();
@@ -177,14 +181,10 @@ fn apply_results_and_record_undo(
         let _ = ParameterApplier::finalize_update(&mut doc);
     }
 
-    let inverse_diff: HashMap<_, _> = diff
-        .into_iter()
-        .map(|(addr, (old_val, new_val))| (addr, (new_val, old_val)))
-        .collect();
-
-    app_state.push_undo(Command::ApplyOptimization(OptimizationUndo {
-        parameter_diff: inverse_diff,
-    }));
+    let delta = DocumentDelta::ApplyOptimization {
+        parameter_diff: diff,
+    };
+    encode_delta(&delta).ok()
 }
 
 /// Monitor active SSE subscribers and abort the optimization if no client listens
@@ -278,20 +278,23 @@ fn spawn_optimization_worker(
                 if is_aborted {
                     // Only apply intermediate best parameters if aborted manually by the user.
                     // If aborted due to client disconnect, leave the document untouched.
-                    if !was_disconnected {
+                    let delta = if !was_disconnected {
                         apply_results_and_record_undo(
                             &app_state,
                             &summary.optimized_parameters,
                             &original_values,
-                        );
-                    }
+                        )
+                    } else {
+                        None
+                    };
                     *app_state.optimization.status.write() = OptimizationStatus::Aborted;
                     let _ = tx.send(OptimizationProgressEvent::Aborted {
                         last_cost: summary.final_cost,
                         best_parameters: summary.optimized_parameters.into_iter().collect(),
+                        delta,
                     });
                 } else {
-                    apply_results_and_record_undo(
+                    let delta = apply_results_and_record_undo(
                         &app_state,
                         &summary.optimized_parameters,
                         &original_values,
@@ -300,6 +303,7 @@ fn spawn_optimization_worker(
                     let _ = tx.send(OptimizationProgressEvent::Finished {
                         final_cost: summary.final_cost,
                         optimized_parameters: summary.optimized_parameters.into_iter().collect(),
+                        delta,
                     });
                 }
             }
@@ -310,6 +314,7 @@ fn spawn_optimization_worker(
                     let _ = tx.send(OptimizationProgressEvent::Aborted {
                         last_cost: f64::NAN,
                         best_parameters: Vec::new(),
+                        delta: None,
                     });
                 } else {
                     *app_state.optimization.status.write() = OptimizationStatus::Failed;
@@ -364,7 +369,6 @@ pub fn config(cfg: &mut ServiceConfig<'_>) {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::document::undo_document;
     use actix_web::{App, dev::Service, http::StatusCode, test, web::Data};
     use opossum_core::{
         distributions::{energy::UniformDist, position::Hexapolar, spectral::LaserLines},
@@ -468,13 +472,17 @@ mod test {
 
     #[actix_web::test]
     async fn test_optimization_lifecycle_and_undo() {
+        use crate::document::apply_document_delta;
+        use crate::test_helpers::apply_delta_request;
+        use opossum_core::opm_document::delta::DeltaDirection;
+
         let (app_state, lens_id, spot_id, analyzer_id) = setup_test_app();
         let app = test::init_service(
             App::new()
                 .app_data(app_state.clone())
                 .service(start_optimization)
                 .service(abort_optimization)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -519,15 +527,15 @@ mod test {
 
         let mut got_started = false;
         let mut got_iteration = false;
-        let mut got_finished = false;
+        let mut finished_delta = None;
 
         for _ in 0..50 {
             if let Ok(event) = rx.recv().await {
                 match event {
                     OptimizationProgressEvent::Started { .. } => got_started = true,
                     OptimizationProgressEvent::Iteration { .. } => got_iteration = true,
-                    OptimizationProgressEvent::Finished { .. } => {
-                        got_finished = true;
+                    OptimizationProgressEvent::Finished { delta, .. } => {
+                        finished_delta = delta;
                         break;
                     }
                     OptimizationProgressEvent::Failed { error } => {
@@ -540,7 +548,7 @@ mod test {
 
         assert!(got_started, "should receive start event");
         assert!(got_iteration, "should receive at least on iteration event");
-        assert!(got_finished, "should receive finished event");
+        let finished_delta = finished_delta.expect("should receive finished event with delta");
 
         let new_dist = {
             let doc = app_state.document.lock();
@@ -551,8 +559,10 @@ mod test {
             "distance should have been optimized"
         );
 
-        let undo_req = test::TestRequest::post().uri("/undo").to_request();
-        let undo_resp = app.call(undo_req).await.unwrap();
+        let undo_resp = app
+            .call(apply_delta_request(finished_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(undo_resp.status(), StatusCode::OK);
 
         let restored_dist = {
@@ -614,10 +624,13 @@ mod test {
             src_port: "output_1".into(),
         };
         let mut doc = app_state.document.lock();
-        OptimizationUndo {
+        let delta = DocumentDelta::ApplyOptimization {
             parameter_diff: HashMap::from([(lens_to_spot.clone(), (0.05, 0.06))]),
-        }
-        .apply_new(&mut doc)?;
+        };
+        doc.apply_delta(
+            &delta,
+            opossum_core::opm_document::delta::DeltaDirection::Redo,
+        )?;
 
         let spot_z = spot_z_after_an_edit(&mut doc, &lens_to_spot, 0.08, spot_id)?;
         assert!((spot_z - 0.16).abs() < 1e-12, "spot placed at z = {spot_z}");

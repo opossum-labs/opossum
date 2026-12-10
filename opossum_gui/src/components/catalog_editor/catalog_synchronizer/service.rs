@@ -105,14 +105,22 @@ pub async fn update_material_in_nodes(
     usages: &[NodeUsageInfo],
 ) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
+    let mut deltas = Vec::new();
 
     for usage in usages {
         let prop = Proptype::Material(AssetRef::Inline(material.clone()));
-        if let Err(e) =
-            update_node_property(usage.node_id, (usage.property_key.clone(), prop)).await
-        {
-            errors.push(format!("{}: {e}", usage.node_name));
+        match update_node_property(usage.node_id, (usage.property_key.clone(), prop)).await {
+            Ok(Some(delta)) => deltas.push(crate::undo_history::HistoryEntry::Document(delta)),
+            Ok(None) => {}
+            Err(e) => {
+                errors.push(format!("{}: {e}", usage.node_name));
+            }
         }
+    }
+    if !deltas.is_empty() {
+        crate::UNDO_HISTORY
+            .write()
+            .push_entry(crate::undo_history::HistoryEntry::Composite(deltas));
     }
 
     if errors.is_empty() {

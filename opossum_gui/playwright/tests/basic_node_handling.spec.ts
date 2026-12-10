@@ -117,7 +117,7 @@ test.describe('Basic node handling', () => {
     const distanceInput = page.getByTestId('edge-input-0').locator('input');
     await expect(distanceInput).toBeVisible();
 
-    // 1. Set a valid positive distance and wait for backend confirmation (HTTP 204)
+    // 1. Set a valid positive distance and wait for backend confirmation (HTTP 200 + EncodedDocumentDelta)
     const validPatchPromise = page.waitForResponse(
       (resp) => resp.url().includes('/connections') && resp.request().method() === 'PATCH'
     );
@@ -125,7 +125,7 @@ test.describe('Basic node handling', () => {
     await distanceInput.fill('0.2 m');
     await distanceInput.press('Enter');
     const validResponse = await validPatchPromise;
-    expect(validResponse.status()).toBe(204);
+    expect(validResponse.status()).toBe(200);
 
     const confirmedValidValue = await distanceInput.inputValue();
     expect(confirmedValidValue).not.toContain('-');

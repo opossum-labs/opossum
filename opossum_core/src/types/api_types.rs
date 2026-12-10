@@ -904,60 +904,59 @@ pub enum DocumentChange {
     /// tab should be closed if open. Distinct from a node removal in the *parent* view - the parent
     /// is refreshed separately; this closes the dissolved group's own tab.
     GraphClosed { graph_id: Uuid },
-    /// The canvas camera (pan/zoom) of `graph_id` should move to `zoom`/`shift`. Emitted when undoing or
-    /// redoing a viewport change (see `Command::SetViewport`); purely a GUI/camera effect, never touches
-    /// the document model.
-    ViewportChanged {
-        graph_id: Uuid,
-        zoom: f64,
-        shift: (f64, f64),
-    },
 }
 
-/// A per-tab canvas viewport (pan/zoom).
-///
-/// Purely a GUI concern - never part of the saved `.opm` document - but round-tripped through
-/// the backend so a camera move can be a reversible entry on the undo stack (see
-/// `Command::SetViewport`).
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
-pub struct Viewport {
-    /// The tab (graph) the viewport belongs to.
-    pub graph_id: Uuid,
-    /// Zoom factor.
-    pub zoom: f64,
-    /// Pan offset `(x, y)` in screen space.
-    pub shift: (f64, f64),
+/// Opaque RON-encoded [`DocumentDelta`](crate::opm_document::delta::DocumentDelta) carried across
+/// HTTP boundaries so `f64::INFINITY`/`NaN`, `OpticRef`, and `Proptype` survive transport losslessly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct EncodedDocumentDelta(pub String);
+
+impl EncodedDocumentDelta {
+    /// Serializes `delta` into an [`EncodedDocumentDelta`] using RON.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if RON serialization fails.
+    pub fn from_delta(
+        delta: &crate::opm_document::delta::DocumentDelta,
+    ) -> Result<Self, ron::Error> {
+        delta.to_ron().map(Self)
+    }
+
+    /// Deserializes this token back into a [`DocumentDelta`](crate::opm_document::delta::DocumentDelta).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if RON deserialization fails.
+    pub fn decode(
+        &self,
+    ) -> Result<crate::opm_document::delta::DocumentDelta, ron::de::SpannedError> {
+        crate::opm_document::delta::DocumentDelta::from_ron(&self.0)
+    }
 }
 
-/// Body of `POST /api/document/viewport_change`.
-///
-/// A camera move from `before` to `after`, plus whether it may coalesce with an immediately
-/// preceding *coalescing* move on the same tab into one undo step. Set `coalesce: true` for
-/// scroll-zoom ticks (a whole burst = one step) and `false` for discrete gestures (pan, center,
-/// zoom-to-fit) so different gesture types stay separate undo steps.
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
-pub struct ViewportChangeRequest {
-    /// The viewport before the gesture (undo restores this).
-    pub before: Viewport,
-    /// The viewport after the gesture (redo restores this).
-    pub after: Viewport,
-    /// Whether this move may merge with a preceding coalescing move on the same tab.
-    pub coalesce: bool,
-    /// Whether this move should be folded into the immediately preceding edit's undo entry (if that
-    /// entry is a batch) instead of pushing its own. Set for Auto Layout's post-layout fit, so a
-    /// single undo reverts both the node re-positioning and the fit.
-    pub merge_into_previous: bool,
+/// Response wrapper for mutating endpoints returning both a domain payload `data` and an optional
+/// [`EncodedDocumentDelta`] for the client's undo history.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MutationResult<T> {
+    pub data: T,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta: Option<EncodedDocumentDelta>,
 }
 
-/// Response returned by `POST /api/document/undo` and `POST /api/document/redo`.
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
-pub struct UndoRedoResponse {
+/// Request body for `POST /api/document/delta`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ApplyDeltaRequest {
+    pub delta: EncodedDocumentDelta,
+    pub direction: crate::opm_document::delta::DeltaDirection,
+}
+
+/// Response body returned by `POST /api/document/delta`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ApplyDeltaResponse {
     pub changes: Vec<DocumentChange>,
-    /// Where the GUI should focus after applying `changes` (see [`JumpTarget`]); `None` when the step has
-    /// no meaningful focus (e.g. a global-config change).
     pub jump: Option<JumpTarget>,
-    pub can_undo: bool,
-    pub can_redo: bool,
+    pub updated_delta: EncodedDocumentDelta,
 }
 
 /// One drawable component of a model, as the 3D scene manifest lists it.

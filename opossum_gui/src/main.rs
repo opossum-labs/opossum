@@ -6,6 +6,7 @@ mod app_config;
 mod backend_status;
 mod components;
 mod platform;
+mod undo_history;
 mod utils;
 
 use api::http_client::HTTPClient;
@@ -183,11 +184,11 @@ static PENDING_PANEL_OPEN: GlobalSignal<Option<(Uuid, NodeEditorPanel)>> = Signa
 /// matches both ids, which expands and scrolls itself into view. Set whether or not the analyzer had to be
 /// selected, so an undo while the analyzer is already shown still opens the changed card.
 static PENDING_SOURCE_CARD_OPEN: GlobalSignal<Option<(Uuid, Uuid)>> = Signal::global(|| None);
-/// `(can_undo, can_redo)` availability, mirrored from the backend's undo/redo stacks. Every edit path
-/// (canvas coroutine, node editor, viewport gestures) writes this so the Edit menu's Undo/Redo entries
-/// reflect reality; the backend is the source of truth on undo/redo. A global (rather than a
-/// prop-threaded handler) so all edit paths can update it without plumbing.
-static UNDO_REDO_STATUS: GlobalSignal<(bool, bool)> = Signal::global(|| (false, false));
+/// Frontend-owned undo/redo history for both backend document mutations (`DocumentDelta`) and
+/// purely local GUI actions (`SetViewport`, etc.). Every edit path updates this single source of
+/// truth, and the Edit menu derives `can_undo`/`can_redo` directly from it.
+static UNDO_HISTORY: GlobalSignal<undo_history::UndoHistory> =
+    Signal::global(undo_history::UndoHistory::default);
 
 pub static APP_CONFIG: GlobalSignal<AppConfig> = Signal::global(|| {
     AppConfig::from_file().unwrap_or_else(|_| {

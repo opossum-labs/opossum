@@ -13,12 +13,13 @@ use dioxus::{
 use futures_util::StreamExt;
 use opossum_core::{
     gain::{GainModel, PumpSource},
+    opm_document::delta::DeltaDirection,
     prelude::{AnalyzerType, PortType},
     types::api_types::{
         AnalyzerItemDto, ConnectInfo, CutNodesResponse, DeleteNodeResponse, DocumentChange,
-        JumpTarget, NewAnalyzerInfo, NewNode, NewRefNode, NodeInfo, NodePortsResponse,
-        PasteNodesResponse, PortMappingsResponse, PositionUpdate, RelocatedNode, UndoRedoResponse,
-        UpdateConnectionRequest, Viewport,
+        JumpTarget, MutationResult, NewAnalyzerInfo, NewNode, NewRefNode, NodeInfo,
+        NodePortsResponse, PasteNodesResponse, PortMappingsResponse, PositionUpdate, RelocatedNode,
+        UpdateConnectionRequest,
     },
 };
 use serde_json::Value;
@@ -42,6 +43,7 @@ use crate::{
             node::DEFAULT_NODE_HEIGHT,
         },
     },
+    undo_history::{GuiAction, HistoryEntry, Viewport},
 };
 #[allow(clippy::too_many_lines)]
 #[allow(clippy::large_stack_frames)]
@@ -92,8 +94,8 @@ pub fn use_workspace_processor(
                         // the GUI-only active selection was just cleared above - activate the first
                         // one rather than leaving the canvas showing no scenario's status at all.
                         ensure_a_scenario_is_active(workspace_handlers).await;
-                        // The backend clears its undo/redo history on every load; mirror that here.
-                        *crate::UNDO_REDO_STATUS.write() = (false, false);
+                        // Clear frontend undo/redo history on every load.
+                        crate::UNDO_HISTORY.write().clear();
                         *crate::AMP_LIST_REFRESH.write() += 1;
                         *crate::PUMP_SCENARIO_LIST_REFRESH.write() += 1;
                         // A different document altogether - whatever the 3D view shows is gone,
@@ -126,8 +128,8 @@ pub fn use_workspace_processor(
                             set_file_path_handler,
                         )
                         .await;
-                        // The backend clears its undo/redo history on every reset; mirror that here.
-                        *crate::UNDO_REDO_STATUS.write() = (false, false);
+                        // Clear frontend undo/redo history on every reset.
+                        crate::UNDO_HISTORY.write().clear();
                         *crate::AMP_LIST_REFRESH.write() += 1;
                         *crate::PUMP_SCENARIO_LIST_REFRESH.write() += 1;
                         // A different document altogether - whatever the 3D view shows is gone,
@@ -147,7 +149,7 @@ pub fn use_workspace_processor(
                         )
                         .await;
                         // Clear undo/redo history on initial startup/reset
-                        *crate::UNDO_REDO_STATUS.write() = (false, false);
+                        crate::UNDO_HISTORY.write().clear();
                         // The positioning of the new document has not been fetched yet.
                         forget_positioning();
                     }
@@ -190,7 +192,8 @@ pub fn use_workspace_processor(
                         .await;
                     }
                     GraphsWorkspaceAction::OptimizeLayout { graph_id } => {
-                        process_optimize_layout(workspace, workspace_handlers, graph_id).await;
+                        process_optimize_layout(workspace, workspace_handlers, graph_id, true)
+                            .await;
                     }
                     GraphsWorkspaceAction::CenterGraph {
                         graph_id,
@@ -303,7 +306,8 @@ pub fn use_workspace_processor(
                             .collect();
                         eval_action_run(
                             api::patch_positions(updates).await,
-                            Some(move |()| {
+                            Some(move |delta| {
+                                crate::UNDO_HISTORY.write().push_document_delta(delta);
                                 workspace_handlers.workspace.set_needs_saving(true);
                             }),
                         );
@@ -556,7 +560,10 @@ pub fn use_workspace_processor(
                     GraphsWorkspaceAction::SetAmbientMaterial(material) => {
                         eval_action_run(
                             api::patch_ambient_material(material).await,
-                            Some(move |()| workspace_handlers.workspace.set_needs_saving(true)),
+                            Some(move |delta| {
+                                crate::UNDO_HISTORY.write().push_document_delta(delta);
+                                workspace_handlers.workspace.set_needs_saving(true);
+                            }),
                         );
                     }
                     GraphsWorkspaceAction::RevealNode {
@@ -590,37 +597,51 @@ pub fn use_workspace_processor(
                         process_get_editor_area(workspace_handlers, graph_id).await;
                     }
                     GraphsWorkspaceAction::Undo => {
-                        eval_action_run(
-                            api::undo_document().await,
-                            Some(move |r: UndoRedoResponse| {
-                                handle_undo_redo_response(
-                                    r,
-                                    root_graph_id,
-                                    workspace,
-                                    workspace_handlers,
-                                );
-                            }),
-                        );
+                        let entry = crate::UNDO_HISTORY.write().pop_undo();
+                        if let Some(entry) = entry {
+                            match apply_history_entry(
+                                entry,
+                                DeltaDirection::Undo,
+                                root_graph_id,
+                                workspace,
+                                workspace_handlers,
+                            )
+                            .await
+                            {
+                                Ok(updated) => {
+                                    crate::UNDO_HISTORY.write().push_redo(updated);
+                                }
+                                Err((failed, err)) => {
+                                    crate::UNDO_HISTORY.write().restore_undo_on_failure(failed);
+                                    OPOSSUM_UI_LOGS.write().add_log(&err);
+                                }
+                            }
+                        }
                     }
                     GraphsWorkspaceAction::Redo => {
-                        eval_action_run(
-                            api::redo_document().await,
-                            Some(move |r: UndoRedoResponse| {
-                                handle_undo_redo_response(
-                                    r,
-                                    root_graph_id,
-                                    workspace,
-                                    workspace_handlers,
-                                );
-                            }),
-                        );
+                        let entry = crate::UNDO_HISTORY.write().pop_redo();
+                        if let Some(entry) = entry {
+                            match apply_history_entry(
+                                entry,
+                                DeltaDirection::Redo,
+                                root_graph_id,
+                                workspace,
+                                workspace_handlers,
+                            )
+                            .await
+                            {
+                                Ok(updated) => {
+                                    crate::UNDO_HISTORY.write().push_undo_from_redo(updated);
+                                }
+                                Err((failed, err)) => {
+                                    crate::UNDO_HISTORY.write().restore_redo_on_failure(failed);
+                                    OPOSSUM_UI_LOGS.write().add_log(&err);
+                                }
+                            }
+                        }
                     }
                 }
                 if was_document_edit {
-                    // The edit pushed an undo entry on the backend; reflect that so the Edit menu enables
-                    // Undo and greys out Redo. (Viewport gestures and node-editor edits mark this at their
-                    // own push points.)
-                    *crate::UNDO_REDO_STATUS.write() = (true, false);
                     // Any of these can add, remove or relocate an amplifier, so the always-visible
                     // amplifier overview has to re-read its list - see `AMP_LIST_REFRESH`.
                     *crate::AMP_LIST_REFRESH.write() += 1;
@@ -651,30 +672,23 @@ fn current_viewport(
     })
 }
 
-/// Records a discrete camera gesture (pan, center, zoom-to-fit) as an undo step, fire-and-forget.
+/// Records a discrete camera gesture (pan, center, zoom-to-fit) as an undo step.
 /// Sent with `coalesce=false`, so it never merges with an adjacent *zoom* - each such gesture stays a
 /// separate undo step. A no-op move (`before == after`, e.g. centering an already-centered graph) is
-/// dropped entirely: the backend would discard it anyway, but the optimistic status write below must
-/// not enable the Undo button for it either.
+/// dropped entirely.
 ///
 /// `merge_into_previous` folds this move into the immediately preceding edit's undo entry instead of
 /// pushing its own - used for the zoom-to-fit Auto Layout runs right after re-positioning the nodes,
 /// so a single undo reverts both.
 fn push_viewport_change(before: Viewport, after: Viewport, merge_into_previous: bool) {
-    if before == after {
-        return;
-    }
-    // A camera move is undoable, so enable Undo / grey out Redo like any other edit.
-    *crate::UNDO_REDO_STATUS.write() = (true, false);
-    spawn(async move {
-        let _ = api::post_viewport_change(before, after, false, merge_into_previous).await;
-    });
+    crate::UNDO_HISTORY
+        .write()
+        .push_viewport_change(before, after, false, merge_into_previous);
 }
 
-/// Whether processing this action mutates the document (and therefore pushes an undo entry on the
-/// backend). Used to keep [`crate::UNDO_REDO_STATUS`] correct after edits. Viewport gestures mark it at
-/// their own push point ([`push_viewport_change`]); `InvertNode`/`SetNodeName` are GUI mirrors whose
-/// real edit is marked in the node editor - so both are excluded here.
+/// Whether processing this action mutates the document. Viewport gestures are recorded via
+/// [`push_viewport_change`]; `InvertNode`/`SetNodeName` are GUI mirrors whose real edit is pushed
+/// by the node editor - so both are excluded here.
 /// Whether processing this action can change what a 3D view of the model shows.
 ///
 /// Every document edit except the two that only rearrange the *diagram*. Where a node sits on the
@@ -737,7 +751,8 @@ async fn process_set_scenario_gain_model(
 ) {
     eval_action_run(
         api::put_pump_scenario_gain_model(scenario_id, node_id, model).await,
-        Some(move |()| {
+        Some(move |delta| {
+            crate::UNDO_HISTORY.write().push_document_delta(delta);
             ws_handler.workspace.set_needs_saving(true);
             *crate::PUMP_SCENARIO_LIST_REFRESH.write() += 1;
             if crate::ACTIVE_PUMP_SCENARIO() == Some(scenario_id) {
@@ -778,7 +793,8 @@ async fn process_set_scenario_pump_source(
 ) {
     eval_action_run(
         api::put_pump_scenario_pump_source(scenario_id, node_id, pump).await,
-        Some(move |()| {
+        Some(move |delta| {
+            crate::UNDO_HISTORY.write().push_document_delta(delta);
             ws_handler.workspace.set_needs_saving(true);
             *crate::PUMP_SCENARIO_LIST_REFRESH.write() += 1;
         }),
@@ -810,7 +826,8 @@ async fn process_set_amplifier_candidate(
     }
     eval_action_run(
         api::put_node_is_amplifier(node_id, is_amplifier).await,
-        Some(move |()| {
+        Some(move |delta| {
+            crate::UNDO_HISTORY.write().push_document_delta(delta);
             ws_handler.workspace.set_needs_saving(true);
             if is_amplifier {
                 crate::AMPLIFIER_CANDIDATES.write().insert(node_id);
@@ -850,7 +867,8 @@ async fn ensure_a_pump_scenario_exists(ws_handler: WorkSpaceSignalHandlers) {
     if scenarios.is_empty() {
         eval_action_run(
             api::post_pump_scenario("Default").await,
-            Some(move |_id: Uuid| {
+            Some(move |res: MutationResult<Uuid>| {
+                crate::UNDO_HISTORY.write().push_document_delta(res.delta);
                 *crate::PUMP_SCENARIO_LIST_REFRESH.write() += 1;
             }),
         );
@@ -944,27 +962,85 @@ async fn refresh_amplifier_candidates(ws_handler: WorkSpaceSignalHandlers) {
     );
 }
 
-/// Handles an undo/redo endpoint response: reflects the resulting Undo/Redo availability, marks the
-/// document unsaved, and replays the returned changes onto the canvas. Shared by the `Undo` and `Redo`
-/// action arms, which differ only in which endpoint they call.
-fn handle_undo_redo_response(
-    r: UndoRedoResponse,
+/// Executes a single popped [`HistoryEntry`] in `direction` (`Undo` or `Redo`), returning the
+/// updated entry to place on the opposite stack, or `(failed_entry, error)` so callers can restore it.
+async fn apply_history_entry(
+    entry: HistoryEntry,
+    direction: DeltaDirection,
     root_graph_id: Memo<Uuid>,
     workspace: ReadStore<GraphsWorkspaceState>,
     ws_handler: WorkSpaceSignalHandlers,
-) {
-    *crate::UNDO_REDO_STATUS.write() = (r.can_undo, r.can_redo);
-    ws_handler.workspace.set_needs_saving(true);
-    // Undoing or redoing can put a component back, take it away or move it, and none of that goes
-    // through the action classification above - the edit being reversed already happened.
-    *crate::SCENE_REVISION.write() += 1;
-    spawn(apply_document_changes(
-        r.changes,
-        r.jump,
-        root_graph_id,
-        workspace,
-        ws_handler,
-    ));
+) -> Result<HistoryEntry, (HistoryEntry, String)> {
+    match entry {
+        HistoryEntry::Gui(GuiAction::SetViewport {
+            from,
+            to,
+            coalescing,
+        }) => {
+            let target = match direction {
+                DeltaDirection::Undo => &from,
+                DeltaDirection::Redo => &to,
+            };
+            if workspace.tabs().contains_key(&target.graph_id) {
+                ensure_tab_active(target.graph_id, ws_handler, root_graph_id, workspace).await;
+                ws_handler.view.set_zoom(target.graph_id, target.zoom);
+                ws_handler.view.set_shift(
+                    target.graph_id,
+                    Point2D::new(target.shift.0, target.shift.1),
+                );
+            }
+            Ok(HistoryEntry::Gui(GuiAction::SetViewport {
+                from,
+                to,
+                coalescing,
+            }))
+        }
+        HistoryEntry::Document(delta) => {
+            match api::apply_document_delta(delta.clone(), direction).await {
+                Ok(r) => {
+                    ws_handler.workspace.set_needs_saving(true);
+                    *crate::SCENE_REVISION.write() += 1;
+                    apply_document_changes(r.changes, r.jump, root_graph_id, workspace, ws_handler)
+                        .await;
+                    Ok(HistoryEntry::Document(r.updated_delta))
+                }
+                Err(err) => Err((HistoryEntry::Document(delta), err)),
+            }
+        }
+        HistoryEntry::Composite(entries) => {
+            let mut result_entries = Vec::with_capacity(entries.len());
+            let mut iter: Box<dyn Iterator<Item = HistoryEntry>> = match direction {
+                DeltaDirection::Redo => Box::new(entries.into_iter()),
+                DeltaDirection::Undo => Box::new(entries.into_iter().rev()),
+            };
+            while let Some(sub) = iter.next() {
+                match Box::pin(apply_history_entry(
+                    sub,
+                    direction,
+                    root_graph_id,
+                    workspace,
+                    ws_handler,
+                ))
+                .await
+                {
+                    Ok(updated) => result_entries.push(updated),
+                    Err((failed, err)) => {
+                        let mut restored = result_entries;
+                        restored.push(failed);
+                        restored.extend(iter);
+                        if matches!(direction, DeltaDirection::Undo) {
+                            restored.reverse();
+                        }
+                        return Err((HistoryEntry::Composite(restored), err));
+                    }
+                }
+            }
+            if matches!(direction, DeltaDirection::Undo) {
+                result_entries.reverse();
+            }
+            Ok(HistoryEntry::Composite(result_entries))
+        }
+    }
 }
 
 /// Applies the `DocumentChange`s returned by an undo/redo, by replaying each one through the exact
@@ -1147,20 +1223,6 @@ async fn apply_document_changes(
             // Nothing to replay here: the undo/redo raised `SCENE_REVISION`, on which the Setup
             // view and the 3D view fetch the medium and the placement again.
             DocumentChange::AmbientMaterialChanged => {}
-            DocumentChange::ViewportChanged {
-                graph_id,
-                zoom,
-                shift,
-            } => {
-                // Undo/redo of a camera move: restore the tab's pan/zoom (the `jump` target below
-                // switches to it). Purely a view change - no document/canvas mutation here.
-                if workspace.tabs().contains_key(&graph_id) {
-                    ws_handler.view.set_zoom(graph_id, zoom);
-                    ws_handler
-                        .view
-                        .set_shift(graph_id, Point2D::new(shift.0, shift.1));
-                }
-            }
         }
     }
 
@@ -1350,8 +1412,9 @@ async fn process_add_edge(
 ) {
     eval_action_run(
         api::post_add_connection(connect_info, graph_id).await,
-        Some(move |ci| {
-            ws_handler.edges.add_edge(ci, graph_id);
+        Some(move |res: MutationResult<ConnectInfo>| {
+            crate::UNDO_HISTORY.write().push_document_delta(res.delta);
+            ws_handler.edges.add_edge(res.data, graph_id);
         }),
     );
 }
@@ -1367,7 +1430,9 @@ async fn process_delete_nodes(
 ) {
     eval_action_run(
         api::delete_nodes(node_ids).await,
-        Some(move |response: DeleteNodeResponse| {
+        Some(move |res: MutationResult<DeleteNodeResponse>| {
+            crate::UNDO_HISTORY.write().push_document_delta(res.delta);
+            let response = res.data;
             // Analyzers are drawn as pseudo-nodes and live in the same canvas node store as optical
             // nodes, so both reported lists funnel into one `remove_nodes` call.
             let mut removed = response.deleted_nodes;
@@ -1489,11 +1554,16 @@ async fn process_paste_nodes(
     workspace: ReadStore<GraphsWorkspaceState>,
 ) {
     match api::post_paste_nodes(graph_id, pos).await {
-        Ok(PasteNodesResponse {
-            pasted_nodes,
-            pasted_analyzers,
-            pasted_connections,
+        Ok(MutationResult {
+            data:
+                PasteNodesResponse {
+                    pasted_nodes,
+                    pasted_analyzers,
+                    pasted_connections,
+                },
+            delta,
         }) => {
+            crate::UNDO_HISTORY.write().push_document_delta(delta);
             let mut pasted_groups = Vec::<Uuid>::new();
             for (graph_id, n) in &pasted_nodes {
                 for node in n {
@@ -1574,14 +1644,19 @@ async fn process_cut_nodes(
     workspace: ReadStore<GraphsWorkspaceState>,
 ) {
     match api::post_cut_nodes(graph_id, pos).await {
-        Ok(CutNodesResponse {
-            relocated_nodes,
-            repositioned,
-            new_connections,
-            removed_connections,
-            port_map_groups_changed,
-            removed_port_mappings,
+        Ok(MutationResult {
+            data:
+                CutNodesResponse {
+                    relocated_nodes,
+                    repositioned,
+                    new_connections,
+                    removed_connections,
+                    port_map_groups_changed,
+                    removed_port_mappings,
+                },
+            delta,
         }) => {
+            crate::UNDO_HISTORY.write().push_document_delta(delta);
             let root_id = *root_scenery_id.read();
 
             // Nodes/analyzers that stayed put: update their positions in place (optical nodes live in the
@@ -1689,7 +1764,10 @@ async fn process_delete_edge(
 ) {
     eval_action_run(
         api::delete_connection(connect_info.clone(), graph_id).await,
-        Some(move |()| ws_handler.edges.delete_edge(connect_info, graph_id)),
+        Some(move |delta| {
+            crate::UNDO_HISTORY.write().push_document_delta(delta);
+            ws_handler.edges.delete_edge(connect_info, graph_id);
+        }),
     );
 }
 async fn process_update_edge(
@@ -1704,9 +1782,9 @@ async fn process_update_edge(
         distance: connect_info.distance(),
     };
     match api::update_distance(update_connection_request, graph_id).await {
-        Ok(()) => {
+        Ok(delta) => {
             ws_handler.edges.update_edge(connect_info, graph_id);
-            *crate::UNDO_REDO_STATUS.write() = (true, false);
+            crate::UNDO_HISTORY.write().push_document_delta(delta);
             *crate::SCENE_REVISION.write() += 1;
         }
         Err(err_str) => {
@@ -1719,6 +1797,7 @@ async fn process_optimize_layout(
     workspace: ReadStore<GraphsWorkspaceState>,
     ws_handler: WorkSpaceSignalHandlers,
     graph_id: Uuid,
+    record_undo: bool,
 ) {
     // --- READ PHASE: Fetch nodes, edges, mapped ports and the size of the view ---
     let (nodes, edges, mapped_ports, view) = {
@@ -1766,7 +1845,10 @@ async fn process_optimize_layout(
     // --- WRITE PHASE: update UI state if the sync succeeded ---
     eval_action_run(
         api::patch_positions(updates).await,
-        Some(move |()| {
+        Some(move |delta| {
+            if record_undo {
+                crate::UNDO_HISTORY.write().push_document_delta(delta);
+            }
             ws_handler
                 .nodes
                 .update_node_positions(new_positions, graph_id);
@@ -1819,10 +1901,11 @@ async fn process_add_analyzer(
 
     eval_action_run(
         api::post_add_analyzer(new_analyzer_info.clone()).await,
-        Some(move |analyzer_id| {
+        Some(move |res: MutationResult<Uuid>| {
+            crate::UNDO_HISTORY.write().push_document_delta(res.delta);
             ws_handler
                 .nodes
-                .add_analyzer_node(new_analyzer_info, analyzer_id, graph_id);
+                .add_analyzer_node(new_analyzer_info, res.data, graph_id);
         }),
     );
 }
@@ -1835,7 +1918,10 @@ async fn process_add_reference_node(
     let result = api::post_add_ref_node(new_ref_node, graph_id).await;
     eval_action_run(
         result,
-        Some(move |node_info| ws_handler.nodes.add_reference_node(node_info, graph_id)),
+        Some(move |res: MutationResult<NodeInfo>| {
+            crate::UNDO_HISTORY.write().push_document_delta(res.delta);
+            ws_handler.nodes.add_reference_node(res.data, graph_id);
+        }),
     );
 }
 
@@ -1885,8 +1971,9 @@ async fn process_add_optic_node(
     // ----- WRITE PHASE -----
     eval_action_run(
         result,
-        Some(move |node_info: NodeInfo| {
-            ws_handler.nodes.add_optical_node(node_info, graph_id);
+        Some(move |res: MutationResult<NodeInfo>| {
+            crate::UNDO_HISTORY.write().push_document_delta(res.delta);
+            ws_handler.nodes.add_optical_node(res.data, graph_id);
         }),
     );
 }
@@ -1921,7 +2008,11 @@ async fn process_remove_port_map(
     ws_handler: WorkSpaceSignalHandlers,
 ) {
     match api::remove_port_map(group_port_name, group_id, port_type).await {
-        Ok(response) => {
+        Ok(MutationResult {
+            data: response,
+            delta,
+        }) => {
+            crate::UNDO_HISTORY.write().push_document_delta(delta);
             if response.port_removed {
                 // Removing a mapping can cascade outward through however many groups it's
                 // chained through (see `remove_port_map_cascade` on the backend) - apply exactly
@@ -1961,7 +2052,11 @@ async fn process_add_port_map(
     )
     .await
     {
-        Ok(response) => {
+        Ok(MutationResult {
+            data: response,
+            delta,
+        }) => {
+            crate::UNDO_HISTORY.write().push_document_delta(delta);
             ws_handler.workspace.add_port_map(
                 group_id,
                 group_port_name,
@@ -2010,7 +2105,11 @@ async fn process_drop_nodes_into_group(
     workspace: ReadStore<GraphsWorkspaceState>,
 ) {
     match api::drop_nodes_into_group(nodes.clone(), from_group_id, drop_group_id).await {
-        Ok(response) => {
+        Ok(MutationResult {
+            data: response,
+            delta,
+        }) => {
+            crate::UNDO_HISTORY.write().push_document_delta(delta);
             ws_handler.nodes.remove_nodes(nodes, from_group_id);
             if let Some(note) = response.note {
                 OPOSSUM_UI_LOGS.write().add_log(&note);
@@ -2116,7 +2215,11 @@ async fn process_convert_nodes_to_group(
     if !nodes.is_empty() {
         // guard, if the nodes vector is empty (e.g. all nodes filtered out before)
         match api::convert_nodes_to_group(nodes.clone(), current_group_id).await {
-            Ok(response) => {
+            Ok(MutationResult {
+                data: response,
+                delta,
+            }) => {
+                crate::UNDO_HISTORY.write().push_document_delta(delta);
                 let new_group_id = response.new_group.uuid();
 
                 // remove nodes that have been converted to a group from graph
@@ -2250,13 +2353,12 @@ async fn process_fill_graph_of_group(
             // Trigger layout calculation asynchronously for sub-groups
             if actual_needs_layout && !is_root {
                 dioxus::prelude::spawn(async move {
-                    process_optimize_layout(workspace, ws_handler, group_id).await;
+                    process_optimize_layout(workspace, ws_handler, group_id, false).await;
                     if should_center {
                         ws_handler.view.zoom_to_fit(group_id, false);
                     }
-                    // Clear backend undo history recorded by initial autolayout
-                    let _ = api::delete_undo_history().await;
-                    *crate::UNDO_REDO_STATUS.write() = (false, false);
+                    // Initial autolayout should not leave an undo entry
+                    crate::UNDO_HISTORY.write().clear();
                 });
             }
         }),
@@ -2292,13 +2394,12 @@ async fn process_fill_graph_of_group(
                 // Trigger layout calculation asynchronously for root scenery
                 if actual_needs_layout {
                     dioxus::prelude::spawn(async move {
-                        process_optimize_layout(workspace, ws_handler, group_id).await;
+                        process_optimize_layout(workspace, ws_handler, group_id, false).await;
                         if should_center {
                             ws_handler.view.zoom_to_fit(group_id, false);
                         }
-                        // Clear backend undo history recorded by initial autolayout
-                        let _ = api::delete_undo_history().await;
-                        *crate::UNDO_REDO_STATUS.write() = (false, false);
+                        // Initial autolayout should not leave an undo entry
+                        crate::UNDO_HISTORY.write().clear();
                     });
                 }
             }),
@@ -2543,7 +2644,7 @@ async fn process_refresh(
             *crate::NODE_DETAILS_REFRESH.write() += 1;
             *crate::SCENE_REVISION.write() += 1;
             if !preserve_undo {
-                *crate::UNDO_REDO_STATUS.write() = (false, false);
+                crate::UNDO_HISTORY.write().clear();
             }
         }
         Err(err_str) => {
@@ -2561,7 +2662,10 @@ async fn process_rename_root_scenery(
 ) {
     eval_action_run(
         api::update_node_name(root_id, &name).await,
-        Some(move |()| {
+        Some(move |delta| {
+            if needs_saving {
+                crate::UNDO_HISTORY.write().push_document_delta(delta);
+            }
             ws_handler
                 .nodes
                 .set_node_name(name.clone(), root_id, root_id, needs_saving);

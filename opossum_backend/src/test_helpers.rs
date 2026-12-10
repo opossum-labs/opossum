@@ -1,11 +1,13 @@
 //! Models and checks shared by the handler tests.
 
+use actix_http::Request;
+use actix_web::test;
 use opossum_core::{
     core_optics::PortType,
     meter,
     nodes::{Dummy, NodeGroup, NodeReference},
-    opm_document::OpmDocument,
-    types::api_types::DocumentChange,
+    opm_document::{OpmDocument, delta::DeltaDirection},
+    types::api_types::{ApplyDeltaRequest, DocumentChange, EncodedDocumentDelta},
 };
 use uuid::Uuid;
 
@@ -78,4 +80,12 @@ pub fn port_names(document: &OpmDocument, id: Uuid, port_type: PortType) -> Vec<
         .names(&port_type);
     names.sort();
     names
+}
+
+/// Builds a `POST /delta` test request for the stateless delta endpoint.
+pub fn apply_delta_request(delta: EncodedDocumentDelta, direction: DeltaDirection) -> Request {
+    test::TestRequest::post()
+        .uri("/delta")
+        .set_json(&ApplyDeltaRequest { delta, direction })
+        .to_request()
 }

@@ -5,7 +5,10 @@ use actix_web::{
 use opossum_core::{
     meter,
     nodes::NodeGroup,
-    types::api_types::{ConnectInfo, ErrorResponse, UpdateConnectionRequest},
+    opm_document::delta::DocumentDelta,
+    types::api_types::{
+        ConnectInfo, EncodedDocumentDelta, ErrorResponse, MutationResult, UpdateConnectionRequest,
+    },
 };
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -14,8 +17,7 @@ use uuid::Uuid;
 use crate::{
     app_state::AppState,
     error::BackEndErrorResponse,
-    helper_functions::{connect_infos, is_reference_target},
-    undo::Command,
+    helper_functions::{connect_infos, encode_delta, is_reference_target},
 };
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -87,10 +89,14 @@ pub async fn post_connection(
     let mut connect_info = connect_info.into_inner();
     connect_info.set_is_reference(is_ref_node);
 
-    data.push_undo(Command::UndoGraph(Box::new(delta)));
+    let doc_delta = DocumentDelta::Graph(Box::new(delta));
+    let encoded = encode_delta(&doc_delta)?;
     drop(document);
 
-    Ok(HttpResponse::Created().json(connect_info))
+    Ok(HttpResponse::Created().json(MutationResult {
+        data: connect_info,
+        delta: Some(encoded),
+    }))
 }
 
 /// Update a connection distance
@@ -103,7 +109,7 @@ pub async fn post_connection(
     ),
     request_body = UpdateConnectionRequest,
     responses(
-        (status = NO_CONTENT, description = "Node connection successfully updated"),
+        (status = OK, description = "Node connection successfully updated", body = Option<EncodedDocumentDelta>),
         (status = BAD_REQUEST, body = ErrorResponse, description = "Group UUID not found or connection invalid", content_type = "application/json")
     )
 )]
@@ -128,10 +134,11 @@ pub async fn update_connection(
             )
         })??;
 
-    data.push_undo(Command::UndoGraph(Box::new(delta)));
+    let doc_delta = DocumentDelta::Graph(Box::new(delta));
+    let encoded = encode_delta(&doc_delta)?;
     drop(document);
 
-    Ok(HttpResponse::NoContent().finish())
+    Ok(HttpResponse::Ok().json(Some(encoded)))
 }
 
 /// Disconnect two nodes
@@ -144,7 +151,7 @@ pub async fn update_connection(
         DeleteConnectionQuery
     ),
     responses(
-        (status = NO_CONTENT, description = "node connection successfully deleted"),
+        (status = OK, description = "node connection successfully deleted", body = Option<EncodedDocumentDelta>),
         (status = BAD_REQUEST, body = ErrorResponse, description = "group UUID not found or disconnection failed", content_type = "application/json")
     )
 )]
@@ -165,10 +172,11 @@ pub async fn delete_connection(
             group.disconnect_nodes(query.src_uuid, &query.src_port)
         })??;
 
-    data.push_undo(Command::UndoGraph(Box::new(delta)));
+    let doc_delta = DocumentDelta::Graph(Box::new(delta));
+    let encoded = encode_delta(&doc_delta)?;
     drop(document);
 
-    Ok(HttpResponse::NoContent().finish())
+    Ok(HttpResponse::Ok().json(Some(encoded)))
 }
 
 #[cfg(test)]
@@ -286,7 +294,7 @@ mod test {
             .set_json(&valid_req)
             .to_request();
         let resp_valid = app.call(patch_valid).await.unwrap();
-        assert_eq!(resp_valid.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp_valid.status(), StatusCode::OK);
     }
 
     #[actix_web::test]
@@ -317,7 +325,7 @@ mod test {
             ))
             .to_request();
         let del_resp = app.call(del_req).await.unwrap();
-        assert_eq!(del_resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(del_resp.status(), StatusCode::OK);
 
         // 1. Creating a connection with a negative distance must return 400 Bad Request
         conn_info.set_distance(-0.05);

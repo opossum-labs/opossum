@@ -6,9 +6,10 @@
 use actix_web::{HttpRequest, HttpResponse, delete, get, post, put, web};
 use opossum_core::{
     core_optics::{NodeAttr, NodeAttrExt},
+    opm_document::delta::DocumentDelta,
     types::api_types::{
-        ErrorResponse, NewPumpScenario, PumpScenarioItemDto, ScenarioAmplifierDto,
-        SetScenarioGainModel, SetScenarioPumpSource,
+        EncodedDocumentDelta, ErrorResponse, MutationResult, NewPumpScenario, PumpScenarioItemDto,
+        ScenarioAmplifierDto, SetScenarioGainModel, SetScenarioPumpSource,
     },
 };
 use utoipa_actix_web::service_config::ServiceConfig;
@@ -18,9 +19,9 @@ use crate::{
     app_state::AppState,
     error::BackEndErrorResponse,
     helper_functions::{
-        apply_and_push_undo, collect_nodes, pump_scenario_mut_or_404, ron_or_json_response,
+        apply_and_encode_delta, collect_nodes, encode_delta, pump_scenario_mut_or_404,
+        ron_or_json_response,
     },
-    undo::{Command, PatchAnalyzerPumpScenarios, PatchPumpScenario},
 };
 
 /// Get a list of all pump scenarios of this model
@@ -135,24 +136,30 @@ pub async fn get_pump_scenario_amplifiers(
 #[utoipa::path(
     tag = "pump_scenario",
     request_body(content = NewPumpScenario, description = "name of the pump scenario to be created", content_type = "application/json", example = "{\"name\": \"Full power\"}"),
-    responses((status = CREATED, body = Uuid, description = "Pump scenario successfully created"))
+    responses((status = CREATED, body = MutationResult<Uuid>, description = "Pump scenario successfully created"))
 )]
 #[post("")]
 pub async fn post_pump_scenario(
     data: web::Data<AppState>,
     new_scenario: web::Json<NewPumpScenario>,
-) -> HttpResponse {
+) -> Result<HttpResponse, BackEndErrorResponse> {
     let mut document = data.document.lock();
     let id = document.add_pump_scenario(&new_scenario.name);
     // The scenario was just added, so it is always there to read back - this can't fail.
-    if let Some(scenario) = document.pump_scenario(id) {
-        data.push_undo(Command::RemovePumpScenario(PumpScenarioItemDto {
+    let encoded = if let Some(scenario) = document.pump_scenario(id) {
+        let doc_delta = DocumentDelta::PumpScenarioAdded(PumpScenarioItemDto {
             id,
             scenario: scenario.clone(),
-        }));
-    }
+        });
+        Some(encode_delta(&doc_delta)?)
+    } else {
+        None
+    };
     drop(document);
-    HttpResponse::Created().json(id)
+    Ok(HttpResponse::Created().json(MutationResult {
+        data: id,
+        delta: encoded,
+    }))
 }
 
 /// Delete a pump scenario
@@ -163,7 +170,7 @@ pub async fn post_pump_scenario(
     tag = "pump_scenario",
     params(("uuid" = Uuid, Path, description = "UUID of the pump scenario to delete")),
     responses(
-        (status = NO_CONTENT, description = "Pump scenario deleted"),
+        (status = OK, description = "Pump scenario deleted", body = Option<EncodedDocumentDelta>),
         (status = NOT_FOUND, body = ErrorResponse, description = "Pump scenario not found")
     )
 )]
@@ -191,7 +198,7 @@ pub async fn delete_pump_scenario(
     // its doc comment.
     document.remove_pump_scenario(uuid);
 
-    let mut inverse = vec![Command::AddPumpScenario(PumpScenarioItemDto {
+    let mut deltas = vec![DocumentDelta::PumpScenarioRemoved(PumpScenarioItemDto {
         id: uuid,
         scenario,
     })];
@@ -205,20 +212,18 @@ pub async fn delete_pump_scenario(
         else {
             continue;
         };
-        inverse.push(Command::PatchAnalyzerPumpScenarios(
-            PatchAnalyzerPumpScenarios {
-                id: analyzer_id,
-                old: new_selection,
-                new: old_selection,
-            },
-        ));
+        deltas.push(DocumentDelta::PatchAnalyzerPumpScenarios {
+            id: analyzer_id,
+            old: old_selection,
+            new: new_selection,
+        });
     }
     drop(document);
 
-    data.push_undo(
-        Command::from_vec(inverse).expect("at least the AddPumpScenario entry is always present"),
-    );
-    Ok(HttpResponse::NoContent().finish())
+    let doc_delta = DocumentDelta::from_vec(deltas)
+        .expect("at least the PumpScenarioRemoved entry is always present");
+    let encoded = encode_delta(&doc_delta)?;
+    Ok(HttpResponse::Ok().json(Some(encoded)))
 }
 
 /// Duplicate a pump scenario
@@ -230,7 +235,7 @@ pub async fn delete_pump_scenario(
     tag = "pump_scenario",
     params(("uuid" = Uuid, Path, description = "UUID of the pump scenario to duplicate")),
     responses(
-        (status = CREATED, body = Uuid, description = "UUID of the newly created duplicate"),
+        (status = CREATED, body = MutationResult<Uuid>, description = "UUID of the newly created duplicate"),
         (status = NOT_FOUND, body = ErrorResponse, description = "UUID not found", content_type = "application/json")
     )
 )]
@@ -249,12 +254,16 @@ pub async fn post_pump_scenario_duplicate(
     duplicate.set_name(&format!("{} (copy)", original.name()));
     let new_id = Uuid::new_v4();
     document.insert_pump_scenario(new_id, duplicate.clone());
-    data.push_undo(Command::RemovePumpScenario(PumpScenarioItemDto {
+    let doc_delta = DocumentDelta::PumpScenarioAdded(PumpScenarioItemDto {
         id: new_id,
         scenario: duplicate,
-    }));
+    });
+    let encoded = encode_delta(&doc_delta)?;
     drop(document);
-    Ok(HttpResponse::Created().json(new_id))
+    Ok(HttpResponse::Created().json(MutationResult {
+        data: new_id,
+        delta: Some(encoded),
+    }))
 }
 
 /// Rename a pump scenario
@@ -263,7 +272,7 @@ pub async fn post_pump_scenario_duplicate(
     params(("uuid" = Uuid, Path, description = "UUID of the pump scenario")),
     request_body(content = String, description = "new name", content_type = "application/json", example = "\"Half power\""),
     responses(
-        (status = NO_CONTENT, description = "Pump scenario renamed"),
+        (status = OK, description = "Pump scenario renamed", body = Option<EncodedDocumentDelta>),
         (status = NOT_FOUND, body = ErrorResponse, description = "UUID not found", content_type = "application/json")
     )
 )]
@@ -280,8 +289,8 @@ pub async fn put_pump_scenario_name(
     let mut new = old.clone();
     new.set_name(&name);
 
-    let command = Command::PatchPumpScenario(PatchPumpScenario { id: uuid, old, new });
-    apply_and_push_undo(&data, document, command, true)
+    let delta = DocumentDelta::PatchPumpScenario { id: uuid, old, new };
+    apply_and_encode_delta(document, delta, true)
 }
 
 /// Set the gain model a node runs with within a pump scenario
@@ -292,7 +301,7 @@ pub async fn put_pump_scenario_name(
     params(("uuid" = Uuid, Path, description = "UUID of the pump scenario")),
     request_body(content = SetScenarioGainModel, description = "node and gain model", content_type = "application/json"),
     responses(
-        (status = NO_CONTENT, description = "Gain model set"),
+        (status = OK, description = "Gain model set", body = Option<EncodedDocumentDelta>),
         (status = NOT_FOUND, body = ErrorResponse, description = "UUID not found", content_type = "application/json")
     )
 )]
@@ -313,8 +322,8 @@ pub async fn put_pump_scenario_gain_model(
     let mut new = old.clone();
     new.set_gain_model(node_id, gain_model);
 
-    let command = Command::PatchPumpScenario(PatchPumpScenario { id: uuid, old, new });
-    apply_and_push_undo(&data, document, command, true)
+    let delta = DocumentDelta::PatchPumpScenario { id: uuid, old, new };
+    apply_and_encode_delta(document, delta, true)
 }
 
 /// Set how a node's medium is pumped within a pump scenario
@@ -328,7 +337,7 @@ pub async fn put_pump_scenario_gain_model(
     params(("uuid" = Uuid, Path, description = "UUID of the pump scenario")),
     request_body(content = SetScenarioPumpSource, description = "node and pump source", content_type = "application/json"),
     responses(
-        (status = NO_CONTENT, description = "Pump source set"),
+        (status = OK, description = "Pump source set", body = Option<EncodedDocumentDelta>),
         (status = NOT_FOUND, body = ErrorResponse, description = "UUID not found", content_type = "application/json")
     )
 )]
@@ -346,8 +355,8 @@ pub async fn put_pump_scenario_pump_source(
     let mut new = old.clone();
     new.set_pump_source(node_id, pump);
 
-    let command = Command::PatchPumpScenario(PatchPumpScenario { id: uuid, old, new });
-    apply_and_push_undo(&data, document, command, true)
+    let delta = DocumentDelta::PatchPumpScenario { id: uuid, old, new };
+    apply_and_encode_delta(document, delta, true)
 }
 
 pub fn config(cfg: &mut ServiceConfig<'_>) {
@@ -365,15 +374,18 @@ pub fn config(cfg: &mut ServiceConfig<'_>) {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{app_state::AppState, document::undo_document};
+    use crate::{
+        app_state::AppState, document::apply_document_delta, test_helpers::apply_delta_request,
+    };
     use actix_web::{App, dev::Service, http::StatusCode, test, web::Data};
     use opossum_core::{
         gain::{ConstGain, GainModel, PumpSource},
         nodes::Lens,
+        opm_document::delta::DeltaDirection,
     };
     use utoipa_actix_web::scope;
 
-    /// Mounts the pump-scenario endpoints under `/scenarios` and `undo_document` under `/undo`,
+    /// Mounts the pump-scenario endpoints under `/scenarios` and `apply_document_delta` under `/delta`,
     /// exactly as `routes.rs` mounts them in production (just without the `/api` prefix) - the
     /// list/create endpoints sit at the scope root, which `http::Uri` cannot represent as an empty
     /// path, so they have to be tested behind a real scope rather than mounted bare.
@@ -383,7 +395,7 @@ mod test {
                 App::new()
                     .app_data($app_state.clone())
                     .service(scope("/scenarios").configure(config))
-                    .service(undo_document),
+                    .service(apply_document_delta),
             )
             .await
         };
@@ -482,7 +494,8 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::CREATED);
-        test::read_body_json(resp).await
+        let res: MutationResult<Uuid> = test::read_body_json(resp).await;
+        res.data
     }
 
     #[actix_web::test]
@@ -530,14 +543,18 @@ mod test {
             .set_json("half power")
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("put_pump_scenario_name must return a delta");
         assert_eq!(
             app_state.document.lock().pump_scenario(id).unwrap().name(),
             "half power"
         );
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             app_state.document.lock().pump_scenario(id).unwrap().name(),
@@ -564,7 +581,9 @@ mod test {
             })
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("put_pump_scenario_gain_model must return a delta");
         assert_eq!(
             app_state
                 .document
@@ -575,8 +594,10 @@ mod test {
             gain
         );
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             app_state
@@ -605,7 +626,9 @@ mod test {
             .set_json(SetScenarioPumpSource { node_id, pump })
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("put_pump_scenario_pump_source must return a delta");
         assert_eq!(
             app_state
                 .document
@@ -616,10 +639,11 @@ mod test {
             pump
         );
 
-        // The existing `PatchPumpScenario` command replaces the whole scenario, so it covers the
-        // pump half without a command of its own - asserted rather than assumed.
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        // `PatchPumpScenario` replaces the whole scenario, covering the pump half too.
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             app_state
@@ -649,10 +673,7 @@ mod test {
             .uri(&format!("/scenarios/{scenario_id}/pump_source"))
             .set_json(SetScenarioPumpSource { node_id, pump })
             .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
         let req = test::TestRequest::put()
             .uri(&format!("/scenarios/{scenario_id}/gain_model"))
             .set_json(SetScenarioGainModel {
@@ -660,10 +681,7 @@ mod test {
                 gain_model: GainModel::None,
             })
             .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
 
         let document = app_state.document.lock();
         let scenario = document.pump_scenario(scenario_id).unwrap();
@@ -691,7 +709,9 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::CREATED);
-        let new_id: Uuid = test::read_body_json(resp).await;
+        let dup: MutationResult<Uuid> = test::read_body_json(resp).await;
+        let new_id = dup.data;
+        let dup_delta = dup.delta.expect("duplicate must return a delta");
         assert_ne!(new_id, original_id);
 
         {
@@ -714,8 +734,10 @@ mod test {
             );
         }
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(dup_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(
             app_state.document.lock().pump_scenario(new_id).is_none(),
@@ -752,11 +774,15 @@ mod test {
             .uri(&format!("/scenarios/{id}"))
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("delete_pump_scenario must return a delta");
         assert!(app_state.document.lock().pump_scenario(id).is_none());
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             app_state.document.lock().pump_scenario(id).unwrap().name(),
@@ -788,7 +814,9 @@ mod test {
             .uri(&format!("/scenarios/{scenario_id}"))
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("delete_pump_scenario must return a delta");
         assert_eq!(
             app_state
                 .document
@@ -800,8 +828,10 @@ mod test {
             "the deleted scenario must be gone from the analyzer's selection"
         );
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         let document = app_state.document.lock();
         assert!(document.pump_scenario(scenario_id).is_some());

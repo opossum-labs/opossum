@@ -187,14 +187,17 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                 // processor; taking the flag here keeps this out of the generic property path.
                 let is_rename = matches!(event.action, NodeChangeAction::Name(_));
 
-                let result: Result<(), String> = match event.action {
+                let result: Result<
+                    Option<opossum_core::types::api_types::EncodedDocumentDelta>,
+                    String,
+                > = match event.action {
                     NodeChangeAction::Name(name) => match api::get_node_references(uuid).await {
                         Ok(node_refs_grouped) => {
                             // Send a single rename; the backend propagates it to reference nodes as one
-                            // undo step (see `patch_node`). We only fan out the *local* canvas display
+                            // delta (see `patch_node`). We only fan out the *local* canvas display
                             // for the node and its references here - no extra backend PATCHes.
                             match api::update_node_name(uuid, &name).await {
-                                Ok(()) => {
+                                Ok(delta) => {
                                     let ref_name = format!("ref ({name})");
                                     for (group_id, ref_ids) in &node_refs_grouped {
                                         for ref_id in ref_ids {
@@ -213,7 +216,7 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                                             );
                                         }
                                     }
-                                    Ok(())
+                                    Ok(delta)
                                 }
                                 Err(e) => Err(e),
                             }
@@ -227,7 +230,7 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                     NodeChangeAction::Isometry(iso) => api::update_node_isometry(uuid, iso).await,
                     NodeChangeAction::Inverted { inverted, graph_id } => {
                         match api::update_node_inversion(uuid, inverted).await {
-                            Ok(()) => {
+                            Ok(delta) => {
                                 // FIX THIS !!!!
                                 // workspace_processor.send(GraphsWorkspaceAction::UpdateEdges {
                                 //     connections,
@@ -238,7 +241,7 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                                     graph_id,
                                     node_id: uuid,
                                 });
-                                Ok(())
+                                Ok(delta)
                             }
                             Err(e) => Err(e),
                         }
@@ -251,14 +254,14 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                     }
                     NodeChangeAction::AnalyzerName { name, graph_id } => {
                         match api::update_analyzer_name(uuid, &name).await {
-                            Ok(()) => {
+                            Ok(delta) => {
                                 workspace_processor.send(GraphsWorkspaceAction::SetNodeName {
                                     name,
                                     graph_id,
                                     node_id: uuid,
                                     needs_saving: true,
                                 });
-                                Ok(())
+                                Ok(delta)
                             }
                             Err(e) => Err(e),
                         }
@@ -266,7 +269,7 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                 };
 
                 match result {
-                    Ok(()) => {
+                    Ok(delta) => {
                         is_modified_handler.call(true);
                         // Keep the properties panel's own fetched data (node_info_sig etc., not
                         // mirrored into GraphStore) in sync with what was just saved - without this,
@@ -282,8 +285,7 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                         // of them reach the shape is the node's business, not this panel's, and the
                         // manifest answers "did anything actually change" on its own.
                         *crate::SCENE_REVISION.write() += 1;
-                        // The edit pushed an undo entry on the backend; reflect that in the Edit menu.
-                        *crate::UNDO_REDO_STATUS.write() = (true, false);
+                        crate::UNDO_HISTORY.write().push_document_delta(delta);
                     }
                     Err(err_str) => {
                         OPOSSUM_UI_LOGS.write().add_log(&err_str);

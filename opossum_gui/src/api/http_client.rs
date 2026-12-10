@@ -119,113 +119,57 @@ impl HTTPClient {
             Err(format!("Error on put request on route: \"{route}\""))
         }
     }
-    /// Send a PUT request to the given route with the provided body.
-    ///
-    /// # Errors
-    ///
-    /// This function will return an error if
-    /// - the request fails (e.g. the route is not reachable)
-    /// - the response cannot be deserialized into the expected type
-    pub async fn put<B: Serialize + DeserializeOwned>(
+    /// Send a PATCH request with a JSON body and deserialize the JSON response.
+    pub async fn patch_receive_json<B: Serialize, R: Serialize + DeserializeOwned>(
         &self,
         route: &str,
         body: B,
-    ) -> Result<(), String> {
-        let res = self.client().put(self.url(route)).json(&body).send().await;
-        Self::no_content_result(res, route, "put").await
-    }
-
-    /// Send a POST request to the given route with the provided body, expecting no content (204).
-    ///
-    /// # Errors
-    ///
-    /// This function will return an error if the request fails (e.g. the route is not reachable)
-    /// or if the response status indicates an error (e.g. a rejected value).
-    pub async fn post_receive_no_content<B: Serialize + DeserializeOwned>(
-        &self,
-        route: &str,
-        body: B,
-    ) -> Result<(), String> {
-        let res = self.client().post(self.url(route)).json(&body).send().await;
-        Self::no_content_result(res, route, "post").await
-    }
-
-    /// Turns the raw result of a request expecting an empty `204` body into `Result<(), String>`.
-    ///
-    /// Used by [`Self::post_receive_no_content`] to treat *any* response that merely arrived 
-    /// (including a `4xx`/`5xx`) as success - silently swallowing server-side rejections such as a 
-    /// validation error. This checks the status the same way [`Self::delete_no_content`] already does,
-    /// and additionally surfaces the server's [`ErrorResponse`] message when the body carries one.
-    async fn no_content_result(
-        res: reqwest::Result<Response>,
-        route: &str,
-        verb: &str,
-    ) -> Result<(), String> {
-        let response = res.map_err(|_| format!("Error on {verb} request on route: \"{route}\""))?;
-        if response.status().is_success() {
-            return Ok(());
-        }
-        let status = response.status();
-        match response.json::<ErrorResponse>().await {
-            Ok(err_res) => Err(format!(
-                "Error {}: {} - {}",
-                err_res.status, err_res.category, err_res.message
-            )),
-            Err(_) => Err(format!(
-                "{verb} request to \"{route}\" failed with status: {status}"
-            )),
-        }
-    }
-    /// Send a PATCH request to the given route with the provided body.
-    ///
-    /// # Errors
-    ///
-    /// This function will return an error if
-    /// - the request fails (e.g. the route is not reachable)
-    /// - the server responds with a non-success HTTP status code
-    pub async fn patch<B: Serialize + DeserializeOwned>(
-        &self,
-        route: &str,
-        body: B,
-    ) -> Result<(), String> {
+    ) -> Result<R, String> {
         let res = self
             .client()
             .patch(self.url(route))
             .json(&body)
             .send()
-            .await;
-        Self::no_content_result(res, route, "patch").await
+            .await
+            .map_err(|_| format!("Error on patch request on route: \"{route}\""))?;
+        self.process_response::<R>(res).await
     }
 
-    pub async fn patch_ron<B: Serialize + DeserializeOwned>(
+    /// Send a PUT request with a JSON body and deserialize the JSON response.
+    pub async fn put_receive_json<B: Serialize, R: Serialize + DeserializeOwned>(
         &self,
         route: &str,
         body: B,
-    ) -> Result<(), String> {
-        if let Ok(serialized) = ron::ser::to_string(&body) {
-            let res = self
-                .client()
-                .patch(self.url(route))
-                .header("Content-Type", "application/ron")
-                .body(serialized)
-                .send()
-                .await
-                .map_err(|_| format!("Error on patch request on route: \"{route}\""))?;
-
-            if res.status().is_success() {
-                Ok(())
-            } else {
-                let status = res.status();
-                let text = res
-                    .text()
-                    .await
-                    .unwrap_or_else(|_| "<failed to read body>".into());
-                Err(format!("HTTP {status} on \"{route}\": {text}"))
-            }
-        } else {
-            Err("Error serializing body using ron".to_string())
-        }
+    ) -> Result<R, String> {
+        let res = self
+            .client()
+            .put(self.url(route))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|_| format!("Error on put request on route: \"{route}\""))?;
+        self.process_response::<R>(res).await
     }
+
+    /// Send a PATCH request with a RON body and deserialize the JSON response.
+    pub async fn patch_ron_receive_json<B: Serialize, R: Serialize + DeserializeOwned>(
+        &self,
+        route: &str,
+        body: B,
+    ) -> Result<R, String> {
+        let serialized = ron::ser::to_string(&body)
+            .map_err(|_| "Error serializing body using ron".to_string())?;
+        let res = self
+            .client()
+            .patch(self.url(route))
+            .header("Content-Type", "application/ron")
+            .body(serialized)
+            .send()
+            .await
+            .map_err(|_| format!("Error on patch request on route: \"{route}\""))?;
+        self.process_response::<R>(res).await
+    }
+
     /// Send a DELETE request to the given route with the provided body.
     ///
     /// # Errors
@@ -241,35 +185,6 @@ impl HTTPClient {
         } else {
             Err(format!("Error on delete request from route: \"{route}\""))
         }
-    }
-
-    /// Send a DELETE request to the given route without a body, expecting no content (204).
-    ///
-    /// # Errors
-    ///
-    /// This function will return an error if
-    /// - the request fails (e.g. the route is not reachable)
-    /// - the response status indicates an error
-    pub async fn delete_no_content(&self, route: &str) -> Result<(), String> {
-        // Send the request without a .json() body
-        let res = self.client().delete(self.url(route)).send().await;
-
-        res.map_or_else(
-            |_| Err(format!("Error on delete request from route: \"{route}\"")),
-            |response| {
-                if response.status().is_success() {
-                    // 204 No Content is a success status, so we return an empty Ok(())
-                    Ok(())
-                } else {
-                    // If it fails, we try to parse your ErrorResponse struct as a fallback
-                    // assuming you have an ErrorResponse similar to your process_response_ron method
-                    Err(format!(
-                        "Delete request failed with status: {}",
-                        response.status()
-                    ))
-                }
-            },
-        )
     }
 
     /// Send a GET request to the given route.
@@ -373,15 +288,20 @@ impl HTTPClient {
             if is_ron {
                 let text = res.text().await.map_err(|e| e.to_string())?;
                 ron::from_str::<R>(&text).map_err(|e| format!("Failed to parse RON response: {e}"))
-            } else if res.content_length().unwrap_or(0) > 0 {
-                res.json::<R>().await.map_err(|e| {
-                    format!("Failed to deserialize response body into requested struct: {e}")
-                })
             } else {
-                let json_val = json!("");
-                serde_json::from_value(json_val).map_err(|e| {
-                    format!("Failed to deserialize default string when no content returned: {e}")
-                })
+                let text = res.text().await.map_err(|e| e.to_string())?;
+                if text.trim().is_empty() {
+                    let json_val = json!("");
+                    serde_json::from_value(json_val).map_err(|e| {
+                        format!(
+                            "Failed to deserialize default string when no content returned: {e}"
+                        )
+                    })
+                } else {
+                    serde_json::from_str::<R>(&text).map_err(|e| {
+                        format!("Failed to deserialize response body into requested struct: {e}")
+                    })
+                }
             }
         } else {
             Err(Self::handle_error_response(res).await)

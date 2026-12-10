@@ -6,7 +6,7 @@
 
 use super::NodeGroup;
 use crate::{
-    core_optics::node_attr::HasNodeAttr,
+    core_optics::{PortType, node_attr::HasNodeAttr},
     error::OpmResult,
     nodes::node_group::optic_graph::{
         OpticGraph,
@@ -120,6 +120,84 @@ impl NodeGroup {
             }
         }
         Ok(())
+    }
+
+    /// Central redo dispatcher: re-executes a forward graph mutation described by a [`GraphDelta`]
+    /// and returns the freshly produced [`GraphDelta`] for subsequent undo cycles.
+    ///
+    /// # Errors
+    /// Returns an error if any graph mutation fails (invalid node ID, port, or graph cycle).
+    pub fn apply_redo(&mut self, delta: &GraphDelta) -> OpmResult<GraphDelta> {
+        match delta {
+            GraphDelta::NodeAdded { group_id, node, .. } => {
+                let (_, fresh) = self.with_group_node_mut(*group_id, |g| {
+                    g.add_node_ref_with_delta(node.clone())
+                })??;
+                Ok(fresh)
+            }
+            GraphDelta::NodeDeleted(deletion_delta) => {
+                self.delete_node(deletion_delta.target_node_id)
+            }
+            GraphDelta::NodesConnected {
+                group_id,
+                connection,
+                ..
+            } => self.with_group_node_mut(*group_id, |g| {
+                g.connect_nodes(
+                    connection.src_id,
+                    &connection.src_port,
+                    connection.target_id,
+                    &connection.target_port,
+                    connection.distance,
+                )
+            })?,
+            GraphDelta::NodesDisconnected {
+                group_id,
+                connection,
+            } => self.with_group_node_mut(*group_id, |g| {
+                g.disconnect_nodes(connection.src_id, &connection.src_port)
+            })?,
+            GraphDelta::ConnectionDistanceChanged {
+                group_id,
+                src_id,
+                src_port,
+                new_distance,
+                ..
+            } => self.with_group_node_mut(*group_id, |g| {
+                g.update_connection_distance(*src_id, src_port, *new_distance)
+            })?,
+            GraphDelta::PortMapped(mapping) => {
+                let fresh =
+                    self.with_group_node_mut(mapping.group_id, |g| match mapping.port_type {
+                        PortType::Input => g.map_input_port(
+                            mapping.internal_node_id,
+                            &mapping.internal_port_name,
+                            &mapping.external_name,
+                        ),
+                        PortType::Output => g.map_output_port(
+                            mapping.internal_node_id,
+                            &mapping.internal_port_name,
+                            &mapping.external_name,
+                        ),
+                    })??;
+                self.graph.refresh_reference_ports()?;
+                Ok(fresh)
+            }
+            GraphDelta::PortUnmapped(mapping) => {
+                let fresh = self.with_group_node_mut(mapping.group_id, |g| {
+                    g.remove_mapped_port(&mapping.external_name, mapping.port_type)
+                })??;
+                self.graph.refresh_reference_ports()?;
+                Ok(fresh)
+            }
+            GraphDelta::Composite(sub_deltas) => {
+                let mut fresh_sub_deltas = Vec::with_capacity(sub_deltas.len());
+                for sub in sub_deltas {
+                    fresh_sub_deltas.push(self.apply_redo(sub)?);
+                }
+                Ok(GraphDelta::Composite(fresh_sub_deltas))
+            }
+        }
     }
 
     /// Reverts a multi-entity deletion by re-inserting nodes, port mappings, and edges in phased order.
@@ -328,5 +406,26 @@ mod test {
         assert_eq!(removed.removed_connections.len(), 0);
         assert_eq!(removed.removed_port_mappings.len(), 0);
         assert_h_out(&root, [holder_id, second_id], true)
+    }
+
+    #[test]
+    fn apply_redo_roundtrips_deletion_and_port_mapping() -> OpmResult<()> {
+        let (mut root, [_, b_id, ref_id]) = group_with_connected_reference()?;
+        let deleted = root.delete_node(b_id)?;
+        assert_eq!(outputs(&root, ref_id)?, vec!["out_1"]);
+        assert_eq!(root.connections().len(), 0);
+
+        root.apply_undo(&deleted)?;
+        assert_eq!(outputs(&root, ref_id)?, vec!["out_1", "out_2"]);
+        assert_eq!(root.connections().len(), 1);
+
+        let redone = root.apply_redo(&deleted)?;
+        assert_eq!(outputs(&root, ref_id)?, vec!["out_1"]);
+        assert_eq!(root.connections().len(), 0);
+
+        root.apply_undo(&redone)?;
+        assert_eq!(outputs(&root, ref_id)?, vec!["out_1", "out_2"]);
+        assert_eq!(root.connections().len(), 1);
+        Ok(())
     }
 }

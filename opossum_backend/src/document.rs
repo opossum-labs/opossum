@@ -4,13 +4,11 @@ use crate::{
     drawn_light::{DigestedFile, DrawnLight},
     error::BackEndErrorResponse,
     helper_functions::{
-        Ron, analyzer_mut_or_404, apply_and_push_undo, connect_infos, ron_or_json_response,
+        Ron, analyzer_mut_or_404, apply_and_encode_delta, connect_infos, encode_delta,
+        ron_or_json_response,
     },
     sse_logger::SENDER,
-    undo::{
-        Command, PatchAmbientMaterial, PatchNode, RepositionAnalyzer, SetViewport,
-        capture_old_node_request,
-    },
+    undo::{describe_delta, jump_target_for_delta},
 };
 use actix_web::{
     Error, HttpRequest, HttpResponse, Responder, delete, get, patch, post, put,
@@ -23,11 +21,14 @@ use opossum_core::{
     core_optics::node_attr::HasNodeAttr,
     error::{OpmResult, OpossumError},
     material::Material,
-    opm_document::{OpmDocument, PositioningRun},
+    opm_document::{
+        OpmDocument, PositioningRun,
+        delta::{DeltaDirection, DocumentDelta, capture_old_node_request},
+    },
     types::api_types::{
-        DocumentChange, ErrorResponse, JumpTarget, LoadDocumentResponse, NodePlacement,
-        PositionUpdate, PositioningSummary, SceneAnalyzer, SceneManifest, UndoRedoResponse,
-        UpdateNodeRequest, ViewportChangeRequest,
+        ApplyDeltaRequest, ApplyDeltaResponse, EncodedDocumentDelta, ErrorResponse,
+        LoadDocumentResponse, NodePlacement, PositionUpdate, PositioningSummary, SceneAnalyzer,
+        SceneManifest, UpdateNodeRequest,
     },
 };
 use opossum_scene::{
@@ -250,7 +251,6 @@ async fn delete_document(data: web::Data<AppState>) -> impl Responder {
     let mut document = data.document.lock();
     *document = OpmDocument::default();
     drop(document);
-    data.clear_undo_history();
     HttpResponse::NoContent().finish()
 }
 
@@ -293,7 +293,7 @@ async fn get_ambient_material(
 #[utoipa::path(tag = "document",
     request_body(content = String, description = "the new ambient medium, as a material in RON", content_type = "application/ron"),
     responses(
-        (status = NO_CONTENT, description = "the medium was replaced"),
+        (status = OK, description = "the medium was replaced", body = Option<EncodedDocumentDelta>),
         (status = 400, description = "invalid RON, or the current medium cannot be read", body = ErrorResponse)
     )
 )]
@@ -304,11 +304,11 @@ async fn patch_ambient_material(
 ) -> Result<HttpResponse, BackEndErrorResponse> {
     let document = data.document.lock();
     let old = document.ambient_material()?.clone();
-    let command = Command::PatchAmbientMaterial(Box::new(PatchAmbientMaterial {
-        old,
-        new: body.into_inner(),
-    }));
-    apply_and_push_undo(&data, document, command, true)
+    let delta = DocumentDelta::PatchAmbientMaterial {
+        old: Box::new(old),
+        new: Box::new(body.into_inner()),
+    };
+    apply_and_encode_delta(document, delta, true)
 }
 
 /// Get the document as an (OPM file) string
@@ -619,165 +619,53 @@ async fn put_document(
 
     let name = document.scenery().node_attr().name().to_string();
     drop(document);
-    data.clear_undo_history();
     Ok(Json(LoadDocumentResponse { name }))
 }
 
-/// Undo the last checkpointed document edit.
-///
-/// Pops the most recent entry off the undo history, reverses it, and pushes its own inverse onto
-/// the redo history. Returns the concrete changes this made plus the resulting undo/redo availability.
+/// Apply a [`DocumentDelta`] in either `Undo` or `Redo` direction (stateless with respect to
+/// undo history).
 #[utoipa::path(tag = "document",
+    request_body(content = ApplyDeltaRequest, description = "RON-encoded DocumentDelta and direction (Undo/Redo)"),
     responses(
-        (status = OK, description = "Undo applied", body = UndoRedoResponse),
-        (status = 409, description = "Nothing to undo", body = ErrorResponse)
+        (status = OK, description = "Delta applied", body = ApplyDeltaResponse),
+        (status = BAD_REQUEST, description = "Invalid delta or application failure", body = ErrorResponse)
     )
 )]
-#[post("/undo")]
-pub async fn undo_document(
+#[post("/delta")]
+pub async fn apply_document_delta(
     data: web::Data<AppState>,
-) -> Result<Json<UndoRedoResponse>, BackEndErrorResponse> {
-    let Some(command) = data.undo_stack.lock().pop_back() else {
-        return Err(BackEndErrorResponse::new(409, "Opossum", "Nothing to undo"));
-    };
+    body: web::Json<ApplyDeltaRequest>,
+) -> Result<Json<ApplyDeltaResponse>, BackEndErrorResponse> {
+    let ApplyDeltaRequest { delta, direction } = body.into_inner();
+    let decoded = delta.decode().map_err(|e| {
+        BackEndErrorResponse::new(400, "Parse Error", &format!("Invalid DocumentDelta: {e}"))
+    })?;
 
-    match apply_history_step(&data, command.clone()) {
-        Ok((changes, jump, inverse)) => {
-            data.redo_stack.lock().push_back(inverse);
-            Ok(Json(UndoRedoResponse {
-                changes,
-                jump,
-                can_undo: !data.undo_stack.lock().is_empty(),
-                can_redo: true,
-            }))
-        }
-        Err(err) => {
-            data.undo_stack.lock().push_back(command);
-            Err(err)
-        }
-    }
-}
-/// Clear the entire undo and redo history.
-#[utoipa::path(tag = "document",
-    responses((status = NO_CONTENT, description = "Undo history cleared successfully"))
-)]
-#[delete("/undo")]
-async fn delete_undo_history(data: web::Data<AppState>) -> impl Responder {
-    data.clear_undo_history();
-    HttpResponse::NoContent().finish()
-}
-/// Runs one undo or redo step: describes `command` for the GUI and computes its [`JumpTarget`], then
-/// applies it under a rollback guard, returning `(changes, jump, inverse)`. A step can map or unmap a
-/// group's port, so the references keeping a copy of the ports are brought up to date afterwards.
-fn apply_history_step(
-    data: &AppState,
-    command: Command,
-) -> Result<(Vec<DocumentChange>, Option<JumpTarget>, Command), BackEndErrorResponse> {
     let mut document = data.document.lock();
-    let changes = command.describe(&document)?;
-    let jump = command.jump_target(document.scenery().node_attr().uuid());
+    let changes = describe_delta(&decoded, direction, &document);
+    let jump = jump_target_for_delta(&decoded, direction, document.scenery().node_attr().uuid());
 
-    let inverse = if command.needs_rollback() {
-        with_rollback(&mut document, |d| command.apply(d))?
+    let updated = if decoded.needs_rollback() {
+        with_rollback(&mut document, |d| {
+            d.apply_delta(&decoded, direction).map_err(Into::into)
+        })?
     } else {
-        command.apply(&mut document)?
+        document.apply_delta(&decoded, direction)?
     };
-    document
-        .scenery_mut()
-        .graph_mut()
-        .refresh_reference_ports()?;
     drop(document);
-    Ok((changes, jump, inverse))
-}
 
-/// Redo the last undone document edit.
-///
-/// Symmetric to [`undo_document`]: pops from the redo history, applies it, and pushes its inverse
-/// back onto the undo history.
-#[utoipa::path(tag = "document",
-    responses(
-        (status = OK, description = "Redo applied", body = UndoRedoResponse),
-        (status = 409, description = "Nothing to redo", body = ErrorResponse)
-    )
-)]
-#[post("/redo")]
-pub async fn redo_document(
-    data: web::Data<AppState>,
-) -> Result<Json<UndoRedoResponse>, BackEndErrorResponse> {
-    let Some(command) = data.redo_stack.lock().pop_back() else {
-        return Err(BackEndErrorResponse::new(409, "Opossum", "Nothing to redo"));
-    };
-
-    match apply_history_step(&data, command.clone()) {
-        Ok((changes, jump, inverse)) => {
-            data.undo_stack.lock().push_back(inverse);
-            Ok(Json(UndoRedoResponse {
-                changes,
-                jump,
-                can_undo: true,
-                can_redo: !data.redo_stack.lock().is_empty(),
-            }))
-        }
-        Err(err) => {
-            data.redo_stack.lock().push_back(command);
-            Err(err)
-        }
-    }
-}
-
-/// Record a canvas viewport change (pan/zoom of a tab) as its own undo step.
-#[utoipa::path(tag = "document",
-    request_body(content = ViewportChangeRequest, description = "The viewport before/after the gesture, whether it may coalesce, and whether it folds into the previous edit"),
-    responses((status = NO_CONTENT, description = "Viewport change recorded"))
-)]
-#[post("/viewport_change")]
-async fn post_viewport_change(
-    data: web::Data<AppState>,
-    body: web::Json<ViewportChangeRequest>,
-) -> impl Responder {
-    let ViewportChangeRequest {
-        before,
-        after,
-        coalesce,
-        merge_into_previous,
-    } = body.into_inner();
-
-    if before == after {
-        return HttpResponse::NoContent().finish();
-    }
-
-    let before_graph_id = before.graph_id;
-    let mut undo_stack = data.undo_stack.lock();
-    if merge_into_previous && let Some(Command::Batch(commands)) = undo_stack.back_mut() {
-        commands.push(Command::SetViewport(SetViewport {
-            from: after,
-            to: before,
-            coalescing: coalesce,
-        }));
-        drop(undo_stack);
-    } else if coalesce
-        && let Some(Command::SetViewport(top)) = undo_stack.back_mut()
-        && top.coalescing
-        && top.to.graph_id == before_graph_id
-    {
-        top.from = after;
-        drop(undo_stack);
-        data.redo_stack.lock().clear();
-    } else {
-        drop(undo_stack);
-        data.push_undo(Command::SetViewport(SetViewport {
-            from: after,
-            to: before,
-            coalescing: coalesce,
-        }));
-    }
-    HttpResponse::NoContent().finish()
+    let updated_delta = encode_delta(&updated)?;
+    Ok(Json(ApplyDeltaResponse {
+        changes,
+        jump,
+        updated_delta,
+    }))
 }
 
 /// Batch-update the GUI positions of several nodes/analyzers in one step.
 #[utoipa::path(tag = "document",
     request_body(content = Vec<PositionUpdate>, description = "The nodes/analyzers to reposition"),
-    responses((status = NO_CONTENT, description = "Positions updated"))
+    responses((status = OK, description = "Positions updated", body = Option<EncodedDocumentDelta>))
 )]
 #[patch("/positions")]
 async fn patch_positions(
@@ -786,42 +674,46 @@ async fn patch_positions(
 ) -> Result<HttpResponse, BackEndErrorResponse> {
     let updates = body.into_inner();
     if updates.is_empty() {
-        return Ok(HttpResponse::NoContent().finish());
+        return Ok(HttpResponse::Ok().json(None::<EncodedDocumentDelta>));
     }
 
     let mut document = data.document.lock();
-    let mut inverses = apply_position_updates(&mut document, updates)?;
-    inverses.reverse();
-    data.push_undo(Command::Batch(inverses));
+    let deltas = apply_position_updates(&mut document, updates)?;
     drop(document);
 
-    Ok(HttpResponse::NoContent().finish())
+    let encoded = if let Some(batch_delta) = DocumentDelta::from_vec(deltas) {
+        Some(encode_delta(&batch_delta)?)
+    } else {
+        None
+    };
+
+    Ok(HttpResponse::Ok().json(encoded))
 }
 
-/// Applies each position update to `document` in order, returning the inverse commands.
+/// Applies each position update to `document` in order, returning the forward [`DocumentDelta`]s.
 pub fn apply_position_updates(
     document: &mut OpmDocument,
     updates: Vec<PositionUpdate>,
-) -> Result<Vec<Command>, BackEndErrorResponse> {
-    let mut inverses = Vec::with_capacity(updates.len());
+) -> Result<Vec<DocumentDelta>, BackEndErrorResponse> {
+    let mut deltas = Vec::with_capacity(updates.len());
     for update in updates {
         match apply_one_position_update(document, &update) {
-            Ok(inverse) => inverses.push(inverse),
+            Ok(delta) => deltas.push(delta),
             Err(err) => {
-                for inverse in inverses.into_iter().rev() {
-                    let _ = inverse.apply(document);
+                for delta in deltas.into_iter().rev() {
+                    let _ = document.apply_delta(&delta, DeltaDirection::Undo);
                 }
                 return Err(err);
             }
         }
     }
-    Ok(inverses)
+    Ok(deltas)
 }
 
 fn apply_one_position_update(
     document: &mut OpmDocument,
     update: &PositionUpdate,
-) -> Result<Command, BackEndErrorResponse> {
+) -> Result<DocumentDelta, BackEndErrorResponse> {
     if update.is_optical {
         let new = UpdateNodeRequest {
             gui_position: Some(Some(update.gui_position)),
@@ -833,23 +725,25 @@ fn apply_one_position_update(
                 capture_old_node_request(node_attr, &new)
             })?;
         let parent_group_id = document.scenery().parent_group_id_or_self(update.uuid)?;
-        Command::PatchNode(Box::new(PatchNode {
+        let delta = DocumentDelta::PatchNode {
             uuid: update.uuid,
             parent_group_id,
-            old,
-            new,
-        }))
-        .apply(document)
+            old: Box::new(old),
+            new: Box::new(new),
+        };
+        document.apply_delta(&delta, DeltaDirection::Redo)?;
+        Ok(delta)
     } else {
         let old_pos = analyzer_mut_or_404(document, update.uuid)?
             .gui_position()
             .map_or((0., 0.), |p| (p.x, p.y));
-        Command::RepositionAnalyzer(RepositionAnalyzer {
+        let delta = DocumentDelta::RepositionAnalyzer {
             id: update.uuid,
             old_pos,
             new_pos: update.gui_position,
-        })
-        .apply(document)
+        };
+        document.apply_delta(&delta, DeltaDirection::Redo)?;
+        Ok(delta)
     }
 }
 
@@ -996,22 +890,19 @@ pub fn config(cfg: &mut ServiceConfig<'_>) {
     cfg.service(get_scene_axis);
     cfg.service(get_scene_rays);
 
-    cfg.service(undo_document);
-    cfg.service(delete_undo_history);
-    cfg.service(redo_document);
-    cfg.service(post_viewport_change);
+    cfg.service(apply_document_delta);
     cfg.service(patch_positions);
 }
 
 #[cfg(test)]
 pub(crate) mod test {
     use super::*;
-    use crate::{app_state::AppState, undo::Command};
+    use crate::{app_state::AppState, test_helpers::apply_delta_request};
     use actix_web::{App, dev::Service, http::StatusCode, test, web::Data};
     use opossum_core::{
         meter,
         nodes::{ConnectionInfo, GraphDelta, create_node_ref},
-        types::api_types::PositioningMark,
+        types::api_types::{DocumentChange, PositioningMark},
     };
 
     /// The medium of the setup is read and replaced through its endpoint, and the replacement is
@@ -1026,7 +917,7 @@ pub(crate) mod test {
                 .app_data(app_state.clone())
                 .service(get_ambient_material)
                 .service(patch_ambient_material)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
         let medium = async || -> Material {
@@ -1048,14 +939,18 @@ pub(crate) mod test {
             .insert_header((actix_web::http::header::CONTENT_TYPE, "application/ron"))
             .set_payload(ron::to_string(&water).unwrap())
             .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("ambient material patch should return a delta");
         assert_eq!(medium().await, water);
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let undone: UndoRedoResponse = test::read_body_json(app.call(req).await.unwrap()).await;
+        let undone: ApplyDeltaResponse = test::read_body_json(
+            app.call(apply_delta_request(delta, DeltaDirection::Undo))
+                .await
+                .unwrap(),
+        )
+        .await;
         assert!(
             undone
                 .changes
@@ -1063,26 +958,6 @@ pub(crate) mod test {
                 .any(|change| matches!(change, DocumentChange::AmbientMaterialChanged))
         );
         assert_eq!(medium().await, Material::vacuum());
-    }
-
-    #[actix_web::test]
-    async fn test_undo_redo_empty_stack_returns_409() {
-        let app_state = Data::new(AppState::default());
-        let app = test::init_service(
-            App::new()
-                .app_data(app_state)
-                .service(undo_document)
-                .service(redo_document),
-        )
-        .await;
-
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::CONFLICT);
-
-        let req = test::TestRequest::post().uri("/redo").to_request();
-        let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::CONFLICT);
     }
 
     /// Tests that adding a node, undoing (removing it), and redoing (restoring it)
@@ -1102,7 +977,8 @@ pub(crate) mod test {
                 .unwrap();
             (uuid, delta)
         };
-        app_state.push_undo(Command::UndoGraph(Box::new(delta)));
+        let encoded =
+            EncodedDocumentDelta::from_delta(&DocumentDelta::Graph(Box::new(delta))).unwrap();
         assert!(
             app_state
                 .document
@@ -1115,18 +991,17 @@ pub(crate) mod test {
         let app = test::init_service(
             App::new()
                 .app_data(app_state.clone())
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
         // Undo removes the node.
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(encoded, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let body: UndoRedoResponse = test::read_body_json(resp).await;
-        assert!(!body.can_undo);
-        assert!(body.can_redo);
+        let body: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert_eq!(body.changes.len(), 1);
         assert!(matches!(
             &body.changes[0],
@@ -1143,12 +1018,14 @@ pub(crate) mod test {
         );
 
         // Redo restores it under the exact same uuid.
-        let req = test::TestRequest::post().uri("/redo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(
+                body.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let body: UndoRedoResponse = test::read_body_json(resp).await;
-        assert!(body.can_undo);
-        assert!(!body.can_redo);
         assert!(
             app_state
                 .document
@@ -1187,7 +1064,7 @@ pub(crate) mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(patch_positions)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1208,14 +1085,16 @@ pub(crate) mod test {
             .set_json(&updates)
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
-        assert_eq!(app_state.undo_stack.lock().len(), 1);
-
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let body: UndoRedoResponse = test::read_body_json(resp).await;
-        assert!(!body.can_undo);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("patch_positions should return a batch delta");
+
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert_eq!(body.changes.len(), 2);
     }
 
@@ -1275,10 +1154,6 @@ pub(crate) mod test {
             after, original,
             "the already-applied first update must be unwound when the batch fails"
         );
-        assert!(
-            app_state.undo_stack.lock().is_empty(),
-            "a failed position batch must push no undo entry"
-        );
     }
 
     #[actix_web::test]
@@ -1308,7 +1183,7 @@ pub(crate) mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(crate::operations::post_convert_nodes_to_group)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1321,6 +1196,8 @@ pub(crate) mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        let body: serde_json::Value = test::read_body_json(resp).await;
+        let delta: EncodedDocumentDelta = serde_json::from_value(body["delta"].clone()).unwrap();
 
         let group_id = app_state
             .document
@@ -1331,8 +1208,10 @@ pub(crate) mod test {
             .1;
         assert_ne!(group_id, root_id, "node_a must now be inside a new group");
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(
             resp.status(),
             StatusCode::OK,
@@ -1387,18 +1266,8 @@ pub(crate) mod test {
 
         // Step 1 succeeds (undoing NodesDisconnected connects the nodes); step 2 is guaranteed to
         // fail (undoing NodesConnected tries to disconnect a connection that doesn't exist).
-        app_state.push_undo(Command::Batch(vec![
-            Command::UndoGraph(Box::new(GraphDelta::NodesDisconnected {
-                group_id: root_id,
-                connection: ConnectionInfo {
-                    src_id: node_x,
-                    src_port: "output_1".to_string(),
-                    target_id: node_y,
-                    target_port: "input_1".to_string(),
-                    distance: meter!(0.1),
-                },
-            })),
-            Command::UndoGraph(Box::new(GraphDelta::NodesConnected {
+        let failing_delta = EncodedDocumentDelta::from_delta(&DocumentDelta::Batch(vec![
+            DocumentDelta::Graph(Box::new(GraphDelta::NodesConnected {
                 group_id: root_id,
                 connection: ConnectionInfo {
                     src_id: Uuid::new_v4(),
@@ -1409,16 +1278,29 @@ pub(crate) mod test {
                 },
                 displaced_port_mappings: Vec::new(),
             })),
-        ]));
+            DocumentDelta::Graph(Box::new(GraphDelta::NodesDisconnected {
+                group_id: root_id,
+                connection: ConnectionInfo {
+                    src_id: node_x,
+                    src_port: "output_1".to_string(),
+                    target_id: node_y,
+                    target_port: "input_1".to_string(),
+                    distance: meter!(0.1),
+                },
+            })),
+        ]))
+        .unwrap();
 
         let app = test::init_service(
             App::new()
                 .app_data(app_state.clone())
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(failing_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert!(
             !resp.status().is_success(),
             "the crafted second step must fail"
@@ -1430,21 +1312,12 @@ pub(crate) mod test {
             "a failed undo must leave the document exactly as it was, including undoing the first \
              sub-command's already-applied effect"
         );
-        assert_eq!(
-            app_state.undo_stack.lock().len(),
-            1,
-            "a failed undo must keep its command on the undo stack, not silently drop it"
-        );
-        assert!(
-            app_state.redo_stack.lock().is_empty(),
-            "a failed undo must not push anything onto the redo stack"
-        );
     }
 
     /// Companion to `test_failed_undo_rolls_back_partial_mutation` for the redo path:
-    /// a redo whose command fails partway must roll the document back and keep its entry on the redo stack.
+    /// a redo whose delta fails partway must roll the document back cleanly.
     #[actix_web::test]
-    async fn test_failed_redo_restores_command_to_redo_stack() {
+    async fn test_failed_redo_rolls_back_partial_mutation() {
         use opossum_core::nodes::Dummy;
         use uuid::Uuid;
 
@@ -1462,8 +1335,8 @@ pub(crate) mod test {
 
         // Step 1 succeeds (NodesConnected connects node_x and node_y); step 2 fails
         // (NodesDisconnected tries to disconnect a nonexistent node).
-        app_state.redo_stack.lock().push_back(Command::Batch(vec![
-            Command::RedoGraph(Box::new(GraphDelta::NodesConnected {
+        let failing_delta = EncodedDocumentDelta::from_delta(&DocumentDelta::Batch(vec![
+            DocumentDelta::Graph(Box::new(GraphDelta::NodesConnected {
                 group_id: root_id,
                 connection: ConnectionInfo {
                     src_id: node_x,
@@ -1474,7 +1347,7 @@ pub(crate) mod test {
                 },
                 displaced_port_mappings: Vec::new(),
             })),
-            Command::RedoGraph(Box::new(GraphDelta::NodesDisconnected {
+            DocumentDelta::Graph(Box::new(GraphDelta::NodesDisconnected {
                 group_id: root_id,
                 connection: ConnectionInfo {
                     src_id: Uuid::new_v4(),
@@ -1484,16 +1357,19 @@ pub(crate) mod test {
                     distance: meter!(0.1),
                 },
             })),
-        ]));
+        ]))
+        .unwrap();
 
         let app = test::init_service(
             App::new()
                 .app_data(app_state.clone())
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
-        let req = test::TestRequest::post().uri("/redo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(failing_delta, DeltaDirection::Redo))
+            .await
+            .unwrap();
         assert!(
             !resp.status().is_success(),
             "the crafted second step must fail"
@@ -1504,15 +1380,6 @@ pub(crate) mod test {
             before, after,
             "a failed redo must leave the document exactly as it was"
         );
-        assert_eq!(
-            app_state.redo_stack.lock().len(),
-            1,
-            "a failed redo must keep its command on the redo stack, not silently drop it"
-        );
-        assert!(
-            app_state.undo_stack.lock().is_empty(),
-            "a failed redo must not push anything onto the undo stack"
-        );
     }
 
     #[actix_web::test]
@@ -1520,6 +1387,7 @@ pub(crate) mod test {
         use opossum_core::{
             meter,
             nodes::{Dummy, NodeGroup},
+            types::api_types::{MutationResult, RemovePortMapResponse},
         };
 
         let app_state = Data::new(AppState::default());
@@ -1544,7 +1412,7 @@ pub(crate) mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(crate::nodes::port_mappings::remove_port_map)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1555,11 +1423,15 @@ pub(crate) mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        let removed: MutationResult<RemovePortMapResponse> = test::read_body_json(resp).await;
+        let delta = removed.delta.expect("remove_port_map must return a delta");
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let body: UndoRedoResponse = test::read_body_json(resp).await;
+        let body: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert!(
             body.changes.iter().any(|c| matches!(
                 c,
@@ -1585,7 +1457,7 @@ pub(crate) mod test {
         use opossum_core::{
             meter,
             nodes::{Dummy, NodeGroup},
-            types::api_types::DocumentChange,
+            types::api_types::{DocumentChange, MutationResult, RemovePortMapResponse},
         };
 
         let app_state = Data::new(AppState::default());
@@ -1610,7 +1482,7 @@ pub(crate) mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(crate::nodes::port_mappings::remove_port_map)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1621,11 +1493,15 @@ pub(crate) mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        let removed: MutationResult<RemovePortMapResponse> = test::read_body_json(resp).await;
+        let delta = removed.delta.expect("remove_port_map must return a delta");
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let body: UndoRedoResponse = test::read_body_json(resp).await;
+        let body: ApplyDeltaResponse = test::read_body_json(resp).await;
 
         let refresh_count = body
             .changes
@@ -1650,269 +1526,6 @@ pub(crate) mod test {
             )),
             "a change already covered by the GraphNeedsRefresh must not also appear separately, got: {:?}",
             body.changes
-        );
-    }
-
-    #[actix_web::test]
-    async fn test_viewport_change_undo_redo_round_trip() {
-        use opossum_core::types::api_types::{DocumentChange, Viewport, ViewportChangeRequest};
-
-        let app_state = Data::new(AppState::default());
-        let graph_id = app_state.document.lock().scenery().node_attr().uuid();
-
-        let app = test::init_service(
-            App::new()
-                .app_data(app_state.clone())
-                .service(post_viewport_change)
-                .service(undo_document)
-                .service(redo_document),
-        )
-        .await;
-
-        let before = Viewport {
-            graph_id,
-            zoom: 1.0,
-            shift: (0.0, 0.0),
-        };
-        let after = Viewport {
-            graph_id,
-            zoom: 2.0,
-            shift: (50.0, -10.0),
-        };
-
-        let req = test::TestRequest::post()
-            .uri("/viewport_change")
-            .set_json(&ViewportChangeRequest {
-                before,
-                after,
-                coalesce: false,
-                merge_into_previous: false,
-            })
-            .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
-
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body: UndoRedoResponse = test::read_body_json(resp).await;
-        assert!(
-            matches!(
-                body.changes.as_slice(),
-                [DocumentChange::ViewportChanged { graph_id: g, zoom, shift }]
-                    if *g == graph_id && (*zoom - 1.0).abs() < f64::EPSILON && *shift == (0.0, 0.0)
-            ),
-            "undo must move the camera back to `before`, got {:?}",
-            body.changes
-        );
-
-        let req = test::TestRequest::post().uri("/redo").to_request();
-        let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body: UndoRedoResponse = test::read_body_json(resp).await;
-        assert!(
-            matches!(
-                body.changes.as_slice(),
-                [DocumentChange::ViewportChanged { graph_id: g, zoom, shift }]
-                    if *g == graph_id && (*zoom - 2.0).abs() < f64::EPSILON && *shift == (50.0, -10.0)
-            ),
-            "redo must move the camera forward to `after`, got {:?}",
-            body.changes
-        );
-    }
-
-    #[actix_web::test]
-    async fn test_viewport_change_coalesces_consecutive_camera_moves() {
-        use opossum_core::types::api_types::{DocumentChange, Viewport, ViewportChangeRequest};
-
-        let app_state = Data::new(AppState::default());
-        let graph_id = app_state.document.lock().scenery().node_attr().uuid();
-        let vp = |zoom: f64| Viewport {
-            graph_id,
-            zoom,
-            shift: (0.0, 0.0),
-        };
-
-        let app = test::init_service(
-            App::new()
-                .app_data(app_state.clone())
-                .service(post_viewport_change)
-                .service(undo_document),
-        )
-        .await;
-
-        for (before, after) in [(vp(1.0), vp(1.5)), (vp(1.5), vp(2.0)), (vp(2.0), vp(2.5))] {
-            let req = test::TestRequest::post()
-                .uri("/viewport_change")
-                .set_json(&ViewportChangeRequest {
-                    before,
-                    after,
-                    coalesce: true,
-                    merge_into_previous: false,
-                })
-                .to_request();
-            assert_eq!(
-                app.call(req).await.unwrap().status(),
-                StatusCode::NO_CONTENT
-            );
-        }
-        assert_eq!(
-            app_state.undo_stack.lock().len(),
-            1,
-            "the whole burst must be a single undo step, not one per tick"
-        );
-
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body: UndoRedoResponse = test::read_body_json(resp).await;
-        assert!(
-            matches!(
-                body.changes.as_slice(),
-                [DocumentChange::ViewportChanged { zoom, .. }] if (*zoom - 1.0).abs() < f64::EPSILON
-            ),
-            "one undo must return to the pre-burst viewport, got {:?}",
-            body.changes
-        );
-        assert!(
-            !body.can_undo,
-            "the burst was a single step, so nothing left to undo"
-        );
-    }
-
-    #[actix_web::test]
-    async fn test_viewport_change_does_not_coalesce_across_gesture_types() {
-        use opossum_core::types::api_types::{Viewport, ViewportChangeRequest};
-
-        let app_state = Data::new(AppState::default());
-        let graph_id = app_state.document.lock().scenery().node_attr().uuid();
-        let vp = |zoom: f64, x: f64| Viewport {
-            graph_id,
-            zoom,
-            shift: (x, 0.0),
-        };
-
-        let app = test::init_service(
-            App::new()
-                .app_data(app_state.clone())
-                .service(post_viewport_change),
-        )
-        .await;
-
-        for (before, after, coalesce) in [
-            (vp(1.0, 0.0), vp(2.0, 0.0), true),
-            (vp(2.0, 0.0), vp(2.0, 100.0), false),
-            (vp(2.0, 100.0), vp(2.0, 200.0), false),
-        ] {
-            let req = test::TestRequest::post()
-                .uri("/viewport_change")
-                .set_json(&ViewportChangeRequest {
-                    before,
-                    after,
-                    coalesce,
-                    merge_into_previous: false,
-                })
-                .to_request();
-            assert_eq!(
-                app.call(req).await.unwrap().status(),
-                StatusCode::NO_CONTENT
-            );
-        }
-        assert_eq!(
-            app_state.undo_stack.lock().len(),
-            3,
-            "different gesture types (zoom, pan, pan) must each be their own undo step"
-        );
-    }
-
-    #[actix_web::test]
-    async fn test_viewport_change_merges_into_preceding_position_batch() {
-        use opossum_core::{
-            nodes::Dummy,
-            types::api_types::{DocumentChange, PositionUpdate, Viewport, ViewportChangeRequest},
-        };
-
-        let app_state = Data::new(AppState::default());
-        let (graph_id, node_id) = {
-            let mut document = app_state.document.lock();
-            let graph_id = document.scenery().node_attr().uuid();
-            let node_id = document.scenery_mut().add_node(Dummy::default()).unwrap();
-            (graph_id, node_id)
-        };
-
-        let app = test::init_service(
-            App::new()
-                .app_data(app_state.clone())
-                .service(patch_positions)
-                .service(post_viewport_change)
-                .service(undo_document),
-        )
-        .await;
-
-        let req = test::TestRequest::patch()
-            .uri("/positions")
-            .set_json(vec![PositionUpdate {
-                uuid: node_id,
-                is_optical: true,
-                gui_position: (123.0, 456.0),
-            }])
-            .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
-
-        let req = test::TestRequest::post()
-            .uri("/viewport_change")
-            .set_json(&ViewportChangeRequest {
-                before: Viewport {
-                    graph_id,
-                    zoom: 1.0,
-                    shift: (0.0, 0.0),
-                },
-                after: Viewport {
-                    graph_id,
-                    zoom: 2.0,
-                    shift: (10.0, 20.0),
-                },
-                coalesce: false,
-                merge_into_previous: true,
-            })
-            .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
-
-        assert_eq!(
-            app_state.undo_stack.lock().len(),
-            1,
-            "the fit must fold into the position batch, not become a second undo step"
-        );
-
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body: UndoRedoResponse = test::read_body_json(resp).await;
-        assert!(
-            body.changes
-                .iter()
-                .any(|c| matches!(c, DocumentChange::ViewportChanged { .. })),
-            "undo must revert the fit, got {:?}",
-            body.changes
-        );
-        assert!(
-            body.changes
-                .iter()
-                .any(|c| matches!(c, DocumentChange::NodePatched { .. })),
-            "undo must revert the reposition, got {:?}",
-            body.changes
-        );
-        assert!(
-            !body.can_undo,
-            "both were one step, so nothing left to undo"
         );
     }
 
@@ -2988,13 +2601,8 @@ pub(crate) mod test {
     }
 
     #[actix_web::test]
-    async fn test_delete_document_resets_document_and_undo() {
+    async fn test_delete_document_resets_document() {
         let app_state = Data::new(AppState::default());
-        app_state
-            .undo_stack
-            .lock()
-            .push_back(Command::Batch(vec![]));
-        assert!(!app_state.undo_stack.lock().is_empty());
 
         let app = test::init_service(
             App::new()
@@ -3007,7 +2615,6 @@ pub(crate) mod test {
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NO_CONTENT);
 
-        assert!(app_state.undo_stack.lock().is_empty());
         assert_eq!(
             app_state.document.lock().scenery().node_attr().name(),
             "group"
@@ -3015,35 +2622,92 @@ pub(crate) mod test {
     }
 
     #[actix_web::test]
-    async fn test_viewport_change_no_op_when_identical() {
-        use opossum_core::types::api_types::{Viewport, ViewportChangeRequest};
+    async fn test_apply_document_delta_roundtrip_and_invalid_ron() {
+        use opossum_core::nodes::Dummy;
 
         let app_state = Data::new(AppState::default());
-        let graph_id = app_state.document.lock().scenery().node_attr().uuid();
-        let vp = Viewport {
-            graph_id,
-            zoom: 1.0,
-            shift: (0.0, 0.0),
+        let (root_id, node_id) = {
+            let mut document = app_state.document.lock();
+            let root_id = document.scenery().node_attr().uuid();
+            let node_id = document.scenery_mut().add_node(Dummy::default()).unwrap();
+            (root_id, node_id)
         };
 
         let app = test::init_service(
             App::new()
                 .app_data(app_state.clone())
-                .service(post_viewport_change),
+                .service(apply_document_delta),
         )
         .await;
 
+        let delta = DocumentDelta::PatchNode {
+            uuid: node_id,
+            parent_group_id: root_id,
+            old: Box::new(UpdateNodeRequest {
+                name: Some("dummy".to_string()),
+                ..Default::default()
+            }),
+            new: Box::new(UpdateNodeRequest {
+                name: Some("updated".to_string()),
+                ..Default::default()
+            }),
+        };
+        let encoded = EncodedDocumentDelta::from_delta(&delta).unwrap();
+
+        // Redo via stateless /delta endpoint
         let req = test::TestRequest::post()
-            .uri("/viewport_change")
-            .set_json(&ViewportChangeRequest {
-                before: vp.clone(),
-                after: vp,
-                coalesce: false,
-                merge_into_previous: false,
+            .uri("/delta")
+            .set_json(&ApplyDeltaRequest {
+                delta: encoded,
+                direction: DeltaDirection::Redo,
             })
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
-        assert!(app_state.undo_stack.lock().is_empty());
+        assert_eq!(resp.status(), StatusCode::OK);
+        let redo_resp: ApplyDeltaResponse = test::read_body_json(resp).await;
+        assert_eq!(
+            app_state
+                .document
+                .lock()
+                .scenery()
+                .node(node_id)
+                .unwrap()
+                .node_attr()
+                .name(),
+            "updated"
+        );
+
+        // Undo via stateless /delta endpoint using updated_delta
+        let req = test::TestRequest::post()
+            .uri("/delta")
+            .set_json(&ApplyDeltaRequest {
+                delta: redo_resp.updated_delta,
+                direction: DeltaDirection::Undo,
+            })
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            app_state
+                .document
+                .lock()
+                .scenery()
+                .node(node_id)
+                .unwrap()
+                .node_attr()
+                .name(),
+            "dummy"
+        );
+
+        // Invalid RON payload returns 400
+        let req = test::TestRequest::post()
+            .uri("/delta")
+            .set_json(&ApplyDeltaRequest {
+                delta: EncodedDocumentDelta("invalid(((".to_string()),
+                direction: DeltaDirection::Undo,
+            })
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 }

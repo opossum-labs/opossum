@@ -1,11 +1,11 @@
 use crate::{
     app_state::AppState,
     error::BackEndErrorResponse,
-    helper_functions::{apply_and_push_undo, resolve_reference_chain, ron_or_json_response},
-    undo::{Command, PatchProperty},
+    helper_functions::{apply_and_encode_delta, resolve_reference_chain, ron_or_json_response},
 };
 use actix_web::{HttpRequest, HttpResponse, get, patch, web};
 use opossum_core::{
+    opm_document::delta::DocumentDelta,
     prelude::Proptype,
     types::api_types::{ErrorResponse, NodePropertiesResponse},
 };
@@ -71,7 +71,7 @@ pub async fn get_properties(
         content_type = "application/ron"
     ),
     responses(
-        (status = NO_CONTENT, description = "Property successfully updated"),
+        (status = OK, description = "Property successfully updated", body = Option<opossum_core::types::api_types::EncodedDocumentDelta>),
         (status = BAD_REQUEST, body = ErrorResponse, description = "UUID/Property not found or invalid RON format", content_type="application/json")
     )
 )]
@@ -97,20 +97,20 @@ pub async fn patch_property(
     })??;
     let parent_group_id = document.scenery().parent_group_id_or_self(uuid)?;
 
-    let command = Command::PatchProperty(PatchProperty {
+    let delta = DocumentDelta::PatchProperty {
         uuid,
         parent_group_id,
         prop_name,
-        old: old_value,
-        new: new_value,
-    });
-    apply_and_push_undo(&data, document, command, true)
+        old: Box::new(old_value),
+        new: Box::new(new_value),
+    };
+    apply_and_encode_delta(document, delta, true)
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::document::undo_document;
+    use crate::{document::apply_document_delta, test_helpers::apply_delta_request};
     use actix_web::{App, dev::Service, http::StatusCode, test, web::Data};
     use opossum_core::{
         J_per_cm2,
@@ -123,9 +123,12 @@ mod test {
             BeamSplitter, Dummy, Lens, ParaxialSurface,
             ideal_filter::{EdgeFilter, EdgeFilterType, SpectralFilterBuilder},
         },
+        opm_document::delta::DeltaDirection,
         properties::{proptype::AssetRef, validator::Validator},
         refractive_index::{RefrIndexConst, RefractiveIndexType},
-        types::api_types::{DocumentChange, NodeEditorPanel, UndoRedoResponse},
+        types::api_types::{
+            ApplyDeltaResponse, DocumentChange, EncodedDocumentDelta, NodeEditorPanel,
+        },
     };
 
     fn create_test_state() -> Data<AppState> {
@@ -156,7 +159,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(patch_property)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -165,15 +168,17 @@ mod test {
             .set_payload("Bool(true)")
             .insert_header(("Content-Type", "application/ron"))
             .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
-
-        let req = test::TestRequest::post().uri("/undo").to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let body: UndoRedoResponse = test::read_body_json(resp).await;
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("patch_property must return a delta");
+
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert!(
             matches!(
                 &body.changes[0],
@@ -234,10 +239,7 @@ mod test {
             .set_payload(ron::to_string(&Proptype::from(Material::from(index_model(2.0)))).unwrap())
             .insert_header(("Content-Type", "application/ron"))
             .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(index_model_of_node(), index_model(2.0));
 
         // The pre-rename payload shape must not be accepted for the material property.
@@ -246,10 +248,7 @@ mod test {
             .set_payload(ron::to_string(&Proptype::RefractiveIndex(index_model(3.0))).unwrap())
             .insert_header(("Content-Type", "application/ron"))
             .to_request();
-        assert_ne!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
+        assert_ne!(app.call(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(index_model_of_node(), index_model(2.0));
     }
 
@@ -292,10 +291,7 @@ mod test {
             .set_payload(ron::to_string(&surface).unwrap())
             .insert_header(("Content-Type", "application/ron"))
             .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
 
         let req = test::TestRequest::get()
             .uri(&format!("/{node_id}/properties"))

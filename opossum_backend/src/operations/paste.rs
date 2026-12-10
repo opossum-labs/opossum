@@ -10,9 +10,11 @@ use opossum_core::{
     error::OpossumError,
     meter,
     nodes::{ConnectionInfo, GraphDelta, NodeGroup, NodeReference, create_node_ref},
-    opm_document::{AnalyzerInfo, OpmDocument},
+    opm_document::{AnalyzerInfo, OpmDocument, delta::DocumentDelta},
     prelude::{OpticNode, PortMap, PortType, Proptype},
-    types::api_types::{AnalyzerItemDto, ConnectInfo, ErrorResponse, NodeInfo, PasteNodesResponse},
+    types::api_types::{
+        AnalyzerItemDto, ConnectInfo, ErrorResponse, MutationResult, NodeInfo, PasteNodesResponse,
+    },
 };
 use uuid::Uuid;
 
@@ -22,8 +24,7 @@ use crate::{
     app_state::{AppState, NodeCacheItem},
     document::with_references_kept_resolvable,
     error::BackEndErrorResponse,
-    helper_functions::{build_connect_info, map_port},
-    undo::{Command, PatchAmplifierNodes, PatchPumpScenario},
+    helper_functions::{build_connect_info, encode_delta, map_port},
 };
 
 /// The pasted-in node/connection info [`insert_copied_nodes`] hands back to [`post_paste_nodes`].
@@ -135,8 +136,8 @@ fn partition_cache(
 fn propagate_amplifier_state(
     document: &mut OpmDocument,
     node_id_link: &HashMap<Uuid, Uuid>,
-) -> Vec<Command> {
-    let mut inverses = Vec::new();
+) -> Vec<DocumentDelta> {
+    let mut deltas = Vec::new();
 
     let candidates_before = document.amplifier_nodes().clone();
     for (old_id, new_id) in node_id_link {
@@ -145,10 +146,10 @@ fn propagate_amplifier_state(
         }
     }
     if *document.amplifier_nodes() != candidates_before {
-        inverses.push(Command::PatchAmplifierNodes(PatchAmplifierNodes {
-            old: document.amplifier_nodes().clone(),
-            new: candidates_before,
-        }));
+        deltas.push(DocumentDelta::PatchAmplifierNodes {
+            old: candidates_before,
+            new: document.amplifier_nodes().clone(),
+        });
     }
 
     let scenario_ids: Vec<Uuid> = document.pump_scenarios().keys().copied().collect();
@@ -163,15 +164,15 @@ fn propagate_amplifier_state(
             scenario.set_config(*new_id, before.config(*old_id));
         }
         if *scenario != before {
-            inverses.push(Command::PatchPumpScenario(PatchPumpScenario {
+            deltas.push(DocumentDelta::PatchPumpScenario {
                 id: scenario_id,
-                old: scenario.clone(),
-                new: before,
-            }));
+                old: before,
+                new: scenario.clone(),
+            });
         }
     }
 
-    inverses
+    deltas
 }
 
 /// Paste copied nodes
@@ -184,7 +185,7 @@ fn propagate_amplifier_state(
         content_type = "application/json",
     ),
     responses(
-        (status = OK, body= PasteNodesResponse, description = "Node successfully pasted", content_type="application/json"),
+        (status = OK, body= MutationResult<PasteNodesResponse>, description = "Node successfully pasted", content_type="application/json"),
         (status = BAD_REQUEST, body = ErrorResponse, description = "UUID not found", content_type="application/json")
     )
 )]
@@ -193,7 +194,7 @@ fn propagate_amplifier_state(
 pub(super) async fn post_paste_nodes(
     data: web::Data<AppState>,
     node_paste_info: web::Json<(Uuid, (f64, f64))>,
-) -> Result<Json<PasteNodesResponse>, BackEndErrorResponse> {
+) -> Result<Json<MutationResult<PasteNodesResponse>>, BackEndErrorResponse> {
     let (paste_group_id, node_pos) = node_paste_info.into_inner();
 
     let copied_nodes = data.node_copy_cache.lock();
@@ -270,29 +271,34 @@ pub(super) async fn post_paste_nodes(
         }
     }
 
-    // Combine topological delta with analyzer removals and amplifier states into a single undo step
-    let mut undo_commands = Vec::new();
+    // Combine topological delta with analyzer additions and amplifier states into a single undo step
+    let mut paste_deltas = Vec::new();
     if !graph_deltas.is_empty() {
-        undo_commands.push(Command::UndoGraph(Box::new(GraphDelta::Composite(
+        paste_deltas.push(DocumentDelta::Graph(Box::new(GraphDelta::Composite(
             graph_deltas,
         ))));
     }
     for analyzer in &analyzers {
-        undo_commands.push(Command::RemoveAnalyzer(analyzer.clone()));
+        paste_deltas.push(DocumentDelta::AnalyzerAdded(Box::new(analyzer.clone())));
     }
-    undo_commands.append(&mut amplifier_state_inverses);
-    undo_commands.append(&mut source_light_inverses);
+    paste_deltas.append(&mut amplifier_state_inverses);
+    paste_deltas.append(&mut source_light_inverses);
 
-    if !undo_commands.is_empty() {
-        data.push_undo(Command::from_vec(undo_commands).expect("undo_commands is not empty"));
-    }
+    let encoded = if let Some(doc_delta) = DocumentDelta::from_vec(paste_deltas) {
+        Some(encode_delta(&doc_delta)?)
+    } else {
+        None
+    };
 
     drop(document);
 
-    Ok(Json(PasteNodesResponse {
-        pasted_nodes: grouped_node_infos,
-        pasted_analyzers: analyzers,
-        pasted_connections: grouped_connect_info,
+    Ok(Json(MutationResult {
+        data: PasteNodesResponse {
+            pasted_nodes: grouped_node_infos,
+            pasted_analyzers: analyzers,
+            pasted_connections: grouped_connect_info,
+        },
+        delta: encoded,
     }))
 }
 
@@ -637,8 +643,12 @@ mod test {
 
     use super::*;
     use crate::{
-        document::{redo_document, undo_document},
-        operations::copy::post_copy_nodes,
+        document::apply_document_delta, operations::copy::post_copy_nodes,
+        test_helpers::apply_delta_request,
+    };
+    use opossum_core::{
+        opm_document::delta::DeltaDirection,
+        types::api_types::{ApplyDeltaResponse, MutationResult},
     };
 
     #[actix_web::test]
@@ -667,8 +677,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_copy_nodes)
                 .service(post_paste_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -687,7 +696,10 @@ mod test {
             .uri("/paste_nodes")
             .set_json((root_id, (500.0, 500.0)))
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let pasted: MutationResult<PasteNodesResponse> = test::read_body_json(resp).await;
+        let paste_delta = pasted.delta.expect("paste_nodes must return a delta");
 
         let pasted_group_id = {
             let document = app_state.document.lock();
@@ -703,13 +715,16 @@ mod test {
                 .expect("a pasted duplicate group must exist")
         };
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(paste_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(
             resp.status(),
             StatusCode::OK,
             "undoing the paste of a group with internally-connected members must not error"
         );
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         {
             let document = app_state.document.lock();
             assert!(
@@ -718,8 +733,13 @@ mod test {
             );
         }
 
-        let req = test::TestRequest::post().uri("/redo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK, "redo must not error");
 
         let document = app_state.document.lock();
@@ -764,8 +784,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_copy_nodes)
                 .service(post_paste_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -785,7 +804,10 @@ mod test {
             .uri("/paste_nodes")
             .set_json((root_id, (500.0, 500.0)))
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let pasted: MutationResult<PasteNodesResponse> = test::read_body_json(resp).await;
+        let paste_delta = pasted.delta.expect("paste_nodes must return a delta");
 
         let pasted_ids: Vec<Uuid> = {
             let document = app_state.document.lock();
@@ -802,12 +824,16 @@ mod test {
         };
         assert_eq!(pasted_ids.len(), 2, "both A and B must have been pasted");
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
+        let resp = app
+            .call(apply_delta_request(paste_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(
-            app.call(req).await.unwrap().status(),
+            resp.status(),
             StatusCode::OK,
             "undoing the paste must not error"
         );
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         {
             let document = app_state.document.lock();
             for id in &pasted_ids {
@@ -818,12 +844,14 @@ mod test {
             }
         }
 
-        let req = test::TestRequest::post().uri("/redo").to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::OK,
-            "redo must not error"
-        );
+        let resp = app
+            .call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "redo must not error");
 
         let document = app_state.document.lock();
         for id in &pasted_ids {
@@ -867,8 +895,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_copy_nodes)
                 .service(post_paste_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -898,7 +925,10 @@ mod test {
             .uri("/paste_nodes")
             .set_json((root_id, (500.0, 500.0)))
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let pasted: MutationResult<PasteNodesResponse> = test::read_body_json(resp).await;
+        let paste_delta = pasted.delta.expect("paste_nodes must return a delta");
 
         let pasted_ids: Vec<Uuid> = {
             let document = app_state.document.lock();
@@ -919,13 +949,16 @@ mod test {
             "both the pasted node and its pasted reference must exist"
         );
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(paste_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(
             resp.status(),
             StatusCode::OK,
             "undoing the paste of a node with a reference to it must not error"
         );
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         {
             let document = app_state.document.lock();
             for id in &pasted_ids {
@@ -936,8 +969,13 @@ mod test {
             }
         }
 
-        let req = test::TestRequest::post().uri("/redo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK, "redo must not error");
 
         let document = app_state.document.lock();
@@ -1443,7 +1481,8 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let pasted: PasteNodesResponse = test::read_body_json(resp).await;
+        let pasted: MutationResult<PasteNodesResponse> = test::read_body_json(resp).await;
+        let pasted = pasted.data;
 
         let pasted_node = pasted
             .pasted_nodes
@@ -1500,7 +1539,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_copy_nodes)
                 .service(post_paste_nodes)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1521,7 +1560,9 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let pasted: PasteNodesResponse = test::read_body_json(resp).await;
+        let pasted: MutationResult<PasteNodesResponse> = test::read_body_json(resp).await;
+        let paste_delta = pasted.delta.expect("paste_nodes must return a delta");
+        let pasted = pasted.data;
 
         let pasted_id = pasted
             .pasted_nodes
@@ -1547,8 +1588,13 @@ mod test {
             );
         }
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(
+            app.call(apply_delta_request(paste_delta, DeltaDirection::Undo))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
 
         let document = app_state.document.lock();
         assert!(
@@ -1626,7 +1672,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_copy_nodes)
                 .service(post_paste_nodes)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
         let req = test::TestRequest::post()
@@ -1643,7 +1689,9 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let pasted: PasteNodesResponse = test::read_body_json(resp).await;
+        let pasted: MutationResult<PasteNodesResponse> = test::read_body_json(resp).await;
+        let paste_delta = pasted.delta.expect("paste_nodes must return a delta");
+        let pasted = pasted.data;
         let pasted_id = pasted
             .pasted_nodes
             .values()
@@ -1665,8 +1713,13 @@ mod test {
             }
         }
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(
+            app.call(apply_delta_request(paste_delta, DeltaDirection::Undo))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
 
         let document = app_state.document.lock();
         for analyzer in analyzers {

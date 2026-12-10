@@ -5,7 +5,7 @@ use std::{
 use web_time::Instant;
 
 use crate::{
-    CONTEXT_MENU, api,
+    CONTEXT_MENU,
     components::scenery_editor::{
         GraphState, NodeType,
         constants::{MAX_ZOOM, MIN_ZOOM, ZOOM_SENSITIVITY},
@@ -15,15 +15,13 @@ use crate::{
             GraphsWorkspaceStateStoreImplExt,
         },
     },
+    undo_history::Viewport,
 };
 use dioxus::{
     html::{geometry::euclid::default::Point2D, input_data::MouseButton},
     prelude::*,
 };
-use opossum_core::{
-    prelude::*,
-    types::api_types::{ConnectInfo, Viewport},
-};
+use opossum_core::{prelude::*, types::api_types::ConnectInfo};
 use uuid::Uuid;
 
 pub fn use_zoom() -> impl FnMut(WheelEvent) {
@@ -86,11 +84,8 @@ pub fn use_zoom() -> impl FnMut(WheelEvent) {
             shift: Point2D::new(new_shift_x, new_shift_y),
         });
 
-        // A zoom is undoable, so enable Undo / grey out Redo like any other edit.
-        *crate::UNDO_REDO_STATUS.write() = (true, false);
-
-        // Record this as an undo step, but debounce the backend POST: a scroll burst is dozens of ticks, so
-        // instead of posting each one we cache the burst's start/end and send a single request once ~120ms
+        // Record this as an undo step, but debounce pushing to history: a scroll burst is dozens of ticks,
+        // so instead of pushing each one we cache the burst's start/end and record a single step once ~120ms
         // pass with no further tick. The local SetZoom/SetShift above are applied every tick, so the view
         // stays smooth in the meantime.
         if gesture_start.peek().is_none() {
@@ -119,9 +114,11 @@ pub fn use_zoom() -> impl FnMut(WheelEvent) {
             let start = gesture_start.write().take();
             let end = latest.write().take();
             if let (Some(start), Some(end)) = (start, end) {
-                // coalesce=true so consecutive scroll bursts still combine into one undo step (see
-                // `post_viewport_change`); the burst itself is now a single request.
-                let _ = api::post_viewport_change(start, end, true, false).await;
+                // coalesce=true so consecutive scroll bursts still combine into one undo step;
+                // the burst itself is recorded once the debounce timer settles.
+                crate::UNDO_HISTORY
+                    .write()
+                    .push_viewport_change(start, end, true, false);
             }
         });
     }

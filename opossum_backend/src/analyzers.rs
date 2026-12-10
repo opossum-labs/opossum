@@ -13,9 +13,12 @@ use opossum_core::{
     },
     nanometer,
     nodes::NodeGroup,
-    opm_document::{AnalyzerInfo, OpmDocument},
+    opm_document::{AnalyzerInfo, OpmDocument, delta::DocumentDelta},
     prelude::AnalyzerType,
-    types::api_types::{AnalyzerItemDto, ErrorResponse, NewAnalyzerInfo, SourcePortDto},
+    types::api_types::{
+        AnalyzerItemDto, EncodedDocumentDelta, ErrorResponse, MutationResult, NewAnalyzerInfo,
+        SourcePortDto,
+    },
 };
 use uom::si::f64::Length;
 use utoipa_actix_web::service_config::ServiceConfig;
@@ -25,10 +28,8 @@ use crate::{
     app_state::AppState,
     error::BackEndErrorResponse,
     helper_functions::{
-        Ron, analyzer_mut_or_404, apply_and_push_undo, collect_nodes, ron_or_json_response,
-    },
-    undo::{
-        Command, PatchAnalyzer, PatchAnalyzerName, PatchAnalyzerPumpScenarios, RepositionAnalyzer,
+        Ron, analyzer_mut_or_404, apply_and_encode_delta, collect_nodes, encode_delta,
+        ron_or_json_response,
     },
 };
 
@@ -117,8 +118,8 @@ pub fn light_new_source(
     document: &mut OpmDocument,
     source: Uuid,
     original: Option<Uuid>,
-) -> Vec<Command> {
-    let mut inverses = Vec::new();
+) -> Vec<DocumentDelta> {
+    let mut deltas = Vec::new();
     let analyzer_ids: Vec<Uuid> = document.analyzers().keys().copied().collect();
     for id in analyzer_ids {
         let Some(analyzer_info) = document.analyzer_mut(id) else {
@@ -149,27 +150,27 @@ pub fn light_new_source(
         }
         if new != old {
             analyzer_info.set_analyzer_type(&new);
-            inverses.push(Command::PatchAnalyzer(Box::new(PatchAnalyzer {
+            deltas.push(DocumentDelta::PatchAnalyzer {
                 id,
-                old: new,
-                new: old,
-            })));
+                old: Box::new(old),
+                new: Box::new(new),
+            });
         }
     }
-    inverses
+    deltas
 }
 
 /// Add an analyzer to the model
 #[utoipa::path(
     tag = "analyzer", 
     request_body(content = NewAnalyzerInfo, description = "type and GUI position of the analyzer to be created", content_type = "application/json", example ="{\"analyzer_type\": \"Energy\", \"gui_position\": [0,0,0]}"),
-    responses((status = CREATED, body = Uuid, description = "Analyzer successfully created"))
+    responses((status = CREATED, body = MutationResult<Uuid>, description = "Analyzer successfully created"))
 )]
 #[post("")]
 pub async fn post_analyzer(
     data: web::Data<AppState>,
     analyzer: web::Json<NewAnalyzerInfo>,
-) -> HttpResponse {
+) -> Result<HttpResponse, BackEndErrorResponse> {
     let new_analyzer_info = analyzer.into_inner();
     let default_wvl = new_analyzer_info.default_wavelength;
     let mut document = data.document.lock();
@@ -206,11 +207,17 @@ pub async fn post_analyzer(
         analyzer_info.set_analyzer_type(&a_type);
     }
 
-    if let Ok(info) = document.analyzer(uuid) {
-        data.push_undo(Command::RemoveAnalyzer(AnalyzerItemDto { id: uuid, info }));
-    }
+    let encoded = if let Ok(info) = document.analyzer(uuid) {
+        let doc_delta = DocumentDelta::AnalyzerAdded(Box::new(AnalyzerItemDto { id: uuid, info }));
+        Some(encode_delta(&doc_delta)?)
+    } else {
+        None
+    };
     drop(document);
-    HttpResponse::Created().json(uuid)
+    Ok(HttpResponse::Created().json(MutationResult {
+        data: uuid,
+        delta: encoded,
+    }))
 }
 
 /// Delete an analyzer
@@ -218,7 +225,7 @@ pub async fn post_analyzer(
     tag = "analyzer",
     params(("uuid" = Uuid, Path, description = "UUID of the analyzer to delete")),
     responses(
-        (status = NO_CONTENT, description = "Analyzer deleted"),
+        (status = OK, description = "Analyzer deleted", body = Option<EncodedDocumentDelta>),
         (status = NOT_FOUND, body = ErrorResponse, description = "Analyzer not found")
     )
 )]
@@ -231,9 +238,10 @@ pub async fn delete_analyzer(
     let mut document = data.document.lock();
     let info = document.analyzer(uuid)?;
     document.remove_analyzer(uuid)?;
-    data.push_undo(Command::AddAnalyzer(AnalyzerItemDto { id: uuid, info }));
+    let doc_delta = DocumentDelta::AnalyzerRemoved(Box::new(AnalyzerItemDto { id: uuid, info }));
+    let encoded = encode_delta(&doc_delta)?;
     drop(document);
-    Ok(HttpResponse::NoContent().finish())
+    Ok(HttpResponse::Ok().json(Some(encoded)))
 }
 
 /// Get a list of all analyzers of this model
@@ -267,7 +275,7 @@ pub async fn get_analyzers(data: web::Data<AppState>) -> HttpResponse {
     params(("uuid" = Uuid, Path, description = "UUID of the analyzer")),
     request_body(content = AnalyzerType, description = "updated config of analyzer", content_type = "application/ron", example= "\"analyzer_type\""),
     responses(
-        (status = NO_CONTENT, description = "Analyzer config successfully updated"),
+        (status = OK, description = "Analyzer config successfully updated", body = Option<EncodedDocumentDelta>),
         (status = BAD_REQUEST, body = ErrorResponse, description = "Invalid RON or UUID not found", content_type="application/json")
     )
 )]
@@ -285,8 +293,12 @@ pub async fn patch_analyzer(
         .analyzer_type()
         .clone();
 
-    let command = Command::PatchAnalyzer(Box::new(PatchAnalyzer { id: uuid, old, new }));
-    apply_and_push_undo(&data, document, command, true)
+    let delta = DocumentDelta::PatchAnalyzer {
+        id: uuid,
+        old: Box::new(old),
+        new: Box::new(new),
+    };
+    apply_and_encode_delta(document, delta, true)
 }
 
 /// Update the GUI position of an analyzer
@@ -303,7 +315,7 @@ pub async fn patch_analyzer(
         example = json!([150.5, -20.0])
     ),
     responses(
-        (status = NO_CONTENT, description = "GUI position successfully updated"),
+        (status = OK, description = "GUI position successfully updated", body = Option<EncodedDocumentDelta>),
         (status = NOT_FOUND, body = ErrorResponse, description = "Analyzer UUID not found", content_type="application/json")
     )
 )]
@@ -321,12 +333,12 @@ pub async fn put_analyzer_gui_position(
         .gui_position()
         .map_or((0., 0.), |p| (p.x, p.y));
 
-    let command = Command::RepositionAnalyzer(RepositionAnalyzer {
+    let delta = DocumentDelta::RepositionAnalyzer {
         id: uuid,
         old_pos,
         new_pos,
-    });
-    apply_and_push_undo(&data, document, command, true)
+    };
+    apply_and_encode_delta(document, delta, true)
 }
 
 /// Set which pump scenarios an analyzer runs in
@@ -338,7 +350,7 @@ pub async fn put_analyzer_gui_position(
     params(("uuid" = Uuid, Path, description = "UUID of the analyzer")),
     request_body(content = Vec<Uuid>, description = "pump scenario UUIDs to run, in order", content_type = "application/json"),
     responses(
-        (status = NO_CONTENT, description = "Pump scenario selection successfully updated"),
+        (status = OK, description = "Pump scenario selection successfully updated", body = Option<EncodedDocumentDelta>),
         (status = BAD_REQUEST, body = ErrorResponse, description = "Analyzer UUID not found, or a listed pump scenario does not exist", content_type="application/json")
     )
 )]
@@ -366,9 +378,8 @@ pub async fn put_analyzer_pump_scenarios(
     let old = analyzer_mut_or_404(&mut document, uuid)?
         .pump_scenarios()
         .to_vec();
-    let command =
-        Command::PatchAnalyzerPumpScenarios(PatchAnalyzerPumpScenarios { id: uuid, old, new });
-    apply_and_push_undo(&data, document, command, true)
+    let delta = DocumentDelta::PatchAnalyzerPumpScenarios { id: uuid, old, new };
+    apply_and_encode_delta(document, delta, true)
 }
 
 /// Get all available `SourcePort` nodes (UUID and Name) in the entire document recursively
@@ -404,7 +415,7 @@ pub async fn get_available_sources(
     params(("uuid" = Uuid, Path, description = "UUID of the analyzer")),
     request_body(content = String, description = "new name (empty string to clear)", content_type = "application/json"),
     responses(
-        (status = NO_CONTENT, description = "Analyzer name successfully updated"),
+        (status = OK, description = "Analyzer name successfully updated", body = Option<EncodedDocumentDelta>),
         (status = NOT_FOUND, body = ErrorResponse, description = "Analyzer UUID not found", content_type="application/json")
     )
 )]
@@ -424,8 +435,8 @@ pub async fn put_analyzer_name(
         .unwrap_or_default()
         .to_string();
 
-    let command = Command::PatchAnalyzerName(PatchAnalyzerName { id: uuid, old, new });
-    apply_and_push_undo(&data, document, command, true)
+    let delta = DocumentDelta::PatchAnalyzerName { id: uuid, old, new };
+    apply_and_encode_delta(document, delta, true)
 }
 
 pub fn config(cfg: &mut ServiceConfig<'_>) {
@@ -444,11 +455,13 @@ pub fn config(cfg: &mut ServiceConfig<'_>) {
 mod test {
     use super::*;
     use crate::{
-        app_state::AppState,
-        document::{redo_document, undo_document},
+        app_state::AppState, document::apply_document_delta, test_helpers::apply_delta_request,
     };
     use actix_web::{App, dev::Service, http::StatusCode, test, web::Data};
-    use opossum_core::prelude::EnergyConfig;
+    use opossum_core::{
+        opm_document::delta::DeltaDirection, prelude::EnergyConfig,
+        types::api_types::ApplyDeltaResponse,
+    };
 
     #[actix_web::test]
     async fn set_pump_scenario_selection_and_undo() {
@@ -464,7 +477,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(put_analyzer_pump_scenarios)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -473,7 +486,9 @@ mod test {
             .set_json(vec![scenario_id])
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("put_analyzer_pump_scenarios must return a delta");
         assert_eq!(
             app_state
                 .document
@@ -484,8 +499,10 @@ mod test {
             vec![scenario_id]
         );
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(
             app_state
@@ -587,7 +604,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(put_analyzer_name)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -597,7 +614,9 @@ mod test {
             .set_json("Diagnostic Energy Analyzer")
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("put_analyzer_name must return a delta");
         // Verify that the getter returns Some(&str)
         assert_eq!(
             app_state
@@ -610,8 +629,10 @@ mod test {
         );
 
         // Undo reverts the name to None
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             app_state
@@ -644,7 +665,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(put_analyzer_gui_position)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -654,7 +675,9 @@ mod test {
             .set_json((250.0, -100.0))
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("put_analyzer_gui_position must return a delta");
 
         let pos = app_state
             .document
@@ -666,8 +689,10 @@ mod test {
         assert_eq!((pos.x, pos.y), (250.0, -100.0));
 
         // Undo reverts position
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
 
         // Repositioning an unknown UUID returns 404
@@ -691,8 +716,7 @@ mod test {
                         .service(post_analyzer)
                         .service(get_analyzer),
                 )
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -711,7 +735,9 @@ mod test {
         assert_eq!(resp.status(), StatusCode::CREATED);
 
         // Extract the generated UUID from the JSON response
-        let created_id: Uuid = test::read_body_json(resp).await;
+        let created: MutationResult<Uuid> = test::read_body_json(resp).await;
+        let created_id = created.data;
+        let delta = created.delta.expect("post_analyzer must return a delta");
 
         // 2. Verify the analyzer was created with the expected properties in state
         {
@@ -728,14 +754,22 @@ mod test {
         }
 
         // 3. Undo removes the freshly created analyzer
-        let req_undo = test::TestRequest::post().uri("/undo").to_request();
-        let resp_undo = app.call(req_undo).await.unwrap();
+        let resp_undo = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp_undo.status(), StatusCode::OK);
+        let undone: ApplyDeltaResponse = test::read_body_json(resp_undo).await;
         assert!(app_state.document.lock().analyzer(created_id).is_err());
 
         // 4. Redo restores the analyzer under the identical UUID
-        let req_redo = test::TestRequest::post().uri("/redo").to_request();
-        let resp_redo = app.call(req_redo).await.unwrap();
+        let resp_redo = app
+            .call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
         assert_eq!(resp_redo.status(), StatusCode::OK);
         assert!(app_state.document.lock().analyzer(created_id).is_ok());
     }
@@ -751,8 +785,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(web::scope("/analyzers").service(patch_analyzer))
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -773,7 +806,9 @@ mod test {
             .set_payload(ron_payload.clone())
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("patch_analyzer must return a delta");
 
         // Verify analyzer configuration was successfully updated in document state
         assert_eq!(
@@ -787,9 +822,12 @@ mod test {
         );
 
         // 3. Undo restores original configuration
-        let req_undo = test::TestRequest::post().uri("/undo").to_request();
-        let resp_undo = app.call(req_undo).await.unwrap();
+        let resp_undo = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp_undo.status(), StatusCode::OK);
+        let undone: ApplyDeltaResponse = test::read_body_json(resp_undo).await;
         assert_eq!(
             app_state
                 .document
@@ -801,8 +839,13 @@ mod test {
         );
 
         // 4. Redo reapplies the patched configuration
-        let req_redo = test::TestRequest::post().uri("/redo").to_request();
-        let resp_redo = app.call(req_redo).await.unwrap();
+        let resp_redo = app
+            .call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
         assert_eq!(resp_redo.status(), StatusCode::OK);
         assert_eq!(
             app_state
@@ -844,7 +887,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(delete_analyzer)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -853,12 +896,16 @@ mod test {
             .uri(&format!("/{analyzer_id}"))
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("delete_analyzer must return a delta");
         assert!(app_state.document.lock().analyzer(analyzer_id).is_err());
 
         // Undo restores it
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(app_state.document.lock().analyzer(analyzer_id).is_ok());
 

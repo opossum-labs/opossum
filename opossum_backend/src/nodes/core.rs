@@ -9,10 +9,11 @@ use opossum_core::{
     core_optics::{NodeAttrExt, node_attr::HasNodeAttr},
     gain::PumpScenario,
     nodes::{GraphDelta, NodeReference, create_node_ref},
+    opm_document::delta::{DocumentDelta, capture_old_node_request},
     prelude::{AnalyzerType, OpmDocument},
     types::api_types::{
-        AnalyzerItemDto, ConnectInfo, DeleteNodeResponse, ErrorResponse, NewNode, NewRefNode,
-        NodeInfo, UpdateNodeRequest,
+        AnalyzerItemDto, ConnectInfo, DeleteNodeResponse, EncodedDocumentDelta, ErrorResponse,
+        MutationResult, NewNode, NewRefNode, NodeInfo, UpdateNodeRequest,
     },
 };
 use uuid::Uuid;
@@ -22,11 +23,8 @@ use crate::{
     app_state::AppState,
     error::BackEndErrorResponse,
     helper_functions::{
-        apply_and_push_undo, is_reference_target, resolve_reference_chain, ron_or_json_response,
-    },
-    undo::{
-        Command, PatchAmplifierNodes, PatchAnalyzer, PatchNode, PatchPumpScenario,
-        capture_old_node_request,
+        apply_and_encode_delta, encode_delta, is_reference_target, resolve_reference_chain,
+        ron_or_json_response,
     },
 };
 
@@ -76,7 +74,7 @@ pub async fn get_children(
         example ="{\"node_type\": \"dummy\", \"gui_position\": [0.0,0.0]}"
     ),
     responses(
-        (status = CREATED, body= NodeInfo, description = "Node successfully created", content_type="application/json"),
+        (status = CREATED, body = MutationResult<NodeInfo>, description = "Node successfully created", content_type="application/json"),
         (status = BAD_REQUEST, body = ErrorResponse, description = "Node of the given type not found, UUID not found, no group node", content_type="application/json")
     )
 )]
@@ -115,13 +113,17 @@ pub async fn post_children(
     };
     drop(document);
 
-    let remove_node = Command::UndoGraph(Box::new(delta));
-    let mut batch = vec![remove_node];
+    let mut batch = vec![DocumentDelta::Graph(Box::new(delta))];
     batch.extend(analyzer_inverses);
-    data.push_undo(Command::from_vec(batch).expect("batch always has at least remove_node"));
+    let doc_delta =
+        DocumentDelta::from_vec(batch).expect("batch always has at least Graph(NodeAdded)");
+    let encoded = encode_delta(&doc_delta)?;
 
     let node_info = NodeInfo::from_analyzable(&*new_node_ref, None);
-    Ok(HttpResponse::Created().json(node_info))
+    Ok(HttpResponse::Created().json(MutationResult {
+        data: node_info,
+        delta: Some(encoded),
+    }))
 }
 
 /// Get optical node properties
@@ -192,13 +194,13 @@ fn propagate_rename_to_references(
     uuid: Uuid,
     is_root: bool,
     new: &UpdateNodeRequest,
-) -> Result<Vec<Command>, BackEndErrorResponse> {
-    let mut commands = Vec::new();
+) -> Result<Vec<DocumentDelta>, BackEndErrorResponse> {
+    let mut deltas = Vec::new();
     let Some(name) = &new.name else {
-        return Ok(commands);
+        return Ok(deltas);
     };
     if is_root {
-        return Ok(commands);
+        return Ok(deltas);
     }
     let ref_name = format!("ref ({name})");
     let root_uuid = document.scenery().node_attr().uuid();
@@ -219,14 +221,14 @@ fn propagate_rename_to_references(
             capture_old_node_request(node_attr, &ref_new)
         })?;
         let ref_parent = document.scenery().parent_group_id_or_self(*ref_id)?;
-        commands.push(Command::PatchNode(Box::new(PatchNode {
+        deltas.push(DocumentDelta::PatchNode {
             uuid: *ref_id,
             parent_group_id: ref_parent,
-            old: ref_old,
-            new: ref_new,
-        })));
+            old: Box::new(ref_old),
+            new: Box::new(ref_new),
+        });
     }
-    Ok(commands)
+    Ok(deltas)
 }
 
 /// Update optical node properties
@@ -239,7 +241,7 @@ fn propagate_rename_to_references(
     tag = "node",
     request_body = UpdateNodeRequest,
     responses(
-        (status = NO_CONTENT, description = "Node properties successfully updated"),
+        (status = OK, description = "Node properties successfully updated", body = Option<EncodedDocumentDelta>),
         (status = BAD_REQUEST, body = ErrorResponse, description = "UUID not found or invalid data")
     )
 )]
@@ -264,24 +266,24 @@ pub async fn patch_node(
     // loaded project (and needlessly wipe the redo stack on save-under-a-new-name).
     let is_root = parent_group_id == uuid;
 
-    let mut commands = vec![Command::PatchNode(Box::new(PatchNode {
+    let mut deltas = vec![DocumentDelta::PatchNode {
         uuid,
         parent_group_id,
-        old,
-        new: new.clone(),
-    }))];
+        old: Box::new(old),
+        new: Box::new(new.clone()),
+    }];
     // Capturing reference renames as extra `PatchNode`s in the same batch makes the whole rename a
     // single undo step (previously the GUI fanned out one PATCH per reference = one undo step each).
-    commands.extend(propagate_rename_to_references(
+    deltas.extend(propagate_rename_to_references(
         &document, uuid, is_root, &new,
     )?);
 
-    // A single command stays a single command (no needless Batch wrapper); a rename with references
-    // becomes one Batch = one undo step. `commands` always has at least the node's own PatchNode, so
+    // A single delta stays a single delta (no needless Batch wrapper); a rename with references
+    // becomes one Batch = one undo step. `deltas` always has at least the node's own PatchNode, so
     // this can never collapse to `None`.
-    let command =
-        Command::from_vec(commands).expect("commands always has at least the node's own PatchNode");
-    apply_and_push_undo(&data, document, command, !is_root)
+    let delta = DocumentDelta::from_vec(deltas)
+        .expect("deltas always has at least the node's own PatchNode");
+    apply_and_encode_delta(document, delta, !is_root)
 }
 
 /// Delete a node
@@ -291,20 +293,23 @@ pub async fn patch_node(
 /// disconnected as a side effect (e.g. because they depended on a port mapping of the deleted node).
 #[utoipa::path(tag = "node",
 responses(
-    (status = OK, body = DeleteNodeResponse, description = "UUIDs of the deleted nodes and any disconnected connections", content_type="application/json"),
+    (status = OK, body = MutationResult<DeleteNodeResponse>, description = "UUIDs of the deleted nodes and any disconnected connections", content_type="application/json"),
     (status = BAD_REQUEST, body = ErrorResponse, description = "UUID not found", content_type="application/json")
 ))]
 #[delete("/{uuid}")]
 pub async fn delete_node(
     data: web::Data<AppState>,
     path: web::Path<Uuid>,
-) -> Result<Json<DeleteNodeResponse>, BackEndErrorResponse> {
+) -> Result<Json<MutationResult<DeleteNodeResponse>>, BackEndErrorResponse> {
     let uuid = path.into_inner();
     let mut document = data.document.lock();
-    let (inverse, response) = delete_node_capturing(&mut document, uuid)?;
+    let (deltas, response) = delete_node_capturing(&mut document, uuid)?;
     drop(document);
-    push_delete_inverse(&data, inverse);
-    Ok(web::Json(response))
+    let delta = encode_delete_delta(deltas)?;
+    Ok(web::Json(MutationResult {
+        data: response,
+        delta,
+    }))
 }
 
 /// Delete a whole selection (nodes and/or analyzers) in one step
@@ -321,7 +326,7 @@ pub async fn delete_node(
 #[utoipa::path(tag = "node",
     request_body(content = Vec<Uuid>, description = "UUIDs of the nodes and/or analyzers to delete together"),
     responses(
-        (status = OK, body = DeleteNodeResponse, description = "Merged deletion result", content_type="application/json"),
+        (status = OK, body = MutationResult<DeleteNodeResponse>, description = "Merged deletion result", content_type="application/json"),
         (status = BAD_REQUEST, body = ErrorResponse, description = "A UUID could not be deleted", content_type="application/json")
     )
 )]
@@ -329,12 +334,12 @@ pub async fn delete_node(
 pub async fn delete_nodes(
     data: web::Data<AppState>,
     body: web::Json<Vec<Uuid>>,
-) -> Result<Json<DeleteNodeResponse>, BackEndErrorResponse> {
+) -> Result<Json<MutationResult<DeleteNodeResponse>>, BackEndErrorResponse> {
     let uuids = body.into_inner();
     let mut document = data.document.lock();
 
-    let mut node_inverse: Vec<Command> = Vec::new();
-    let mut analyzer_inverse: Vec<Command> = Vec::new();
+    let mut node_deltas: Vec<DocumentDelta> = Vec::new();
+    let mut analyzer_deltas: Vec<DocumentDelta> = Vec::new();
     let mut merged = DeleteNodeResponse {
         deleted_nodes: Vec::new(),
         disconnected_connections: Vec::new(),
@@ -344,11 +349,10 @@ pub async fn delete_nodes(
 
     for uuid in uuids {
         if document.scenery().node_recursive(uuid).is_ok() {
-            let (per_node_inverse, response) = delete_node_capturing(&mut document, uuid)?;
-            // Prepend each node's inverse so undo restores later-deleted nodes first
-            let mut combined = per_node_inverse;
-            combined.append(&mut node_inverse);
-            node_inverse = combined;
+            let (per_node_deltas, response) = delete_node_capturing(&mut document, uuid)?;
+            // Forward chronological order: earlier-deleted nodes precede later-deleted ones
+            // so undo (reverse order) restores later-deleted nodes first.
+            node_deltas.extend(per_node_deltas);
 
             merged.deleted_nodes.extend(response.deleted_nodes);
             merged
@@ -359,30 +363,39 @@ pub async fn delete_nodes(
                 .extend(response.removed_port_mappings);
         } else if let Ok(info) = document.analyzer(uuid) {
             document.remove_analyzer(uuid)?;
-            analyzer_inverse.push(Command::AddAnalyzer(AnalyzerItemDto { id: uuid, info }));
+            analyzer_deltas.push(DocumentDelta::AnalyzerRemoved(Box::new(AnalyzerItemDto {
+                id: uuid,
+                info,
+            })));
             merged.deleted_analyzers.push(uuid);
         }
     }
 
-    let mut inverse = node_inverse;
-    inverse.append(&mut analyzer_inverse);
+    let mut deltas = node_deltas;
+    deltas.extend(analyzer_deltas);
     drop(document);
-    push_delete_inverse(&data, inverse);
-    Ok(web::Json(merged))
+    let delta = encode_delete_delta(deltas)?;
+    Ok(web::Json(MutationResult {
+        data: merged,
+        delta,
+    }))
 }
 
-/// Pushes the inverse commands captured by [`delete_node_capturing`] as one undo entry.
-fn push_delete_inverse(data: &AppState, inverse: Vec<Command>) {
-    if let Some(command) = Command::from_vec(inverse) {
-        data.push_undo(command);
+/// Encodes the forward deltas captured by [`delete_node_capturing`].
+fn encode_delete_delta(
+    deltas: Vec<DocumentDelta>,
+) -> Result<Option<EncodedDocumentDelta>, BackEndErrorResponse> {
+    if let Some(doc_delta) = DocumentDelta::from_vec(deltas) {
+        let encoded = encode_delta(&doc_delta)?;
+        Ok(Some(encoded))
+    } else {
+        Ok(None)
     }
 }
 
-/// Deletes `uuid` from `document` and returns `(inverse, response)`: the commands that undo the
-/// deletion (in application order - `AddNode` first, so the node exists before its ports are
-/// re-mapped or its analyzer mappings restored) and the [`DeleteNodeResponse`] describing what was
-/// torn down. Does not push anything onto the undo stack - the caller decides whether this is its own
-/// undo step ([`delete_node`]) or part of a batch ([`delete_nodes`]).
+/// Deletes `uuid` from `document` and returns `(forward_deltas, response)`. Does not push anything
+/// onto the undo stack - the caller decides whether this is its own undo step ([`delete_node`]) or
+/// part of a batch ([`delete_nodes`]).
 ///
 /// # Errors
 ///
@@ -390,7 +403,7 @@ fn push_delete_inverse(data: &AppState, inverse: Vec<Command>) {
 fn delete_node_capturing(
     document: &mut OpmDocument,
     uuid: Uuid,
-) -> Result<(Vec<Command>, DeleteNodeResponse), BackEndErrorResponse> {
+) -> Result<(Vec<DocumentDelta>, DeleteNodeResponse), BackEndErrorResponse> {
     // 1. Core executes deletion and records all cascades in GraphDelta
     let delta = document.scenery_mut().delete_node(uuid)?;
     let GraphDelta::NodeDeleted(ref deletion_delta) = delta else {
@@ -448,13 +461,14 @@ fn delete_node_capturing(
         deleted_analyzers: Vec::new(),
     };
 
-    // 5. Build undo command: RestoreDeletion wraps GraphDelta,
-    // followed by document-level entities (analyzers, pump scenarios, amplifiers)
-    let mut inverse = vec![Command::UndoGraph(Box::new(delta))];
-    inverse.extend(analyzer_inverses);
-    inverse.extend(scenario_inverses);
-    inverse.extend(amplifier_inverse);
-    Ok((inverse, response))
+    // 5. Build forward deltas: document-level pruning precedes Graph(NodeDeleted) so that on
+    // undo (reverse order), Graph(NodeDeleted) restores the nodes first before analyzers, scenarios,
+    // and amplifier candidates are restored.
+    let mut deltas = analyzer_inverses;
+    deltas.extend(scenario_inverses);
+    deltas.extend(amplifier_inverse);
+    deltas.push(DocumentDelta::Graph(Box::new(delta)));
+    Ok((deltas, response))
 }
 
 /// Get nodes that reference a certain node uuid
@@ -538,10 +552,14 @@ pub async fn post_reference(
             g.add_node_with_delta(node_reference.clone())
         })??;
     drop(document);
-    data.push_undo(Command::UndoGraph(Box::new(delta)));
+    let doc_delta = DocumentDelta::Graph(Box::new(delta));
+    let encoded = encode_delta(&doc_delta)?;
 
     let node_info = NodeInfo::from_analyzable(&node_reference, None);
-    Ok(HttpResponse::Created().json(node_info))
+    Ok(HttpResponse::Created().json(MutationResult {
+        data: node_info,
+        delta: Some(encoded),
+    }))
 }
 
 #[utoipa::path(tag = "node",
@@ -587,7 +605,7 @@ pub async fn get_node_hierarchy(
 ///
 /// One `Command::PatchPumpScenario` per scenario whose entries actually changed; empty if none did.
 #[allow(clippy::needless_collect)]
-fn prune_pump_scenario_entries(document: &mut OpmDocument) -> Vec<Command> {
+fn prune_pump_scenario_entries(document: &mut OpmDocument) -> Vec<DocumentDelta> {
     let before: Vec<(Uuid, PumpScenario)> = document
         .pump_scenarios()
         .iter()
@@ -598,60 +616,32 @@ fn prune_pump_scenario_entries(document: &mut OpmDocument) -> Vec<Command> {
         .into_iter()
         .filter_map(|(id, old)| {
             let pruned = document.pump_scenario(id)?;
-            (*pruned != old).then(|| {
-                Command::PatchPumpScenario(PatchPumpScenario {
-                    id,
-                    old: pruned.clone(),
-                    new: old,
-                })
+            (*pruned != old).then(|| DocumentDelta::PatchPumpScenario {
+                id,
+                old,
+                new: pruned.clone(),
             })
         })
         .collect()
 }
 /// Drops the entries of nodes that no longer exist from the amplifier-candidate set, returning the
-/// `PatchAmplifierNodes` inverse command that restores it if it actually changed.
-///
-/// Mirrors [`prune_pump_scenario_entries`] exactly: the candidate set names nodes by uuid and lives
-/// beside the model rather than inside it, so deleting a node has to be followed through here too -
-/// folding the inverse into the delete's undo batch is what keeps the deletion reversible.
-///
-/// # Arguments
-///
-/// - `document`: the live document whose candidate set is pruned in place.
-///
-/// # Returns
-///
-/// A `Command::PatchAmplifierNodes` if the set actually changed; `None` if pruning found nothing to
-/// drop.
-fn prune_amplifier_node_entries(document: &mut OpmDocument) -> Option<Command> {
+/// `PatchAmplifierNodes` delta if it actually changed.
+fn prune_amplifier_node_entries(document: &mut OpmDocument) -> Option<DocumentDelta> {
     let before = document.amplifier_nodes().clone();
     document.prune_amplifier_nodes();
     let after = document.amplifier_nodes().clone();
-    (after != before).then(|| {
-        Command::PatchAmplifierNodes(PatchAmplifierNodes {
-            old: after,
-            new: before,
-        })
+    (after != before).then(|| DocumentDelta::PatchAmplifierNodes {
+        old: before,
+        new: after,
     })
 }
 
-/// Removes the source mappings of every just-deleted node from all analyzers (deleting a `"source port"`
-/// node must strip it from each analyzer's source map), returning the `PatchAnalyzer` inverse commands
-/// that restore each changed analyzer's mapping on undo. Each returned command's own inverse re-prunes on
-/// redo, so folding these into the delete's undo batch keeps the whole cascade reversible.
-///
-/// # Arguments
-///
-/// - `document`: the live document whose analyzers are pruned in place.
-/// - `deleted_nodes`: the uuids that `delete_node` just removed (target plus any cascaded reference nodes).
-///
-/// # Returns
-///
-/// One `Command::PatchAnalyzer` per analyzer whose config actually changed; empty if none did.
+/// Removes the source mappings of every just-deleted node from all analyzers, returning one
+/// `PatchAnalyzer` delta per analyzer whose config actually changed.
 fn prune_analyzer_source_mappings(
     document: &mut OpmDocument,
     deleted_nodes: &[Uuid],
-) -> Vec<Command> {
+) -> Vec<DocumentDelta> {
     // Snapshot each analyzer's config *before* pruning (indexed by id for lookup afterward), so undo can
     // restore whatever the prune below removes.
     let old_analyzer_types: HashMap<Uuid, AnalyzerType> = document
@@ -681,31 +671,32 @@ fn prune_analyzer_source_mappings(
         }
     }
 
-    let mut inverses = Vec::new();
-    for (az_uuid, old_type) in &old_analyzer_types {
-        if let Ok(info) = document.analyzer(*az_uuid) {
+    let mut deltas = Vec::new();
+    for (az_uuid, old_type) in old_analyzer_types {
+        if let Ok(info) = document.analyzer(az_uuid) {
             let new_type = info.analyzer_type().clone();
-            if new_type != *old_type {
-                inverses.push(Command::PatchAnalyzer(Box::new(PatchAnalyzer {
-                    id: *az_uuid,
-                    old: new_type,
-                    new: old_type.clone(),
-                })));
+            if new_type != old_type {
+                deltas.push(DocumentDelta::PatchAnalyzer {
+                    id: az_uuid,
+                    old: Box::new(old_type),
+                    new: Box::new(new_type),
+                });
             }
         }
     }
-    inverses
+    deltas
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::document::undo_document;
+    use crate::{document::apply_document_delta, test_helpers::apply_delta_request};
     use actix_web::{App, dev::Service, http::StatusCode, test, web::Data};
     use opossum_core::{
         millimeter,
         nodes::Dummy,
-        types::api_types::{NodeEditorPanel, PositioningRequest, UndoRedoResponse},
+        opm_document::delta::DeltaDirection,
+        types::api_types::{ApplyDeltaResponse, NodeEditorPanel, PositioningRequest},
         utils::geom_transformation::Isometry,
     };
 
@@ -735,7 +726,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(patch_node)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -748,7 +739,9 @@ mod test {
             })
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta_a: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta_a = delta_a.expect("patch_node must return delta");
 
         let iso_b = Isometry::new_along_z(millimeter!(20.0)).unwrap();
         let req = test::TestRequest::patch()
@@ -759,11 +752,15 @@ mod test {
             })
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta_b: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta_b = delta_b.expect("patch_node must return delta");
 
         // First undo: alignment must go from iso_b back to iso_a (the already-working case).
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta_b, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             app_state
@@ -777,8 +774,10 @@ mod test {
         );
 
         // Second undo: alignment must go from iso_a back to unset (the case that was broken).
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta_a, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             app_state
@@ -808,7 +807,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(patch_node)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -818,14 +817,16 @@ mod test {
                     .uri(&format!("/{node_id}"))
                     .set_json(&$request)
                     .to_request();
-                assert_eq!(
-                    app.call(req).await.unwrap().status(),
-                    StatusCode::NO_CONTENT
-                );
-                let req = test::TestRequest::post().uri("/undo").to_request();
                 let resp = app.call(req).await.unwrap();
                 assert_eq!(resp.status(), StatusCode::OK);
-                let body: UndoRedoResponse = test::read_body_json(resp).await;
+                let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+                let delta = delta.expect("patch_node must return delta");
+                let resp = app
+                    .call(apply_delta_request(delta, DeltaDirection::Undo))
+                    .await
+                    .unwrap();
+                assert_eq!(resp.status(), StatusCode::OK);
+                let body: ApplyDeltaResponse = test::read_body_json(resp).await;
                 body
             }};
         }
@@ -833,7 +834,7 @@ mod test {
         let iso = Isometry::new_along_z(millimeter!(10.0)).unwrap();
 
         let jump_panel =
-            |body: UndoRedoResponse| body.jump.expect("an undo must carry a jump target").panel;
+            |body: ApplyDeltaResponse| body.jump.expect("an undo must carry a jump target").panel;
 
         let body = patch_and_undo!(UpdateNodeRequest {
             name: Some("renamed".to_string()),
@@ -924,7 +925,7 @@ mod test {
         let resp = app.call(req).await.unwrap();
         assert_eq!(
             resp.status(),
-            StatusCode::NO_CONTENT,
+            StatusCode::OK,
             "patching the scenery root itself must succeed, not 400"
         );
         assert_eq!(
@@ -959,21 +960,20 @@ mod test {
                 ..Default::default()
             })
             .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let root_delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
         assert_eq!(
             app_state.document.lock().scenery().node_attr().name(),
             "unsaved",
             "the root rename must still be applied"
         );
         assert!(
-            app_state.undo_stack.lock().is_empty(),
-            "renaming the scenery root is programmatic bookkeeping and must not become an undo step"
+            root_delta.is_none(),
+            "renaming the scenery root is programmatic bookkeeping and must not return an undo delta"
         );
 
-        // Guard against over-suppression: patching an ordinary node must still push an undo entry.
+        // Guard against over-suppression: patching an ordinary node must still return a delta.
         let req = test::TestRequest::patch()
             .uri(&format!("/{node_id}"))
             .set_json(&UpdateNodeRequest {
@@ -981,13 +981,11 @@ mod test {
                 ..Default::default()
             })
             .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
-        assert_eq!(
-            app_state.undo_stack.lock().len(),
-            1,
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let node_delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        assert!(
+            node_delta.is_some(),
             "a normal node rename must remain undoable"
         );
     }
@@ -1025,7 +1023,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(delete_node)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1034,6 +1032,8 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        let deleted: MutationResult<DeleteNodeResponse> = test::read_body_json(resp).await;
+        let delta = deleted.delta.expect("delete_node must return a delta");
         assert_eq!(
             app_state
                 .document
@@ -1045,8 +1045,10 @@ mod test {
             "the deleted node must be gone from the operating point"
         );
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             app_state
@@ -1079,7 +1081,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(delete_node)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1088,13 +1090,17 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        let deleted: MutationResult<DeleteNodeResponse> = test::read_body_json(resp).await;
+        let delta = deleted.delta.expect("delete_node must return a delta");
         assert!(
             !app_state.document.lock().is_amplifier_node(lens_id),
             "the deleted node must be gone from the candidate set"
         );
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(
             app_state.document.lock().is_amplifier_node(lens_id),
@@ -1108,7 +1114,6 @@ mod test {
     /// restored.
     #[actix_web::test]
     async fn test_undo_delete_group_node_restores_external_connection() {
-        use crate::document::undo_document;
         use opossum_core::{meter, nodes::NodeGroup, types::api_types::ConvertToGroupRequest};
 
         let app_state = Data::new(AppState::default());
@@ -1133,7 +1138,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(crate::operations::post_convert_nodes_to_group)
                 .service(delete_node)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1159,6 +1164,8 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        let deleted: MutationResult<DeleteNodeResponse> = test::read_body_json(resp).await;
+        let delta = deleted.delta.expect("delete_node must return a delta");
         assert!(
             app_state
                 .document
@@ -1169,8 +1176,10 @@ mod test {
             "group node must be gone after delete"
         );
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(
             resp.status(),
             StatusCode::OK,
@@ -1240,7 +1249,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(delete_node)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1249,7 +1258,9 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let response: DeleteNodeResponse = test::read_body_json(resp).await;
+        let response: MutationResult<DeleteNodeResponse> = test::read_body_json(resp).await;
+        let delta = response.delta.expect("delete_node must return a delta");
+        let response = response.data;
         assert!(
             response
                 .disconnected_connections
@@ -1280,8 +1291,10 @@ mod test {
             );
         }
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK, "undo must not error");
 
         let document = app_state.document.lock();
@@ -1343,7 +1356,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(delete_nodes)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1353,22 +1366,21 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let response: DeleteNodeResponse = test::read_body_json(resp).await;
+        let response: MutationResult<DeleteNodeResponse> = test::read_body_json(resp).await;
+        let delta = response.delta.expect("delete_nodes must return a delta");
+        let response = response.data;
         assert!(
             response.deleted_nodes.contains(&node_b) && response.deleted_nodes.contains(&node_c),
             "both nodes must be reported deleted, got {:?}",
             response.deleted_nodes
         );
-        assert_eq!(
-            app_state.undo_stack.lock().len(),
-            1,
-            "deleting a multi-node selection must be a single undo step, not one per node"
-        );
 
         // One undo restores both nodes and the connection between them.
-        let req = test::TestRequest::post().uri("/undo").to_request();
         assert_eq!(
-            app.call(req).await.unwrap().status(),
+            app.call(apply_delta_request(delta, DeltaDirection::Undo))
+                .await
+                .unwrap()
+                .status(),
             StatusCode::OK,
             "a single undo must restore the whole selection"
         );
@@ -1414,7 +1426,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(delete_nodes)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1424,7 +1436,9 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let response: DeleteNodeResponse = test::read_body_json(resp).await;
+        let response: MutationResult<DeleteNodeResponse> = test::read_body_json(resp).await;
+        let delta = response.delta.expect("delete_nodes must return a delta");
+        let response = response.data;
         assert!(
             response.deleted_nodes.contains(&node_id),
             "the node must be reported deleted, got {:?}",
@@ -1435,16 +1449,13 @@ mod test {
             "the analyzer must be reported deleted, got {:?}",
             response.deleted_analyzers
         );
-        assert_eq!(
-            app_state.undo_stack.lock().len(),
-            1,
-            "deleting a mixed node+analyzer selection must be a single undo step, not one per item"
-        );
 
         // One undo restores both the node and the analyzer.
-        let req = test::TestRequest::post().uri("/undo").to_request();
         assert_eq!(
-            app.call(req).await.unwrap().status(),
+            app.call(apply_delta_request(delta, DeltaDirection::Undo))
+                .await
+                .unwrap()
+                .status(),
             StatusCode::OK,
             "a single undo must restore the whole mixed selection"
         );
@@ -1504,7 +1515,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(delete_node)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1513,7 +1524,9 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let response: DeleteNodeResponse = test::read_body_json(resp).await;
+        let response: MutationResult<DeleteNodeResponse> = test::read_body_json(resp).await;
+        let delta = response.delta.expect("delete_node must return a delta");
+        let response = response.data;
 
         // Both cascade levels must be reported (innermost G2 first, then G1).
         assert!(
@@ -1573,9 +1586,11 @@ mod test {
         }
 
         // Undo restores the node, both mapping levels, and the root connection.
-        let req = test::TestRequest::post().uri("/undo").to_request();
         assert_eq!(
-            app.call(req).await.unwrap().status(),
+            app.call(apply_delta_request(delta, DeltaDirection::Undo))
+                .await
+                .unwrap()
+                .status(),
             StatusCode::OK,
             "undo must not error"
         );
@@ -1624,8 +1639,6 @@ mod test {
     /// single `Command::Batch`, so one undo restores both names.
     #[actix_web::test]
     async fn test_rename_with_reference_is_one_undo_step() {
-        use crate::document::undo_document;
-
         let app_state = Data::new(AppState::default());
         let (root_id, node_a, original_name) = {
             let mut document = app_state.document.lock();
@@ -1643,7 +1656,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_reference)
                 .service(patch_node)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1654,12 +1667,10 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::CREATED);
-        let ref_info: NodeInfo = test::read_body_json(resp).await;
-        let ref_id = ref_info.uuid();
+        let ref_info: MutationResult<NodeInfo> = test::read_body_json(resp).await;
+        let ref_id = ref_info.data.uuid();
 
-        // Rename A - this must propagate to the reference and add exactly one undo step (creating the
-        // reference already pushed one, so measure the growth rather than the absolute stack size).
-        let undo_len_before = app_state.undo_stack.lock().len();
+        // Rename A - this must propagate to the reference in a single delta.
         let req = test::TestRequest::patch()
             .uri(&format!("/{node_a}"))
             .set_json(&UpdateNodeRequest {
@@ -1667,10 +1678,10 @@ mod test {
                 ..Default::default()
             })
             .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let rename_delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let rename_delta = rename_delta.expect("rename must return a delta");
 
         let read_name = |id| {
             app_state
@@ -1686,15 +1697,15 @@ mod test {
             "ref (renamed)",
             "the rename must propagate to the reference node"
         );
-        assert_eq!(
-            app_state.undo_stack.lock().len(),
-            undo_len_before + 1,
-            "renaming a node with a reference must add exactly one undo step, not one per node"
-        );
 
         // One undo restores both names.
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(
+            app.call(apply_delta_request(rename_delta, DeltaDirection::Undo))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
         assert_eq!(read_name(node_a), original_name);
         assert_eq!(
             read_name(ref_id),
@@ -1710,8 +1721,6 @@ mod test {
     /// under the same uuid).
     #[actix_web::test]
     async fn test_undo_redo_add_reference_node() {
-        use crate::document::{redo_document, undo_document};
-
         let app_state = Data::new(AppState::default());
         let (root_id, target_id) = {
             let mut document = app_state.document.lock();
@@ -1724,8 +1733,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(post_reference)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1735,8 +1743,9 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::CREATED);
-        let ref_info: NodeInfo = test::read_body_json(resp).await;
-        let ref_uuid = ref_info.uuid();
+        let ref_info: MutationResult<NodeInfo> = test::read_body_json(resp).await;
+        let ref_uuid = ref_info.data.uuid();
+        let delta = ref_info.delta.expect("post_reference must return a delta");
         assert!(
             app_state
                 .document
@@ -1748,9 +1757,12 @@ mod test {
         );
 
         // Undo removes the just-created reference node.
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert!(
             app_state
                 .document
@@ -1762,8 +1774,13 @@ mod test {
         );
 
         // Redo restores it under the same uuid.
-        let req = test::TestRequest::post().uri("/redo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(
             app_state
@@ -1962,7 +1979,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(delete_node)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1970,7 +1987,10 @@ mod test {
         let req = test::TestRequest::delete()
             .uri(&format!("/{target_t}"))
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let deleted: MutationResult<DeleteNodeResponse> = test::read_body_json(resp).await;
+        let delta = deleted.delta.expect("delete_node must return a delta");
         assert!(
             app_state
                 .document
@@ -1982,8 +2002,13 @@ mod test {
         );
 
         // Undo must restore the reference node *and* its own connection.
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(
+            app.call(apply_delta_request(delta, DeltaDirection::Undo))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
 
         let document = app_state.document.lock();
         assert!(
@@ -2013,7 +2038,6 @@ mod test {
     /// node and the injected analyzer mapping.
     #[actix_web::test]
     async fn test_undo_add_source_port_removes_injected_analyzer_mapping() {
-        use crate::document::undo_document;
         use opossum_core::prelude::{AnalyzerType, EnergyConfig};
 
         let app_state = Data::new(AppState::default());
@@ -2034,7 +2058,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(post_children)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -2044,8 +2068,9 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::CREATED);
-        let src_info: NodeInfo = test::read_body_json(resp).await;
-        let src_uuid = src_info.uuid();
+        let src_info: MutationResult<NodeInfo> = test::read_body_json(resp).await;
+        let src_uuid = src_info.data.uuid();
+        let delta = src_info.delta.expect("post_children must return a delta");
 
         assert_ne!(
             *app_state
@@ -2058,8 +2083,10 @@ mod test {
             "adding the source port must have injected a mapping into the analyzer"
         );
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         {
             let document = app_state.document.lock();
@@ -2082,7 +2109,6 @@ mod test {
     /// and the analyzer mapping.
     #[actix_web::test]
     async fn test_undo_delete_source_port_restores_analyzer_mapping() {
-        use crate::document::undo_document;
         use opossum_core::{
             light::lightdata::energy_data_builder::EnergyDataBuilder,
             nodes::create_node_ref,
@@ -2117,7 +2143,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(delete_node)
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -2126,6 +2152,8 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        let deleted: MutationResult<DeleteNodeResponse> = test::read_body_json(resp).await;
+        let delta = deleted.delta.expect("delete_node must return a delta");
         assert_ne!(
             *app_state
                 .document
@@ -2137,8 +2165,10 @@ mod test {
             "deleting the source port must have removed its analyzer mapping"
         );
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK, "undo must not error");
         {
             let document = app_state.document.lock();
@@ -2162,7 +2192,7 @@ mod test {
     /// one source port is visible afterwards.
     #[actix_web::test]
     async fn test_undo_delete_source_port_yields_exactly_one_source() {
-        use crate::{analyzers::get_available_sources, document::undo_document};
+        use crate::analyzers::get_available_sources;
         use opossum_core::{
             prelude::{AnalyzerType, EnergyConfig},
             types::api_types::SourcePortDto,
@@ -2183,7 +2213,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_children)
                 .service(delete_node)
-                .service(undo_document)
+                .service(apply_document_delta)
                 .service(get_available_sources),
         )
         .await;
@@ -2195,8 +2225,8 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::CREATED);
-        let src: NodeInfo = test::read_body_json(resp).await;
-        let src_uuid = src.uuid();
+        let src: MutationResult<NodeInfo> = test::read_body_json(resp).await;
+        let src_uuid = src.data.uuid();
 
         let count_sources = |state: &Data<AppState>| -> usize {
             let document = state.document.lock();
@@ -2217,12 +2247,20 @@ mod test {
         let req = test::TestRequest::delete()
             .uri(&format!("/{src_uuid}"))
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let deleted: MutationResult<DeleteNodeResponse> = test::read_body_json(resp).await;
+        let delta = deleted.delta.expect("delete_node must return a delta");
         assert_eq!(count_sources(&app_state), 0, "zero sources after delete");
 
         // Undo the delete.
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(
+            app.call(apply_delta_request(delta, DeltaDirection::Undo))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
         assert_eq!(count_sources(&app_state), 1, "one source after undo");
 
         // Exactly one source port must be visible - not two.
@@ -2266,11 +2304,8 @@ mod test {
     /// so both refresh the tab the group stands in and the tab of a group holding a reference to it.
     #[actix_web::test]
     async fn test_undo_redo_delete_mapped_node_refreshes_the_graphs_showing_the_groups_ports() {
-        use crate::{
-            document::redo_document,
-            test_helpers::{
-                add_group_holding_reference_to, add_group_with_reference, refreshed_graph_ids,
-            },
+        use crate::test_helpers::{
+            add_group_holding_reference_to, add_group_with_reference, refreshed_graph_ids,
         };
 
         let app_state = Data::new(AppState::default());
@@ -2283,22 +2318,28 @@ mod test {
             App::new()
                 .app_data(app_state)
                 .service(delete_node)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
         let req = test::TestRequest::delete()
             .uri(&format!("/{b}"))
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let deleted: MutationResult<DeleteNodeResponse> = test::read_body_json(resp).await;
+        let mut delta = deleted.delta.expect("delete_node must return a delta");
 
-        for uri in ["/undo", "/redo"] {
-            let req = test::TestRequest::post().uri(uri).to_request();
-            let response: UndoRedoResponse =
-                test::read_body_json(app.call(req).await.unwrap()).await;
+        for direction in [DeltaDirection::Undo, DeltaDirection::Redo] {
+            let response: ApplyDeltaResponse = test::read_body_json(
+                app.call(apply_delta_request(delta, direction))
+                    .await
+                    .unwrap(),
+            )
+            .await;
             let refreshed = refreshed_graph_ids(&response.changes);
-            assert!(refreshed.contains(&root_id), "{uri}: {refreshed:?}");
-            assert!(refreshed.contains(&holder), "{uri}: {refreshed:?}");
+            assert!(refreshed.contains(&root_id), "{direction:?}: {refreshed:?}");
+            assert!(refreshed.contains(&holder), "{direction:?}: {refreshed:?}");
+            delta = response.updated_delta;
         }
     }
 }

@@ -1,4 +1,4 @@
-use opossum_core::{
+use crate::{
     core_optics::node_attr::HasNodeAttr,
     error::{OpmResult, OpossumError},
     nodes::{GraphDelta, NodeGroup},
@@ -7,7 +7,7 @@ use opossum_core::{
 };
 use uuid::Uuid;
 
-use super::graph_lookup::is_reference_target;
+use super::is_reference_target;
 
 type CascadeRemovalResult = (
     Vec<(Uuid, ConnectInfo)>,
@@ -93,7 +93,9 @@ pub fn disconnect_exposed_port_cascades_for_node(
     Ok(cascades)
 }
 
-/// Removes `group_id`'s port mapping for `external_port_name`, cascading outward
+/// Removes `group_id`'s port mapping for `external_port_name`
+///
+/// It recursively removes port mappings outward
 /// through all parent groups until reaching a live connection or an unused chain. The
 /// references to these groups lose the port too, along with what is connected to or
 /// mapped from it there.

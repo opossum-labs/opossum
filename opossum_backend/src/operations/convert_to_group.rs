@@ -5,8 +5,11 @@ use actix_web::{
 use opossum_core::{
     error::{OpmResult, OpossumError},
     nodes::NodeGroup,
+    opm_document::delta::{DocumentDelta, GroupConversion, ReroutedMapping},
     prelude::PortType,
-    types::api_types::{ConnectInfo, ConvertToGroupRequest, ConvertToGroupResponse, ErrorResponse},
+    types::api_types::{
+        ConnectInfo, ConvertToGroupRequest, ConvertToGroupResponse, ErrorResponse, MutationResult,
+    },
 };
 use uuid::Uuid;
 
@@ -16,9 +19,8 @@ use crate::{
     error::BackEndErrorResponse,
     helper_functions::{
         collect_group_connections, collect_node_refs_and_pos, create_new_group_node_info,
-        relocate_nodes_in_document, split_sort_connections,
+        encode_delta, relocate_nodes_in_document, split_sort_connections,
     },
-    undo::{Command, GroupConversion, ReroutedMapping},
 };
 
 /// Reconstructs the pre-existing external mappings that [`post_convert_nodes_to_group`] rerouted through
@@ -100,7 +102,7 @@ fn reconstruct_rerouted_mappings(
         content_type = "application/json"
     ),
     responses(
-        (status = OK, description = "Nodes successfully converted to group; body reports the new group plus any connections rerouted as a side effect and which groups' port maps changed", body = ConvertToGroupResponse),
+        (status = OK, description = "Nodes successfully converted to group; body reports the new group plus any connections rerouted as a side effect and which groups' port maps changed", body = MutationResult<ConvertToGroupResponse>),
         (status = BAD_REQUEST, body = ErrorResponse, description = "UUID not found", content_type="application/json")
     )
 )]
@@ -108,7 +110,7 @@ fn reconstruct_rerouted_mappings(
 pub async fn post_convert_nodes_to_group(
     data: web::Data<AppState>,
     request: web::Json<ConvertToGroupRequest>,
-) -> Result<Json<ConvertToGroupResponse>, BackEndErrorResponse> {
+) -> Result<Json<MutationResult<ConvertToGroupResponse>>, BackEndErrorResponse> {
     // Unpack data from the request body
     let req = request.into_inner();
     let group_id = req.group_id;
@@ -165,7 +167,7 @@ pub async fn post_convert_nodes_to_group(
     port_map_groups_changed.dedup();
 
     let group_ref = document.scenery().node_recursive(new_group_id)?.0;
-    data.push_undo(Command::ExtractGroup(GroupConversion {
+    let doc_delta = DocumentDelta::InsertGroup(Box::new(GroupConversion {
         parent_group_id: group_id,
         group: group_ref,
         member_ids: original_node_ids,
@@ -180,18 +182,22 @@ pub async fn post_convert_nodes_to_group(
         // Refresh every group a reroute touched (not just the parent) on undo/redo of this conversion.
         affected_groups: port_map_groups_changed.clone(),
     }));
+    let encoded = encode_delta(&doc_delta)?;
 
     drop(document);
 
     // Create the nodeinfo struct for the GUI
     let new_group_node_info = create_new_group_node_info(&data, new_group_id, pos)?;
 
-    Ok(Json(ConvertToGroupResponse {
-        new_group: new_group_node_info,
-        new_connections: outcome.preserved.new_connections,
-        removed_connections: outcome.removed_connections,
-        port_map_groups_changed,
-        removed_port_mappings: outcome.preserved.removed_port_mappings,
+    Ok(Json(MutationResult {
+        data: ConvertToGroupResponse {
+            new_group: new_group_node_info,
+            new_connections: outcome.preserved.new_connections,
+            removed_connections: outcome.removed_connections,
+            port_map_groups_changed,
+            removed_port_mappings: outcome.preserved.removed_port_mappings,
+        },
+        delta: Some(encoded),
     }))
 }
 
@@ -203,8 +209,11 @@ mod test {
 
     use super::*;
     use crate::{
-        app_state::AppState,
-        document::{redo_document, undo_document},
+        app_state::AppState, document::apply_document_delta, test_helpers::apply_delta_request,
+    };
+    use opossum_core::{
+        opm_document::delta::DeltaDirection,
+        types::api_types::{ApplyDeltaResponse, MutationResult},
     };
 
     /// Regression test for the bug where converting nodes to a group *deleted* an external reference node
@@ -236,8 +245,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(post_convert_nodes_to_group)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -265,23 +273,29 @@ mod test {
                 nodes_to_convert: vec![node_a, node_b],
             })
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: serde_json::Value = test::read_body_json(resp).await;
+        let delta: opossum_core::types::api_types::EncodedDocumentDelta =
+            serde_json::from_value(body["delta"].clone()).unwrap();
         assert_reference_resolves(&app_state);
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::OK,
-            "undo must not error"
-        );
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "undo must not error");
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert_reference_resolves(&app_state);
 
-        let req = test::TestRequest::post().uri("/redo").to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::OK,
-            "redo must not error"
-        );
+        let resp = app
+            .call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "redo must not error");
         assert_reference_resolves(&app_state);
     }
 
@@ -334,8 +348,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(post_convert_nodes_to_group)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -348,7 +361,11 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let response: ConvertToGroupResponse = test::read_body_json(resp).await;
+        let response: MutationResult<ConvertToGroupResponse> = test::read_body_json(resp).await;
+        let delta = response
+            .delta
+            .expect("convert_to_group must return a delta");
+        let response = response.data;
         let new_group_id = response.new_group.uuid();
 
         assert!(
@@ -395,12 +412,12 @@ mod test {
         };
         assert_routed_through_new_group(&app_state);
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::OK,
-            "undo must not error"
-        );
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "undo must not error");
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         {
             let document = app_state.document.lock();
             assert!(
@@ -430,12 +447,14 @@ mod test {
             );
         }
 
-        let req = test::TestRequest::post().uri("/redo").to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::OK,
-            "redo must not error"
-        );
+        let resp = app
+            .call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "redo must not error");
         assert_routed_through_new_group(&app_state);
     }
 
@@ -496,7 +515,8 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let response: ConvertToGroupResponse = test::read_body_json(resp).await;
+        let response: MutationResult<ConvertToGroupResponse> = test::read_body_json(resp).await;
+        let response = response.data;
         let new_group_id = response.new_group.uuid();
 
         let document = app_state.document.lock();
@@ -580,8 +600,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(post_convert_nodes_to_group)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -597,7 +616,8 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let response: ConvertToGroupResponse = test::read_body_json(resp).await;
+        let response: MutationResult<ConvertToGroupResponse> = test::read_body_json(resp).await;
+        let response = response.data;
         let q_id = response.new_group.uuid();
 
         let q_inner_name = {
@@ -625,7 +645,11 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let response: ConvertToGroupResponse = test::read_body_json(resp).await;
+        let response: MutationResult<ConvertToGroupResponse> = test::read_body_json(resp).await;
+        let second_delta = response
+            .delta
+            .expect("second convert_to_group must return a delta");
+        let response = response.data;
         let r_id = response.new_group.uuid();
 
         assert!(
@@ -695,12 +719,12 @@ mod test {
         };
         assert_routed_through_r(&app_state);
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::OK,
-            "undo must not error"
-        );
+        let resp = app
+            .call(apply_delta_request(second_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "undo must not error");
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         {
             let document = app_state.document.lock();
             assert!(
@@ -744,12 +768,14 @@ mod test {
             );
         }
 
-        let req = test::TestRequest::post().uri("/redo").to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::OK,
-            "redo must not error"
-        );
+        let resp = app
+            .call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "redo must not error");
         assert_routed_through_r(&app_state);
     }
 

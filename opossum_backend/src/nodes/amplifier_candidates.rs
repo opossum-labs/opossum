@@ -3,14 +3,14 @@
 //! Candidacy here does not depend on any [`PumpScenario`]; a node's actual gain model in one
 //! operating point is configured separately, per scenario, in `crate::pump_scenarios`.
 use actix_web::{HttpResponse, get, put, web};
-use opossum_core::{gain::PumpScenario, types::api_types::ErrorResponse};
+use opossum_core::{
+    gain::PumpScenario,
+    opm_document::delta::DocumentDelta,
+    types::api_types::{EncodedDocumentDelta, ErrorResponse},
+};
 use uuid::Uuid;
 
-use crate::{
-    app_state::AppState,
-    error::BackEndErrorResponse,
-    undo::{Command, PatchAmplifierNodes, PatchPumpScenario},
-};
+use crate::{app_state::AppState, error::BackEndErrorResponse, helper_functions::encode_delta};
 
 /// Get the whole document's amplifier-candidate set
 ///
@@ -45,7 +45,7 @@ pub async fn get_amplifier_candidates(data: web::Data<AppState>) -> HttpResponse
     params(("uuid" = Uuid, Path, description = "UUID of the optical node")),
     request_body(content = bool, description = "whether the node is an amplifier candidate from now on", content_type = "application/json", example = "true"),
     responses(
-        (status = NO_CONTENT, description = "Candidacy updated"),
+        (status = OK, description = "Candidacy updated", body = Option<EncodedDocumentDelta>),
         (status = BAD_REQUEST, body = ErrorResponse, description = "UUID not found", content_type = "application/json")
     )
 )]
@@ -72,45 +72,46 @@ pub async fn put_node_is_amplifier(
 
     document.set_is_amplifier_node(uuid, is_amplifier);
 
-    let mut inverse = vec![Command::PatchAmplifierNodes(PatchAmplifierNodes {
-        old: document.amplifier_nodes().clone(),
-        new: candidates_before,
-    })];
+    let mut deltas = vec![DocumentDelta::PatchAmplifierNodes {
+        old: candidates_before,
+        new: document.amplifier_nodes().clone(),
+    }];
     for (scenario_id, old_scenario) in scenarios_before {
         let Some(new_scenario) = document.pump_scenario(scenario_id) else {
             continue;
         };
         if *new_scenario != old_scenario {
-            inverse.push(Command::PatchPumpScenario(PatchPumpScenario {
+            deltas.push(DocumentDelta::PatchPumpScenario {
                 id: scenario_id,
-                old: new_scenario.clone(),
-                new: old_scenario,
-            }));
+                old: old_scenario,
+                new: new_scenario.clone(),
+            });
         }
     }
     drop(document);
 
-    data.push_undo(
-        Command::from_vec(inverse)
-            .expect("at least the PatchAmplifierNodes entry is always present"),
-    );
-    Ok(HttpResponse::NoContent().finish())
+    let doc_delta = DocumentDelta::from_vec(deltas)
+        .expect("at least the PatchAmplifierNodes entry is always present");
+    let encoded = encode_delta(&doc_delta)?;
+    Ok(HttpResponse::Ok().json(Some(encoded)))
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{app_state::AppState, document::undo_document};
+    use crate::{
+        app_state::AppState, document::apply_document_delta, test_helpers::apply_delta_request,
+    };
     use actix_web::{App, dev::Service, http::StatusCode, test, web::Data};
     use opossum_core::{
         gain::{ConstGain, GainModel},
         nodes::Lens,
-        types::api_types::UndoRedoResponse,
+        opm_document::delta::DeltaDirection,
+        types::api_types::{ApplyDeltaResponse, EncodedDocumentDelta},
     };
 
     /// Mounts the amplifier-candidate endpoints directly (they sit at the scope root of
-    /// `/api/nodes` in production) and `undo_document` under `/undo`, mirroring the pattern
-    /// `pump_scenarios.rs`'s tests use.
+    /// `/api/nodes` in production) and `apply_document_delta` under `/delta`.
     macro_rules! test_app {
         ($app_state:expr) => {
             test::init_service(
@@ -118,7 +119,7 @@ mod test {
                     .app_data($app_state.clone())
                     .service(get_amplifier_candidates)
                     .service(put_node_is_amplifier)
-                    .service(undo_document),
+                    .service(apply_document_delta),
             )
             .await
         };
@@ -138,7 +139,9 @@ mod test {
             .set_json(true)
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("put_node_is_amplifier should return a delta");
         assert!(app_state.document.lock().is_amplifier_node(node_id));
 
         let req = test::TestRequest::get()
@@ -148,8 +151,10 @@ mod test {
         let candidates: Vec<Uuid> = test::read_body_json(resp).await;
         assert_eq!(candidates, vec![node_id]);
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(!app_state.document.lock().is_amplifier_node(node_id));
     }
@@ -194,7 +199,9 @@ mod test {
             .set_json(false)
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("unmarking must return a delta");
         {
             let document = app_state.document.lock();
             assert!(!document.is_amplifier_node(node_id));
@@ -207,10 +214,12 @@ mod test {
             }
         }
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        let resp = app.call(req).await.unwrap();
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let body: UndoRedoResponse = test::read_body_json(resp).await;
+        let body: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert!(
             body.changes.iter().any(|c| matches!(
                 c,
@@ -251,7 +260,7 @@ mod test {
             .set_json(true)
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             app_state
                 .document

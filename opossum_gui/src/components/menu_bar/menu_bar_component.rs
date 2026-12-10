@@ -159,12 +159,12 @@ pub fn MenuBar(
                         ul { class: "dropdown-menu",
                             MenuListItemShortCut {
                                 short_cut_action: ShortCutAction::Undo,
-                                disabled: !crate::UNDO_REDO_STATUS().0,
+                                disabled: !crate::UNDO_HISTORY.read().can_undo(),
                                 on_click: move |_| on_menu_action.call(AppCommand::Undo),
                             }
                             MenuListItemShortCut {
                                 short_cut_action: ShortCutAction::Redo,
-                                disabled: !crate::UNDO_REDO_STATUS().1,
+                                disabled: !crate::UNDO_HISTORY.read().can_redo(),
                                 on_click: move |_| on_menu_action.call(AppCommand::Redo),
                             }
                         }

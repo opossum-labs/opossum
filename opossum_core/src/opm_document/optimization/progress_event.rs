@@ -1,4 +1,4 @@
-use crate::opm_document::optimization::ParameterAddress;
+use crate::{opm_document::optimization::ParameterAddress, types::api_types::EncodedDocumentDelta};
 use serde::{Deserialize, Serialize};
 
 /// Structure for transmitting optimization progress events (through backend API).
@@ -23,6 +23,9 @@ pub enum OptimizationProgressEvent {
         final_cost: f64,
         /// Optimized parameter values applied to the document.
         optimized_parameters: Vec<(ParameterAddress, f64)>,
+        /// Encoded delta for the client's undo history, if parameters were updated.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        delta: Option<EncodedDocumentDelta>,
     },
     /// The optimization was aborted.
     Aborted {
@@ -30,6 +33,9 @@ pub enum OptimizationProgressEvent {
         last_cost: f64,
         /// Best set of parameters achieved so far.
         best_parameters: Vec<(ParameterAddress, f64)>,
+        /// Encoded delta for the client's undo history, if partial best parameters were applied.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        delta: Option<EncodedDocumentDelta>,
     },
     /// The optimization produced an error.
     Failed {
