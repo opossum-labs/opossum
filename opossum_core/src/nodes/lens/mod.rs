@@ -279,17 +279,19 @@ mod test {
             raytrace::AnalysisRayTrace,
         },
         apertures::{CircleShape, OpticShape},
+        coatings::CoatingType,
         core_optics::{NodeAttrExt, node_attr::NodePositioning},
         distributions::position::Hexapolar,
+        geometry::Extruded,
         joule,
-        light::{LightData, LightResult, Rays},
+        light::{LightData, LightResult, Rays, spectrum_helper::create_he_ne_spec},
         material::RefrIndexConst,
         millimeter, nanometer,
         nodes::test_helper::helper::*,
         properties::{Proptype, proptype::AssetRef},
         utils::geom_transformation::Isometry,
     };
-    use approx::assert_relative_eq;
+    use approx::{assert_abs_diff_eq, assert_relative_eq};
     use nalgebra::Vector3;
     use num_traits::Zero;
 
@@ -539,6 +541,34 @@ mod test {
     #[test]
     fn analyze_empty() -> OpmResult<()> {
         test_analyze_empty::<Lens>()
+    }
+    #[test]
+    fn energy_analysis_transmits_by_coatings() -> OpmResult<()> {
+        test_energy_analysis_transmits_by_coatings::<Lens>()
+    }
+    /// An energy analysis loses at each surface of an uncoated lens the Fresnel reflection at
+    /// normal incidence: 4 % each for glass of index 1.5 in vacuum, so 96 % of 96 % pass.
+    #[test]
+    fn energy_analysis_loses_the_fresnel_reflections_of_an_uncoated_lens() -> OpmResult<()> {
+        let mut lens = Lens::new(
+            "uncoated",
+            millimeter!(f64::INFINITY),
+            millimeter!(f64::NEG_INFINITY),
+            millimeter!(10.0),
+            RefrIndexConst::new(1.5)?,
+        )?;
+        lens.set_coating(Extruded::FRONT, &CoatingType::Fresnel)?;
+        lens.set_coating(Extruded::REAR, &CoatingType::Fresnel)?;
+        let output = AnalysisEnergy::analyze(
+            &mut lens,
+            LightResult::from([("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?))]),
+            &EnergyConfig::default(),
+        )?;
+        let Some(LightData::Energy(spectrum)) = output.get("output_1") else {
+            panic!("expected an energy spectrum at the output port");
+        };
+        assert_abs_diff_eq!(spectrum.total_energy(), 0.96 * 0.96, epsilon = 1e-12);
+        Ok(())
     }
     #[test]
     fn analyze_wrong_port() -> OpmResult<()> {

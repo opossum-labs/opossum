@@ -1,96 +1,122 @@
 # Analyzers
 
-An analyzer is a module that "orchestrates" an optics simulation. An analyzer defines how the model will be treated. There are basically two types of analyzers: Sequential and Non-Sequential. A sequential analyzer traverses the graph in a defined manner and triggers the corresponding calculation defined inside the nodes. In contrast, the non-sequential analyzer does not actually make use of the graph structure (i.e. the relations between the nodes) but only uses the nodes and their corresponding attributes such as 3D coordinates or mechanical model data.
+An analyzer runs one kind of analysis on the model. It follows the edges of the graph from the
+source ports on, hands each node the light arriving at its inputs and passes on what the node sends
+out (see [Modeling optical systems](../concepts/optical_graph.md) and
+[What is measured?](../concepts/measuring.md)). There are three analyzers: **Energy**,
+**Ray tracing** and **Ghost focus**. A model may hold several, of the same kind or of different kinds.
 
-**Note**: The use of different analyzers might lead to "contradicting" models. For example, one can model a free-space propagation node between two other elements (e.g. two lenses). It can thus define a given geometric length as an attribute. On the other hand, the two lenses might have 3D coordinates with a different distance to each other than defined in the propagation node. In this case, the sequential analysis would simulate another model situation as the non-sequential analyzer...
+## Common to every analyzer
 
-## Sequential Analyzers
+`Analyzer Name`
+: An optional name, to tell several analyzers apart on the canvas and in the reports. Without one,
+  the canvas shows the analyzer's type.
 
-A sequential analyzer uses the node relations defined by the edges of the model graph. It would traverse the graph starting from one or more sources to one or more sink nodes. While traversing, it calls the respective analysis functions of each node. The input data is taken from previously calculated light information stored in the input edges of a node. The node's analysis result will be stored on the output edges.
+`Pump Scenarios`
+: The operating points the analyzer runs the model in (see [Pump scenarios](pump_scenarios.md)). It
+  produces one report per scenario; with none, it runs once on the passive model. A scenario the
+  model does not hold stops the analysis before anything is computed.
 
-The analyzer type also determines the type of data "flowing" between the nodes. For the energy analyzer, the data mainly consists of a light spectrum, while the ray tracing analyzer uses bundles of geometric rays. These rays contain information such as position, direction, wavelength, and other ray properties. Furthermore, each analyzer can have a specific set of configuration parameters that influence the respective analysis algorithm.
+`Sources Definitions`
+: The light the analyzer sends in at each source port, one entry per source port, named after it
+  (see [Describing light](../concepts/describing_light.md)). A source port the analyzer defines no
+  light for sends out none, and the log says so.
 
-The analyzer is also used to configure the properties of source ports.
+Before a ray tracing or a ghost focus analysis, the model is placed along its optical axis (see
+[Positioning](positioning.md)). This placement belongs to the model: the light and the
+`Ambient Material` of an analyzer play no part in it, and it always loses a ray that misses a
+surface.
 
-Depending on the selected analyzer type, different source port configuration options are available.
+## Energy
 
-Each analyzer can be assigned a user-defined **name** in the GUI. This is particularly useful when
-a model contains multiple analyzers of the same type (e.g. two Energy analyzers with different source
-configurations): the name makes them easy to tell apart on the canvas and in reports. If no name is
-set, the analyzer's type label ("Energy", "Ray Tracing", …) is used as a fallback.
+The energy analysis passes a spectrum, the energy per wavelength, from node to node. It knows no
+positions, directions or angles, so it is fast, but tells only how much light of which wavelength
+arrives where:
 
-Besides its own configuration, an analyzer carries a list of the [pump scenarios](pump_scenarios.md)
-it is run in — the operating points at which the model's amplifying components are driven. It
-produces one report per listed scenario; an empty list means a single run on the passive model.
+- A filter attenuates the spectrum, and a beam splitter divides it between its outputs by its
+  coating.
+- A mirror, a parabolic mirror or a grating passes on the share its coating reflects, wavelength by
+  wavelength at normal incidence.
+- A lens, a cylindric lens or a wedge loses at each face what its coating reflects, at normal
+  incidence between the ambient medium and its material, and a gain model of the operating point
+  amplifies the spectrum in between. The absorption of the material is not applied.
+- Every other node passes the spectrum on unchanged. No `optic shape` cuts the light.
+- A model with a [bored mirror](nodes/bored_mirror.md) or with a small signal gain is refused, since
+  both need to know where the light runs.
 
-The following analyzers are implemented:
+The energy analysis has no settings besides those common to every analyzer. Its source definition:
 
-- Energy Analysis
+`Energy Type`
+: `Laser lines`: one or more lines, each with a `Wavelength` and an `Energy` (`Add laser line`), and
+  the spectral `Resolution` of the spectrum built from them. `From file`: a spectrum read from a file.
+  A new analyzer starts with a single line of 1 J at the `Default Wavelength` of the
+  [Application Settings](configuration.md#physics--model-settings).
 
-    This is the simplest analyzer. It just calculates the energy spectrum while passing through the optical system. Filter
-    nodes attenuate the spectrum while beam splitter nodes divide the energy spectrum in two arms according to the splitting
-    config. On the other hand, many other nodes such as lenses or gratings do not influence the data during the pass. Hence,
-    this analyzer gives you rather limited information about an optical system. The advantage on the other side is that this
-    analyzer is really fast. The energy analyzer has no further configuration parameters.
+## Ray tracing
 
-    The analyzer is also used to configure the properties of source ports. For the energy analyzer, the source port
-    configuration provides the `Energy type`, `Wavelength`, `Energy`, and `Resolution` options.
+The ray tracing analysis passes bundles of rays from node to node, each ray with a position, a
+direction, a wavelength and an energy. Each node acts on the rays as its own page describes. Where
+light is lost on the way, the log names the node.
 
-    The `Energy type` provides two options: `Laser lines` and `From file`. 
-    The default energy value is 1 Joule, and the default wavelength is 1.054 µm.
+`Minimum ray energy`
+: Rays whose energy falls below this value are dropped, 1 pJ by default. It must not be negative.
 
-- Ray Tracing Analysis
+`Missed-Surface Strategy`
+: What happens to a ray that misses a surface, including one that reaches it outside the
+  `optic shape` of its component (see [Optic shape](nodes.md#optic-shape)): `Stop`, the default,
+  loses it; `Ignore` lets it pass unchanged.
 
-    The ray tracing analyzer uses bundles of geometric rays. These rays contain information such as position, direction,
-    wavelength, and other ray properties.
+`Ambient Material`
+: The medium the rays travel through between the components, vacuum by default. It moves nothing:
+  the setup stays where it was placed, so a different medium shows what the same setup does in it.
 
-    Compared to the energy analyzer, the ray tracing analyzer provides more detailed information about the geometrical
-    behavior of light propagation through the optical system, since individual rays are tracked during the analysis.
+Its source definition sets the `Rays Type` — `Collimated`, `Point` or `Image` — and the position,
+energy and spectral distribution of the rays (see [Source distributions](source_distributions.md)).
+A new analyzer gives every source a collimated beam with a single laser line at the
+`Default Wavelength` of the [Application Settings](configuration.md#physics--model-settings).
 
-    The ray tracing analyzer provides configuration parameters including the minimum ray energy and the missed surface
-    strategy. The missed surface strategy defines how rays are handled that miss a surface, including rays that reach it outside the `optic shape` of its component. The available options are `Stop`,
-    the default, which loses such rays, and `Ignore`, which lets them pass unchanged (see
-    [Optic shape](nodes.md#optic-shape)). The alignment run that places the
-    components always uses `Stop`.
+## Ghost focus
 
-    The analyzer is also used to configure the properties of source ports. For the ray tracing analyzer, the source port
-    configuration provides options for the `Ray type`, `Position distribution`, `Energy distribution`, and
-    `Spectral distribution`. The available ray types are `Collimated`, `Point`, and `Image`.
+The ghost focus analysis follows the light that the surfaces reflect where it should not go (see
+[What is measured?](../concepts/measuring.md#ghost-focus-measures-every-surface)). It is a repeated
+ray trace: the first pass runs forward like an ordinary one, the light the surfaces reflect runs
+back, the light reflected once more runs forward again, and so on, up to `Max Bounces` reflections.
 
+- A ray that misses a surface, also outside its `optic shape`, always passes it unchanged.
+- A reflection without energy, such as that of an ideal antireflective coating, is not followed.
+- A ghost runs back the way its light came. A component that the light passes twice, once more
+  through a [reference](nodes/reference_node.md), keeps the ghosts of both passages apart: each runs
+  back along its own way.
 
-- Ghost Focus Analysis
+`Max Bounces`
+: The largest number of reflections followed, 1 by default. With 0, only the main beam is traced,
+  which still checks its fluence on every surface.
 
-    The ghost focus analyzer can be seen as an extended ray tracing analyzer. In fact, the ghost focus analyzer with the `Max bounces`
-    parameter set to zero is the basic ray tracing analysis presented above. A ray that misses a surface, e.g. outside the
-    `optic shape` of its component, always passes it unchanged, as with the `Ignore` strategy of the ray tracing analyzer.
+`Fluence Estimator`
+: How the fluence on the surfaces is reconstructed: `Voronoi`, the default, `KDE` or `Binning` (see
+  [Fluence estimators](fluence_estimators.md)). A fluence detector keeps its own `fluence estimator`.
 
-    The ghost focus analyzer is particularly important for the analysis of high-energy laser systems. In practical optical systems,
-    optical surfaces are not ideal and can generate unintended reflections. Although these reflections may represent only a small
-    fraction of the incident energy, they can become significant in systems operating with pulse energies in the kilojoule (kJ)
-    range. For example, a reflection of only 1% corresponds to several joules of optical energy, which can affect other optical
-    components and the overall optical system.
+`Ambient Material`
+: As for ray tracing.
 
-    The ghost focus analyzer provides the `Max bounces` configuration parameter. The `Max bounces` parameter specifies the maximum
-    number of reflections that are considered during the analysis. A value of 1 considers rays that undergo a single reflection.
-    A value of 2 considers rays that undergo two reflections, for example, one reflection at one optical surface followed by a
-    second reflection at another optical surface. Likewise, values of 3 or 4 consider rays that undergo three or four reflections,
-    respectively. Higher values therefore include additional reflection paths that may occur within the optical system. This is
-    particularly important for high-energy laser systems, where even a small reflected fraction of the laser energy can correspond
-    to several joules and may affect optical components and the overall system.If the `Max bounces` parameter is set to zero, no reflections are considered. However, this mode can still be useful because it allows analyzing the fluence of the primary beam (the main laser beam) on all optical surfaces and, for example, ensures that they all remain within safe limits.
+Its source definition is the same as for ray tracing.
 
+### Critical fluences
 
-    The report shows the paths of the rays in a global ray propagation plot, colored by the number of reflections, and for each critical
-    fluence the paths that lead to it. These plots show the setup from above, projected onto the xz plane. A reflection without energy,
-    such as that of an ideal antireflective coating, is not followed and does not show in the plots. Each critical fluence also names its
-    origin: the source and every reflection on the way, e.g. `source 'laser', bounce 1 at node 'lens'`. A component inside a group is
-    named by its path through the groups, e.g. `Amps / Amp 3 / disk A`, both in the title of a critical fluence and in its origin, so
-    components of the same name in different groups are told apart.
+On every surface with a finite LIDT (see [Surfaces](nodes.md#surfaces)), the analysis computes the
+fluence of each bundle of rays as the light arrives — the main beam and every ghost on its own — and
+reports each place where the peak of that fluence exceeds the LIDT as a *critical fluence*. A mirror
+or a grating is judged by the light it receives, whatever share of it its coating reflects.
 
-    A ghost runs back the way its light came. A component that light passes twice, once more through a [reference](nodes/reference_node.md),
-    keeps the ghosts of both passages apart: each runs back along its own way.
+### Report
 
-    Additionally, it provides a `Fluence Estimator` option, which allows selecting the fluence estimator used for the analysis.
-    With `Voronoi`, the default, the maps on the surfaces follow the ray tubes the source spans (see
-    [Voronoi: fluence from ray tubes](../concepts/fluence.md#voronoi-fluence-from-ray-tubes)). A fluence detector keeps its own
-    `fluence estimator`. For further details on the available fluence estimators and their differences, see the
-    [Fluence Estimators](../concepts/fluence.md) section.
+The report shows the paths of all rays in a ray propagation plot of its own, seen from above (the x-z
+plane), with one series per number of reflections. For each critical fluence it gives:
+
+- a title counting the critical fluences and naming the surface and the node, e.g. *1st critical
+  fluence on surface 'front surface' of node 'lens'*; a component inside a group is named by its path through the groups, e.g.
+  `Amps / Amp 3 / disk A`, so that components of the same name in different groups are told apart;
+- the peak fluence together with the LIDT of the surface;
+- its origin: the source and every reflection on the way, e.g.
+  `source 'laser', bounce 1 at node 'Amp 3 / disk A'`;
+- a plot of the paths that lead to it.

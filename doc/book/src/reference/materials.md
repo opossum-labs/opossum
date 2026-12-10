@@ -2,7 +2,7 @@
 
 A material describes what an optical component is made of. It bundles an **asset header** (UUID, version number, name, optional manufacturer, and description) with a set of **optical properties** — a refractive index model and an absorption model — as well as optional thermal and mechanical data. Materials are stored independently of any node so the same definition can be reused across components and models. A component that encloses a volume (a lens, a wedge, or a cylindric lens) refers to a material for both its refraction and, when defined, its absorption.
 
-For details on catalog management, Git synchronization, and conflict resolution workflows, see [Material Catalogue & Asset Management](../concepts/material_catalogue.md). For the physical background on how absorption combines with gain, see [Absorption](../concepts/absorption.md).
+For details on catalog management, Git synchronization, and conflict resolution workflows, see [Material Catalog & Asset Management](./material_catalogue.md). Why materials are kept in catalogs is explained in [Materials](../concepts/materials.md). How absorption acts along a ray is explained in [Absorption](../concepts/absorption.md), how it combines with gain in [Amplification → Absorption and gain together](../concepts/amplification.md#absorption-and-gain-together).
 
 ## Catalog Storage, Identity, and Versioning
 

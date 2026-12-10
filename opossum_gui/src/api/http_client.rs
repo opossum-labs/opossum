@@ -152,11 +152,10 @@ impl HTTPClient {
 
     /// Turns the raw result of a request expecting an empty `204` body into `Result<(), String>`.
     ///
-    /// Shared by [`Self::put_receive_no_content`] and [`Self::post_receive_no_content`], both of
-    /// which used to treat *any* response that merely arrived (including a `4xx`/`5xx`) as success -
-    /// silently swallowing server-side rejections such as a validation error. This checks the status
-    /// the same way [`Self::delete_no_content`] already does, and additionally surfaces the server's
-    /// [`ErrorResponse`] message when the body carries one.
+    /// Used by [`Self::post_receive_no_content`] to treat *any* response that merely arrived 
+    /// (including a `4xx`/`5xx`) as success - silently swallowing server-side rejections such as a 
+    /// validation error. This checks the status the same way [`Self::delete_no_content`] already does,
+    /// and additionally surfaces the server's [`ErrorResponse`] message when the body carries one.
     async fn no_content_result(
         res: reqwest::Result<Response>,
         route: &str,

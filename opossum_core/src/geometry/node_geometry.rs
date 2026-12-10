@@ -15,7 +15,7 @@
 
 use nalgebra::{Point3, Vector3};
 use num_traits::Zero;
-use uom::si::f64::{Angle, Length};
+use uom::si::f64::{Angle, Energy, Length};
 
 use uuid::Uuid;
 
@@ -23,7 +23,9 @@ use crate::{
     analyzers::propagation_strategy::{MissedSurfaceStrategy, PropagationStrategy},
     apertures::Outline,
     coatings::Coating,
-    core_optics::{optic_surface::OpticSurface, surface_effect::SurfaceEffect},
+    core_optics::{
+        hit_map::rays_hit_map::HitPoint, optic_surface::OpticSurface, surface_effect::SurfaceEffect,
+    },
     error::{OpmResult, OpossumError},
     geometry::{
         Assembly, Extruded, Face, FaceIndex, ParametricSolid, Rim, Side, SurfaceShape, body::Body,
@@ -530,6 +532,20 @@ impl SurfaceHit {
     #[must_use]
     pub const fn recorded(&self) -> bool {
         self.recorded
+    }
+    /// Return the point the surface records for light of the given energy arriving at this hit,
+    /// or `None` if the hit is not recorded (see [`SurfaceHit::recorded`]).
+    ///
+    /// A surface acting on a ray hands it to its hit map, from which the fluence of the arriving
+    /// light is estimated.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the energy is negative or not finite.
+    pub fn recorded_hit_point(&self, energy: Energy) -> OpmResult<Option<HitPoint>> {
+        self.recorded
+            .then(|| HitPoint::new(self.local_point, energy))
+            .transpose()
     }
     /// Return whether the given effect acts at this hit: on the material, or in a bore if the
     /// effect acts there as well (see [`SurfaceEffect::acts_in_bores`]).

@@ -12,15 +12,15 @@ publish = true
 build = "build.rs"
 readme = "README.md"
 
-[package.metadata.wix]
-upgrade-guid = "6A79F3B1-0417-472C-8C99-F1ADB17DE27D"
-path-guid = "56710F06-5772-4D76-BA9F-83122E49A2C3"
-license = false
-eula = false
-timestamp = "Versign"
-product-icon = "opossum/logo/Logo_square.ico"
-banner = "opossum/logo/Logo_InstallBanner.png"
-dialog = "opossum/logo/Logo_InstallDialog.png"
+# [package.metadata.wix]
+# upgrade-guid = "6A79F3B1-0417-472C-8C99-F1ADB17DE27D"
+# path-guid = "56710F06-5772-4D76-BA9F-83122E49A2C3"
+# license = false
+# eula = false
+# timestamp = "Versign"
+# product-icon = "opossum/logo/Logo_square.ico"
+# banner = "opossum/logo/Logo_InstallBanner.png"
+# dialog = "opossum/logo/Logo_InstallDialog.png"
 
 # [lib]
 # crate-type = ["cdylib", "rlib"] # Necessary for WASM build
@@ -52,7 +52,6 @@ rayon = "1"
 spade = "2"
 earcutr = "0.5"
 num-traits = "0.2"
-# mutants = "0.0.4"
 inventory = "0.3"
 indexmap = { version = "2", features = ["serde"] }
 serde_json = "1.0"
@@ -68,14 +67,6 @@ testing_logger = "0.1"
 criterion = { version = "0.8.0", features = ["html_reports"] }
 tempfile.workspace = true
 trybuild = "1.0"
-
-[[example]]
-name = "hhts"
-path = "examples/hhts/hhts.rs"
-
-[[example]]
-name = "grating_examples"
-path = "examples/grating_examples/grating_examples.rs"
 
 [[bench]]
 name = "fluence_estimator"

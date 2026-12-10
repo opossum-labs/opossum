@@ -5,7 +5,7 @@ Thank you to everyone who has contributed to the Open-source Optics Simulation S
 This project thrives on the dedication of its community, whether through writing core simulation code, designing the GUI, improving documentation, or reporting bugs.
 
 Funding for the contributions below is attributed per project on the handbook's
-[Funding & Acknowledgments](doc/book/src/concepts/background/funding.md) page;
+[Funding & Acknowledgments](doc/book/src/start/funding.md) page;
 machine-readable author metadata (with ORCID) lives in [`CITATION.cff`](CITATION.cff).
 
 ## Core Authors & Maintainers

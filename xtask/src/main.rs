@@ -8,19 +8,20 @@ use xshell::{Shell, cmd};
 
 /// List of all example targets defined in `opossum_core`
 const EXAMPLES: &[&str] = &[
-    "workshop_00_kepler_paraxial",
-    "workshop_01_kepler_real_lenses",
-    "workshop_02_kepler_chromatism",
-    "workshop_03_kepler_wavefront",
-    "workshop_04_kepler_imaging_point",
-    "workshop_06_geometry_mirrors",
-    "workshop_07_geometry_shifted_lens",
-    "workshop_08_reference_node",
-    "workshop_09_phelix",
-    "workshop_10_multi_path",
-    "workshop_11_ghostfocus",
-    "amplifier_const_gain_chain",
-    "amplifier_gaussian_pump_fluence",
+    "tutorial_00_kepler_paraxial",
+    "tutorial_01_kepler_real_lenses",
+    "tutorial_02_kepler_chromatism",
+    "tutorial_03_kepler_wavefront",
+    "tutorial_04_kepler_imaging_point",
+    "tutorial_05_geometry_mirrors",
+    "tutorial_06_geometry_shifted_lens",
+    "tutorial_07_reference_node",
+    "tutorial_08_phelix_laser",
+    "tutorial_09_multi_path",
+    "tutorial_10_ghostfocus",
+    "tutorial_11_amplifier_const_gain",
+    "tutorial_12_amplifier_gaussian_pump_fluence",
+    "tutorial_13_position_distributions",
 ];
 
 #[derive(Parser)]
@@ -46,6 +47,8 @@ enum Commands {
         #[arg(short, long)]
         output_dir: Option<PathBuf>,
     },
+    /// Regenerate `.opm` test fixtures in `opossum_core/files_for_testing/opm`
+    Fixtures,
 }
 
 fn main() -> Result<(), anyhow::Error> {
@@ -63,6 +66,7 @@ fn main() -> Result<(), anyhow::Error> {
             };
             task_examples(&target_dir)?;
         }
+        Commands::Fixtures => task_fixtures()?,
     }
     Ok(())
 }
@@ -115,6 +119,23 @@ fn task_examples(output_dir: &Path) -> Result<(), anyhow::Error> {
         "\n✨ Examples generation completed in '{}'",
         output_dir.display()
     );
+    Ok(())
+}
+
+/// Standalone task to regenerate `.opm` test fixtures in `opossum_core`
+fn task_fixtures() -> Result<(), anyhow::Error> {
+    let sh = Shell::new()?;
+    let root = project_root()?;
+    let _dir_guard = sh.push_dir(&root);
+
+    println!("\n🧪 Regenerating OPM test fixtures...");
+    cmd!(
+        sh,
+        "cargo test -p opossum_core --test fixtures -- --ignored"
+    )
+    .run()?;
+
+    println!("\n✨ Test fixtures updated in 'opossum_core/files_for_testing/opm'");
     Ok(())
 }
 
@@ -247,10 +268,12 @@ fn task_bundle() -> Result<(), anyhow::Error> {
     // 8. Windows-specific: Compile final EXE Installer using Inno Setup
     #[cfg(target_os = "windows")]
     {
-        println!("\n🛠️ Running Inno Setup Compiler (ISCC) for EXE Installer...");
+        let version = get_workspace_version(&root)?;
+        let version_arg = format!("/DAppVersion={version}");
+        println!("\n🛠️ Running Inno Setup Compiler (ISCC) for EXE Installer (v{version})...");
         cmd!(
             sh,
-            "'C:\\Program Files\\Inno Setup 7\\ISCC.exe' .\\installer.iss"
+            "'C:\\Program Files\\Inno Setup 7\\ISCC.exe' {version_arg} .\\installer.iss"
         )
         .run()?;
     }
@@ -269,4 +292,49 @@ fn get_host_target_triple() -> Result<String, anyhow::Error> {
         }
     }
     Err(anyhow::anyhow!("Could not determine target triple"))
+}
+
+/// Reads the package version from `[workspace.package]` in the root `Cargo.toml`.
+fn get_workspace_version(workspace_root: &Path) -> Result<String, anyhow::Error> {
+    let cargo_toml_path = workspace_root.join("Cargo.toml");
+    let content = fs::read_to_string(&cargo_toml_path)?;
+
+    let mut in_workspace_package = false;
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+
+        // Skip comments and empty lines
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+
+        // Track TOML section headers
+        if line.starts_with('[') && line.ends_with(']') {
+            in_workspace_package = line == "[workspace.package]";
+            continue;
+        }
+
+        if in_workspace_package
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "version"
+        {
+            // Strip inline comments and surrounding quotes
+            let clean_value = value
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"');
+
+            if !clean_value.is_empty() {
+                return Ok(clean_value.to_string());
+            }
+        }
+    }
+
+    Err(anyhow::anyhow!(
+        "Could not find `version` under `[workspace.package]` in {}",
+        cargo_toml_path.display()
+    ))
 }

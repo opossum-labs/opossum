@@ -1,0 +1,290 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1620 767" width="1216" height="576" font-family="Arial, Helvetica, sans-serif">
+  <title>OPOSSUM simulation principle: real system, directed graph, sub-systems, analyzers</title>
+
+  <rect id="background" width="1620" height="767" fill="#FFFFFF"/>
+
+  <!-- Step 1: real system -->
+  <g id="step-1">
+    <circle cx="42" cy="36" r="22" fill="#22B3C8"/>
+    <text x="42" y="45" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
+    <text x="76" y="45" font-size="27" font-weight="700" fill="#00549F">Real optical system</text>
+    <rect id="cad-placeholder" x="20" y="72" width="380" height="214" rx="10" fill="#F4F7FA" stroke="#A5B4C6" stroke-width="2" stroke-dasharray="8 6"/>
+    <text x="210" y="186" font-size="21" fill="#6F8098" text-anchor="middle">CAD render</text>
+    <path d="M408 168 H429 V156 L450 178 L429 200 V188 H408 Z" fill="#22B3C8"/>
+  </g>
+
+  <!-- Step 2: directed graph -->
+  <g id="step-2">
+    <rect x="456" y="6" width="1152" height="550" rx="18" fill="#FFFFFF" stroke="#BFD8E6" stroke-width="2.5"/>
+    <circle cx="496" cy="36" r="22" fill="#22B3C8"/>
+    <text x="496" y="45" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle">2</text>
+    <text x="530" y="45" font-size="27" font-weight="700" fill="#00549F">Directed graph: light flows as data between nodes</text>
+
+    <!-- light as data -->
+    <path d="M611 132 V165" fill="none" stroke="#6A5ACD" stroke-width="2" stroke-dasharray="4 4"/>
+    <rect x="501" y="68" width="220" height="64" rx="10" fill="#F1EFFC" stroke="#6A5ACD" stroke-width="2"/>
+    <text x="611" y="95" font-size="21" font-weight="700" fill="#4B3DB0" text-anchor="middle">light = data</text>
+    <text x="611" y="120" font-size="19" fill="#4B3DB0" text-anchor="middle">spectrum, rays, ...</text>
+
+    <!-- edges -->
+    <g fill="none" stroke-width="4.5">
+      <path stroke="#6A5ACD" d="M592 178 H629 M750 178 H787 M908 178 H945"/>
+      <path stroke="#D9342B" d="M1066 166 C1100 166 1088 114 1121 114 M1242 114 H1279 M1400 114 H1437"/>
+      <path stroke="#2FA84F" d="M1066 190 C1100 190 1088 242 1121 242 M1242 242 H1279 M1400 242 H1437"/>
+    </g>
+    <path fill="#6A5ACD" d="M638 178 L626 171.5 V184.5 Z M796 178 L784 171.5 V184.5 Z M954 178 L942 171.5 V184.5 Z"/>
+    <path fill="#D9342B" d="M1130 114 L1118 107.5 V120.5 Z M1288 114 L1276 107.5 V120.5 Z M1446 114 L1434 107.5 V120.5 Z"/>
+    <path fill="#2FA84F" d="M1130 242 L1118 235.5 V248.5 Z M1288 242 L1276 235.5 V248.5 Z M1446 242 L1434 235.5 V248.5 Z"/>
+
+    <!-- light packets -->
+    <g fill-opacity="0.25">
+      <g fill="#6A5ACD">
+        <circle cx="610" cy="178" r="13"/>
+        <circle cx="768" cy="178" r="13"/>
+        <circle cx="926" cy="178" r="13"/>
+      </g>
+      <g fill="#D9342B">
+        <circle cx="1094" cy="140" r="13"/>
+        <circle cx="1260" cy="114" r="13"/>
+        <circle cx="1418" cy="114" r="13"/>
+      </g>
+      <g fill="#2FA84F">
+        <circle cx="1094" cy="216" r="13"/>
+        <circle cx="1260" cy="242" r="13"/>
+        <circle cx="1418" cy="242" r="13"/>
+      </g>
+    </g>
+    <g stroke="#FFFFFF" stroke-width="1.5">
+      <g fill="#6A5ACD">
+        <circle cx="610" cy="178" r="7.5"/>
+        <circle cx="768" cy="178" r="7.5"/>
+        <circle cx="926" cy="178" r="7.5"/>
+      </g>
+      <g fill="#D9342B">
+        <circle cx="1094" cy="140" r="7.5"/>
+        <circle cx="1260" cy="114" r="7.5"/>
+        <circle cx="1418" cy="114" r="7.5"/>
+      </g>
+      <g fill="#2FA84F">
+        <circle cx="1094" cy="216" r="7.5"/>
+        <circle cx="1260" cy="242" r="7.5"/>
+        <circle cx="1418" cy="242" r="7.5"/>
+      </g>
+    </g>
+
+    <!-- nodes; the second frame marks a group -->
+    <g stroke="#B58900" stroke-width="1.5" fill="#FFF3C4">
+      <rect x="652" y="152" width="92" height="44" rx="9"/>
+      <rect x="810" y="152" width="92" height="44" rx="9"/>
+      <rect x="968" y="152" width="92" height="44" rx="9"/>
+      <rect x="1144" y="88" width="92" height="44" rx="9"/>
+      <rect x="1302" y="88" width="92" height="44" rx="9"/>
+      <rect x="1460" y="88" width="92" height="44" rx="9"/>
+      <rect x="1144" y="216" width="92" height="44" rx="9"/>
+      <rect x="1302" y="216" width="92" height="44" rx="9"/>
+      <rect x="1460" y="216" width="92" height="44" rx="9"/>
+    </g>
+    <rect x="490" y="156" width="92" height="44" rx="9" fill="#6A5ACD" stroke="#4B3DB0" stroke-width="1.5"/>
+    <g stroke="#B58900" stroke-width="1.5" fill="#FFE066">
+      <rect x="648" y="156" width="92" height="44" rx="9"/>
+      <rect x="806" y="156" width="92" height="44" rx="9"/>
+      <rect x="964" y="156" width="92" height="44" rx="9"/>
+      <rect x="1140" y="92" width="92" height="44" rx="9"/>
+      <rect x="1298" y="92" width="92" height="44" rx="9"/>
+      <rect x="1456" y="92" width="92" height="44" rx="9"/>
+      <rect x="1140" y="220" width="92" height="44" rx="9"/>
+      <rect x="1298" y="220" width="92" height="44" rx="9"/>
+      <rect x="1456" y="220" width="92" height="44" rx="9" stroke="#22B3C8" stroke-width="3.5"/>
+    </g>
+    <!-- input ports -->
+    <g fill="#90EE90" stroke="#3A3A3A" stroke-width="1">
+      <rect x="638" y="173" width="10" height="10"/>
+      <rect x="796" y="173" width="10" height="10"/>
+      <rect x="954" y="173" width="10" height="10"/>
+      <rect x="1130" y="109" width="10" height="10"/>
+      <rect x="1288" y="109" width="10" height="10"/>
+      <rect x="1446" y="109" width="10" height="10"/>
+      <rect x="1130" y="237" width="10" height="10"/>
+      <rect x="1288" y="237" width="10" height="10"/>
+      <rect x="1446" y="237" width="10" height="10"/>
+    </g>
+    <!-- output ports -->
+    <g fill="#ADD8E6" stroke="#3A3A3A" stroke-width="1">
+      <rect x="582" y="173" width="10" height="10"/>
+      <rect x="740" y="173" width="10" height="10"/>
+      <rect x="898" y="173" width="10" height="10"/>
+      <rect x="1056" y="161" width="10" height="10"/>
+      <rect x="1056" y="185" width="10" height="10"/>
+      <rect x="1232" y="109" width="10" height="10"/>
+      <rect x="1390" y="109" width="10" height="10"/>
+      <rect x="1232" y="237" width="10" height="10"/>
+      <rect x="1390" y="237" width="10" height="10"/>
+    </g>
+    <g font-size="20" font-weight="700" fill="#1E1E1E" text-anchor="middle">
+      <text x="536" y="185" fill="#FFFFFF">S</text>
+      <text x="694" y="185">T1</text>
+      <text x="852" y="185">T2</text>
+      <text x="1010" y="185">DBS</text>
+      <text x="1186" y="121">T3 1&#969;</text>
+      <text x="1344" y="121">T4 1&#969;</text>
+      <text x="1502" y="121">Det. 1&#969;</text>
+      <text x="1186" y="249">T3 2&#969;</text>
+      <text x="1344" y="249">T4 2&#969;</text>
+      <text x="1502" y="249">Det. 2&#969;</text>
+    </g>
+  </g>
+
+  <!-- Step 3: a sub-system is a graph, too -->
+  <g id="step-3">
+    <circle cx="42" cy="392" r="22" fill="#22B3C8"/>
+    <text x="42" y="401" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
+    <g font-size="27" font-weight="700" fill="#00549F">
+      <text x="76" y="401">Sub-systems</text>
+      <text x="76" y="433">are graphs, too</text>
+    </g>
+    <g font-size="21" fill="#1F3F63">
+      <text x="76" y="468">complex system consisting of</text>
+      <text x="76" y="495">similarly complex sub-systems</text>
+    </g>
+
+    <path d="M1456 266 H1548 L1596 330 H470 Z" fill="#22B3C8" fill-opacity="0.12"/>
+    <rect x="470" y="330" width="1126" height="214" rx="14" fill="#F3FAFC" stroke="#22B3C8" stroke-width="2.5"/>
+    <text x="490" y="366" font-size="22" font-weight="700" fill="#00549F">Inside Det. 2&#969;</text>
+    <rect x="882" y="344" width="700" height="186" rx="12" fill="#FFFFFF" stroke="#B58900" stroke-width="2" stroke-dasharray="8 5"/>
+    <text x="898" y="370" font-size="19" font-weight="700" fill="#8A6A00">nested group</text>
+
+    <!-- edges -->
+    <g fill="none" stroke="#2FA84F" stroke-width="3.5">
+      <path d="M596 446 H609 M732 446 H745 M868 446 H891 M1014 446 H1027"/>
+      <path d="M1150 437 C1172 437 1154 404 1175 404 M1298 404 H1309 M1432 404 H1443"/>
+      <path d="M1150 455 C1172 455 1154 488 1175 488 M1298 488 H1309 M1432 488 H1443"/>
+    </g>
+    <g fill="#2FA84F">
+      <path d="M616 446 L606 440.5 V451.5 Z M752 446 L742 440.5 V451.5 Z M898 446 L888 440.5 V451.5 Z M1034 446 L1024 440.5 V451.5 Z"/>
+      <path d="M1182 404 L1172 398.5 V409.5 Z M1316 404 L1306 398.5 V409.5 Z M1450 404 L1440 398.5 V409.5 Z"/>
+      <path d="M1182 488 L1172 482.5 V493.5 Z M1316 488 L1306 482.5 V493.5 Z M1450 488 L1440 482.5 V493.5 Z"/>
+    </g>
+
+    <!-- nodes in the node colors of OPOSSUM -->
+    <g stroke="#3A3A3A" stroke-width="1">
+      <rect x="488" y="425" width="100" height="42" rx="8" fill="#006400"/>
+      <rect x="624" y="425" width="100" height="42" rx="8" fill="#FFC125"/>
+      <rect x="760" y="425" width="100" height="42" rx="8" fill="#F5F5F5"/>
+      <rect x="906" y="425" width="100" height="42" rx="8" fill="#C4C4C4"/>
+      <rect x="1042" y="425" width="100" height="42" rx="8" fill="#FFB6C1"/>
+      <rect x="1190" y="383" width="100" height="42" rx="8" fill="#98FB98"/>
+      <rect x="1324" y="383" width="100" height="42" rx="8" fill="#FF8C00"/>
+      <rect x="1458" y="383" width="100" height="42" rx="8" fill="#FF69B4"/>
+      <rect x="1190" y="467" width="100" height="42" rx="8" fill="#98FB98"/>
+      <rect x="1324" y="467" width="100" height="42" rx="8" fill="#FF8C00"/>
+      <rect x="1458" y="467" width="100" height="42" rx="8" fill="#FF69B4"/>
+    </g>
+    <g fill="#90EE90" stroke="#3A3A3A" stroke-width="1">
+      <rect x="480" y="442" width="8" height="8"/>
+      <rect x="616" y="442" width="8" height="8"/>
+      <rect x="752" y="442" width="8" height="8"/>
+      <rect x="898" y="442" width="8" height="8"/>
+      <rect x="1034" y="442" width="8" height="8"/>
+      <rect x="1182" y="400" width="8" height="8"/>
+      <rect x="1316" y="400" width="8" height="8"/>
+      <rect x="1450" y="400" width="8" height="8"/>
+      <rect x="1182" y="484" width="8" height="8"/>
+      <rect x="1316" y="484" width="8" height="8"/>
+      <rect x="1450" y="484" width="8" height="8"/>
+    </g>
+    <g fill="#ADD8E6" stroke="#3A3A3A" stroke-width="1">
+      <rect x="588" y="442" width="8" height="8"/>
+      <rect x="724" y="442" width="8" height="8"/>
+      <rect x="860" y="442" width="8" height="8"/>
+      <rect x="1006" y="442" width="8" height="8"/>
+      <rect x="1142" y="433" width="8" height="8"/>
+      <rect x="1142" y="451" width="8" height="8"/>
+      <rect x="1290" y="400" width="8" height="8"/>
+      <rect x="1424" y="400" width="8" height="8"/>
+      <rect x="1558" y="400" width="8" height="8"/>
+      <rect x="1290" y="484" width="8" height="8"/>
+      <rect x="1424" y="484" width="8" height="8"/>
+      <rect x="1558" y="484" width="8" height="8"/>
+    </g>
+    <g font-size="16" font-weight="700" fill="#1E1E1E" text-anchor="middle">
+      <text x="538" y="442" fill="#FFFFFF">Ray</text>
+      <text x="538" y="459" fill="#FFFFFF">propagation</text>
+      <text x="674" y="452">Wavefront</text>
+      <text x="810" y="442">Energy</text>
+      <text x="810" y="459">meter</text>
+      <text x="956" y="452">Filter</text>
+      <text x="1092" y="442">Beam</text>
+      <text x="1092" y="459">splitter</text>
+      <text x="1240" y="410">Lens</text>
+      <text x="1374" y="400">Spot</text>
+      <text x="1374" y="417">diagram</text>
+      <text x="1508" y="410">Fluence</text>
+      <text x="1240" y="494">Lens</text>
+      <text x="1374" y="484">Spot</text>
+      <text x="1374" y="501">diagram</text>
+      <text x="1508" y="494">Fluence</text>
+    </g>
+  </g>
+
+  <!-- Step 4: analyzers -->
+  <g id="step-4">
+    <circle cx="42" cy="642" r="22" fill="#22B3C8"/>
+    <text x="42" y="651" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
+    <g font-size="27" font-weight="700" fill="#00549F">
+      <text x="76" y="651">One graph,</text>
+      <text x="76" y="683">many analyses</text>
+    </g>
+    <g font-size="21" fill="#1F3F63">
+      <text x="76" y="718">each analyzer defines what</text>
+      <text x="76" y="745">flows through the graph</text>
+    </g>
+
+    <path d="M1033 556 V588 M650 573 H1416 M650 573 V588 M1416 573 V588" fill="none" stroke="#22B3C8" stroke-width="4.5" stroke-linejoin="round"/>
+    <path d="M650 598 L641 585 H659 Z M1033 598 L1024 585 H1042 Z M1416 598 L1407 585 H1425 Z" fill="#22B3C8"/>
+
+    <g fill="#F7FAFD" stroke="#00549F" stroke-width="2.5">
+      <rect x="470" y="600" width="360" height="158" rx="14"/>
+      <rect x="853" y="600" width="360" height="158" rx="14"/>
+      <rect x="1236" y="600" width="360" height="158" rx="14"/>
+    </g>
+
+    <!-- energy -->
+    <g transform="translate(470 600)">
+      <g transform="translate(0 -6)">
+        <rect x="20" y="46" width="20" height="78" rx="3" fill="#6A5ACD"/>
+        <rect x="47" y="58" width="20" height="66" rx="3" fill="#8C7FDB"/>
+        <rect x="74" y="88" width="20" height="36" rx="3" fill="#D9342B"/>
+        <rect x="101" y="98" width="20" height="26" rx="3" fill="#2FA84F"/>
+        <path d="M14 124 H128" fill="none" stroke="#2A2A2A" stroke-width="2"/>
+      </g>
+      <text x="142" y="55" font-size="25" font-weight="700" fill="#00549F">Energy</text>
+      <text x="142" y="89" font-size="20" fill="#1F3F63">light = spectrum</text>
+      <text x="142" y="117" font-size="20" fill="#1F3F63">energy budget</text>
+    </g>
+
+    <!-- ray tracing -->
+    <g transform="translate(853 600)">
+      <g transform="translate(0 -6)">
+        <path d="M12 60 H58 L124 86 M12 73 H58 L124 86 M12 86 H124 M12 99 H58 L124 86 M12 112 H58 L124 86" fill="none" stroke="#D9342B" stroke-width="2"/>
+        <path d="M58 46 Q76 86 58 126 Q40 86 58 46 Z" fill="#A9D5E2" fill-opacity="0.75" stroke="#00549F" stroke-width="2"/>
+      </g>
+      <text x="142" y="55" font-size="25" font-weight="700" fill="#00549F">Ray tracing</text>
+      <text x="142" y="89" font-size="20" fill="#1F3F63">light = rays</text>
+      <text x="142" y="117" font-size="20" fill="#1F3F63">path, spot, wavefront</text>
+    </g>
+
+    <!-- ghost focus -->
+    <g transform="translate(1236 600)">
+      <g transform="translate(0 -6)">
+        <path d="M12 62 H82 L130 74 M12 110 H82 L130 98" fill="none" stroke="#B9C3D2" stroke-width="2"/>
+        <path d="M82 62 L36 86 L12 98.5 M82 110 L36 86 L12 73.5" fill="none" stroke="#F08A2C" stroke-width="2.2" stroke-dasharray="6 4"/>
+        <circle cx="36" cy="86" r="13" fill="#F08A2C" fill-opacity="0.3"/>
+        <circle cx="36" cy="86" r="6" fill="#F08A2C"/>
+        <path d="M82 46 Q100 86 82 126 Q64 86 82 46 Z" fill="#A9D5E2" fill-opacity="0.75" stroke="#00549F" stroke-width="2"/>
+      </g>
+      <text x="142" y="55" font-size="25" font-weight="700" fill="#00549F">Ghost focus</text>
+      <text x="142" y="89" font-size="20" fill="#1F3F63">light = rays per bounce</text>
+      <text x="142" y="117" font-size="20" fill="#1F3F63">foci of back reflections</text>
+    </g>
+  </g>
+</svg>

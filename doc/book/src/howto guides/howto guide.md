@@ -8,3 +8,8 @@ to accomplish something particular with it.
 
     Turn a lens, wedge or cylindric lens into an amplifier and analyze the model at several pump
     conditions — in the graphical user interface and in code.
+
+- [Optimize an optical system](./optimize_optical_system.md)
+
+    Design a best-form lens in the graphical user interface (and in code) by tuning surface
+    curvatures to minimize the focal spot size.

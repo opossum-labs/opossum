@@ -5,10 +5,14 @@ use std::collections::HashMap;
 use super::{Analyzer, AnalyzerRegistration, AnalyzerType};
 use crate::{
     analyzers::propagation_strategy::{MissedSurfaceStrategy, PropagationStrategy},
-    core_optics::{NodeAttrExt, OpticNode, node_attr::HasNodeAttr},
+    coatings::Coating,
+    core_optics::{
+        NodeAttrExt, OpticNode, OpticNodeExt, node_attr::HasNodeAttr,
+        optic_node_ext::single_io_port_names,
+    },
     error::{OpmResult, OpossumError},
     gain::{ActiveScenario, PumpConfig, PumpScenario},
-    light::{LightData, LightResult},
+    light::{LightData, LightResult, Spectrum},
     nodes::NodeGroup,
     prelude::EnergyDataBuilder,
     refractive_index::RefrIndexConst,
@@ -134,10 +138,11 @@ impl Analyzer for EnergyAnalyzer {
 pub trait AnalysisEnergy: OpticNode {
     /// Analyze the energy flow of an [`OpticNode`].
     ///
-    /// A node whose geometry encloses a volume may be an amplifier in the operating point being
-    /// analyzed: its gain model then amplifies the spectrum (see
-    /// [`Extraction::amplify_spectrum`](crate::gain::Extraction::amplify_spectrum)), so no node type
-    /// has to know about gain to take part in it.
+    /// A node whose geometry encloses a volume is passed as a ray trace passes it (see
+    /// [`AnalysisEnergy::pass_spectrum_through_volume`]): its surfaces lose what their coatings
+    /// reflect, and its gain model may amplify the spectrum in the operating point being analyzed,
+    /// so no node type has to know about either to take part in it. Any other node passes the
+    /// light on unchanged.
     ///
     /// # TODO — host-material absorption for the energy flow
     ///
@@ -148,8 +153,7 @@ pub trait AnalysisEnergy: OpticNode {
     ///
     /// # Errors
     /// This function will return an error if the concrete implementation of the [`OpticNode`] fails,
-    /// if the medium of an amplifying node was not prepared, or if its gain model refuses an energy
-    /// analysis.
+    /// or if the light cannot pass the volume of a volume node.
     fn analyze(
         &mut self,
         mut incoming_data: LightResult,
@@ -179,26 +183,117 @@ pub trait AnalysisEnergy: OpticNode {
         let Some(mut data) = incoming_data.remove(in_port) else {
             return Ok(LightResult::default());
         };
-        // `gain_model` is bound so the model it hands out outlives the extraction borrowed from it.
-        let gain_model = config.pump_config(self.node_attr().uuid()).gain_model();
-        if let Some(extraction) = gain_model.as_extraction()
-            && let LightData::Energy(spectrum) = &mut data
-            && !config.is_positioning_run()
+        if let LightData::Energy(spectrum) = &mut data
+            && self.encloses_volume()?
         {
-            let geometry = self.node_attr().runtime_geometry().ok_or_else(|| {
-                OpossumError::Analysis(format!(
-                    "node '{}': medium was not prepared before amplification",
-                    self.name()
-                ))
-            })?;
-            if let Some(body) = geometry.kind().as_body() {
-                extraction
-                    .amplify_spectrum(body, spectrum)
-                    .map_err(|e| OpossumError::Analysis(format!("node '{}': {e}", self.name())))?;
-            }
+            self.pass_spectrum_through_volume(in_port, out_port, spectrum, config)?;
         }
         self.set_light_data(Some(data.clone()));
         Ok(LightResult::from([(out_port.clone(), data)]))
+    }
+    /// Pass a spectrum through the volume of this node as a ray trace passes its rays (see
+    /// [`OpticNodeExt::pass_through_volume_generic`]): the entry surface lets through what its
+    /// coating transmits into the material, the medium amplifies it with the gain model of the
+    /// operating point being analyzed (see
+    /// [`Extraction::amplify_spectrum`](crate::gain::Extraction::amplify_spectrum)), and the exit
+    /// surface lets through what its coating transmits into the ambient medium. Each surface acts
+    /// at normal incidence (see [`Spectrum::split_by_coating`]); what it reflects is lost, since an
+    /// energy analysis follows no ghosts.
+    ///
+    /// It lets a lens, a wedge or an amplifier lose and gain light in an energy analysis.
+    ///
+    /// # Arguments
+    ///
+    /// * `entry_port` - the port the light enters through.
+    /// * `exit_port` - the port the light leaves through.
+    /// * `spectrum` - the spectrum, changed in place.
+    /// * `config` - the energy analysis.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the medium of the node was not prepared or holds no single
+    /// material, if a surface cannot be found, if its coating cannot be built or states no
+    /// reflectivity at a wavelength of the spectrum, or if the gain model refuses an energy
+    /// analysis.
+    fn pass_spectrum_through_volume(
+        &self,
+        entry_port: &str,
+        exit_port: &str,
+        spectrum: &mut Spectrum,
+        config: &EnergyConfig,
+    ) -> OpmResult<()> {
+        let body = self
+            .node_attr()
+            .runtime_geometry()
+            .and_then(|geometry| geometry.kind().as_body())
+            .ok_or_else(|| {
+                OpossumError::Analysis(format!(
+                    "node '{}': medium was not prepared before the energy analysis",
+                    self.name()
+                ))
+            })?;
+        let coating_at = |port: &str| -> OpmResult<Box<dyn Coating>> {
+            let surface = self.get_optic_surface(port).ok_or_else(|| {
+                OpossumError::Analysis(format!(
+                    "Cannot find surface: \"{port}\" of node: \"{}\"",
+                    self.name()
+                ))
+            })?;
+            Box::<dyn Coating>::try_from(surface.coating())
+        };
+        let ambient = config.ambient_refractive_index();
+        let inside = self.refractive_index_inside()?;
+        spectrum.split_by_coating(coating_at(entry_port)?.as_ref(), &ambient, &inside)?;
+        // `gain_model` is bound so the model it hands out outlives the extraction borrowed from it.
+        let gain_model = config.pump_config(self.node_attr().uuid()).gain_model();
+        if let Some(extraction) = gain_model.as_extraction()
+            && !config.is_positioning_run()
+        {
+            extraction
+                .amplify_spectrum(body, spectrum)
+                .map_err(|e| OpossumError::Analysis(format!("node '{}': {e}", self.name())))?;
+        }
+        spectrum.split_by_coating(coating_at(exit_port)?.as_ref(), &inside, &ambient)?;
+        Ok(())
+    }
+    /// Send the light arriving at the input port on through the output port as the share the
+    /// coating of the input port's surface reflects, with the ambient medium on both sides (see
+    /// [`Spectrum::split_by_coating`](crate::light::Spectrum::split_by_coating)). Light that is no
+    /// spectrum passes unchanged, as in [`AnalysisEnergy::analyze`].
+    ///
+    /// It is the energy analysis of a mirror, which sends on what its surface reflects, just as
+    /// its ray trace lets the coating split the rays.
+    ///
+    /// # Arguments
+    ///
+    /// * `incoming_data` - the light arriving at the node.
+    /// * `config` - the energy analysis, which states the ambient medium.
+    ///
+    /// # Returns
+    ///
+    /// The reflected light at the output port, or nothing if no light arrives at the input port.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the node does not have exactly one input and one output
+    /// port, if its coating cannot be built or if it states no reflectivity at a wavelength of the
+    /// spectrum.
+    fn reflect_incoming_energy(
+        &self,
+        mut incoming_data: LightResult,
+        config: &EnergyConfig,
+    ) -> OpmResult<LightResult> {
+        let (in_port, out_port) = single_io_port_names(self)?;
+        let Some(mut data) = incoming_data.remove(&in_port) else {
+            return Ok(LightResult::default());
+        };
+        if let LightData::Energy(spectrum) = &mut data {
+            let surface = self.face_name(self.face_of_port(&in_port)?)?;
+            let coating = Box::<dyn Coating>::try_from(self.surface_config(&surface)?.coating())?;
+            let ambient = config.ambient_refractive_index();
+            *spectrum = spectrum.split_by_coating(coating.as_ref(), &ambient, &ambient)?;
+        }
+        Ok(LightResult::from([(out_port, data)]))
     }
 }
 

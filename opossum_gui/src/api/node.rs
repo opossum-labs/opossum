@@ -327,7 +327,7 @@ pub async fn update_node_property(
 /// Updates the isometry (position and orientation) of a node.
 ///
 /// # Parameters
-/// - `client`: An instance of [`HTTPClient`] used to send the request.
+/// - `client`: An instance of [`crate::HTTPClient`] used to send the request.
 /// - `node_id`: The unique identifier of the node whose isometry is to be updated.
 /// - `iso`: The new [`Isometry`] data to apply to the node.
 ///
@@ -361,7 +361,7 @@ pub async fn update_node_isometry(
 /// Update the inversion state of a node.
 ///
 /// # Parameters
-/// - `client`: An instance of [`HTTPClient`] used to send the request.
+/// - `client`: An instance of [`crate::HTTPClient`] used to send the request.
 /// - `node_id`: The unique identifier of the node whose inversion state is to be updated.
 /// - `inverted`: A boolean indicating whether the node should be inverted or not.
 ///

@@ -1,20 +1,31 @@
 # Nodes
 
-Nodes form the building blocks of the optical model and normally represent optical components. Nodes are configured through properties (see below) and can be connected by edges. Furthermore, nodes might contain an "inner state" (which cannot be modified directly). This is interesting (in the future) for simulating effects like depletion or simply accumulating energy on an energy meter during multiple passes etc... In addition, there are two special nodes
+Nodes form the building blocks of the optical model and normally represent optical components. Nodes are configured through properties (see below) and can be connected by edges. Furthermore, nodes might contain an "inner state" (which cannot be modified directly). This is interesting (in the future) for simulating effects like depletion or simply accumulating energy on an energy meter during multiple passes etc... In addition, there are three special nodes
 
-- [Group node](./nodes/node_group.md)
+- [Group](./nodes/node_group.md)
 
     A (sequential) group node contains a nested directed graph of other nodes or even further group nodes.
     This allows for struturing the model by modeling subsystems. Each group defines external ports by mapping
     input and / or output ports of internal nodes.
 
-- [Reference node](./nodes/reference_node.md)
+- [Reference](./nodes/reference_node.md)
 
-    A reference node refers to an already existing node in the model. Reference nodes are necessary in multi pass setups.
-    Another use case is the modeling of linear resonators. Keep a reference and the node it refers to in the same group:
+    A reference node refers to an already existing node in the model. Reference nodes are necessary in multi pass setups,
+    such as a folded telescope whose beam passes the same lens twice (see
+    [Modeling optical systems](../concepts/optical_graph.md#passing-a-component-twice-reference-nodes)).
+    Keep a reference and the node it refers to in the same group:
     a reference can only reach a target in its own group or a group nested inside it, not one in a parent or sibling
     group. A reference to a group must also not be placed inside that same group or any group nested within it (see
     [Reference node](./nodes/reference_node.md)).
+
+- [Dummy](./nodes/dummy.md)
+
+    A dummy is a single flat plane without optical function. With its default surface, it passes
+    the light on unchanged.
+
+The pages of the individual nodes are sorted by the role a node plays:
+[Sources and special nodes](./nodes/sources.md), [Modifiers](./nodes/modifiers.md) and
+[Detectors](./nodes/detectors.md).
 
 ## Node Properties
 
@@ -142,9 +153,9 @@ why. A notch cut into the edge cannot be stated.
 axis of the bore, and its offset is where that axis crosses the plane of the edge. Untilted, the bore runs along the
 axis of the component. `Tilt angle` leans it towards `Tilt direction`, a direction in the plane of the edge: 0° leans
 it towards x, 90° towards y, and a negative angle leans it the other way. An angle of 0 leaves the bore upright,
-whatever the direction. A bore through a component turned by a `Roll` of r runs along the beam arriving at the node
-with a direction of 90° and an angle of r; through one turned by a `Pitch` of p, with a direction of 180° and an angle
-of p. An angle of 90° or more is refused, and the bore has to lie within the edge on every face it passes. Light that
+whatever the direction. A bore through a component turned by a `Pitch` of α runs along the beam arriving at the node
+with a direction of 90° and an angle of α; through one turned by a `Yaw` of β, with a direction of 180° and an angle
+of β. An angle of 90° or more is refused, and the bore has to lie within the edge on every face it passes. Light that
 enters the bore but runs into its wall is lost (see [Bored mirror](nodes/bored_mirror.md)).
 
 In the node editor, choosing another kind of edge starts a fresh edge of that kind and keeps the bore; if the bore
@@ -176,8 +187,8 @@ default. Light outside the window passes on unrecorded, and the log and the repo
 the size of the actual sensor, or to `Open` to record all light. The [paraxial surface](nodes/paraxial_surface.md) is
 an idealization and may be unbounded as well. Every other component refuses `Open`.
 
-**Iris.** A [dummy](nodes/dummy.md) passes light unchanged and is unbounded (`Open`) by default. Given an optic
-shape, it acts as an iris: a ray outside of it misses the dummy and follows the rules above.
+**Dummy.** A [dummy](nodes/dummy.md) is unbounded (`Open`) by default. Given an optic shape, a ray outside of it
+misses the dummy and follows the rules above.
 
 Only the optic shape limits light; ports and surfaces carry no aperture. Sources, ray propagation
 visualizers and groups are idealized or abstract nodes and have no optic shape. To limit the beam of a source, place
@@ -200,11 +211,14 @@ node keeps them as one property per face, named after the face:
 | every other node except groups and references | `surface` |
 
 The coating decides which part of the light a surface reflects and which part it transmits; the LIDT is the fluence
-above which the ghost focus analysis reports the surface as at risk. By default a surface has an ideal antireflective
-coating (`IdealAR`, no reflection) and an infinite LIDT, so it cannot be damaged. Further coatings are a constant
-reflectivity (`ConstantR`), the Fresnel reflection of an uncoated surface (`Fresnel`), and a `Separator`, which
-transmits a fixed ratio or a spectrum and reflects the rest, whatever the angle of incidence. A thin mirror, a
-parabolic mirror and the front surface of a bored mirror start with a fully reflecting coating (`ConstantR` of 100 %).
+of the light arriving at the surface above which the ghost focus analysis reports it as at risk. By default a surface
+has an ideal antireflective coating (`IdealAR`, no reflection) and an infinite LIDT, so it cannot be damaged. Further
+coatings are a constant reflectivity (`ConstantR`), the Fresnel reflection of an uncoated surface (`Fresnel`), and a
+`Separator`, which transmits a fixed ratio or a spectrum and reflects the rest, whatever the angle of incidence. A thin
+mirror, a parabolic mirror, a reflective grating and the front surface of a bored mirror start with a fully reflecting
+coating (`ConstantR` of 100 %); they send on what their coating reflects. An energy analysis, which knows no angles,
+takes each coating at normal incidence: a lens, a cylindric lens and a wedge pass on what both of their surfaces
+transmit.
 
 In a ghost focus analysis every surface of a lens, a wedge, an ideal lens, a filter or a detector sends what its
 coating reflects back as a ghost. A surface that reflects nothing, as with `IdealAR`, sends no ghost.

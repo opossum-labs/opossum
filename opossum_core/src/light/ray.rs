@@ -447,23 +447,29 @@ impl Ray {
     /// wavelength and its incoming k-vector. The calculation follows the description of:
     /// <https://doc.comsol.com/5.5/doc/com.comsol.help.roptics/roptics_ug_optics.6.58.html>
     ///
+    /// The diffracted ray carries the share of the energy the coating reflects; this ray keeps
+    /// none.
+    ///
     /// # Arguments
     ///
     /// * `hit` - where the ray meets the surface (see
     ///   [`Geometry::intersect`](crate::geometry::Geometry::intersect)). The phase of the
     ///   structure is measured along the x axis of the face, from its vertex.
     /// * `n2` - the refractive index behind the surface.
+    /// * `coating` - the coating of the surface, whose reflectivity is the diffraction efficiency.
     /// * `grating_vector` - the grating vector, in the plane of the surface.
     /// * `diffraction_order` - the diffraction order.
     ///
     /// # Returns
     ///
     /// The diffracted ray, or `None` if the diffraction order is not supported; this ray is
-    /// invalidated then.
+    /// invalidated then. And the [`HitPoint`] the surface records for the arriving light, if any,
+    /// whether the order is supported or not.
     ///
     /// # Errors
     ///
-    /// This function returns an error if the refractive index is invalid.
+    /// This function returns an error if the refractive index is invalid or the coating states no
+    /// reflectivity for the ray.
     ///
     /// # Panics
     ///
@@ -472,14 +478,16 @@ impl Ray {
         &mut self,
         hit: &SurfaceHit,
         n2: f64,
+        coating: &dyn Coating,
         grating_vector: Vector3<f64>,
         diffraction_order: &i32,
-    ) -> OpmResult<Option<Self>> {
+    ) -> OpmResult<(Option<Self>, Option<HitPoint>)> {
         if n2 < 1.0 || !n2.is_finite() {
             return Err(OpossumError::Other(
                 "the refractive index must be >=1.0 and finite".into(),
             ));
         }
+        let hit_point = hit.recorded_hit_point(self.energy())?;
         let surface_normal = hit.normal();
         // get correctly normalized k vector of ray
         let ray_dir_norm = self.dir.norm();
@@ -507,17 +515,19 @@ impl Ray {
         self.pos_hist.push(self.pos);
         self.pos = hit.point();
         if k_perp_norm_out.is_finite() {
+            let reflectivity = coating.calc_reflectivity(self, surface_normal, n2)?;
             let k_perp_out = -k_perp.normalize() * k_perp_norm_out;
             self.turn_to((k_perp_out + k_para_out).normalize());
-            self.number_of_bounces += 1;
+            self.scale_energy(reflectivity.value)?;
             //currently only reflection
-            let reflected_ray = self.clone();
+            let mut reflected_ray = self.clone();
+            reflected_ray.number_of_bounces += 1;
             self.e = joule!(0.);
-            Ok(Some(reflected_ray))
+            Ok((Some(reflected_ray), hit_point))
         } else {
             // diffraction order is not supported
             self.set_invalid();
-            Ok(None)
+            Ok((None, hit_point))
         }
     }
     /// Refract this [`Ray`] at a hit on a surface using Snellius' law.
@@ -586,13 +596,7 @@ impl Ray {
         reflected_ray.e = input_energy * reflectivity;
         reflected_ray.number_of_bounces += 1;
         self.refractive_index = n_refri_2;
-        // A detector records no hit outside its window.
-        let generated_hit_point = if hit.recorded() {
-            Some(HitPoint::new(hit.local_point(), input_energy)?)
-        } else {
-            None
-        };
-        Ok((Some(reflected_ray), generated_hit_point))
+        Ok((Some(reflected_ray), hit.recorded_hit_point(input_energy)?))
     }
     /// Attenuate a ray's energy by a given filter.
     ///
@@ -1177,7 +1181,13 @@ mod test {
         let hit = grating
             .intersect(SurfaceGeometry::FACE, &ray)
             .ok_or_else(|| OpossumError::Other("the ray missed the grating".into()))?;
-        let diffracted = ray.diffract_at(&hit, 1.0, grating_vector, &1)?;
+        let (diffracted, _) = ray.diffract_at(
+            &hit,
+            1.0,
+            &CoatingConstantR::new(percent!(100.))?,
+            grating_vector,
+            &1,
+        )?;
         let diffracted = diffracted
             .ok_or_else(|| OpossumError::Other("the first order is not supported".into()))?;
         let phase = lines_per_meter * 0.003 * wavelength.get::<millimeter>();

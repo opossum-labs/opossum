@@ -383,6 +383,10 @@ mod test {
         test_analyze_empty::<Wedge>()
     }
     #[test]
+    fn energy_analysis_transmits_by_coatings() -> OpmResult<()> {
+        test_energy_analysis_transmits_by_coatings::<Wedge>()
+    }
+    #[test]
     fn analyze_wrong_port() -> OpmResult<()> {
         let mut node = Wedge::default();
         let mut input = LightResult::default();

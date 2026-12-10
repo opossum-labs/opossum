@@ -321,7 +321,7 @@ pub async fn put_pump_scenario_gain_model(
 ///
 /// The counterpart of [`put_pump_scenario_gain_model`] for the other half of the node's
 /// [`PumpConfig`](opossum_core::gain::PumpConfig): setting
-/// [`opossum_core::gain::PumpSource::None`] leaves the medium unpumped, and takes the node out of
+/// [`PumpSource::Unpumped`] leaves the medium unpumped, and takes the node out of
 /// the scenario if it does not amplify either.
 #[utoipa::path(
     tag = "pump_scenario",

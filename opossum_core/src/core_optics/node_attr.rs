@@ -183,7 +183,7 @@ impl NodeAttr {
     /// - `name`: Set to the provided `node_type` string.
     /// - `node_type`: Set to the provided `node_type` string.
     /// - `ports`: Set to default empty [`OpticPorts`].
-    /// - `positioning`: Set to [`NodePositioning::Automatic(None)`].
+    /// - `positioning`: Set to [`NodePositioning::Automatic`].
     /// - `inverted`: Set to `false`.
     /// - `alignment`: Set to `None`.
     /// - `align_like_node_at_distance`: Set to `None`.

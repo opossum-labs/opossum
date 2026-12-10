@@ -123,7 +123,7 @@ impl OptimizationAlgorithm {
     }
 
     /// Sets the standard deviation tolerance for [`OptimizationAlgorithm::NelderMead`]
-    /// or the gradient tolerance for [`OptimizationAlgorithm::LBFGS`].
+    /// and [`OptimizationAlgorithm::AdaptiveSimulatedAnnealing`].
     ///
     /// Has no effect on other algorithm variants.
     #[must_use]

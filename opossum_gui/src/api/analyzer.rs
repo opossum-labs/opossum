@@ -39,7 +39,7 @@ pub async fn get_analyzers() -> Result<Vec<AnalyzerItemDto>, String> {
 /// `/api/scenery/analyzer/{node_id}`.
 ///
 /// # Parameters
-/// - `client`: An instance of [`HTTPClient`] used to send the request.
+/// - `client`: An instance of [`crate::HTTPClient`] used to send the request.
 /// - `node_id`: The unique identifier of the node whose analyzer configuration is to be updated.
 /// - `analyzer_type`: The new [`AnalyzerType`] to apply to the node.
 /// # Returns

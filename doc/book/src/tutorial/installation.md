@@ -15,24 +15,35 @@ Run the installer following the standard procedure for your operating system.
 
 ## 2. Build from Source
 
-To build OPOSSUM, you must have the **Rust** programming language installed. If you have not installed Rust yet, please follow the instructions on the [official Rust installation page](https://www.rust-lang.org/tools/install).
+To build OPOSSUM, you must have the **Rust** toolchain (`rustup` / `cargo`) installed. If you have not installed Rust yet, please follow the instructions on the [official Rust installation page](https://www.rust-lang.org/tools/install).
 
-> If you build OPOSSUM on Linux it might be necessary to install some necessary tools first. On Debian based systems this can be achieved
-> in the following way with the following command `sudo apt install build-essential cmake libfontconfig1-dev`.
+### System Dependencies (Linux / Debian)
+
+On Debian-based systems (verified on **Debian 13**), install the required build tools and native development libraries up front:
+
+```bash
+sudo apt install build-essential cmake pkg-config libfontconfig1-dev libglib2.0-dev \
+  libgtk-3-dev libwebkit2gtk-4.1-dev libssl-dev libxdo-dev
+```
+
+Installing all `-dev` packages in one step prevents native `-sys` crates (`openssl-sys`, `xdo`, `fontconfig`, `glib`, etc.) from failing one after another across separate build cycles:
+
+* **`pkg-config` errors** (`Package <X> was not found`): install the corresponding `<X>-dev` package (`atk` is covered by `libgtk-3-dev`).
+* **Linker errors** (e.g., `rust-lld: unable to find library -lxdo`): install the matching `-dev` package (`libxdo-dev`), even if the `-sys` crate itself compiled.
+* **OpenSSL errors** (`Could not find directory of OpenSSL installation`): install `libssl-dev`.
 
 ### Get the Code
 
 Clone the repository to get the latest (potentially unstable) version, or download a stable source archive from the releases page.
 
 ```bash
-git clone [https://github.com/opossum-labs/opossum.git](https://github.com/opossum-labs/opossum.git)
+git clone https://github.com/opossum-labs/opossum.git
 cd opossum
 ```
 
-### Prerequisities
+### Prerequisites
 
-Before building, some tools need to be installed first. Since the OPOSSUM frontend GUI is based on the dioxus framework we need to install the dioxus CLI. The easiest
-is to install the binary directly. For this, `cargo-binstall` must be installed first.
+Before building, some tools need to be installed first. Since the OPOSSUM frontend GUI is based on the Dioxus framework, we need to install the Dioxus CLI. The easiest approach is to install the binary directly using `cargo-binstall`:
 
 ```bash
 cargo install cargo-binstall
@@ -66,7 +77,7 @@ cargo run
 
 ### Step 3: Run the GUI Frontend (Terminal 2)
 
-Open a new terminal, navigate to the opossum directory, and start the Dioxus development server:
+Open a new terminal, navigate to the `opossum` directory, and start the Dioxus development server:
 
 ```bash
 cd opossum_gui
@@ -75,15 +86,18 @@ dx serve
 
 ### Option B: Build Installation Packages
 
-Use this method to create optimized release bundles. Fortunately, there is a preconfigured process for the entire bundling process
-(based on `xtask`). To build installation packages for the respective platform simply use:
+Use this method to create optimized release bundles. The entire bundling workflow is automated via `xtask`:
 
 ```bash
 cargo xtask bundle
 ```
 
-This does the entire job of compiling the backend, CLI and GUI as well as creating the installer packages. Depending on your
-platform (Windows or Linux), the final installation packages will be generated in: `<target dir>/dx/bundle/opossum_gui/`.
+This is the **only command required**—no separate `cargo build` is necessary. `xtask` builds `opossum_cli` and `opossum_backend`, stages the binaries, generates the example `.opm` files, and invokes `dx bundle --release`.
+
+Depending on your platform, the final installation packages are written to `target/dx/opossum_gui/bundle/`. On **Linux**, both a `.deb` package and an `.AppImage` are generated:
+
+* `target/dx/opossum_gui/bundle/linux/deb/opossum-gui_<ver>_amd64.deb`
+* `target/dx/opossum_gui/bundle/linux/appimage/opossum_gui_<ver>_x86_64.AppImage`
 
 ## 3. Build documentation (Optional)
 

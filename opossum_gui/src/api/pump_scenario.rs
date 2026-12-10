@@ -123,7 +123,7 @@ pub async fn put_pump_scenario_gain_model(
 /// Set how a node's medium is pumped within a pump scenario.
 ///
 /// The counterpart of [`put_pump_scenario_gain_model`] for the other half of the node's
-/// configuration. [`PumpSource::None`] leaves the medium unpumped, and takes the node out of the
+/// configuration. [`PumpSource::Unpumped`] leaves the medium unpumped, and takes the node out of the
 /// scenario if it does not amplify either.
 ///
 /// # Errors

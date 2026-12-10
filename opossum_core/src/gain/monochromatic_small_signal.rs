@@ -155,7 +155,7 @@ impl Extraction for MonochromaticSmallSignalGain {
     /// Prepare the inversion the operating point describes for this model to read.
     ///
     /// This is the one place the two halves of a [`PumpConfig`] meet, and where the const pump earns
-    /// its keep: a [`PumpSource::None`] leaves an unpumped `Uniform(0.0)`, a [`PumpSource::Const`] a
+    /// its keep: a [`PumpSource::Unpumped`] leaves an unpumped `Uniform(0.0)`, a [`PumpSource::Const`] a
     /// `Uniform(1.0)` — neither needs a grid, both integrate over the exact chord — and only a
     /// [`PumpSource::Analytic`] lays out an [`InversionField`] and has the pump write its shape into
     /// it. Neither half knows the other; the field, or the uniform number, is all they share.

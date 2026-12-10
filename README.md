@@ -163,7 +163,7 @@ externally funded projects:
   Enhanced FUSion Efficiency), funded by the German Federal Ministry of Research,
   Technology and Space (BMFTR), funding reference 13F1041.
 
-See the handbook's [Funding & Acknowledgments](doc/book/src/concepts/background/funding.md)
+See the handbook's [Funding & Acknowledgments](doc/book/src/start/funding.md)
 page for per-project attribution and which milestones each project financed. To cite
 OPOSSUM, use the [`CITATION.cff`](CITATION.cff) file (GitHub's "Cite this repository"
 button).

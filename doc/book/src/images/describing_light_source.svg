@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 330" width="1000" height="330" font-family="Arial, Helvetica, sans-serif">
+  <title>A source described by three independent answers: where the rays start, how the energy is spread, which wavelengths they carry; together they make a ray bundle</title>
+
+  <rect id="background" width="1000" height="330" fill="#FFFFFF"/>
+
+  <!-- 1: where -->
+  <g transform="translate(10 10)">
+    <rect width="235" height="310" rx="14" fill="#FFFFFF" stroke="#BFD8E6" stroke-width="2"/>
+    <text x="16" y="32" font-size="18" font-weight="700" fill="#00549F">Where?</text>
+    <text x="16" y="54" font-size="14" font-style="italic" fill="#1F3F63">position distribution</text>
+    <circle cx="117" cy="180" r="88" fill="none" stroke="#B9C3D2" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <g fill="#6A5ACD">
+      <circle cx="117.00" cy="180.00" r="4.00"/>
+      <circle cx="142.00" cy="180.00" r="4.00"/>
+      <circle cx="129.50" cy="201.65" r="4.00"/>
+      <circle cx="104.50" cy="201.65" r="4.00"/>
+      <circle cx="92.00" cy="180.00" r="4.00"/>
+      <circle cx="104.50" cy="158.35" r="4.00"/>
+      <circle cx="129.50" cy="158.35" r="4.00"/>
+      <circle cx="167.00" cy="180.00" r="4.00"/>
+      <circle cx="160.30" cy="205.00" r="4.00"/>
+      <circle cx="142.00" cy="223.30" r="4.00"/>
+      <circle cx="117.00" cy="230.00" r="4.00"/>
+      <circle cx="92.00" cy="223.30" r="4.00"/>
+      <circle cx="73.70" cy="205.00" r="4.00"/>
+      <circle cx="67.00" cy="180.00" r="4.00"/>
+      <circle cx="73.70" cy="155.00" r="4.00"/>
+      <circle cx="92.00" cy="136.70" r="4.00"/>
+      <circle cx="117.00" cy="130.00" r="4.00"/>
+      <circle cx="142.00" cy="136.70" r="4.00"/>
+      <circle cx="160.30" cy="155.00" r="4.00"/>
+      <circle cx="192.00" cy="180.00" r="4.00"/>
+      <circle cx="187.48" cy="205.65" r="4.00"/>
+      <circle cx="174.45" cy="228.21" r="4.00"/>
+      <circle cx="154.50" cy="244.95" r="4.00"/>
+      <circle cx="130.02" cy="253.86" r="4.00"/>
+      <circle cx="103.98" cy="253.86" r="4.00"/>
+      <circle cx="79.50" cy="244.95" r="4.00"/>
+      <circle cx="59.55" cy="228.21" r="4.00"/>
+      <circle cx="46.52" cy="205.65" r="4.00"/>
+      <circle cx="42.00" cy="180.00" r="4.00"/>
+      <circle cx="46.52" cy="154.35" r="4.00"/>
+      <circle cx="59.55" cy="131.79" r="4.00"/>
+      <circle cx="79.50" cy="115.05" r="4.00"/>
+      <circle cx="103.98" cy="106.14" r="4.00"/>
+      <circle cx="130.02" cy="106.14" r="4.00"/>
+      <circle cx="154.50" cy="115.05" r="4.00"/>
+      <circle cx="174.45" cy="131.79" r="4.00"/>
+      <circle cx="187.48" cy="154.35" r="4.00"/>
+    </g>
+    <text x="16" y="296" font-size="13" fill="#6F8098">every dot: where a ray starts</text>
+  </g>
+
+  <!-- 2: how much, where -->
+  <g transform="translate(255 10)">
+    <rect width="235" height="310" rx="14" fill="#FFFFFF" stroke="#BFD8E6" stroke-width="2"/>
+    <text x="16" y="32" font-size="18" font-weight="700" fill="#00549F">How much, where?</text>
+    <text x="16" y="54" font-size="14" font-style="italic" fill="#1F3F63">energy distribution</text>
+    <circle cx="117" cy="180" r="88" fill="none" stroke="#B9C3D2" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <g fill="#6A5ACD">
+      <circle cx="117.00" cy="180.00" r="8.00"/>
+      <circle cx="142.00" cy="180.00" r="6.09"/>
+      <circle cx="129.50" cy="201.65" r="6.09"/>
+      <circle cx="104.50" cy="201.65" r="6.09"/>
+      <circle cx="92.00" cy="180.00" r="6.09"/>
+      <circle cx="104.50" cy="158.35" r="6.09"/>
+      <circle cx="129.50" cy="158.35" r="6.09"/>
+      <circle cx="167.00" cy="180.00" r="3.12"/>
+      <circle cx="160.30" cy="205.00" r="3.12"/>
+      <circle cx="142.00" cy="223.30" r="3.12"/>
+      <circle cx="117.00" cy="230.00" r="3.12"/>
+      <circle cx="92.00" cy="223.30" r="3.12"/>
+      <circle cx="73.70" cy="205.00" r="3.12"/>
+      <circle cx="67.00" cy="180.00" r="3.12"/>
+      <circle cx="73.70" cy="155.00" r="3.12"/>
+      <circle cx="92.00" cy="136.70" r="3.12"/>
+      <circle cx="117.00" cy="130.00" r="3.12"/>
+      <circle cx="142.00" cy="136.70" r="3.12"/>
+      <circle cx="160.30" cy="155.00" r="3.12"/>
+      <circle cx="192.00" cy="180.00" r="1.79"/>
+      <circle cx="187.48" cy="205.65" r="1.79"/>
+      <circle cx="174.45" cy="228.21" r="1.79"/>
+      <circle cx="154.50" cy="244.95" r="1.79"/>
+      <circle cx="130.02" cy="253.86" r="1.79"/>
+      <circle cx="103.98" cy="253.86" r="1.79"/>
+      <circle cx="79.50" cy="244.95" r="1.79"/>
+      <circle cx="59.55" cy="228.21" r="1.79"/>
+      <circle cx="46.52" cy="205.65" r="1.79"/>
+      <circle cx="42.00" cy="180.00" r="1.79"/>
+      <circle cx="46.52" cy="154.35" r="1.79"/>
+      <circle cx="59.55" cy="131.79" r="1.79"/>
+      <circle cx="79.50" cy="115.05" r="1.79"/>
+      <circle cx="103.98" cy="106.14" r="1.79"/>
+      <circle cx="130.02" cy="106.14" r="1.79"/>
+      <circle cx="154.50" cy="115.05" r="1.79"/>
+      <circle cx="174.45" cy="131.79" r="1.79"/>
+      <circle cx="187.48" cy="154.35" r="1.79"/>
+    </g>
+    <text x="16" y="296" font-size="13" fill="#6F8098">dot size: energy of the ray</text>
+  </g>
+
+  <!-- 3: which wavelengths -->
+  <g transform="translate(500 10)">
+    <rect width="235" height="310" rx="14" fill="#FFFFFF" stroke="#BFD8E6" stroke-width="2"/>
+    <text x="16" y="32" font-size="18" font-weight="700" fill="#00549F">Which wavelengths?</text>
+    <text x="16" y="54" font-size="14" font-style="italic" fill="#1F3F63">spectral distribution</text>
+    <path d="M40 241.64 L44 239.15 L48 236.09 L52 232.41 L56 228.03 L60 222.93 L64 217.07 L68 210.46 L72 203.14 L76 195.19 L80 186.72 L84 177.89 L88 168.90 L92 159.97 L96 151.35 L100 143.30 L104 136.10 L108 129.99 L112 125.20 L116 121.90 L120 120.21 L124 120.21 L128 121.90 L132 125.20 L136 129.99 L140 136.10 L144 143.30 L148 151.35 L152 159.97 L156 168.90 L160 177.89 L164 186.72 L168 195.19 L172 203.14 L176 210.46 L180 217.07 L184 222.93 L188 228.03 L192 232.41 L196 236.09 L200 239.15 L204 241.64" fill="none" stroke="#B9C3D2" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <g fill="#D9342B">
+      <rect x="58" y="220.09" width="8" height="29.91"/>
+      <rect x="78" y="182.34" width="8" height="67.66"/>
+      <rect x="98" y="139.58" width="8" height="110.42"/>
+      <rect x="118" y="120.00" width="8" height="130.00"/>
+      <rect x="138" y="139.58" width="8" height="110.42"/>
+      <rect x="158" y="182.34" width="8" height="67.66"/>
+      <rect x="178" y="220.09" width="8" height="29.91"/>
+    </g>
+    <path d="M30 250 H210 M30 250 V96" fill="none" stroke="#3A4A5C" stroke-width="1.5"/>
+    <path d="M216 250 L208 246 V254 Z M30 90 L26 98 H34 Z" fill="#3A4A5C"/>
+    <text x="214" y="270" font-size="14" font-style="italic" fill="#3A4A5C" text-anchor="end">λ</text>
+    <text x="38" y="100" font-size="12" fill="#3A4A5C">relative share</text>
+    <text x="16" y="296" font-size="13" fill="#6F8098">here: a Gaussian spectrum, sampled</text>
+  </g>
+
+  <!-- 4: together -->
+  <g transform="translate(745 10)">
+    <rect width="235" height="310" rx="14" fill="#FFFFFF" stroke="#BFD8E6" stroke-width="2"/>
+    <text x="16" y="32" font-size="18" font-weight="700" fill="#00549F">Together: rays</text>
+    <text x="16" y="54" font-size="14" font-style="italic" fill="#1F3F63">here: a collimated beam</text>
+    <path d="M40 92 V268" fill="none" stroke="#B9C3D2" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <g fill="none" stroke-linecap="round">
+    <path d="M40 105 H196" stroke="#B22222" stroke-width="1.70"/>
+    <path d="M206 105 L194 100.00 V110.00 Z" fill="#B22222" stroke="none"/>
+    <path d="M40 130 H196" stroke="#F08A2C" stroke-width="2.62"/>
+    <path d="M206 130 L194 125.00 V135.00 Z" fill="#F08A2C" stroke="none"/>
+    <path d="M40 155 H196" stroke="#D9342B" stroke-width="4.68"/>
+    <path d="M206 155 L194 150.00 V160.00 Z" fill="#D9342B" stroke="none"/>
+    <path d="M40 180 H196" stroke="#D9342B" stroke-width="6.00"/>
+    <path d="M206 180 L194 175.00 V185.00 Z" fill="#D9342B" stroke="none"/>
+    <path d="M40 205 H196" stroke="#B22222" stroke-width="4.68"/>
+    <path d="M206 205 L194 200.00 V210.00 Z" fill="#B22222" stroke="none"/>
+    <path d="M40 230 H196" stroke="#F08A2C" stroke-width="2.62"/>
+    <path d="M206 230 L194 225.00 V235.00 Z" fill="#F08A2C" stroke="none"/>
+    <path d="M40 255 H196" stroke="#D9342B" stroke-width="1.70"/>
+    <path d="M206 255 L194 250.00 V260.00 Z" fill="#D9342B" stroke="none"/>
+    </g>
+    <text x="16" y="282" font-size="13" fill="#6F8098">each ray: position, direction,</text>
+    <text x="16" y="299" font-size="13" fill="#6F8098">wavelength and energy</text>
+  </g>
+</svg>

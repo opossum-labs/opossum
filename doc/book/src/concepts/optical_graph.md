@@ -1,67 +1,141 @@
-# Modelling Optical Systems
+# Modeling Optical Systems
 
-In general, optical systems consist of **light sources**, which provide a more or less complex light field (time-invariant or time-dependent), and **optical components**, which modify this light field.
+Before OPOSSUM can analyze a setup, it needs a model of it. This chapter describes
+how an optical system — a few lenses on a bench, or an entire laser facility —
+becomes something OPOSSUM can compute on, and it introduces the vocabulary used
+throughout the rest of this handbook.
 
-A typical system includes the following elements:
+## Three roles an element can play
 
-* **Light Sources:** Elements that generate light (e.g., lasers).
-* **Optical Components:** Elements that modify the light field (e.g., lenses, mirrors, Faraday isolators).
-* **Light Sinks:** Elements that produce a "result" or measurable signal (e.g., beam dumps, targets, or detectors).
+No matter how large a laser system is, every element in it plays one of three
+roles:
 
-Components may consist of sub-components with an unlimited nesting level.
+- **Light sources** generate a light distribution — the starting point of every
+  beam. A source has light coming out but none going in.
+- **Modifiers** change that light field: its energy, direction, polarization,
+  spectrum, wavefront, and so on. These are the optical components — lenses,
+  mirrors, filters, gratings, Faraday isolators — or whole subsystems built from
+  them.
+- **Detectors** measure some parameter of the light that reaches them. A detector
+  may act as a light sink, or it may read off its data and pass the light on
+  unchanged.
 
-## The "Design Idea" vs. Physical Layout
+Everything else in OPOSSUM is a refinement of these three roles.
 
-For a full physical description, it would be sufficient to place the mechanical model of the optical components—along with their optical properties—into a 3D space with specific orientations. This approach is appropriate for tasks such as straylight analysis and is supported by our model.
+## Capturing the design idea
 
-However, a purely physical layout often misses the **design idea**.
+You could imagine describing a setup purely physically: drop the mechanical model
+of each component into 3D space with a position and an orientation, and let the
+light find its own way, with no intended order at all. Such a non-sequential view
+is useful for straylight analyses — e.g. following light that is emitted from a
+flash lamp, scatters off a rough surface, or bounces somewhere no one designed it to
+go.
 
-For example, if one places a light source and two lenses in a setup, a physical model simply sees three objects. The *design idea*, however, specifies the intent: the two lenses form a Kepler or Galilei telescope to image an object or act as a beam expander. The light is *intended* to hit the first lens and then the second lens.
+What OPOSSUM captures today is the **design idea**, and a purely physical layout
+would lose it. Place a source and two lenses in a room and a physical model sees
+three objects; it does not know that the two lenses are *meant* to form a
+telescope, or that the light is *intended* to pass through the first and then the
+second. That intent — what connects to what, and in which order — is exactly what
+makes an optical system a *system*, and it is what the directed graph records.
 
-Therefore, optical systems are best described as networks or tree-like structures where optical rays or light fields are cast in a specific direction from one component to the next.
+To capture it, we follow a pattern that appears in almost every optical setup in a
+laser facility: an **optical axis**. The axis is not a straight line — each element
+bends, splits, or reshapes the beam and hands it on to the next — but it is a
+single, ordered path that threads through the system in 3D space. How OPOSSUM
+places the components in space along this axis is the subject of
+[Model geometry](./geometry.md).
 
-## Directed Graphs as Primary Model Structure
+## Directed graphs as the model
 
-To model these networks of optical components, OPOSSUM uses [directed graphs](https://en.wikipedia.org/wiki/Directed_graph). A directed graph consists of **[nodes](nodes.md)** and **[edges](edges.md)**:
+OPOSSUM records that ordered path as a
+[directed graph](https://en.wikipedia.org/wiki/Directed_graph): a structure of
+**nodes** joined by **edges** that point from one node to the next.
 
-* **Nodes:** Represent the optical components.
-* **Edges:** Represent the information about the light (energy, wavelength, wavefront, nearfield distribution, etc.) being handed from one node to the next.
+- **Nodes** are the elements — a source, a modifier, or a detector.
+- **Edges** are the light handed from one node to the next along the optical axis,
+  and they set the distance the light travels between the two. What an edge
+  carries depends on the analysis: a spectrum for the energy analysis, a bundle of
+  rays for ray tracing (see [Describing light](./describing_light.md)).
 
-### Ports and Connections
+Because the edges are directed, the graph records not just *which* elements are
+present but the *order* in which the light is meant to meet them — the design idea
+made explicit.
 
-A node has one or more **ports** where edges can be connected. We strictly distinguish between incoming and outgoing ports:
+![An optical system as a directed graph of nodes and edges](../images/optical_graph_nodes_edges.svg)
 
-* **Light Source:** A node with no input ports.
-* **Detector:** A node with no output ports.
-* **Ideal Lens:** Typically has one input and one output port.
-* **Beam Splitter:** Typically has one input port and two or more output ports.
+*A small system as a graph: a source feeds a two-lens telescope, an energy meter
+reads the beam and passes it on, and a beam splitter divides it between a spot
+diagram and a fluence detector. The small squares are the ports at which edges
+attach to a node.*
 
-*Note: Realistic components may have additional ports, for example, to simulate ghost reflections from lens surfaces.*
+### Node types and groups
 
-### Node Types and Groups
+Each node type stands for a particular kind of element and carries the attributes
+that describe it: a center thickness for a glass plate, a focal length for an ideal
+lens, radii of curvature for a real lens, and so on. The full catalog is in the
+[node reference](../reference/nodes.md), and the [edge reference](../reference/edges.md)
+covers what the connections carry.
 
-There are different node types representing various optical components (ideal/real lenses, beam splitters, waveplates, etc.). Each node has attributes describing its parameters, such as center thickness (for glass plates), focal length (ideal lenses), or radii of curvature (real lenses).
+A **group node** bundles a whole subgraph of nodes into a single node. Which ports
+of the nodes inside become the ports of the group is your choice: you *map* them to
+the group (see [Connecting a group](../tutorial/usage.md#connecting-a-group)), and
+the rest of the model connects only to these. Groups can be nested without limit,
+which is how a facility-sized model stays manageable: a frontend, a pre-amplifier,
+and a main amplifier can each be a group, assembled into a larger graph that reads
+at a glance.
 
-Additionally, **Group Nodes** represent a set of other nodes arranged in a subgraph. Non-connected ports within the group form the "externally visible" ports of the group node. This allows for the creation of hierarchical, nested structures.
+![A group node and the subgraph inside it](../images/optical_graph_group.svg)
 
-## Loops for Modelling Resonators
+*A group node (double frame) and its inside. The input port of Lens 1 and the
+output port of Lens 2 are mapped to the group, so the beam enters and leaves the
+group through them.*
 
-Directed graphs can model optical resonators by forming loops. While this works well for ring resonators, it can create ambiguities for linear resonators.
+## Passing a component twice: reference nodes
 
-Consider a simple linear cavity consisting of: `Mirror 1 -> Propagation -> Mirror 2`.
+In many laser systems the beam passes the same component more than once. A folded
+telescope is a typical case: a lens focuses the beam onto a fold mirror in its
+Fourier plane — the focal plane of the lens — and the mirror sends the light back
+through the same lens, which collimates it again. One lens, two passes.
 
-Creating a simple "reverse" edge from *Mirror 2* back to *Mirror 1* would technically form three loops:
+OPOSSUM refuses a connection that would close a loop in the graph, so the light
+cannot simply be led back into the lens node. Instead, the second pass gets a node
+of its own, a **reference node**. A reference node holds nothing but a reference to
+another node: every analysis treats it exactly like the node it refers to, and it
+shares that node's place in space — it *is* the same lens, met a second time. On
+the way back the light crosses the lens in the opposite direction, so the reference
+is marked *inverted*: the light enters it at the lens's output port and leaves at
+its input port.
 
-1. The intended large loop (Mirror 1 to Mirror 2 and back).
-2. A small loop between Mirror 1 and Propagation.
-3. A small loop between Mirror 2 and Propagation.
+![A folded telescope as graph and as 2D view](../images/optical_graph_folded_telescope.svg)
 
-This structure is physically nonsensical and becomes unmanageable with complex resonators containing additional components (lenses, amplifier rods, etc.).
+*A folded telescope. Top: the graph — the second pass through Lens 1 is an inverted
+reference to it. Bottom: the same system in 2D. The beam passes Lens 1 below its
+center, focuses onto the fold mirror in the Fourier plane, and returns through the
+upper half of the same lens, collimated again and displaced from the incoming beam.*
 
-### Reference Nodes
+## Analyzing the model
 
-To solve this, OPOSSUM uses **Reference Nodes**. A reference node contains only a reference to another existing node and behaves exactly like the node it references. This allows a linear resonator to be "unrolled" in the graph, effectively translating it into a ring resonator structure without topological ambiguity.
+Building the graph describes the system; it does not yet tell you anything about
+it. That is the job of the **analyzers** — and keeping the two apart is a
+deliberate design choice. The model holds the design idea; an analyzer decides what
+question to ask of it. Because they are separate, the same model can answer many
+different questions without being rebuilt.
 
-> **Note:** Strictly speaking, light in a ring resonator can propagate in both directions (unless suppressed by optical components). Since we use a directed graph, only one direction can be modelled at a time. Solutions for bidirectional propagation are currently being [investigated]
+An analyzer can feed its own input into the sources and read a particular kind of
+output back out. OPOSSUM offers three of them, each documented in full in the
+[analyzer reference](../reference/analyzers.md):
 
-> **Note:** A reference can only reach a node that lives in its own group or in a group nested inside it, and a reference to a group must not sit inside that group. Keep a reference and the node it refers to in the same group, or put the reference in an outer group that encloses the target. OPOSSUM refuses any edit that would break this, and a model that breaks it can be neither saved nor analyzed. See the [Reference node](../reference/nodes/reference_node.md) reference for the exact rules, and for passing a component inside a group a second time through a mapped port.
+- an **energy-flow** analysis that tracks how much light reaches each node;
+- **ray tracing**, which propagates rays through the system to produce wavefront
+  measurements, spot diagrams, and [fluence maps](./fluence.md);
+- a **ghost-focus** analysis that follows unintentionally reflected rays to find
+  the harmful foci they can form on optical surfaces.
+
+What each of them carries along the edges, and what the detectors read off, is the
+subject of [What is measured?](./measuring.md). On the way, the
+[material](./materials.md) of a component takes energy from the light
+([Absorption](./absorption.md)), and a pumped medium adds energy to it
+([Amplification](./amplification.md)).
+
+*Next: [Model geometry](./geometry.md) places the nodes in 3D space, so that the
+ray-based analyzers have something to trace through.*

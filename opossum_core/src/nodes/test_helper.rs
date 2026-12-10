@@ -1,10 +1,11 @@
 #[cfg(test)]
 pub mod helper {
     use crate::{
+        J_per_cm2,
         analyzers::{
-            Analyzable, AnalyzerKind, GhostFocusConfig, RayTraceConfig,
+            Analyzable, Analyzer, AnalyzerKind, GhostFocusConfig, RayTraceConfig,
             energy::{AnalysisEnergy, EnergyConfig},
-            ghostfocus::AnalysisGhostFocus,
+            ghostfocus::{AnalysisGhostFocus, GhostFocusAnalyzer},
             raytrace::AnalysisRayTrace,
         },
         apertures::{CircleShape, OpticShape},
@@ -22,13 +23,16 @@ pub mod helper {
         joule,
         light::{LightData, LightRays, LightResult, Ray, Rays, spectrum_helper::create_he_ne_spec},
         millimeter, nanometer,
-        nodes::{EnergyMeter, NodeGroup, SourcePort, ThinMirror},
+        nodes::{
+            EnergyMeter, NodeGroup, SourcePort, ThinMirror, fluence_detector::Fluence,
+            round_collimated_ray_builder,
+        },
         percent,
         properties::Proptype,
         reporting::node_report::NodeReportResult,
         utils::{
             geom_transformation::Isometry,
-            test_helper::helper::{assert_warned, check_logs},
+            test_helper::helper::{assert_warned, check_logs, reposition_in_vacuum},
         },
     };
     use approx::assert_abs_diff_eq;
@@ -100,6 +104,85 @@ pub mod helper {
         let input = LightResult::default();
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.is_empty());
+        Ok(())
+    }
+    /// Assert that an energy analysis sends on the share of the light that the coating of the
+    /// node's surface reflects: half of it for a coating reflecting 50 %.
+    pub fn test_energy_analysis_reflects_by_coating<T: Default + AnalysisEnergy>() -> OpmResult<()>
+    {
+        let mut node = T::default();
+        let face = node.face_of_port("input_1")?;
+        node.set_coating(face, &CoatingConstantR::new(percent!(50.0))?.into())?;
+        let output = AnalysisEnergy::analyze(
+            &mut node,
+            LightResult::from([("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?))]),
+            &EnergyConfig::default(),
+        )?;
+        let Some(LightData::Energy(spectrum)) = output.get("output_1") else {
+            panic!("expected an energy spectrum at the output port");
+        };
+        assert_abs_diff_eq!(spectrum.total_energy(), 0.5);
+        Ok(())
+    }
+    /// Assert that an energy analysis sends on through a volume what the coatings of its entry and
+    /// its exit surface transmit: 90 % at the entry and 80 % at the exit leave 72 %.
+    pub fn test_energy_analysis_transmits_by_coatings<T: Default + AnalysisEnergy>() -> OpmResult<()>
+    {
+        let mut node = T::default();
+        let entry = node.face_of_port("input_1")?;
+        let exit = node.face_of_port("output_1")?;
+        node.set_coating(entry, &CoatingConstantR::new(percent!(10.0))?.into())?;
+        node.set_coating(exit, &CoatingConstantR::new(percent!(20.0))?.into())?;
+        let output = AnalysisEnergy::analyze(
+            &mut node,
+            LightResult::from([("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?))]),
+            &EnergyConfig::default(),
+        )?;
+        let Some(LightData::Energy(spectrum)) = output.get("output_1") else {
+            panic!("expected an energy spectrum at the output port");
+        };
+        assert_abs_diff_eq!(spectrum.total_energy(), 0.72, epsilon = 1e-12);
+        Ok(())
+    }
+    /// Return the peak fluences a ghost focus analysis finds critical on a node: a beam of 1 J
+    /// reaches its `input_1`, whose surface has the given coating and an LIDT far below any fluence.
+    fn critical_peak_fluences<T: Analyzable + Clone + 'static>(
+        mut node: T,
+        coating: &CoatingType,
+    ) -> OpmResult<Vec<Fluence>> {
+        let face = node.face_of_port("input_1")?;
+        node.set_coating(face, coating)?;
+        node.set_lidt(face, J_per_cm2!(1e-9))?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let node = scenery.add_node(node)?;
+        scenery.connect_nodes(source, "output_1", node, "input_1", millimeter!(50.0))?;
+        reposition_in_vacuum(&mut scenery)?;
+        let mut config = GhostFocusConfig::default();
+        config.map_source(
+            source,
+            round_collimated_ray_builder(millimeter!(5.0), joule!(1.0), 3)?,
+        );
+        GhostFocusAnalyzer::new(config).analyze(&mut scenery)?;
+        let node = scenery.node(node)?;
+        Ok(node
+            .surfaces_with_hits()
+            .iter()
+            .flat_map(|(_, surface)| surface.hit_map().critical_fluences().values())
+            .map(|(fluence, _)| fluence.peak())
+            .collect())
+    }
+    /// Assert that a ghost focus analysis weighs the fluence of the light arriving at a reflecting
+    /// node against its LIDT, not that of the light it reflects: the critical fluence is the same
+    /// for a coating reflecting 50 % as for one reflecting fully.
+    pub fn test_critical_fluence_is_incident<T: Analyzable + Clone + 'static>(
+        node: impl Fn() -> OpmResult<T>,
+    ) -> OpmResult<()> {
+        let full =
+            critical_peak_fluences(node()?, &CoatingConstantR::new(percent!(100.0))?.into())?;
+        let half = critical_peak_fluences(node()?, &CoatingConstantR::new(percent!(50.0))?.into())?;
+        assert!(!full.is_empty(), "no critical fluence on the node");
+        assert_eq!(full, half);
         Ok(())
     }
     pub fn test_analyze_wrong_data_type<T: Default + AnalysisRayTrace>(

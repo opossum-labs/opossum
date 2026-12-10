@@ -700,7 +700,7 @@ pub struct SetScenarioGainModel {
 /// scenario.
 ///
 /// The counterpart of [`SetScenarioGainModel`] for the other half of a
-/// [`PumpConfig`]: [`PumpSource::None`] takes the node out of the scenario again unless it still
+/// [`PumpConfig`]: [`PumpSource::Unpumped`] takes the node out of the scenario again unless it still
 /// amplifies - see [`PumpScenario::set_pump_source`].
 #[derive(Debug, Serialize, Deserialize, ToSchema, Clone, Copy)]
 pub struct SetScenarioPumpSource {

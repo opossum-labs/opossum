@@ -74,13 +74,13 @@ out, and the status line and the log say so.
 A component only knows where it is once the optical axis has been traced from a source, so the
 model needs a **source port**. Without one there is nothing to place: the view stays empty, and its
 status line says so. No analyzer is needed: the setup is placed the same for all of them (see
-[Geometry → Component Placement](../concepts/geometry.md#component-placement)), and an analyzer
+[Model geometry → Placement belongs to the model](../concepts/geometry.md#placement-belongs-to-the-model)), and an analyzer
 only adds the rays of its light — see [Whose light the view draws](#whose-light-the-view-draws).
 
 Components the axis does not reach — a block pasted next to the setup, say, or any other strand no
 source feeds — are left out rather than stopping the rest of the setup from being drawn. The graph
 frames them in amber (see
-[Geometry → Placing While You Edit](../concepts/geometry.md#placing-while-you-edit)).
+[Positioning nodes → Placing While You Edit](../tutorial/usage.md#placing-while-you-edit)).
 
 If the optical axis ends *at* a component that still has others after it, those cannot be placed.
 The view draws the setup up to that component, with the optical axis up to where it ends, and
@@ -90,7 +90,7 @@ the graph frames that component and the ones it could not place. There are two u
 
 - **The axis passes the component outside its optic shape** — a lens decentered by more than its
   radius, say, or a double pass whose return path walks off. Enlarge the optic shape or correct the
-  position (see [Geometry](../concepts/geometry.md)). The bore of a bored mirror is no such case:
+  position (see [Positioning → Misaligned Absolute Components](./positioning.md#misaligned-absolute-components)). The bore of a bored mirror is no such case:
   the axis passes it, and behind the mirror it is drawn from the center of the bore on.
 - **A grating is not tilted**: its diffraction order then does not propagate at the wavelength the
   source feeding it is aligned at, and the message names the Littrow angle to tilt the grating by.
@@ -102,7 +102,7 @@ frames that component red.
 
 The components and the optical axis do not depend on an analyzer: each source places the setup at
 its own alignment wavelength, in the medium of the setup (see
-[Geometry → Component Placement](../concepts/geometry.md#component-placement)). An analyzer only
+[Positioning → The reference ray](./positioning.md#the-reference-ray)). An analyzer only
 decides the light the **Rays** show, and the view draws the light of one of them.
 
 - **Unless you choose one**, it draws the light of the first analyzer whose light is rays — a ray
@@ -127,7 +127,7 @@ component at the end of the setup that the axis cannot pass — a grating whose 
 not propagate at that angle, say — ends the axis where it sits. An automatic source, or a chain of
 components in front of it, placed in front of a component only after that component was placed ends its
 axis there (see
-[Geometry → Sources in Front of a Component](../concepts/geometry.md#sources-in-front-of-a-component)).
+[Positioning → Sources in Front of a Component](./positioning.md#sources-in-front-of-a-component)).
 
 **The rays** (**Rays**, off by default) are the light of the sources as the analyzer whose light the
 view draws defines it, traced through the setup like a ray trace does. They show what the axis alone

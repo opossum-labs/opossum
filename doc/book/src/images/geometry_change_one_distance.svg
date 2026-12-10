@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 460" width="1000" height="460" font-family="Arial, Helvetica, sans-serif">
+  <title>Changing one distance moves everything downstream along; all other values stay</title>
+
+  <rect id="background" width="1000" height="460" fill="#FFFFFF"/>
+
+  <text x="30" y="36" font-size="20" font-weight="700" fill="#00549F">Change one distance, the rest follows <tspan font-weight="400" font-size="17" fill="#1F3F63">— 100 mm → 150 mm</tspan></text>
+
+  <!-- legend -->
+  <path d="M640 30 H680" fill="none" stroke="#B9C3D2" stroke-width="2.5" stroke-dasharray="7 5"/>
+  <text x="688" y="35" font-size="14" fill="#6F8098">before</text>
+  <path d="M760 30 H800" fill="none" stroke="#6A5ACD" stroke-width="3"/>
+  <text x="808" y="35" font-size="14" fill="#1F3F63">after</text>
+
+  <!-- before: 100 mm -->
+  <path d="M110 290 H410 L240.2 120.2 H720.2" fill="none" stroke="#B9C3D2" stroke-width="2.5" stroke-dasharray="7 5" stroke-linejoin="round"/>
+  <path d="M395.5 325.1 L424.5 254.9 M225.7 155.3 L254.7 85.1" fill="none" stroke="#C9D3DE" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M510.2 82.2 Q524 120.2 510.2 158.2 Q496.4 120.2 510.2 82.2 Z" fill="none" stroke="#B9C3D2" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <rect x="716" y="86" width="9" height="68" rx="2" fill="none" stroke="#B9C3D2" stroke-width="1.5" stroke-dasharray="4 3"/>
+
+  <!-- after: 150 mm -->
+  <path d="M110 290 H560 L390.2 120.2 H870.2" fill="none" stroke="#6A5ACD" stroke-width="3" stroke-linejoin="round"/>
+  <g fill="#6A5ACD">
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(260 290)"/>
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(475.1 205.1) rotate(225)"/>
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(600 120.2)"/>
+    <path d="M7 0 L-6 -5.5 V5.5 Z" transform="translate(765 120.2)"/>
+  </g>
+  <rect x="84" y="277" width="26" height="26" rx="5" fill="#6A5ACD" stroke="#4B3DB0" stroke-width="1.5"/>
+  <text x="97" y="295" font-size="15" font-weight="700" fill="#FFFFFF" text-anchor="middle">S</text>
+  <path d="M545.5 325.1 L574.5 254.9 M375.7 155.3 L404.7 85.1" fill="none" stroke="#3A4A5C" stroke-width="5" stroke-linecap="round"/>
+  <path d="M660.2 82.2 Q674 120.2 660.2 158.2 Q646.4 120.2 660.2 82.2 Z" fill="#A9D5E2" stroke="#00549F" stroke-width="2"/>
+  <rect x="866" y="86" width="9" height="68" rx="2" fill="#CDEFF5" stroke="#1B8A9B" stroke-width="2"/>
+
+  <!-- shifts -->
+  <path d="M240.2 64 V76 M240.2 70 H382 M510.2 64 V76 M510.2 70 H652 M720.2 64 V76 M720.2 70 H862 M410 339 V351 M410 345 H552" fill="none" stroke="#1B8A9B" stroke-width="2"/>
+  <path d="M390.2 70 L380 65 V75 Z M660.2 70 L650 65 V75 Z M870.2 70 L860 65 V75 Z M560 345 L550 340 V350 Z" fill="#1B8A9B"/>
+  <g font-size="13" font-weight="700" fill="#1B8A9B" text-anchor="middle">
+    <text x="315" y="62">+50 mm</text>
+    <text x="585" y="62">+50 mm</text>
+    <text x="795" y="62">+50 mm</text>
+    <text x="485" y="367">+50 mm</text>
+  </g>
+
+  <!-- labels -->
+  <g font-size="15" font-weight="700" fill="#4B3DB0">
+    <text x="290" y="280" text-anchor="middle">100 mm → 150 mm</text>
+    <text x="489" y="191">80 mm</text>
+    <text x="450" y="110" text-anchor="middle">90 mm</text>
+    <text x="765" y="110" text-anchor="middle">70 mm</text>
+  </g>
+  <g font-size="15" font-weight="700" fill="#1E1E1E">
+    <text x="590" y="280">M1</text>
+    <text x="368" y="135" text-anchor="end">M2</text>
+    <text x="660" y="182" text-anchor="middle">Lens</text>
+    <text x="870" y="182" text-anchor="middle">Detector</text>
+  </g>
+
+  <!-- graph -->
+  <text x="60" y="419" font-size="12" font-style="italic" fill="#6F8098">graph</text>
+  <path d="M181 415 H205 M291 415 H315 M401 415 H425 M511 415 H535" fill="none" stroke="#6A5ACD" stroke-width="2.5"/>
+  <path d="M213 415 L205 411 V419 Z M323 415 L315 411 V419 Z M433 415 L425 411 V419 Z M543 415 L535 411 V419 Z" fill="#6A5ACD"/>
+  <g font-size="12" font-weight="700" fill="#4B3DB0" text-anchor="middle">
+    <text x="197" y="392" fill="#1B8A9B">150 mm</text>
+    <text x="307" y="392">80 mm</text>
+    <text x="417" y="392">90 mm</text>
+    <text x="527" y="392">70 mm</text>
+  </g>
+  <rect x="110" y="400" width="64" height="30" rx="6" fill="#6A5ACD" stroke="#4B3DB0" stroke-width="1.5"/>
+  <g fill="#FFE066" stroke="#B58900" stroke-width="1.5">
+    <rect x="220" y="400" width="64" height="30" rx="6"/>
+    <rect x="330" y="400" width="64" height="30" rx="6"/>
+    <rect x="440" y="400" width="64" height="30" rx="6"/>
+  </g>
+  <rect x="550" y="400" width="64" height="30" rx="6" fill="#CDEFF5" stroke="#1B8A9B" stroke-width="1.5"/>
+  <g fill="#C5D8FF" stroke="#3A3A3A" stroke-width="1">
+    <rect x="213" y="411.5" width="7" height="7"/>
+    <rect x="323" y="411.5" width="7" height="7"/>
+    <rect x="433" y="411.5" width="7" height="7"/>
+    <rect x="543" y="411.5" width="7" height="7"/>
+  </g>
+  <g fill="#CEFFD0" stroke="#3A3A3A" stroke-width="1">
+    <rect x="174" y="411.5" width="7" height="7"/>
+    <rect x="284" y="411.5" width="7" height="7"/>
+    <rect x="394" y="411.5" width="7" height="7"/>
+    <rect x="504" y="411.5" width="7" height="7"/>
+    <rect x="614" y="411.5" width="7" height="7"/>
+  </g>
+  <g font-size="12" font-weight="700" text-anchor="middle">
+    <text x="142" y="419" fill="#FFFFFF">S</text>
+    <text x="252" y="419" fill="#1E1E1E">M1</text>
+    <text x="362" y="419" fill="#1E1E1E">M2</text>
+    <text x="472" y="419" fill="#1E1E1E">Lens</text>
+    <text x="582" y="419" font-size="11" fill="#1E1E1E">Detector</text>
+  </g>
+  <g font-size="11" fill="#8A6A00" text-anchor="middle">
+    <text x="252" y="446">tilt 22.5°</text>
+    <text x="362" y="446">tilt 22.5°</text>
+  </g>
+
+  <!-- comparison -->
+  <text x="645" y="408" font-size="14" fill="#1F3F63">absolute coordinates: 4 components to move</text>
+  <text x="645" y="432" font-size="14" font-weight="700" fill="#00549F">optical axis: 1 number to change</text>
+</svg>
