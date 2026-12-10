@@ -403,18 +403,18 @@ pub trait AnalysisRayTrace: OpticNode {
     ) -> OpmResult<LightResult> {
         self.analyze(incoming_data, config)
     }
-    /// Return the local frame from which the optical axis enters the given input port.
+    /// Return the frame, relative to the node's position, from which the optical axis enters the
+    /// given input port.
     ///
-    /// During the positioning run the node's isometry is derived from the observed world frame `W`
+    /// During the positioning run the node's position is derived from the observed world frame `W`
     /// of the entering axis ray as `F = W ∘ L⁻¹`, where `L` is this frame. The axis enters a solid
     /// at the vertex of the face its port sits on, along the face's normal into the solid (see
-    /// [`Geometry::axis_entrance_frame`](crate::geometry::Geometry::axis_entrance_frame)): through
-    /// the front face that is the identity, through the rear face, as an inverted node is entered,
-    /// the node stands turned around. Any other node is entered along local +z through its origin.
-    /// A node whose inputs do not share that convention overrides this — see
-    /// [`BeamSplitter`](crate::nodes::BeamSplitter), whose second input arrives mirrored on the
-    /// splitting plane, and [`BoredMirror`](crate::nodes::BoredMirror), whose rear input arrives
-    /// along its bore.
+    /// [`OpticNodeExt::axis_entrance_frame_through`]): through the face of the node's anchor that
+    /// is the identity, through the opposite face the node stands turned around. Any other node is
+    /// entered along local +z through its origin. A node whose inputs do not share that
+    /// convention overrides this — see [`BeamSplitter`](crate::nodes::BeamSplitter), whose second
+    /// input arrives mirrored on the splitting plane, and
+    /// [`BoredMirror`](crate::nodes::BoredMirror), whose rear input arrives along its bore.
     ///
     /// # Arguments
     ///
@@ -422,7 +422,7 @@ pub trait AnalysisRayTrace: OpticNode {
     ///
     /// # Returns
     ///
-    /// The local entrance frame; the identity for a node without a solid or a port without a face.
+    /// The entrance frame; the identity for a node without a solid or a port without a face.
     ///
     /// # Errors
     ///
@@ -432,10 +432,7 @@ pub trait AnalysisRayTrace: OpticNode {
         let Some(face) = self.surface_ports().face_of(port_name) else {
             return Ok(Isometry::identity());
         };
-        Ok(self
-            .create_geometry()?
-            .and_then(|geometry| geometry.axis_entrance_frame(face))
-            .unwrap_or_else(Isometry::identity))
+        self.axis_entrance_frame_through(face)
     }
 }
 

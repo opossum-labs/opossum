@@ -2,7 +2,7 @@ use log::warn;
 
 use crate::{
     analyzers::{propagation_strategy::PropagationStrategy, raytrace::AnalysisRayTrace},
-    core_optics::{NodeAttrExt, OpticNodeExt, node_attr::HasNodeAttr},
+    core_optics::{NodeAttrExt, OpticNode, OpticNodeExt, node_attr::HasNodeAttr},
     error::OpmResult,
     joule,
     light::{LightData, LightResult, LossCause, LostLight, Ray, Rays},
@@ -21,7 +21,7 @@ impl AnalysisRayTrace for SourcePort {
         if self.passes_inverted() {
             return Ok(LightResult::default());
         }
-        if self.effective_node_iso().is_none() {
+        if self.effective_position().is_none() {
             warn!("{self} is not placed, so it sends out no light");
             return Ok(LightResult::default());
         }

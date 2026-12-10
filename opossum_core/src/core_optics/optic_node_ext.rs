@@ -21,11 +21,58 @@ use crate::{
 /// Extension trait providing advanced physical propagation routines, coordinate
 /// transformations, and property distribution that are uniform across all nodes.
 pub trait OpticNodeExt {
-    /// Return the effective input isometry of this optical node.
+    /// Return the frame the geometry of this optical node is placed by: its effective position
+    /// (absolute or cached automatic), then its alignment, if any, both stated at its anchor (see
+    /// [`OpticNodeExt::anchor_frame`]).
     ///
-    /// The effective input isometry is the effective base positioning (either absolute or cached automatic)
-    /// modified by the local alignment isometry (if present). Returns `None` if the node has not yet been placed.
-    fn effective_node_iso(&self) -> Option<Isometry>;
+    /// # Returns
+    ///
+    /// The frame, or `None` if the node has not been placed yet.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the anchor cannot be found, as when the node's geometry
+    /// cannot be built.
+    fn effective_node_iso(&self) -> OpmResult<Option<Isometry>>;
+
+    /// Return the anchor of this node in its own geometry: the frame in which the optical axis
+    /// enters it through the first input it has in its own orientation (see
+    /// [`Geometry::axis_entrance_frame`]). Standing forward, a node is entered at its own origin,
+    /// the vertex of its front face; turned around, through its first output.
+    ///
+    /// The position and the alignment of a node are stated at its anchor, so an inverted node,
+    /// turned around, is placed and aligned at the face the light enters it by: a long rod tilts
+    /// about the end the beam goes in (see the handbook, "Anchor point").
+    ///
+    /// # Returns
+    ///
+    /// The anchor; the identity for a node standing forward, and for one without a solid.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the node's geometry cannot be built.
+    fn anchor_frame(&self) -> OpmResult<Isometry>;
+
+    /// Return the frame, relative to the anchor of this node (see
+    /// [`OpticNodeExt::anchor_frame`]), in which the optical axis enters it through one of its
+    /// faces (see [`Geometry::axis_entrance_frame`]).
+    ///
+    /// It is what places a node on the axis entering it (see
+    /// [`AnalysisRayTrace::axis_entrance_frame`](crate::analyzers::raytrace::AnalysisRayTrace::axis_entrance_frame)).
+    ///
+    /// # Arguments
+    ///
+    /// * `face` - the number of the face the axis enters through.
+    ///
+    /// # Returns
+    ///
+    /// The entrance frame; the identity for the face of the anchor, and for a node without a
+    /// solid.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the node's geometry cannot be built.
+    fn axis_entrance_frame_through(&self, face: FaceIndex) -> OpmResult<Isometry>;
 
     /// Return the effective input isometry of an [`OpticSurface`].
     ///
@@ -146,8 +193,9 @@ pub trait OpticNodeExt {
     fn set_optic_shape(&mut self, optic_shape: impl Into<OpticShape>) -> OpmResult<()>;
 
     /// Create this node's [`Geometry`] from its current properties (see
-    /// [`OpticNode::create_geometry`]) and move it to where the node sits: its position followed by
-    /// its alignment, or the identity for a node that has not been placed.
+    /// [`OpticNode::create_geometry`]) and move it to where the node sits (see
+    /// [`OpticNodeExt::effective_node_iso`]), or leave it where it is for a node that has not been
+    /// placed.
     ///
     /// # Returns
     ///
@@ -438,18 +486,52 @@ pub(crate) fn single_io_port_names<T: ?Sized + OpticNode>(node: &T) -> OpmResult
     ))
 }
 
+/// Returns the frame, in the geometry of `node`, in which the optical axis enters it through the
+/// face `face` (see [`Geometry::axis_entrance_frame`]); the identity for a node without a solid.
+///
+/// # Errors
+///
+/// This function returns an error if the node's geometry cannot be built.
+fn axis_entrance_frame_in_geometry<T: ?Sized + OpticNode>(
+    node: &T,
+    face: FaceIndex,
+) -> OpmResult<Isometry> {
+    Ok(node
+        .create_geometry()?
+        .and_then(|geometry| geometry.axis_entrance_frame(face))
+        .unwrap_or_else(Isometry::identity))
+}
+
 impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNodeExt for T {
-    fn effective_node_iso(&self) -> Option<Isometry> {
-        self.effective_position().map(|iso| {
-            self.node_attr()
-                .alignment()
-                .as_ref()
-                .map_or(*iso, |local_iso| iso.append(local_iso))
-        })
+    fn effective_node_iso(&self) -> OpmResult<Option<Isometry>> {
+        let Some(position) = self.effective_position() else {
+            return Ok(None);
+        };
+        let alignment = (*self.node_attr().alignment()).unwrap_or_else(Isometry::identity);
+        let anchor = self.anchor_frame()?;
+        Ok(Some(position.append(&alignment).append(
+            &Isometry::new_from_transform(anchor.get_inv_transform()),
+        )))
+    }
+
+    fn anchor_frame(&self) -> OpmResult<Isometry> {
+        if !self.node_attr().inverted() {
+            return Ok(Isometry::identity());
+        }
+        self.surface_ports().outputs.first().map_or_else(
+            || Ok(Isometry::identity()),
+            |&(_, face)| axis_entrance_frame_in_geometry(self, face),
+        )
+    }
+
+    fn axis_entrance_frame_through(&self, face: FaceIndex) -> OpmResult<Isometry> {
+        let anchor = self.anchor_frame()?;
+        Ok(Isometry::new_from_transform(anchor.get_inv_transform())
+            .append(&axis_entrance_frame_in_geometry(self, face)?))
     }
 
     fn effective_surface_iso(&self, surf_name: &str) -> OpmResult<Isometry> {
-        if self.effective_node_iso().is_none() {
+        if self.effective_position().is_none() {
             return Err(OpossumError::Other("no effective node iso defined".into()));
         }
         let face = self.surface_ports().face_of(surf_name).ok_or_else(|| {
@@ -567,7 +649,11 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
     fn placed_geometry(&self) -> OpmResult<Option<Geometry>> {
         let mut geometry = self.create_geometry()?;
         if let Some(geometry) = &mut geometry {
-            geometry.move_by(&self.effective_node_iso().unwrap_or_else(Isometry::identity));
+            geometry.move_by(
+                &self
+                    .effective_node_iso()?
+                    .unwrap_or_else(Isometry::identity),
+            );
         }
         Ok(geometry)
     }
@@ -885,13 +971,89 @@ mod test {
         properties::Properties,
     };
     use approx::assert_abs_diff_eq;
+    use nalgebra::Vector3;
+
+    /// The position of the vertex of `face` of the placed `geometry`, in meter.
+    fn vertex_of(geometry: &Geometry, face: FaceIndex) -> OpmResult<Vector3<f64>> {
+        let at = geometry
+            .face(face)
+            .ok_or_else(|| OpossumError::Other(format!("there is no face {face}")))?
+            .frame()
+            .translation();
+        Ok(Vector3::new(at.x.value, at.y.value, at.z.value))
+    }
+    /// The placed geometry of `node`.
+    fn placed_body(node: &Lens) -> OpmResult<Geometry> {
+        node.placed_geometry()?
+            .ok_or_else(|| OpossumError::Other("a lens has a shape".into()))
+    }
+    /// An inverted lens tilts about its anchor, the vertex of its rear face where the light enters
+    /// it: tilted by θ about x, that vertex stays where the lens is placed, and the front vertex
+    /// swings by `d·sin θ` across the axis, as a long rod tilts about the end the beam goes in.
+    #[test]
+    fn an_inverted_lens_tilts_about_the_vertex_its_light_enters() -> OpmResult<()> {
+        let tilt = 2.0_f64.to_radians();
+        let mut lens = Lens::default();
+        lens.set_inverted(true)?;
+        lens.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
+        lens.set_alignment(millimeter!(0.0, 0.0, 0.0), degree!(2.0, 0.0, 0.0))?;
+        let body = placed_body(&lens)?;
+        assert_abs_diff_eq!(
+            vertex_of(&body, Extruded::REAR)?,
+            Vector3::zeros(),
+            epsilon = 1e-15
+        );
+        assert_abs_diff_eq!(
+            vertex_of(&body, Extruded::FRONT)?,
+            0.01 * Vector3::new(0.0, -tilt.sin(), tilt.cos()),
+            epsilon = 1e-15
+        );
+        Ok(())
+    }
+    /// An inverted node at `P` with alignment `A` has the body a forward node has at
+    /// `P ∘ A ∘ L⁻¹` without alignment, `L` being its anchor: the vertex of its rear face, 10 mm
+    /// along z, turned around.
+    #[test]
+    fn an_inverted_node_stands_as_a_forward_one_moved_from_its_anchor() -> OpmResult<()> {
+        let at = Isometry::new(millimeter!(10.0, -20.0, 30.0), degree!(5.0, -10.0, 15.0))?;
+        let (decenter, tilt) = (millimeter!(1.0, 2.0, 0.0), degree!(2.0, 0.0, -3.0));
+        let anchor = Isometry::new(millimeter!(0.0, 0.0, 10.0), degree!(0.0, 180.0, 0.0))?;
+        let mut inverted = Lens::default();
+        inverted.set_inverted(true)?;
+        inverted.set_positioning(NodePositioning::Absolute(at))?;
+        inverted.set_alignment(decenter, tilt)?;
+        let mut forward = Lens::default();
+        forward.set_positioning(NodePositioning::Absolute(
+            at.append(&Isometry::new(decenter, tilt)?)
+                .append(&Isometry::new_from_transform(anchor.get_inv_transform())),
+        ))?;
+        let (inverted, forward) = (placed_body(&inverted)?, placed_body(&forward)?);
+        for face in [Extruded::FRONT, Extruded::REAR] {
+            assert_abs_diff_eq!(
+                vertex_of(&inverted, face)?,
+                vertex_of(&forward, face)?,
+                epsilon = 1e-15
+            );
+            for axis in [Vector3::x(), Vector3::z()] {
+                let direction = |body: &Geometry| -> OpmResult<Vector3<f64>> {
+                    Ok(body
+                        .face(face)
+                        .ok_or_else(|| OpossumError::Other(format!("there is no face {face}")))?
+                        .frame()
+                        .transform_vector_f64(&axis))
+                };
+                assert_abs_diff_eq!(direction(&inverted)?, direction(&forward)?, epsilon = 1e-12);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn effective_node_iso_and_clear_alignment() -> OpmResult<()> {
         let mut node = Dummy::default();
 
         // Initially Automatic(None), so effective_node_iso must be None
-        assert_eq!(node.effective_node_iso(), None);
+        assert_eq!(node.effective_node_iso()?, None);
 
         // Set absolute position
         let base_pos = millimeter!(10.0, 20.0, 30.0);
@@ -899,7 +1061,7 @@ mod test {
         let base_iso = Isometry::new(base_pos, base_rot)?;
         node.set_positioning(NodePositioning::Absolute(base_iso))?;
 
-        assert_eq!(node.effective_node_iso(), Some(base_iso));
+        assert_eq!(node.effective_node_iso()?, Some(base_iso));
 
         // Add local alignment
         let align_trans = millimeter!(1.0, 2.0, 3.0);
@@ -907,7 +1069,7 @@ mod test {
         node.set_alignment(align_trans, align_rot)?;
 
         let eff_iso = node
-            .effective_node_iso()
+            .effective_node_iso()?
             .expect("must have effective isometry");
         assert_abs_diff_eq!(eff_iso.translation().x.value, 11.0e-3);
         assert_abs_diff_eq!(eff_iso.translation().y.value, 22.0e-3);
@@ -915,7 +1077,7 @@ mod test {
 
         // Clear local alignment
         node.clear_alignment()?;
-        assert_eq!(node.effective_node_iso(), Some(base_iso));
+        assert_eq!(node.effective_node_iso()?, Some(base_iso));
         assert!(node.node_attr().alignment().is_none());
 
         Ok(())

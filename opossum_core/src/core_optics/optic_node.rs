@@ -381,7 +381,7 @@ mod tests {
         let local_trans = millimeter!(4.0, 5.0, 6.0);
         node.set_alignment(local_trans, degree!(0.0, 0.0, 0.0))?;
         let iso = node
-            .effective_node_iso()
+            .effective_node_iso()?
             .ok_or_else(|| OpossumError::OpmDocument("Error getting effective iso".to_string()))?;
         assert_abs_diff_eq!(
             iso.translation().x.value,

@@ -211,8 +211,9 @@ impl<'a> Drawn<'a> {
 ///
 /// # Errors
 ///
-/// This function returns an error if the nodes cannot be walked, or if the graph of a skipped
-/// component cannot be found. An error from `draw` is reported and skipped, not returned.
+/// This function returns an error if the nodes cannot be walked, if the placement of a component
+/// cannot be found, or if the graph of a skipped component cannot be found. An error from `draw`
+/// is reported and skipped, not returned.
 pub fn for_each_drawable<F>(placed: &NodeGroup, mut draw: F) -> OpmResult<Vec<SkippedSceneNode>>
 where
     F: FnMut(Drawn<'_>, Isometry3<f64>) -> OpmResult<()>,
@@ -222,7 +223,7 @@ where
         let Some(appearance) = Appearance::of_node_type(node_ref.node_type()).transpose() else {
             continue;
         };
-        let Some(placement) = node_ref.effective_node_iso() else {
+        let Some(placement) = node_ref.effective_node_iso()? else {
             continue;
         };
         let drawn = appearance

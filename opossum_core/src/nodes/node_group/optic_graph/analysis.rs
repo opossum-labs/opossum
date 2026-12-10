@@ -599,10 +599,11 @@ mod test {
     use crate::{
         coatings::SplittingConfigBuilder,
         core_optics::OpticNode,
-        core_optics::PortType,
+        core_optics::{OpticNodeExt, PortType},
+        degree,
         light::spectrum_helper::create_he_ne_spec,
         millimeter,
-        nodes::{BeamSplitter, Dummy, NodeReference, SourcePort},
+        nodes::{BeamSplitter, Dummy, Lens, NodeReference, SourcePort},
         utils::{geom_transformation::Isometry, test_helper::helper::check_logs},
     };
     use approx::assert_abs_diff_eq;
@@ -705,6 +706,25 @@ mod test {
             !walks_inverted(&graph)?,
             "the nested group walks forward again"
         );
+        Ok(())
+    }
+
+    /// An inverted walk leaves every node where it stands: it reverses the pass through a node,
+    /// not its orientation, so the anchor the node is placed and aligned at stays the same.
+    #[test]
+    fn an_inverted_walk_moves_no_node() -> OpmResult<()> {
+        let mut lens = Lens::default();
+        lens.set_positioning(NodePositioning::Absolute(Isometry::new(
+            millimeter!(1.0, 2.0, 3.0),
+            degree!(4.0, 5.0, 6.0),
+        )?))?;
+        lens.set_alignment(millimeter!(0.5, 0.0, 0.0), degree!(1.0, 0.0, 0.0))?;
+        let mut graph = OpticGraph::default();
+        let lens = graph.add_node(lens)?;
+        let placed = graph.node(lens)?.effective_node_iso()?;
+        assert!(placed.is_some());
+        let walk = InvertGraphGuard::new(&mut graph, true);
+        assert_eq!(walk.node(lens)?.effective_node_iso()?, placed);
         Ok(())
     }
 

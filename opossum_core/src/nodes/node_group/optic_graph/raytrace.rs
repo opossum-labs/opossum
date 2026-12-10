@@ -1939,21 +1939,29 @@ mod test {
         assert!(ends_behind_the_lens, "the axis ends at the second pass");
         Ok(())
     }
-    /// Assert that the default lens placed at `lens` stands turned around on the optical axis,
-    /// with the vertex of its rear face, where the axis enters, 100 mm along it.
-    fn assert_turned_around_on_the_axis(lens: &Isometry) {
+    /// Assert that the geometry of the default lens `lens` of `scenery`, nested in a group or not,
+    /// stands turned around on the optical axis, with the vertex of its rear face, where the axis
+    /// enters, 100 mm along it.
+    fn assert_turned_around_on_the_axis(scenery: &NodeGroup, lens: Uuid) -> OpmResult<()> {
+        let geometry = scenery
+            .node_recursive(lens)?
+            .0
+            .effective_node_iso()?
+            .ok_or_else(|| OpossumError::Other("the lens was not placed".into()))?;
         assert_relative_eq!(
-            lens.transform_vector_f64(&Vector3::z()),
+            geometry.transform_vector_f64(&Vector3::z()),
             -Vector3::z(),
             epsilon = 1e-12
         );
-        let rear_vertex = lens.transform_point(&millimeter!(0.0, 0.0, 10.0));
+        let rear_vertex = geometry.transform_point(&millimeter!(0.0, 0.0, 10.0));
         assert_relative_eq!(rear_vertex.x.value, 0.0, epsilon = 1e-12);
         assert_relative_eq!(rear_vertex.y.value, 0.0, epsilon = 1e-12);
         assert_relative_eq!(rear_vertex.z.value, 0.1, epsilon = 1e-12);
+        Ok(())
     }
     /// A lens the light passes inverted on its first pass is placed by it, turned around, and the
     /// axis leaves it through its front face, running on straight to the screen 100 mm behind it.
+    /// Its position is its anchor, the vertex of its rear face: the frame of the axis entering it.
     ///
     /// Regression test: the lens stood as if passed forward, so the axis missed its front face.
     #[test]
@@ -1963,7 +1971,14 @@ mod test {
         let mut scenery = NodeGroup::default();
         let lens = scenery.add_node(lens)?;
         let (scenery, screen) = place_screen_behind_port(scenery, lens, ("output_1", "input_1"))?;
-        assert_turned_around_on_the_axis(&placement(&scenery, lens)?);
+        assert_turned_around_on_the_axis(&scenery, lens)?;
+        let anchor = placement(&scenery, lens)?;
+        assert_relative_eq!(anchor.translation().z.value, 0.1, epsilon = 1e-12);
+        assert_relative_eq!(
+            anchor.transform_vector_f64(&Vector3::z()),
+            Vector3::z(),
+            epsilon = 1e-12
+        );
         assert_relative_eq!(screen.translation().z.value, 0.21, epsilon = 1e-12);
         assert_relative_eq!(
             screen.transform_vector_f64(&Vector3::z()),
@@ -1982,8 +1997,7 @@ mod test {
         reference.set_inverted(true)?;
         let reference = scenery.add_node(reference)?;
         let (scenery, _) = place_screen_behind_port(scenery, reference, ("output_1", "input_1"))?;
-        assert_turned_around_on_the_axis(&placement(&scenery, lens)?);
-        Ok(())
+        assert_turned_around_on_the_axis(&scenery, lens)
     }
     /// An inverted wedge bends the axis as much as a forward one: entered square to its tilted
     /// rear face, the axis meets the front face at the wedge angle α, as it meets the rear face on
@@ -2032,7 +2046,7 @@ mod test {
         scenery.connect_nodes(mirror, "output_1", back, "output_1", millimeter!(100.0))?;
         scenery.connect_nodes(back, "input_1", screen, "input_1", millimeter!(100.0))?;
         position_from_source(&mut scenery, source)?;
-        let placed = scenery.node(lens)?.effective_node_iso();
+        let placed = scenery.node(lens)?.effective_node_iso()?;
         assert!(placed.is_some(), "the forward pass places the lens");
 
         let graph = scenery.graph_mut();
@@ -2041,13 +2055,17 @@ mod test {
             .ok_or_else(|| OpossumError::Other("reference not added".into()))?;
         let (during, entry) = graph.evaluate_node_or_reference(back, |node| {
             Ok((
-                node.effective_node_iso(),
+                node.effective_node_iso()?,
                 node.ports().names(&PortType::Input),
             ))
         })?;
         assert_eq!(entry, vec!["output_1".to_owned()]);
         assert_eq!(during, placed, "during the return pass");
-        assert_eq!(scenery.node(lens)?.effective_node_iso(), placed, "after it");
+        assert_eq!(
+            scenery.node(lens)?.effective_node_iso()?,
+            placed,
+            "after it"
+        );
         Ok(())
     }
 }
