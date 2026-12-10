@@ -579,6 +579,26 @@ impl NodeGroup {
         Ok(f(&mut **node_ref))
     }
 
+    /// Sets whether the node `node_id` is passed inverted, as the user's `Invert Node` does.
+    ///
+    /// A group cannot be inverted yet; a reference to it is inverted instead. Setting an inverted
+    /// group from an older file back to forward stays allowed. The flag is set through
+    /// [`OpticNode::set_inverted`], so a group also turns its graph back.
+    ///
+    /// # Errors
+    /// Returns an error if `node_id` is unknown or if `inverted` is `true` for a group.
+    pub fn invert_node(&mut self, node_id: Uuid, inverted: bool) -> OpmResult<()> {
+        self.with_node_mut(node_id, |node| {
+            if inverted && node.as_any().is::<Self>() {
+                return Err(OpossumError::OpticGroup(format!(
+                    "group '{}' cannot be inverted; invert a reference to it instead",
+                    node.name()
+                )));
+            }
+            node.set_inverted(inverted)
+        })?
+    }
+
     /// Execute a mutable operation on the `NodeAttr` of the node identified by `node_id`.
     ///
     /// # Errors
@@ -1710,6 +1730,43 @@ mod test {
         assert_eq!(top_group.parent_group_id_or_self(inner_id)?, top_id);
         assert_eq!(top_group.parent_group_id_or_self(n_inside)?, inner_id);
         assert!(top_group.parent_group_id_or_self(Uuid::new_v4()).is_err());
+        Ok(())
+    }
+
+    /// A group cannot be inverted; the node keeps its direction.
+    #[test]
+    fn invert_node_rejects_inverting_a_group() -> OpmResult<()> {
+        let mut top = NodeGroup::default();
+        let inner_id = top.add_node(NodeGroup::new("inner"))?;
+        assert!(top.invert_node(inner_id, true).is_err());
+        assert!(!top.with_group_node(inner_id, |g| g.node_attr().inverted())?);
+        Ok(())
+    }
+
+    /// An inverted group from an older file can be set back; its graph then runs forward again.
+    #[test]
+    fn invert_node_sets_an_inverted_group_back_to_forward() -> OpmResult<()> {
+        let mut inner = NodeGroup::new("inner");
+        inner.set_inverted(true)?;
+        let mut top = NodeGroup::default();
+        let inner_id = top.add_node(inner)?;
+        top.invert_node(inner_id, false)?;
+        top.with_group_node(inner_id, |g| {
+            assert!(!g.node_attr().inverted());
+            assert!(!g.graph().is_inverted());
+        })?;
+        Ok(())
+    }
+
+    /// Any node other than a group can be inverted and set back.
+    #[test]
+    fn invert_node_inverts_a_leaf_node() -> OpmResult<()> {
+        let mut top = NodeGroup::default();
+        let id = top.add_node(Dummy::default())?;
+        top.invert_node(id, true)?;
+        assert!(top.with_node_attr(id, NodeAttr::inverted)?);
+        top.invert_node(id, false)?;
+        assert!(!top.with_node_attr(id, NodeAttr::inverted)?);
         Ok(())
     }
 

@@ -704,7 +704,7 @@ mod test {
     use actix_web::{App, dev::Service, http::StatusCode, test, web::Data};
     use opossum_core::{
         millimeter,
-        nodes::Dummy,
+        nodes::{Dummy, NodeGroup},
         types::api_types::{NodeEditorPanel, PositioningRequest, UndoRedoResponse},
         utils::geom_transformation::Isometry,
     };
@@ -895,6 +895,44 @@ mod test {
             None,
             "a gui_position-only patch (a canvas drag) must jump with no panel"
         );
+    }
+
+    /// Inverting a group is rejected with 400: neither the flag nor a field patched alongside it
+    /// changes, and no undo step is recorded.
+    #[actix_web::test]
+    async fn patching_a_group_inverted_is_rejected() {
+        let app_state = Data::new(AppState::default());
+        let group_id = {
+            let mut document = app_state.document.lock();
+            document
+                .scenery_mut()
+                .add_node(NodeGroup::new("inner"))
+                .unwrap()
+        };
+        let app =
+            test::init_service(App::new().app_data(app_state.clone()).service(patch_node)).await;
+
+        let req = test::TestRequest::patch()
+            .uri(&format!("/{group_id}"))
+            .set_json(UpdateNodeRequest {
+                name: Some("renamed".to_string()),
+                inverted: Some(true),
+                ..Default::default()
+            })
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        let (name, inverted) = app_state
+            .document
+            .lock()
+            .scenery()
+            .with_node_attr(group_id, |attr| (attr.name().to_string(), attr.inverted()))
+            .unwrap();
+        assert_eq!(name, "inner");
+        assert!(!inverted);
+        assert!(app_state.undo_stack.lock().is_empty());
     }
 
     /// Regression test for the bug where `PATCH /api/nodes/{uuid}` always 400ed when `uuid` named the

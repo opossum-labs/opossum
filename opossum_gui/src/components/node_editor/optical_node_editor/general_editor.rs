@@ -42,8 +42,10 @@ pub fn GeneralEditor(
         });
     });
 
+    // A group cannot be inverted; an inverted one from an older file can only be set back.
+    let invertible = node_type != "group" || inverted;
     let accordion_content = if is_active {
-        vec![
+        let mut content = vec![
             rsx! {
                 NodeTypeInput {
                     node_type,
@@ -62,14 +64,17 @@ pub fn GeneralEditor(
                     on_save: on_name_save,
                 }
             },
-            rsx! {
+        ];
+        if invertible {
+            content.push(rsx! {
                 NodeInvertedInput {
                     value: inverted,
                     label: "Invert Node",
                     on_valid_change: on_inverted_change,
                 }
-            },
-        ]
+            });
+        }
+        content
     } else {
         vec![]
     };

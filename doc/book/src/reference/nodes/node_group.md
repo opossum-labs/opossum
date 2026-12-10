@@ -27,13 +27,17 @@ group (see [Reference → Ports](reference_node.md#ports)).
 
 ## Inverting a group
 
-A group with `Invert Node` set is passed backwards: the light enters at its output ports, runs through its nodes in
-reverse order, each from its outputs to its inputs, and leaves at its input ports. Inverting a group turns no
-component: each keeps the anchor point and alignment its own `inverted` property gives it (see
-[Inverted components](../../concepts/geometry.md#inverted-components)).
+A group cannot be inverted yet: the node editor shows no `Invert Node` switch for a group, and the
+backend rejects the change. To pass a group backwards, invert a [reference](reference_node.md) to it
+instead.
 
-The positioning does not walk an inverted group backwards yet, so it does not place the components inside one. To pass
-a group a second time backwards, invert a [reference](reference_node.md) to it instead.
+A model from an older version may still contain an inverted group. It loads unchanged and is passed
+backwards: the light enters at its output ports, runs through its nodes in reverse order, each from
+its outputs to its inputs, and leaves at its input ports. Each component keeps the anchor point and
+alignment its own `inverted` property gives it (see
+[Inverted components](../../concepts/geometry.md#inverted-components)). The positioning does not
+place the components inside such a group. The node editor shows `Invert Node` for it, so that it can
+be set back to forward.
 
 ## Properties
 
