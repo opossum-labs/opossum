@@ -8,7 +8,7 @@ use opossum_core::{
     },
     opm_document::OpmDocument,
     prelude::PortType,
-    types::api_types::{ConnectInfo, DocumentChange, JumpTarget, NodeInfo},
+    types::api_types::{ConnectInfo, DocumentChange, JumpTarget, NodeEditorPanel, NodeInfo},
 };
 use uuid::Uuid;
 
@@ -89,6 +89,14 @@ pub(super) fn apply_redo_graph(
         } => document.scenery_mut().with_group_node_mut(group_id, |g| {
             g.update_connection_distance(src_id, &src_port, new_distance)
         })??,
+        GraphDelta::NodeInverted {
+            node_id, inverted, ..
+        } => {
+            document
+                .scenery_mut()
+                .with_node_mut(node_id, |node| node.set_inverted(inverted))??;
+            delta
+        }
         GraphDelta::PortMapped(mapping) => {
             document
                 .scenery_mut()
@@ -203,6 +211,17 @@ pub(super) fn describe_graph_delta(
                 graph_id: *group_id,
             }]
         }
+        GraphDelta::NodeInverted {
+            group_id,
+            node_id,
+            inverted,
+        } => vec![DocumentChange::NodePatched {
+            graph_id: *group_id,
+            uuid: *node_id,
+            name: None,
+            inverted: Some(*inverted != is_undo),
+            gui_position: None,
+        }],
         GraphDelta::PortMapped(mapping) | GraphDelta::PortUnmapped(mapping) => {
             refresh_changes(graphs_showing_ports_of(document, mapping.group_id))
         }
@@ -337,16 +356,27 @@ pub(super) fn jump_target_for_graph_delta(
         | GraphDelta::PortUnmapped(RemovedPortMapping { group_id, .. }) => {
             Some(JumpTarget::new_from_graph_id(*group_id))
         }
+        GraphDelta::NodeInverted {
+            group_id, node_id, ..
+        } => Some(JumpTarget {
+            graph_id: *group_id,
+            node: Some(*node_id),
+            panel: Some(NodeEditorPanel::General),
+            source_port: None,
+        }),
         GraphDelta::Composite(deltas) => {
-            // Focus on the innermost port mapping (the cascade origin) if present
+            // Focus on an inverted node, else on the innermost port mapping (the cascade origin)
             deltas
                 .iter()
-                .rev()
-                .find_map(|d| match d {
-                    GraphDelta::PortMapped(m) | GraphDelta::PortUnmapped(m) => {
-                        Some(JumpTarget::new_from_graph_id(m.group_id))
-                    }
-                    _ => None,
+                .find(|d| matches!(d, GraphDelta::NodeInverted { .. }))
+                .and_then(|d| jump_target_for_graph_delta(d, is_undo, root_id))
+                .or_else(|| {
+                    deltas.iter().rev().find_map(|d| match d {
+                        GraphDelta::PortMapped(m) | GraphDelta::PortUnmapped(m) => {
+                            Some(JumpTarget::new_from_graph_id(m.group_id))
+                        }
+                        _ => None,
+                    })
                 })
                 .or_else(|| {
                     deltas

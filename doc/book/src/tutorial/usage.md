@@ -76,6 +76,8 @@ While you connect nodes, the graph also shows where the placement goes wrong: th
 
 Numeric values can be entered manually, with units, and unit prefixes are supported. For example, distances can be specified from millimeters (mm) to kilometers (km), including metric system prefixes from quecto (q) to quetta (Q). The system automatically reads these prefixes and converts the values into a standard internal unit.
 
+Setting `Invert Node` on a connected node keeps it connected if it has one input and one output, such as a lens or a mirror: the connections move to its swapped ports, each with its distance, and a port mapped to a group keeps its group port. A node with more than one input or output, such as a beam splitter, loses its connections, and the log lists them; if one of its ports is mapped to a group, remove that mapping first. Undo restores the node and its connections in one step (see [Nodes → Node Properties](../reference/nodes.md#node-properties)).
+
 You can easily delete a node by selecting it and pressing the 'Delete' key on the keyboard if it was created by mistake or is no longer needed.
 
 You can also tidy up the node arrangement using the auto-layout function: Select `Auto Layout` from the `Layout` menu or press `Ctrl + Shift + A`. The result should look like this:

@@ -135,7 +135,6 @@ pub fn OpticalNodeEditor(
                         node_type: memo_node_type.read().clone(),
                         inverted: *memo_node_inverted.read(),
                         is_active,
-                        graph_id: *graph_id.read(),
                         on_change,
                         readonly: readonly(),
                     }

@@ -223,13 +223,16 @@ pub fn use_workspace_processor(
                     //     connections,
                     //     graph_id,
                     // } => workspace_handlers.edges.update_edges(connections, graph_id),
-                    GraphsWorkspaceAction::InvertNode {
-                        inverted,
-                        graph_id,
-                        node_id,
-                    } => workspace_handlers
-                        .nodes
-                        .invert_node(node_id, inverted, graph_id),
+                    GraphsWorkspaceAction::ApplyDocumentChanges(changes) => {
+                        apply_document_changes(
+                            changes,
+                            None,
+                            root_graph_id,
+                            workspace,
+                            workspace_handlers,
+                        )
+                        .await;
+                    }
                     GraphsWorkspaceAction::SetNodeName {
                         name,
                         graph_id,
@@ -673,7 +676,7 @@ fn push_viewport_change(before: Viewport, after: Viewport, merge_into_previous: 
 
 /// Whether processing this action mutates the document (and therefore pushes an undo entry on the
 /// backend). Used to keep [`crate::UNDO_REDO_STATUS`] correct after edits. Viewport gestures mark it at
-/// their own push point ([`push_viewport_change`]); `InvertNode`/`SetNodeName` are GUI mirrors whose
+/// their own push point ([`push_viewport_change`]); `ApplyDocumentChanges`/`SetNodeName` are GUI mirrors whose
 /// real edit is marked in the node editor - so both are excluded here.
 /// Whether processing this action can change what a 3D view of the model shows.
 ///

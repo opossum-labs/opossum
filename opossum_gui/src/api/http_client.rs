@@ -197,6 +197,30 @@ impl HTTPClient {
         Self::no_content_result(res, route, "patch").await
     }
 
+    /// Send a PATCH request to the given route with the provided body and read the response body.
+    ///
+    /// # Errors
+    ///
+    /// This function will return an error if the request fails or if the response cannot be
+    /// deserialized into the expected type.
+    pub async fn patch_receive<B: Serialize, R: Serialize + DeserializeOwned>(
+        &self,
+        route: &str,
+        body: B,
+    ) -> Result<R, String> {
+        let res = self
+            .client()
+            .patch(self.url(route))
+            .json(&body)
+            .send()
+            .await;
+        if let Ok(response) = res {
+            self.process_response::<R>(response).await
+        } else {
+            Err(format!("Error on patch request on route: \"{route}\""))
+        }
+    }
+
     pub async fn patch_ron<B: Serialize + DeserializeOwned>(
         &self,
         route: &str,

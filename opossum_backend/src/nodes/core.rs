@@ -11,8 +11,8 @@ use opossum_core::{
     nodes::{GraphDelta, NodeReference, create_node_ref},
     prelude::{AnalyzerType, OpmDocument},
     types::api_types::{
-        AnalyzerItemDto, ConnectInfo, DeleteNodeResponse, ErrorResponse, NewNode, NewRefNode,
-        NodeInfo, UpdateNodeRequest,
+        AnalyzerItemDto, ConnectInfo, DeleteNodeResponse, DocumentChange, ErrorResponse, NewNode,
+        NewRefNode, NodeInfo, UpdateNodeRequest,
     },
 };
 use uuid::Uuid;
@@ -21,9 +21,7 @@ use crate::{
     analyzers::light_new_source,
     app_state::AppState,
     error::BackEndErrorResponse,
-    helper_functions::{
-        apply_and_push_undo, is_reference_target, resolve_reference_chain, ron_or_json_response,
-    },
+    helper_functions::{is_reference_target, resolve_reference_chain, ron_or_json_response},
     undo::{
         Command, PatchAmplifierNodes, PatchAnalyzer, PatchNode, PatchPumpScenario,
         capture_old_node_request,
@@ -232,15 +230,17 @@ fn propagate_rename_to_references(
 /// Update optical node properties
 ///
 /// Modifies the standard properties (name, inversion, isometries, GUI position) of an optical node
-/// specified by its UUID. Only the fields provided in the request body will be updated. Patching
-/// the scenery root itself is applied but not recorded as an undo step - the root is only ever
-/// patched programmatically (see the comment in the handler).
+/// specified by its UUID. Only the fields provided in the request body will be updated. Inverting
+/// moves the node's connections and port mappings along (see `NodeGroup::invert_node`) and is
+/// applied first, as it may be rejected; the whole patch is one undo step. Patching the scenery root
+/// itself is applied but not recorded as an undo step - the root is only ever patched
+/// programmatically (see the comment in the handler).
 #[utoipa::path(
     tag = "node",
     request_body = UpdateNodeRequest,
     responses(
-        (status = NO_CONTENT, description = "Node properties successfully updated"),
-        (status = BAD_REQUEST, body = ErrorResponse, description = "UUID not found or invalid data")
+        (status = OK, body = Vec<DocumentChange>, description = "Node properties updated; the changes for the canvas"),
+        (status = BAD_REQUEST, body = ErrorResponse, description = "UUID not found, invalid data, or an inversion that is rejected")
     )
 )]
 #[patch("/{uuid}")]
@@ -248,10 +248,21 @@ pub async fn patch_node(
     data: web::Data<AppState>,
     path: web::Path<Uuid>,
     update: web::Json<UpdateNodeRequest>,
-) -> Result<HttpResponse, BackEndErrorResponse> {
+) -> Result<Json<Vec<DocumentChange>>, BackEndErrorResponse> {
     let uuid = path.into_inner();
-    let new = update.into_inner();
-    let document = data.document.lock();
+    let mut new = update.into_inner();
+    let mut document = data.document.lock();
+    let inversion = match new.inverted.take() {
+        Some(inverted) => {
+            let group_id = document.scenery().parent_group_id_or_self(uuid)?;
+            Some(
+                document
+                    .scenery_mut()
+                    .with_group_node_mut(group_id, |group| group.invert_node(uuid, inverted))??,
+            )
+        }
+        None => None,
+    };
 
     let old = document
         .scenery()
@@ -281,7 +292,20 @@ pub async fn patch_node(
     // this can never collapse to `None`.
     let command =
         Command::from_vec(commands).expect("commands always has at least the node's own PatchNode");
-    apply_and_push_undo(&data, document, command, !is_root)
+    let mut changes = Vec::new();
+    if let Some(delta) = &inversion {
+        changes.extend(Command::RedoGraph(Box::new(delta.clone())).describe(&document)?);
+    }
+    changes.extend(command.describe(&document)?);
+    let mut undo = command.apply(&mut document)?;
+    if let Some(delta) = inversion {
+        undo = Command::Batch(vec![undo, Command::UndoGraph(Box::new(delta))]);
+    }
+    if !is_root {
+        data.push_undo(undo);
+    }
+    drop(document);
+    Ok(Json(changes))
 }
 
 /// Delete a node
@@ -700,7 +724,7 @@ fn prune_analyzer_source_mappings(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::document::undo_document;
+    use crate::document::{redo_document, undo_document};
     use actix_web::{App, dev::Service, http::StatusCode, test, web::Data};
     use opossum_core::{
         millimeter,
@@ -748,7 +772,7 @@ mod test {
             })
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
 
         let iso_b = Isometry::new_along_z(millimeter!(20.0)).unwrap();
         let req = test::TestRequest::patch()
@@ -759,7 +783,7 @@ mod test {
             })
             .to_request();
         let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
 
         // First undo: alignment must go from iso_b back to iso_a (the already-working case).
         let req = test::TestRequest::post().uri("/undo").to_request();
@@ -818,10 +842,7 @@ mod test {
                     .uri(&format!("/{node_id}"))
                     .set_json(&$request)
                     .to_request();
-                assert_eq!(
-                    app.call(req).await.unwrap().status(),
-                    StatusCode::NO_CONTENT
-                );
+                assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
                 let req = test::TestRequest::post().uri("/undo").to_request();
                 let resp = app.call(req).await.unwrap();
                 assert_eq!(resp.status(), StatusCode::OK);
@@ -843,16 +864,6 @@ mod test {
             jump_panel(body),
             Some(NodeEditorPanel::General),
             "a name-only patch must jump to the General panel"
-        );
-
-        let body = patch_and_undo!(UpdateNodeRequest {
-            inverted: Some(true),
-            ..Default::default()
-        });
-        assert_eq!(
-            jump_panel(body),
-            Some(NodeEditorPanel::General),
-            "an inverted-only patch must jump to the General panel"
         );
 
         let body = patch_and_undo!(UpdateNodeRequest {
@@ -935,6 +946,105 @@ mod test {
         assert!(app_state.undo_stack.lock().is_empty());
     }
 
+    /// The connections of the root of `app_state` as `(source port, target port)`, sorted.
+    fn wiring(app_state: &AppState) -> Vec<(String, String)> {
+        let mut wiring: Vec<_> = app_state
+            .document
+            .lock()
+            .scenery()
+            .connections()
+            .into_iter()
+            .map(|c| (c.src_port, c.target_port))
+            .collect();
+        wiring.sort();
+        wiring
+    }
+
+    /// Patching a connected node inverted, and renamed alongside, reports the moved connections and
+    /// the new flag, as one undo step that jumps to the General panel; undo and redo restore either
+    /// state.
+    #[actix_web::test]
+    async fn patching_a_connected_node_inverted_moves_its_connections_as_one_undo_step() {
+        let app_state = Data::new(AppState::default());
+        let node_id = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let src = scenery.add_node(Dummy::default()).unwrap();
+            let node = scenery.add_node(Dummy::default()).unwrap();
+            let dst = scenery.add_node(Dummy::default()).unwrap();
+            scenery
+                .connect_nodes(src, "output_1", node, "input_1", millimeter!(10.0))
+                .unwrap();
+            scenery
+                .connect_nodes(node, "output_1", dst, "input_1", millimeter!(10.0))
+                .unwrap();
+            node
+        };
+        let forward = wiring(&app_state);
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(patch_node)
+                .service(undo_document)
+                .service(redo_document),
+        )
+        .await;
+        let name = |app_state: &AppState| {
+            app_state
+                .document
+                .lock()
+                .scenery()
+                .with_node_attr(node_id, |attr| attr.name().to_string())
+                .unwrap()
+        };
+        let forward_name = name(&app_state);
+
+        let req = test::TestRequest::patch()
+            .uri(&format!("/{node_id}"))
+            .set_json(UpdateNodeRequest {
+                name: Some("renamed".to_string()),
+                inverted: Some(true),
+                ..Default::default()
+            })
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let changes: Vec<DocumentChange> = test::read_body_json(resp).await;
+        let count = |f: fn(&DocumentChange) -> bool| changes.iter().filter(|c| f(c)).count();
+        assert_eq!(
+            count(|c| matches!(c, DocumentChange::EdgeRemoved { .. })),
+            2
+        );
+        assert_eq!(count(|c| matches!(c, DocumentChange::EdgeAdded { .. })), 2);
+        assert!(changes.iter().any(|c| matches!(
+            c,
+            DocumentChange::NodePatched { uuid, inverted: Some(true), .. } if *uuid == node_id
+        )));
+        let inverted = wiring(&app_state);
+        assert_ne!(inverted, forward);
+        assert_eq!(app_state.undo_stack.lock().len(), 1);
+
+        let req = test::TestRequest::post().uri("/undo").to_request();
+        let body: UndoRedoResponse = test::read_body_json(app.call(req).await.unwrap()).await;
+        let jump = body.jump.expect("an undo must carry a jump target");
+        assert_eq!(jump.node, Some(node_id));
+        assert_eq!(jump.panel, Some(NodeEditorPanel::General));
+        assert_eq!(wiring(&app_state), forward);
+        assert_eq!(name(&app_state), forward_name);
+
+        let req = test::TestRequest::post().uri("/redo").to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(wiring(&app_state), inverted);
+        assert_eq!(name(&app_state), "renamed");
+        let is_inverted = app_state
+            .document
+            .lock()
+            .scenery()
+            .with_node_attr(node_id, |attr| attr.inverted())
+            .unwrap();
+        assert!(is_inverted);
+    }
+
     /// Regression test for the bug where `PATCH /api/nodes/{uuid}` always 400ed when `uuid` named the
     /// scenery root itself. Root cause: the handler derived `parent_group_id` via
     /// `NodeGroup::node_recursive`, which only ever searches a group's *children* for a matching uuid -
@@ -962,7 +1072,7 @@ mod test {
         let resp = app.call(req).await.unwrap();
         assert_eq!(
             resp.status(),
-            StatusCode::NO_CONTENT,
+            StatusCode::OK,
             "patching the scenery root itself must succeed, not 400"
         );
         assert_eq!(
@@ -997,10 +1107,7 @@ mod test {
                 ..Default::default()
             })
             .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(
             app_state.document.lock().scenery().node_attr().name(),
             "unsaved",
@@ -1019,10 +1126,7 @@ mod test {
                 ..Default::default()
             })
             .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(
             app_state.undo_stack.lock().len(),
             1,
@@ -1705,10 +1809,7 @@ mod test {
                 ..Default::default()
             })
             .to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
 
         let read_name = |id| {
             app_state

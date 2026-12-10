@@ -20,10 +20,7 @@ pub struct NodeChangeEvent {
 pub enum NodeChangeAction {
     Name(String),
     Alignment(Isometry),
-    Inverted {
-        inverted: bool,
-        graph_id: Uuid,
-    },
+    Inverted(bool),
     Property(String, Proptype),
     Isometry(NodePositioning),
     AnalyzerType(AnalyzerType),
@@ -225,23 +222,13 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                         api::update_node_property(uuid, (key.clone(), prop.clone())).await
                     }
                     NodeChangeAction::Isometry(iso) => api::update_node_isometry(uuid, iso).await,
-                    NodeChangeAction::Inverted { inverted, graph_id } => {
-                        match api::update_node_inversion(uuid, inverted).await {
-                            Ok(()) => {
-                                // FIX THIS !!!!
-                                // workspace_processor.send(GraphsWorkspaceAction::UpdateEdges {
-                                //     connections,
-                                //     graph_id,
-                                // });
-                                workspace_processor.send(GraphsWorkspaceAction::InvertNode {
-                                    inverted,
-                                    graph_id,
-                                    node_id: uuid,
-                                });
-                                Ok(())
-                            }
-                            Err(e) => Err(e),
-                        }
+                    NodeChangeAction::Inverted(inverted) => {
+                        api::update_node_inversion(uuid, inverted)
+                            .await
+                            .map(|changes| {
+                                workspace_processor
+                                    .send(GraphsWorkspaceAction::ApplyDocumentChanges(changes));
+                            })
                     }
                     NodeChangeAction::AnalyzerType(analyzer_type) => {
                         api::update_analyzer_config_ron(uuid, analyzer_type).await

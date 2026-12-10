@@ -4,10 +4,10 @@ use opossum_core::{
     prelude::*,
     types::api_types::{
         AddPortMappingRequest, ConnectInfo, ConvertToGroupRequest, ConvertToGroupResponse,
-        CutNodesResponse, DeleteNodeResponse, MoveNodesRequest, MoveNodesResponse, NewNode,
-        NewRefNode, NodeInfo, NodePortsResponse, NodePropertiesResponse, PasteNodesResponse,
-        PortMappingsResponse, PortNamesResponse, PositioningRequest, RemovePortMapResponse,
-        UpdateConnectionRequest, UpdateNodeRequest,
+        CutNodesResponse, DeleteNodeResponse, DocumentChange, MoveNodesRequest, MoveNodesResponse,
+        NewNode, NewRefNode, NodeInfo, NodePortsResponse, NodePropertiesResponse,
+        PasteNodesResponse, PortMappingsResponse, PortNamesResponse, PositioningRequest,
+        RemovePortMapResponse, UpdateConnectionRequest, UpdateNodeRequest,
     },
 };
 use std::collections::{HashMap, HashSet};
@@ -358,30 +358,31 @@ pub async fn update_node_isometry(
         .await
 }
 
-/// Update the inversion state of a node.
+/// Inverts a node, or sets it back; the backend moves its connections along.
 ///
 /// # Parameters
-/// - `client`: An instance of [`crate::HTTPClient`] used to send the request.
-/// - `node_id`: The unique identifier of the node whose inversion state is to be updated.
-/// - `inverted`: A boolean indicating whether the node should be inverted or not.
+/// - `node_id`: The unique identifier of the node to invert.
+/// - `inverted`: Whether the node should be inverted.
 ///
 /// # Returns
-/// A [`Result`] containing:
-/// - `Ok(String)`: The server's response if the update is successful.
-/// - `Err(String)`: An error message returned from the server or the HTTP client.
+/// The changes to mirror onto the canvas: the moved connections and the new flag.
 ///
 /// # Errors
-/// This function returns an error if:
-/// - The HTTP request fails to reach the server (e.g., network issues).
-/// - The server responds with an error status code (e.g., 4xx or 5xx).
-/// - Serialization of the boolean payload fails before sending.
-pub async fn update_node_inversion(node_id: Uuid, inverted: bool) -> Result<(), String> {
+/// This function returns an error if the request fails or the backend rejects the inversion,
+/// for example for a group or for a node with several ports and a mapped port.
+pub async fn update_node_inversion(
+    node_id: Uuid,
+    inverted: bool,
+) -> Result<Vec<DocumentChange>, String> {
     let update_node_request = UpdateNodeRequest {
         inverted: Some(inverted),
         ..Default::default()
     };
     HTTP_API_CLIENT()
-        .patch::<UpdateNodeRequest>(&format!("/api/nodes/{node_id}"), update_node_request)
+        .patch_receive::<UpdateNodeRequest, Vec<DocumentChange>>(
+            &format!("/api/nodes/{node_id}"),
+            update_node_request,
+        )
         .await
 }
 

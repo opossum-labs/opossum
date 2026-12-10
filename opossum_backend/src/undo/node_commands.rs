@@ -48,13 +48,9 @@ pub(super) fn apply_patch_node(
         old,
         new,
     } = cmd;
-    let scenery = document.scenery_mut();
-    // Inverting may be rejected, so it runs before any other field changes.
-    if let Some(inverted) = new.inverted {
-        scenery
-            .with_group_node_mut(parent_group_id, |group| group.invert_node(uuid, inverted))??;
-    }
-    scenery.with_node_attr_mut(uuid, |node_attr| apply_node_request(node_attr, &new))?;
+    document
+        .scenery_mut()
+        .with_node_attr_mut(uuid, |node_attr| apply_node_request(node_attr, &new))?;
     Ok(Command::PatchNode(Box::new(PatchNode {
         uuid,
         parent_group_id,
@@ -69,7 +65,7 @@ pub(super) const fn panel_for_update(new: &UpdateNodeRequest) -> Option<NodeEdit
         Some(NodeEditorPanel::Alignment)
     } else if new.positioning.is_some() {
         Some(NodeEditorPanel::Positioning)
-    } else if new.name.is_some() || new.inverted.is_some() {
+    } else if new.name.is_some() {
         Some(NodeEditorPanel::General)
     } else {
         None
@@ -88,7 +84,7 @@ pub(super) fn describe_patch_node(cmd: &PatchNode) -> Vec<DocumentChange> {
         graph_id: *parent_group_id,
         uuid: *uuid,
         name: new.name.clone(),
-        inverted: new.inverted,
+        inverted: None,
         gui_position: new.gui_position,
     }]
 }
@@ -128,8 +124,7 @@ pub(super) fn describe_node_details_changed(graph_id: Uuid, uuid: Uuid) -> Vec<D
     vec![DocumentChange::NodeDetailsChanged { uuid, graph_id }]
 }
 
-/// Applies `new`'s populated fields to `node_attr`, except `inverted`, which
-/// [`apply_patch_node`] sets through the containing group.
+/// Applies `new`'s populated fields to `node_attr`.
 fn apply_node_request(node_attr: &mut NodeAttr, new: &UpdateNodeRequest) {
     if let Some(name) = &new.name {
         node_attr.set_name(name);
@@ -158,7 +153,8 @@ pub fn capture_old_node_request(
 ) -> UpdateNodeRequest {
     UpdateNodeRequest {
         name: new.name.as_ref().map(|_| node_attr.name().to_string()),
-        inverted: new.inverted.map(|_| node_attr.inverted()),
+        // Inverting is undone through its graph delta (see `patch_node`), not by this patch.
+        inverted: None,
         positioning: new
             .positioning
             .as_ref()

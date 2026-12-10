@@ -45,10 +45,14 @@ All nodes con be configured through node properties. All nodes have a common set
   - A **component** is turned around in the beam. One with a volume then shows the light its rear surface, which
     becomes its anchor point; one with a single surface is the same from both sides and does not move (see
     [Inverted components](../concepts/geometry.md#inverted-components)).
-  - A **group** is passed through its nodes in reverse order. None of them is turned (see
+  - A **group** cannot be inverted yet; invert a reference to it instead (see
     [Node group](./nodes/node_group.md#inverting-a-group)).
   - A **reference** passes the node it refers to in reverse. That node keeps its own orientation (see
     [Reference node](./nodes/reference_node.md#ports)).
+
+  The connections of a node with one input and one output move to its swapped ports, and a mapping
+  of one of its ports keeps its group port. A node with more ports loses its connections, and one
+  with a mapped port is not inverted until the mapping is removed.
 
 - `global position`
 

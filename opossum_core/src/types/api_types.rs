@@ -252,7 +252,8 @@ pub struct UpdateNodeRequest {
     #[schema(example = "Lens 1")]
     pub name: Option<String>,
 
-    /// The new inverted status of the node
+    /// Whether the node is inverted; its connections and port mappings move along (see
+    /// [`NodeGroup::invert_node`](crate::nodes::NodeGroup::invert_node))
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(example = true)]
     pub inverted: Option<bool>,

@@ -134,6 +134,17 @@ pub enum GraphDelta {
         /// Distance after mutation.
         new_distance: Length,
     },
+    /// A node was turned to the given direction (see [`NodeGroup::invert_node`]).
+    ///
+    /// [`NodeGroup::invert_node`]: crate::nodes::NodeGroup::invert_node
+    NodeInverted {
+        /// Group containing the node.
+        group_id: Uuid,
+        /// UUID of the turned node.
+        node_id: Uuid,
+        /// Whether the node is inverted afterwards.
+        inverted: bool,
+    },
     /// An internal node port was mapped to a group port.
     PortMapped(RemovedPortMapping),
     /// A group port mapping was removed.

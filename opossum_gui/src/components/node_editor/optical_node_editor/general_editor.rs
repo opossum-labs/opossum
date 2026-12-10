@@ -14,7 +14,6 @@ pub fn GeneralEditor(
     node_type: String,
     inverted: bool,
     is_active: bool,
-    graph_id: Uuid,
     on_change: EventHandler<NodeChangeEvent>,
     readonly: bool,
 ) -> Element {
@@ -30,15 +29,11 @@ pub fn GeneralEditor(
         });
     });
 
-    // Stable callback for toggling node inversion.
-    // Safely captures the value-based node_id and graph_id.
+    // Stable callback for toggling node inversion; captures the value-based node_id.
     let on_inverted_change = use_callback(move |new_state: bool| {
         on_change.call(NodeChangeEvent {
             node_id,
-            action: NodeChangeAction::Inverted {
-                inverted: new_state,
-                graph_id,
-            },
+            action: NodeChangeAction::Inverted(new_state),
         });
     });
 
