@@ -29,7 +29,8 @@ and from what uses the result; the rest of this page explains each box.
      each with its *optic surface*, where each face ends sideways, and, for a solid, the *body* of material between
      its faces, with the material it is filled with. The body has no surfaces of its own; it is bounded by the very
      faces rays are traced at.
-   - `effective_node_iso` states where the node sits and how it is turned: its position followed by its alignment.
+   - `effective_node_iso` states where the node sits and how it is turned: its position followed by its alignment,
+     both stated at its anchor (see [Anchor and direction of the pass](#anchor-and-direction-of-the-pass)).
    - Installing the geometry (`install_geometry`) moves it by the node's placement: every face and every rim moves,
      nothing else changes. Every face then takes the coating and the LIDT of its surface property, and every port
      names the face it sits on. The result is the node's *runtime geometry*. For a volume node, its body is the
@@ -216,6 +217,35 @@ and what is "out" is thus the node's decision, not the geometry's. A mirror or a
 its ports name that face, and they share its one optic surface: its coating, its waiting ghosts and its hit map. A face
 without a port still exists and keeps its coating.
 
+### Anchor and direction of the pass
+
+The *anchor* of a node is the frame its position and its alignment are stated in (`OpticNodeExt::anchor_frame`): the
+frame in which the optical axis enters the geometry through the face of the node's first input in its own orientation.
+For a face of a solid,
+`Geometry::axis_entrance_frame` gives that frame: at the vertex of the face, z along its normal into the material. A
+single surface has no inside, so its anchor is the node's own origin, as is that of a node standing forward. The
+geometry is placed by
+
+```text
+effective_node_iso = position ∘ alignment ∘ anchor⁻¹
+```
+
+Two things swap the inputs and outputs of a node, and only one of them moves it:
+
+| | In the file | Set by | Changes |
+|---|---|---|---|
+| Orientation, `inverted()` | yes | the user (`Invert Node`) | the anchor, and so where a solid stands; the ports |
+| Direction of the pass, `passes_inverted()` | no | a reference or an inverted group, for its pass through a node (`OpticNode::reverse_pass`) | the ports |
+
+`passes_inverted()` is the orientation, turned over while a pass runs against it. Whatever asks which way light runs
+reads it, while the placement reads the orientation alone. A node therefore stands still while light passes it the
+other way.
+
+The positioning places a node by the port the axis enters it through: `position = world frame ∘ entrance⁻¹`, where
+`entrance` is the frame of the face under that port, seen from the anchor (`AnalysisRayTrace::axis_entrance_frame`).
+Through the face of the anchor it is the identity. Through the opposite face, as when a reference passing a lens
+backwards reaches it first, the lens stands with that face towards the light.
+
 What a node keeps while it is traced is its *runtime geometry*: the placed geometry with the optic surfaces of its
 faces and, for a volume node, the body as the node's *medium* with the inversion a gain model builds in it
 (`Body::inversion`). None of this is written to the `.opm` file; it is built again after loading. A port on a face
@@ -269,10 +299,10 @@ The analyzers trace the graph node by node. The analysis of a node receives the 
 surfaces by port name; the node's surface ports say which face lies under the port. A lens traces its rays in through
 the front face under its input port and out through the rear face under its output port.
 
-Inverting a node rebuilds nothing; ghost focus analysis does this on every second pass. The ports of the node swap
-inputs and outputs, so the same lookup returns the rear face first. The geometry stays as it physically is; only the
-direction light takes through it changes. A single surface is the same surface in both directions, so light passing
-it forward and backward is recorded in its one hit map.
+Reversing the pass through a node rebuilds nothing; a reference or an inverted group does this, and ghost focus
+analysis on every second pass. The ports of the node swap inputs and outputs, so the same lookup returns the rear face
+first. The geometry stays as it is; only the direction light takes through it changes. A single surface is the same
+surface in both directions, so light passing it forward and backward is recorded in its one hit map.
 
 Whether a ray hits a component is decided in exactly one place, by the geometry (`GeometryKind::includes`). It is
 asked when a ray is traced at a face (`Geometry::intersect`) and when the body of a volume node measures how far a
@@ -310,7 +340,8 @@ the geometry, it is rebuilt with it; the inversion stays empty until the medium 
 | Start of a ray-trace or ghost-focus analysis | yes, for every node |
 | Preparing the medium of a volume node | yes |
 | Changing any property through `set_property` or the GUI (curvature, thickness, optic shape, a surface property, ...) | **no** |
-| Inverting a node | no, nothing to rebuild |
+| Reversing the pass through a node (`reverse_pass`) | no, nothing to rebuild |
+| Changing the `inverted` property of a node | **no**, although a solid is turned around by the next rebuild |
 
 A property change does not rebuild anything. For that reason, every analysis that traces rays first rebuilds all
 surfaces. The 3D view does not depend on the rebuilt surfaces at all: it meshes the geometry in the node's own frame
@@ -324,7 +355,7 @@ All paths are relative to `opossum_core/src` unless stated otherwise.
 
 | Type | File | Role |
 |---|---|---|
-| `Geometry` | `geometry/node_geometry.rs` | the geometry of a component with the optic surface of every face, one variant per kind: `Surface`, `Extruded`, `Parametric`, `Assembly`. `Geometry::kind` is the one place that tells the kinds apart; `Geometry::intersect` answers where a ray hits a face; `interact_with_rays` and `propagate_rays` let the surface of a face act on rays; `move_by` moves it |
+| `Geometry` | `geometry/node_geometry.rs` | the geometry of a component with the optic surface of every face, one variant per kind: `Surface`, `Extruded`, `Parametric`, `Assembly`. `Geometry::kind` is the one place that tells the kinds apart; `Geometry::intersect` answers where a ray hits a face; `interact_with_rays` and `propagate_rays` let the surface of a face act on rays; `axis_entrance_frame` states where the optical axis enters a solid through a face; `move_by` moves it |
 | `SurfaceHit` | `geometry/node_geometry.rs` | where a ray hits a face: the point, in the frame of the geometry and in that of the face, the normal, and whether a detector records it |
 | `GeometryKind` | `geometry/node_geometry.rs` | what every kind answers: the optic surfaces of its numbered faces (`surface`, `surface_mut`), the names of its faces (`face_name`), where they end (`includes`), the window of a detector, its body (`as_body`, `as_body_mut`) and how it moves (`move_by`). It has no default methods, so a new kind has to answer every question. How a kind is drawn is answered in `opossum_scene` (`Meshable`) |
 | `SurfacePlacement` | `geometry/face.rs` | how a face stands in a frame that is not its own: the point of the face above a position of that frame and its normal there (`above`). The extent of a body and the 3D view both read a face off it |
@@ -405,9 +436,11 @@ if it leaves nodes unplaced, otherwise only the axis through that node; `Positio
 1. It propagates the axis ray by the 100 mm of the connection.
 2. It turns the ray into a frame, `world_frame`.
 3. It computes `node_iso = world_frame ∘ entrance_frame⁻¹`. The entrance frame
-   (`AnalysisRayTrace::axis_entrance_frame`) is the identity for every node except the second input of a beam
-   splitter, mirrored on its plane, and the `through_bore` input of a bored mirror, along its bore (see
-   [Bores](#bores)). Here `node_iso` is therefore a translation by (0, 0, 100 mm).
+   (`AnalysisRayTrace::axis_entrance_frame`) is that of the face under the port, seen from the anchor (see
+   [Anchor and direction of the pass](#anchor-and-direction-of-the-pass)): the identity for the front face of this
+   lens. The second input of a beam splitter overrides it, mirrored on its plane, and so does the `through_bore` input
+   of a bored mirror, along its bore (see [Bores](#bores)). Here `node_iso` is therefore a translation by
+   (0, 0, 100 mm).
 4. It stores the result through `OpticNode::set_positioning(NodePositioning::Automatic(..))`, which calls
    `update_surfaces`.
 
@@ -418,8 +451,9 @@ The origin of the node, its anchor point, is the vertex of the front face.
 `OpticNodeExt::install_geometry` (`core_optics/optic_node_ext.rs`), which does the following:
 
 1. `placed_geometry` calls `create_geometry` again, so it works from the properties as they are now, and moves the
-   result by `effective_node_iso()`, the position followed by the alignment, or the identity for a node that has not
-   been placed. `Geometry::move_by(&node_iso)` moves every face and the rim: each frame becomes `node_iso ∘ frame`.
+   result by `effective_node_iso()`: the position followed by the alignment (the anchor of this lens is the identity),
+   or the identity for a node that has not been placed. `Geometry::move_by(&node_iso)` moves every face and the rim:
+   each frame becomes `node_iso ∘ frame`.
 2. For every port it checks that the geometry has its face; a face it does not have is an error. The node's ports
    are set from these port names.
 3. Every face takes the coating and the LIDT of its surface property: face 0 those of `front surface`, face 1 those
@@ -496,10 +530,14 @@ Nothing else acts on a ray that misses: whatever a surface does happens in its e
 
 **Variations.**
 
-- *Inverted lens.* On every second ghost-focus pass the whole scenery is inverted. Nothing is rebuilt:
+- *Lens passed backwards.* On every second ghost-focus pass the whole scenery is inverted, and an inverted reference
+  passes the lens that way too. Nothing is rebuilt:
   - `ports()` swaps, so `single_io_port_names` returns `("output_1", "input_1")`.
   - `pass_through_volume_generic` runs unchanged, and the rear plane is traced first.
-  - The body stays the same.
+  - The body stays where it is.
+- *Inverted lens.* With its `inverted` property set, the lens itself is turned around. Its anchor is the frame of the
+  rear face turned about its y axis, so the positioning puts the rear plane at z = 100 mm and the front sphere's vertex
+  at z = 105 mm. `ports()` swaps as above, so the plane is traced first.
 - *Changed property.* After `set_property("center thickness", ..)` the description changes at once. The runtime
   surfaces, and the medium with them, stay stale until the next rebuild: at the start of an analysis, or through an
   explicit `update_surfaces`. This holds for a changed material too, since the medium holds its own. Whatever builds

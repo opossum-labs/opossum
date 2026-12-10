@@ -92,8 +92,14 @@ node as well. Two cases matter for the ports of the reference:
   connected at that port, or the port is mapped to a group there, the node is not moved and the log names what to
   disconnect first.
 
-Whether the referenced node is `inverted` does not matter. Light passes the referenced node in the direction the
-reference's own `inverted` property sets, so only that property swaps the inputs and outputs of the reference.
+For the direction of the pass, whether the referenced node is `inverted` does not matter. Light passes the referenced
+node in the direction the reference's own `inverted` property sets, so only that property swaps the inputs and outputs
+of the reference.
+
+Inverting a reference does not change the anchor point of the referenced node, about which its alignment acts: that
+follows the node's own `inverted` property (see [Inverted components](../../concepts/geometry.md#inverted-components)).
+Only where the light reaches the reference first does its pass decide which way a node placed automatically faces: the
+surface the pass enters it by is turned towards the light.
 
 ## Properties
 

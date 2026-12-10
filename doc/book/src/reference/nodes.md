@@ -28,11 +28,16 @@ All nodes con be configured through node properties. All nodes have a common set
 
 - `inverted`
 
-  Flag denoting the direction of the passing light. It might be necessary to propagate through a node in a reverse
-  direction (e.g. for back reflection / ghost-focus analysis). Hence each node should have a "reverse" function. In the case 
-  of a propagation node, this would be identical. For a basic node, it might change the sign of some properties such as the 
-  radius of curvature. For group nodes, the underlying order of sub-nodes has to be reversed. The reference node only needs
-  a qualifier to denote whether the propagation is reversed or not.
+  Shown as `Invert Node` in the node editor. An inverted node is passed from its outputs to its inputs, so its ports
+  swap. What that means for the node depends on its kind:
+
+  - A **component** is turned around in the beam. One with a volume then shows the light its rear surface, which
+    becomes its anchor point; one with a single surface is the same from both sides and does not move (see
+    [Inverted components](../concepts/geometry.md#inverted-components)).
+  - A **group** is passed through its nodes in reverse order. None of them is turned (see
+    [Node group](./nodes/node_group.md#inverting-a-group)).
+  - A **reference** passes the node it refers to in reverse. That node keeps its own orientation (see
+    [Reference node](./nodes/reference_node.md#ports)).
 
 - `global position`
 
@@ -78,7 +83,7 @@ In addition, nodes have a set of attributes that are common to all of them. Howe
 
 1. 3D location
 
-   Each node can have information about its location in 3D space determined as XYZ coordinates with respect to a given global origin. The anchor position of the node depends on the specific node type. This attribute together with the orientation information (see next point) can be used for doing a 3D ray-trace analysis or simply for visualization.
+   Each node can have information about its location in 3D space determined as XYZ coordinates with respect to a given global origin. Which point of the node stands there is its [anchor point](../concepts/geometry.md#anchor-point). This attribute together with the orientation information (see next point) can be used for doing a 3D ray-trace analysis or simply for visualization.
 
 1. 3D orientation
 
