@@ -33,7 +33,9 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 /// Current version of the `.opm` file format schema.
-pub const CURRENT_OPM_FILE_VERSION: u32 = 1;
+///
+/// Version 2 adds `placing_pass_inverted` to a node; a file of version 1 is read as version 2.
+pub const CURRENT_OPM_FILE_VERSION: u32 = 2;
 /// Key identifying a cached scalar detector metric: `(analyzer_id, node_id, metric_name)`.
 pub type MetricStoreKey = (Uuid, Uuid, String);
 /// Map for storing analyzer-specific scalar detector metrics.
@@ -46,9 +48,9 @@ pub type VectorMetricStore = HashMap<MetricStoreKey, Vec<f64>>;
 /// It contains the [`NodeGroup`] representing the optical model, a list of analyzers,
 /// optional pump scenarios, embedded materials, and an optional optimization configuration.
 #[derive(Debug, Serialize, Deserialize, Clone, JsonSchema)]
-#[schemars(title = "OPOSSUM Model Document v1", deny_unknown_fields)]
+#[schemars(title = "OPOSSUM Model Document v2", deny_unknown_fields)]
 pub struct OpmDocument {
-    /// File format version. MUST be `1` for this specification.
+    /// File format version. MUST be `2` for this specification.
     pub(crate) opm_file_version: u32,
     #[serde(default)]
     pub(crate) scenery: NodeGroup,
@@ -305,11 +307,13 @@ impl OpmDocument {
     }
 }
 
-/// Generates the canonical JSON Schema (Draft-07) for `OpmDocument` v1 as a pretty-printed string.
+/// Generates the canonical JSON Schema (Draft-07) for `OpmDocument` of the current file version
+/// ([`CURRENT_OPM_FILE_VERSION`]) as a pretty-printed string. The schemas of older versions are
+/// kept as they were published, so the code only generates the current one.
 ///
 /// # Errors
 /// Returns a `serde_json::Error` if the generated schema cannot be serialized.
-pub fn generate_opm_v1_schema_json() -> Result<String, serde_json::Error> {
+pub fn generate_opm_schema_json() -> Result<String, serde_json::Error> {
     let mut settings = SchemaSettings::draft07();
     settings.inline_subschemas = false;
 
@@ -317,11 +321,12 @@ pub fn generate_opm_v1_schema_json() -> Result<String, serde_json::Error> {
     let mut root_schema = generator.into_root_schema_for::<OpmDocument>();
 
     // Attach a canonical URI identifier directly to the root schema object
+    let version = CURRENT_OPM_FILE_VERSION;
     root_schema.insert(
         "$id".to_owned(),
-        Value::String(
-            "https://opossum-labs.github.io/opossum/spec/v1/opm_v1.schema.json".to_owned(),
-        ),
+        Value::String(format!(
+            "https://opossum-labs.github.io/opossum/spec/v{version}/opm_v{version}.schema.json"
+        )),
     );
 
     // Remove dynamically generated defaults (which contain random v4 UUIDs)

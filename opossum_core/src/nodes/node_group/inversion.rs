@@ -156,7 +156,11 @@ impl NodeGroup {
         for connection in links.connections() {
             deltas.push(self.disconnect_nodes(connection.src_id, &connection.src_port)?);
         }
-        self.with_node_mut(node_id, |node| node.set_inverted(inverted))??;
+        // The user's own orientation outranks an anchor a reference handed over.
+        self.with_node_mut(node_id, |node| {
+            node.node_attr_mut().set_placing_pass_inverted(None);
+            node.set_inverted(inverted)
+        })??;
         deltas.push(GraphDelta::NodeInverted {
             group_id: self.node_attr().uuid(),
             node_id,
@@ -276,6 +280,22 @@ mod test {
         assert!(top.with_node_attr(id, NodeAttr::inverted)?);
         top.invert_node(id, false)?;
         assert!(!top.with_node_attr(id, NodeAttr::inverted)?);
+        Ok(())
+    }
+
+    /// Inverting a node drops an anchor a reference handed it: the node is then anchored by its
+    /// own orientation.
+    #[test]
+    fn invert_node_drops_the_anchor_of_a_placing_reference() -> OpmResult<()> {
+        let mut top = NodeGroup::default();
+        let id = top.add_node(Dummy::default())?;
+        top.with_node_attr_mut(id, |attr| attr.set_placing_pass_inverted(Some(false)))?;
+        top.invert_node(id, true)?;
+        assert_eq!(
+            top.with_node_attr(id, NodeAttr::placing_pass_inverted)?,
+            None
+        );
+        assert!(top.with_node_attr(id, NodeAttr::anchor_inverted)?);
         Ok(())
     }
 

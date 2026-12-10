@@ -487,6 +487,13 @@ impl OpticGraph {
     ) -> OpmResult<InFront> {
         let mut refused = false;
         let node_info = format!("{}", self.g[idx]);
+        // A reference placing its target gives it its anchor; set before the probe clones it.
+        let placing_pass = self.g[idx]
+            .referenced_node_id()
+            .map(|_| self.g[idx].passes_inverted());
+        self.passed_node_mut(idx)?
+            .node_attr_mut()
+            .set_placing_pass_inverted(placing_pass);
         let geometry = self.passed_node_mut(idx)?.create_geometry()?;
         for port in self.g[idx].ports().names(&PortType::Output) {
             let Some((successor, entrance, distance)) = self
@@ -509,7 +516,7 @@ impl OpticGraph {
             let Some(placed) = passed.positioning().effective_position().copied() else {
                 continue;
             };
-            if passed.passes_inverted() != inverted {
+            if passed.node_attr().anchor_inverted() != inverted {
                 warn!(
                     "{node_info} cannot be placed in front of {passed}: the light would pass it against the way it is placed"
                 );
@@ -549,6 +556,9 @@ impl OpticGraph {
             self.mark_placed_by_distance(successor, &entrance);
             return Ok(InFront::Placed);
         }
+        self.passed_node_mut(idx)?
+            .node_attr_mut()
+            .set_placing_pass_inverted(None);
         Ok(if refused {
             InFront::Refused
         } else {
@@ -867,6 +877,13 @@ fn ensure_node_isometry(
             return Ok(());
         }
 
+        // The reference places its target, so its pass gives the target its anchor; set first, as
+        // the entrance frame placing the reference is measured from it.
+        let placing_pass = graph.g[node_idx].passes_inverted();
+        graph
+            .reference_target_mut(target_uuid)?
+            .node_attr_mut()
+            .set_placing_pass_inverted(Some(placing_pass));
         position_node(graph, node_idx, incoming_edges)?;
 
         let calculated_iso = graph.g[node_idx]
@@ -874,13 +891,15 @@ fn ensure_node_isometry(
             .effective_position()
             .copied();
 
+        let target_node = graph.reference_target_mut(target_uuid)?;
         if let Some(calculated_iso) = calculated_iso {
-            let target_node = graph.reference_target_mut(target_uuid)?;
             info!(
                 "Forward reference {node_info} positioned target node {}.",
                 target_node.name()
             );
             target_node.set_positioning(NodePositioning::Automatic(Some(calculated_iso)))?;
+        } else {
+            target_node.node_attr_mut().set_placing_pass_inverted(None);
         }
         return Ok(());
     }
@@ -1998,6 +2017,131 @@ mod test {
         let reference = scenery.add_node(reference)?;
         let (scenery, _) = place_screen_behind_port(scenery, reference, ("output_1", "input_1"))?;
         assert_turned_around_on_the_axis(&scenery, lens)
+    }
+    /// Places the default lens, aligned by `alignment`, by the first pass through it, inverted:
+    /// by the lens itself if `by_reference` is `false`, else by an inverted reference to the lens
+    /// standing forward.
+    ///
+    /// # Returns
+    ///
+    /// The scenery and the uuid of the lens.
+    fn lens_placed_inverted(
+        alignment: impl Fn(Lens) -> OpmResult<Lens>,
+        by_reference: bool,
+    ) -> OpmResult<(NodeGroup, Uuid)> {
+        let mut lens = alignment(Lens::default())?;
+        lens.set_inverted(!by_reference)?;
+        let mut scenery = NodeGroup::default();
+        let lens = scenery.add_node(lens)?;
+        let first = if by_reference {
+            let mut reference = NodeReference::from_node(&scenery.node(lens)?)?;
+            reference.set_inverted(true)?;
+            scenery.add_node(reference)?
+        } else {
+            lens
+        };
+        let (scenery, _) = place_screen_behind_port(scenery, first, ("output_1", "input_1"))?;
+        Ok((scenery, lens))
+    }
+    /// An inverted lens reached first and a lens reached first through an inverted reference are
+    /// the same setup, so a tilted and decentered lens stands the same in both: the pass that
+    /// places it gives it its anchor.
+    ///
+    /// Regression test: placed through the reference, the lens was aligned about its front vertex.
+    #[test]
+    fn a_lens_placed_by_an_inverted_reference_stands_as_an_inverted_lens() -> OpmResult<()> {
+        let aligned = |lens: Lens| {
+            lens.with_decenter(millimeter!(0.0, 1.0, 0.0))?
+                .with_tilt(degree!(2.0, -1.0, 0.0))
+        };
+        let geometry = |by_reference| -> OpmResult<Isometry> {
+            let (scenery, lens) = lens_placed_inverted(aligned, by_reference)?;
+            scenery
+                .node(lens)?
+                .effective_node_iso()?
+                .ok_or_else(|| OpossumError::Other("the lens was not placed".into()))
+        };
+        assert_same_placements(&[geometry(false)?], &[geometry(true)?]);
+        Ok(())
+    }
+    /// A lens placed by an inverted reference tilts about its anchor, the vertex of its rear face
+    /// where the light enters it: tilted by θ about x, that vertex stays on the axis 100 mm from the
+    /// source, and the front vertex swings by `d·sin θ` across the axis.
+    #[test]
+    fn a_lens_placed_by_an_inverted_reference_tilts_about_its_rear_vertex() -> OpmResult<()> {
+        let tilt = 2.0_f64.to_radians();
+        let (scenery, lens) =
+            lens_placed_inverted(|lens| lens.with_tilt(degree!(2.0, 0.0, 0.0)), true)?;
+        let geometry = scenery
+            .node(lens)?
+            .effective_node_iso()?
+            .ok_or_else(|| OpossumError::Other("the lens was not placed".into()))?;
+        let vertex = |z| {
+            let at = geometry.transform_point(&millimeter!(0.0, 0.0, z));
+            Vector3::new(at.x.value, at.y.value, at.z.value)
+        };
+        assert_relative_eq!(vertex(10.0), Vector3::new(0.0, 0.0, 0.1), epsilon = 1e-12);
+        assert_relative_eq!(
+            vertex(0.0),
+            Vector3::new(0.0, -0.01 * tilt.sin(), 0.1 + 0.01 * tilt.cos()),
+            epsilon = 1e-12
+        );
+        Ok(())
+    }
+    /// An automatic source feeding a second reference to a lens that an inverted reference placed
+    /// stands in front of it only if that reference passes the lens inverted as well: the lens is
+    /// placed the way its placing pass went. A reference passing it forward is refused.
+    #[test]
+    fn a_source_stands_in_front_of_a_lens_the_way_its_placing_pass_went() -> OpmResult<()> {
+        for (second_inverted, placed) in [(true, true), (false, false)] {
+            let mut scenery = NodeGroup::default();
+            let lens = scenery.add_node(Lens::default())?;
+            let lens_node = scenery.node(lens)?;
+            let reference = |inverted| -> OpmResult<(NodeReference, String)> {
+                let mut reference = NodeReference::from_node(&lens_node)?;
+                reference.set_inverted(inverted)?;
+                let entrance = reference.ports().names(&PortType::Input)[0].clone();
+                Ok((reference, entrance))
+            };
+            let (first, first_entrance) = reference(true)?;
+            let (second, second_entrance) = reference(second_inverted)?;
+            let first = scenery.add_node(first)?;
+            let second = scenery.add_node(second)?;
+            let source = scenery.add_node(SourcePort::default())?;
+            let automatic = scenery.add_node(automatic_source("automatic")?)?;
+            scenery.connect_nodes(
+                source,
+                "output_1",
+                first,
+                &first_entrance,
+                millimeter!(100.0),
+            )?;
+            scenery.connect_nodes(
+                automatic,
+                "output_1",
+                second,
+                &second_entrance,
+                millimeter!(100.0),
+            )?;
+            let mut config = RayTraceConfig::default();
+            for source in [source, automatic] {
+                config.map_source(
+                    source,
+                    round_collimated_ray_builder(millimeter!(1.0), joule!(1.0), 1)?,
+                );
+            }
+            AnalysisRayTrace::calc_node_positions(
+                &mut scenery,
+                LightResult::default(),
+                &config.for_positioning(),
+            )?;
+            assert_eq!(
+                scenery.node(automatic)?.effective_position().is_some(),
+                placed,
+                "second reference inverted: {second_inverted}"
+            );
+        }
+        Ok(())
     }
     /// An inverted wedge bends the axis as much as a forward one: entered square to its tilted
     /// rear face, the axis meets the front face at the wedge angle α, as it meets the rear face on

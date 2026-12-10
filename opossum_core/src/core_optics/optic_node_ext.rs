@@ -37,9 +37,12 @@ pub trait OpticNodeExt {
     fn effective_node_iso(&self) -> OpmResult<Option<Isometry>>;
 
     /// Return the anchor of this node in its own geometry: the frame in which the optical axis
-    /// enters it through the first input it has in its own orientation (see
-    /// [`Geometry::axis_entrance_frame`]). Standing forward, a node is entered at its own origin,
-    /// the vertex of its front face; turned around, through its first output.
+    /// enters it through the first input the pass that placed it uses (see
+    /// [`Geometry::axis_entrance_frame`] and [`NodeAttr::anchor_inverted`]). Passed forward, a
+    /// node is entered at its own origin, the vertex of its front face; passed inverted, through
+    /// its first output.
+    ///
+    /// [`NodeAttr::anchor_inverted`]: crate::core_optics::NodeAttr::anchor_inverted
     ///
     /// The position and the alignment of a node are stated at its anchor, so an inverted node,
     /// turned around, is placed and aligned at the face the light enters it by: a long rod tilts
@@ -47,7 +50,7 @@ pub trait OpticNodeExt {
     ///
     /// # Returns
     ///
-    /// The anchor; the identity for a node standing forward, and for one without a solid.
+    /// The anchor; the identity for a node placed by a forward pass, and for one without a solid.
     ///
     /// # Errors
     ///
@@ -527,7 +530,7 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
     }
 
     fn anchor_frame(&self) -> OpmResult<Isometry> {
-        if !self.node_attr().inverted() {
+        if !self.node_attr().anchor_inverted() {
             return Ok(Isometry::identity());
         }
         self.surface_ports().outputs.first().map_or_else(

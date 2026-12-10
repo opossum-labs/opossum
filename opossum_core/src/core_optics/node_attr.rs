@@ -164,6 +164,11 @@ pub struct NodeAttr {
     positioning: NodePositioning,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     inverted: bool,
+    /// The direction of the pass that placed this node, where it differs from the node's own
+    /// orientation, as for a node a reference turned the other way reaches first; `None` for the
+    /// node's own orientation. It decides the anchor (see [`NodeAttr::anchor_inverted`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    placing_pass_inverted: Option<bool>,
     /// Whether the pass running now goes against the node's own orientation, as a reference
     /// turned the other way or an inverted group passes it. Never stored.
     #[serde(skip)]
@@ -203,6 +208,7 @@ impl NodeAttr {
             runtime_geometry: None,
             positioning: NodePositioning::Automatic(None),
             inverted: false,
+            placing_pass_inverted: None,
             pass_reversed: false,
             alignment: None,
             align_like_node_at_distance: None,
@@ -236,6 +242,30 @@ impl NodeAttr {
     #[must_use]
     pub const fn passes_inverted(&self) -> bool {
         self.inverted != self.pass_reversed
+    }
+
+    /// Returns the direction of the pass that placed this node, if it differs from the node's own
+    /// orientation (see [`NodeAttr::anchor_inverted`]).
+    #[must_use]
+    pub const fn placing_pass_inverted(&self) -> Option<bool> {
+        self.placing_pass_inverted
+    }
+
+    /// Sets the direction of the pass that placed this node; `None` for its own orientation.
+    pub const fn set_placing_pass_inverted(&mut self, inverted: Option<bool>) {
+        self.placing_pass_inverted = inverted;
+    }
+
+    /// Returns whether this node is anchored as an inverted node: at the face the light enters
+    /// it by when passed from its outputs to its inputs. The pass that placed the node decides it,
+    /// and that is its own orientation unless a reference turned the other way reached it first.
+    /// So an inverted lens and a lens placed by an inverted reference stand alike.
+    #[must_use]
+    pub const fn anchor_inverted(&self) -> bool {
+        match self.placing_pass_inverted {
+            Some(inverted) => inverted,
+            None => self.inverted,
+        }
     }
 
     /// Sets a property of this [`NodeAttr`].
@@ -347,8 +377,13 @@ impl NodeAttr {
         self.positioning.set_cached_isometry(iso);
     }
 
-    /// Clears any cached runtime position, leaving the node at `Automatic(None)`.
+    /// Clears any cached runtime position, leaving the node at `Automatic(None)`. An automatically
+    /// placed node also forgets the direction of the pass that placed it; an absolute position
+    /// keeps its anchor.
     pub const fn clear_cached_position(&mut self) {
+        if self.positioning.is_automatic() {
+            self.placing_pass_inverted = None;
+        }
         self.positioning.clear_cache();
     }
 
@@ -605,6 +640,27 @@ mod test {
             ron::from_str(older).map_err(|e| OpossumError::Other(e.to_string()))?;
         assert!(read.raw_ports().ports_raw(&PortType::Input).is_empty());
         Ok(())
+    }
+
+    /// The anchor follows the node's own orientation unless the pass that placed it went the other
+    /// way. Clearing an automatic placement forgets that pass; an absolute one keeps it.
+    #[test]
+    fn the_anchor_follows_the_placing_pass_until_the_placement_is_cleared() {
+        let mut attr = NodeAttr::new("test");
+        assert!(!attr.anchor_inverted());
+        attr.set_placing_pass_inverted(Some(true));
+        assert!(attr.anchor_inverted());
+        attr.set_inverted(true);
+        attr.set_placing_pass_inverted(Some(false));
+        assert!(!attr.anchor_inverted());
+        attr.clear_cached_position();
+        assert_eq!(attr.placing_pass_inverted(), None);
+        assert!(attr.anchor_inverted());
+
+        attr.set_positioning(NodePositioning::Absolute(Isometry::identity()));
+        attr.set_placing_pass_inverted(Some(false));
+        attr.clear_cached_position();
+        assert_eq!(attr.placing_pass_inverted(), Some(false));
     }
 
     #[test]

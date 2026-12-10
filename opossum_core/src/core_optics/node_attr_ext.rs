@@ -143,6 +143,7 @@ impl<T: ?Sized + HasNodeAttr> NodeAttrExt for T {
         node_attr_mut.set_positioning(*node_attributes.positioning());
         node_attr_mut.set_name(node_attributes.name());
         node_attr_mut.set_inverted(node_attributes.inverted());
+        node_attr_mut.set_placing_pass_inverted(node_attributes.placing_pass_inverted());
 
         if let Some((node_idx, distance)) = node_attributes.get_align_like_node_at_distance() {
             node_attr_mut.set_align_like_node_at_distance(*node_idx, *distance);
