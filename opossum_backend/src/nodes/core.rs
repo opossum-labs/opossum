@@ -733,6 +733,78 @@ mod test {
         utils::geom_transformation::Isometry,
     };
 
+    /// A tilted and decentered lens that an inverted reference placed, switched to an absolute
+    /// position with the placement and anchor a positioning run gives, stands where it stood; an
+    /// undo makes it automatic again and drops the anchor.
+    #[actix_web::test]
+    async fn switching_a_lens_placed_by_an_inverted_reference_to_absolute_keeps_it_in_place() {
+        use opossum_core::{
+            analyzers::{AnalyzerType, RayTraceConfig},
+            core_optics::{Alignable, OpticNode, OpticNodeExt},
+            degree,
+            light::lightdata::ray_data_builder::RayDataBuilder,
+            nodes::{Lens, NodeReference, SourcePort},
+        };
+        let app_state = Data::new(AppState::default());
+        let lens = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let source = scenery.add_node(SourcePort::default()).unwrap();
+            let lens = Lens::default()
+                .with_decenter(millimeter!(0.0, 1.0, 0.0))
+                .unwrap()
+                .with_tilt(degree!(2.0, -1.0, 0.0))
+                .unwrap();
+            let lens = scenery.add_node(lens).unwrap();
+            let mut reference = NodeReference::from_node(&scenery.node(lens).unwrap()).unwrap();
+            reference.set_inverted(true).unwrap();
+            let reference = scenery.add_node(reference).unwrap();
+            scenery
+                .connect_nodes(
+                    source,
+                    "output_1",
+                    reference,
+                    "output_1",
+                    millimeter!(100.0),
+                )
+                .unwrap();
+            let mut config = RayTraceConfig::default();
+            config.map_source(source, RayDataBuilder::default());
+            document.add_analyzer(AnalyzerType::RayTrace(config));
+            lens
+        };
+        let run = app_state.document.lock().run_positioning().unwrap();
+        let placed = run.scenery().node(lens).unwrap();
+        let placement = placed.node_attr().placement().unwrap();
+        let standing = placed.effective_node_iso().unwrap();
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(patch_node)
+                .service(undo_document),
+        )
+        .await;
+
+        let req = test::TestRequest::patch()
+            .uri(&format!("/{lens}"))
+            .set_json(UpdateNodeRequest {
+                positioning: Some(PositioningRequest::Absolute(placement.position)),
+                anchor_inverted: Some(placement.anchor_inverted),
+                ..Default::default()
+            })
+            .to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let absolute = app_state.document.lock().scenery().node(lens).unwrap();
+        assert!(absolute.positioning().is_absolute());
+        assert_eq!(absolute.effective_node_iso().unwrap(), standing);
+
+        let req = test::TestRequest::post().uri("/undo").to_request();
+        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let undone = app_state.document.lock().scenery().node(lens).unwrap();
+        assert!(undone.positioning().is_automatic());
+        assert_eq!(undone.node_attr().placing_pass_inverted(), None);
+    }
+
     /// Regression test for the bug where undoing an alignment change didn't restore the old value.
     /// `UpdateNodeRequest::alignment` used to be a single `Option`, which can express "set to X" but
     /// not "clear back to unset" - so capturing the old value as `None` (the node's alignment was

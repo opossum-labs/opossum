@@ -3,9 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
-use opossum_core::{
-    types::api_types::{NodeMark, PositioningMark, PositioningSummary},
-    utils::geom_transformation::Isometry,
+use opossum_core::types::api_types::{
+    NodeMark, NodePlacement, PositioningMark, PositioningSummary,
 };
 use uuid::Uuid;
 
@@ -51,10 +50,10 @@ pub fn use_positioning() {
                     if *CONNECTIONS_PLACING_BY_DISTANCE.peek() != placing {
                         *CONNECTIONS_PLACING_BY_DISTANCE.write() = placing;
                     }
-                    let placements: HashMap<Uuid, Isometry> = fetched
+                    let placements: HashMap<Uuid, NodePlacement> = fetched
                         .placements
                         .iter()
-                        .map(|placed| (placed.uid, placed.placement))
+                        .map(|placed| (placed.uid, placed.clone()))
                         .collect();
                     if *NODE_PLACEMENTS.peek() != placements {
                         *NODE_PLACEMENTS.write() = placements;

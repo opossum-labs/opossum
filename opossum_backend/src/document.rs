@@ -450,7 +450,11 @@ async fn get_positioning(data: web::Data<AppState>) -> Json<PositioningSummary> 
             .placements()
             .into_iter()
             .filter_map(|(uid, placement)| {
-                placement.map(|placement| NodePlacement { uid, placement })
+                placement.map(|placement| NodePlacement {
+                    uid,
+                    placement: placement.position,
+                    anchor_inverted: placement.anchor_inverted,
+                })
             })
             .collect(),
         marks: run.marks(),

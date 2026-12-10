@@ -21,7 +21,8 @@ use crate::{
     },
     core_optics::{
         NodeAttr, NodeAttrExt, OpticNode, OpticPorts, OpticRef, PortType, SurfacePorts,
-        node_attr::HasNodeAttr, optic_ref::DeserializedNode,
+        node_attr::{HasNodeAttr, Placement},
+        optic_ref::DeserializedNode,
     },
     error::{OpmResult, OpossumError},
     geometry::Geometry,
@@ -40,7 +41,6 @@ use crate::{
         report_note::{ReportLevel, ReportNote},
     },
     types::api_types::{NodeMark, PositioningMark},
-    utils::geom_transformation::Isometry,
 };
 pub use optic_graph::{ConnectionInfo, OpticGraph};
 pub use positioning_stop::PositioningStop;
@@ -997,21 +997,18 @@ impl NodeGroup {
     }
 
     /// Returns where each node of this group and of the groups nested in it is placed: its
-    /// placement without its alignment - what an absolute position of the node states - or `None`
-    /// if it is not placed. A positioning run hands them out (see
+    /// placement without its alignment, with its anchor - what an absolute position of the node
+    /// states - or `None` if it is not placed. A positioning run hands them out (see
     /// [`PositioningRun::placements`](crate::opm_document::PositioningRun::placements)).
     ///
     /// # Returns
     ///
     /// One entry per node, in node-index order, the nodes of a nested group right after it.
     #[must_use]
-    pub fn placements(&self) -> Vec<(Uuid, Option<Isometry>)> {
+    pub fn placements(&self) -> Vec<(Uuid, Option<Placement>)> {
         let mut result = Vec::new();
         for node_ref in self.nodes() {
-            result.push((
-                node_ref.uuid(),
-                node_ref.positioning().effective_position().copied(),
-            ));
+            result.push((node_ref.uuid(), node_ref.node_attr().placement()));
             if let Some(group) = node_ref.as_any().downcast_ref::<Self>() {
                 result.extend(group.placements());
             }

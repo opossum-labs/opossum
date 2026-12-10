@@ -22,6 +22,8 @@ struct NodeToInvert {
     is_group: bool,
     /// Whether the node is inverted now.
     inverted: bool,
+    /// The direction of the pass that placed the node, which inverting drops.
+    placing_pass_inverted: Option<bool>,
     /// Whether the node has exactly one input and one output, so its links can move along.
     single_pass: bool,
 }
@@ -110,6 +112,7 @@ impl NodeGroup {
                 name: node.node_attr().name().to_string(),
                 is_group: node.as_any().is::<Self>(),
                 inverted: node.node_attr().inverted(),
+                placing_pass_inverted: node.node_attr().placing_pass_inverted(),
                 single_pass: ports.names(&PortType::Input).len() == 1
                     && ports.names(&PortType::Output).len() == 1,
             }
@@ -165,6 +168,7 @@ impl NodeGroup {
             group_id: self.node_attr().uuid(),
             node_id,
             inverted,
+            placing_pass_inverted: node.placing_pass_inverted,
         });
         if node.single_pass {
             self.reattach_links(node_id, links, deltas)
@@ -290,12 +294,19 @@ mod test {
         let mut top = NodeGroup::default();
         let id = top.add_node(Dummy::default())?;
         top.with_node_attr_mut(id, |attr| attr.set_placing_pass_inverted(Some(false)))?;
-        top.invert_node(id, true)?;
+        let delta = top.invert_node(id, true)?;
         assert_eq!(
             top.with_node_attr(id, NodeAttr::placing_pass_inverted)?,
             None
         );
         assert!(top.with_node_attr(id, NodeAttr::anchor_inverted)?);
+
+        top.apply_undo(&delta)?;
+        assert_eq!(
+            top.with_node_attr(id, NodeAttr::placing_pass_inverted)?,
+            Some(false),
+            "undo gives the anchor back"
+        );
         Ok(())
     }
 

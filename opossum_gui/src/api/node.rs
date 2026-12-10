@@ -327,9 +327,11 @@ pub async fn update_node_property(
 /// Updates the isometry (position and orientation) of a node.
 ///
 /// # Parameters
-/// - `client`: An instance of [`crate::HTTPClient`] used to send the request.
 /// - `node_id`: The unique identifier of the node whose isometry is to be updated.
-/// - `iso`: The new [`Isometry`] data to apply to the node.
+/// - `positioning`: The new positioning of the node.
+/// - `anchor_inverted`: The anchor an absolute position is stated at, as a positioning run gave
+///   it (see [`NodePlacement`](opossum_core::types::api_types::NodePlacement)); `None` keeps the
+///   node's anchor.
 ///
 /// # Returns
 /// A [`Result`] containing:
@@ -344,6 +346,7 @@ pub async fn update_node_property(
 pub async fn update_node_isometry(
     node_id: Uuid,
     positioning: NodePositioning,
+    anchor_inverted: Option<bool>,
 ) -> Result<(), String> {
     let positioning_req = match positioning {
         NodePositioning::Absolute(pos) => PositioningRequest::Absolute(pos),
@@ -351,6 +354,7 @@ pub async fn update_node_isometry(
     };
     let update_node_request = UpdateNodeRequest {
         positioning: Some(positioning_req),
+        anchor_inverted,
         ..Default::default()
     };
     HTTP_API_CLIENT()

@@ -92,9 +92,10 @@ pub(super) fn apply_redo_graph(
         GraphDelta::NodeInverted {
             node_id, inverted, ..
         } => {
-            document
-                .scenery_mut()
-                .with_node_mut(node_id, |node| node.set_inverted(inverted))??;
+            document.scenery_mut().with_node_mut(node_id, |node| {
+                node.node_attr_mut().set_placing_pass_inverted(None);
+                node.set_inverted(inverted)
+            })??;
             delta
         }
         GraphDelta::PortMapped(mapping) => {
@@ -215,6 +216,7 @@ pub(super) fn describe_graph_delta(
             group_id,
             node_id,
             inverted,
+            ..
         } => vec![DocumentChange::NodePatched {
             graph_id: *group_id,
             uuid: *node_id,

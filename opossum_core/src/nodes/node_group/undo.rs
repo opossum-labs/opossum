@@ -96,9 +96,16 @@ impl NodeGroup {
                 })?;
             }
             GraphDelta::NodeInverted {
-                node_id, inverted, ..
+                node_id,
+                inverted,
+                placing_pass_inverted,
+                ..
             } => {
-                self.with_node_mut(*node_id, |node| node.set_inverted(!*inverted))??;
+                self.with_node_mut(*node_id, |node| {
+                    node.node_attr_mut()
+                        .set_placing_pass_inverted(*placing_pass_inverted);
+                    node.set_inverted(!*inverted)
+                })??;
             }
             GraphDelta::PortMapped(mapping) => {
                 self.with_target_group_graph_mut(mapping.group_id, |g| {

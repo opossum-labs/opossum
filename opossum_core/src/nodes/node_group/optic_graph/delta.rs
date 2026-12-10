@@ -144,6 +144,11 @@ pub enum GraphDelta {
         node_id: Uuid,
         /// Whether the node is inverted afterwards.
         inverted: bool,
+        /// The direction of the pass that placed the node before, which inverting drops (see
+        /// [`NodeAttr::placing_pass_inverted`]).
+        ///
+        /// [`NodeAttr::placing_pass_inverted`]: crate::core_optics::NodeAttr::placing_pass_inverted
+        placing_pass_inverted: Option<bool>,
     },
     /// An internal node port was mapped to a group port.
     PortMapped(RemovedPortMapping),

@@ -107,6 +107,17 @@ impl NodePositioning {
     }
 }
 
+/// Where a node is placed: what an absolute position of the node states, so that switching it to
+/// one keeps it where it stands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    /// The node's position, without its alignment.
+    pub position: Isometry,
+    /// Whether the position is stated at the anchor of an inverted node (see
+    /// [`NodeAttr::anchor_inverted`]).
+    pub anchor_inverted: bool,
+}
+
 // Internal proxy for serialization to ensure runtime cache is never written to disk.
 #[derive(Serialize, Deserialize)]
 enum PositioningSerdeProxy {
@@ -370,6 +381,15 @@ impl NodeAttr {
     #[must_use]
     pub const fn effective_position(&self) -> Option<&Isometry> {
         self.positioning.effective_position()
+    }
+
+    /// Returns where this node is placed, with its anchor, or `None` if it is not placed.
+    #[must_use]
+    pub fn placement(&self) -> Option<Placement> {
+        self.effective_position().map(|position| Placement {
+            position: *position,
+            anchor_inverted: self.anchor_inverted(),
+        })
     }
 
     /// Caches a calculated isometry if this node is configured for automatic positioning.

@@ -22,7 +22,7 @@ pub enum NodeChangeAction {
     Alignment(Isometry),
     Inverted(bool),
     Property(String, Proptype),
-    Isometry(NodePositioning),
+    Isometry(NodePositioning, Option<bool>),
     AnalyzerType(AnalyzerType),
     /// The pump scenarios an analyzer is run in, in the given order - one report per entry, and a
     /// single passive run when empty.
@@ -221,7 +221,9 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                     NodeChangeAction::Property(key, prop) => {
                         api::update_node_property(uuid, (key.clone(), prop.clone())).await
                     }
-                    NodeChangeAction::Isometry(iso) => api::update_node_isometry(uuid, iso).await,
+                    NodeChangeAction::Isometry(positioning, anchor_inverted) => {
+                        api::update_node_isometry(uuid, positioning, anchor_inverted).await
+                    }
                     NodeChangeAction::Inverted(inverted) => {
                         api::update_node_inversion(uuid, inverted)
                             .await

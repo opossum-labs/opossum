@@ -263,6 +263,14 @@ pub struct UpdateNodeRequest {
     #[schema(value_type = Option<PositioningRequest>)]
     pub positioning: Option<PositioningRequest>, // Option<Option> allows explicitly setting null!
 
+    /// The anchor of an absolute position: whether it is stated at the anchor of an inverted node
+    /// (see [`NodePlacement::anchor_inverted`]). An editor switching a node to an absolute
+    /// position sends it with the placement, so the node stays where it stands; left out, the
+    /// node keeps its anchor. Switching to automatic positioning drops it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = false)]
+    pub anchor_inverted: Option<bool>,
+
     /// The new alignment isometry (local decenter and tilt)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Object>)]
@@ -1140,4 +1148,8 @@ pub struct NodePlacement {
     /// so that switching it to one keeps it where it stands.
     #[schema(value_type = Object)]
     pub placement: Isometry,
+    /// Whether the placement is stated at the anchor of an inverted node: the pass that placed it
+    /// went from its outputs to its inputs. An absolute position keeps it where it stands only
+    /// with this anchor.
+    pub anchor_inverted: bool,
 }

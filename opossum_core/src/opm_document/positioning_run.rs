@@ -1,12 +1,11 @@
 //! The result of a positioning run on a copy of a model.
 
 use crate::{
-    core_optics::node_attr::HasNodeAttr,
+    core_optics::node_attr::{HasNodeAttr, Placement},
     error::OpmResult,
     light::Rays,
     nodes::{ConnectionInfo, NodeGroup, PositioningStop},
     types::api_types::NodeMark,
-    utils::geom_transformation::Isometry,
 };
 use uuid::Uuid;
 
@@ -93,7 +92,7 @@ impl PositioningRun {
     /// A run that stopped part way gives the placements it made before it stopped. A node switched
     /// to an absolute position in the editor starts from its placement.
     #[must_use]
-    pub fn placements(&self) -> Vec<(Uuid, Option<Isometry>)> {
+    pub fn placements(&self) -> Vec<(Uuid, Option<Placement>)> {
         self.scenery.placements()
     }
 

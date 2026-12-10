@@ -21,10 +21,7 @@ use dioxus::{
     prelude::*,
     signals::{GlobalSignal, Signal},
 };
-use opossum_core::{
-    types::api_types::{NodeEditorPanel, NodeMark},
-    utils::geom_transformation::Isometry,
-};
+use opossum_core::types::api_types::{NodeEditorPanel, NodeMark, NodePlacement};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -156,11 +153,12 @@ static SCENE_VIEW_REQUEST: GlobalSignal<Option<SceneViewRequest>> = Signal::glob
 static CONNECTIONS_PLACING_BY_DISTANCE: GlobalSignal<Option<HashSet<(Uuid, String)>>> =
     Signal::global(|| None);
 /// Where the last positioning of the model placed each node it placed, without the node's
-/// alignment; fetched by [`use_positioning`](crate::components::positioning::use_positioning).
+/// alignment, and with the anchor that placement is stated at; fetched by
+/// [`use_positioning`](crate::components::positioning::use_positioning).
 ///
-/// A node switched to an absolute position starts from here, so it stays where it stands instead
-/// of jumping to the origin.
-static NODE_PLACEMENTS: GlobalSignal<HashMap<Uuid, Isometry>> = Signal::global(HashMap::new);
+/// A node switched to an absolute position starts from here, placement and anchor, so it stays
+/// where it stands instead of jumping to the origin or turning about another vertex.
+static NODE_PLACEMENTS: GlobalSignal<HashMap<Uuid, NodePlacement>> = Signal::global(HashMap::new);
 /// What the last positioning of the model left wrong at a node or group - where it lost the
 /// optical axis and why, what it did not place - for the canvas and the tabs to highlight; fetched
 /// by [`use_positioning`](crate::components::positioning::use_positioning).

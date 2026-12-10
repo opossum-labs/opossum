@@ -83,7 +83,7 @@ mod test {
             run.placements()
                 .into_iter()
                 .filter_map(|(_, placement)| placement)
-                .map(|placement| placement.translation().z.value)
+                .map(|placement| placement.position.translation().z.value)
                 .fold(f64::NEG_INFINITY, f64::max)
         };
         assert!(farthest_z(&after) > farthest_z(&before));
