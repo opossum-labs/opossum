@@ -966,6 +966,10 @@ pub struct NodePatchResponse {
     /// The warnings the patch logged, as the connections inverting a node with several inputs or
     /// outputs cut; an editor shows them, as it sees no log of the backend.
     pub warnings: Vec<String>,
+    /// Where the GUI focuses after applying `changes`, as after undoing the patch (see
+    /// [`UndoRedoResponse::jump`]): the patched node and its panel. Applying the changes may
+    /// reload a whole tab, which drops its selection; `None` for a patch recorded as no undo step.
+    pub jump: Option<JumpTarget>,
 }
 
 /// Response returned by `POST /api/document/undo` and `POST /api/document/redo`.

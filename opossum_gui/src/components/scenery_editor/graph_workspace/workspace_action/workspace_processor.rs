@@ -223,10 +223,10 @@ pub fn use_workspace_processor(
                     //     connections,
                     //     graph_id,
                     // } => workspace_handlers.edges.update_edges(connections, graph_id),
-                    GraphsWorkspaceAction::ApplyDocumentChanges(changes) => {
+                    GraphsWorkspaceAction::ApplyDocumentChanges { changes, jump } => {
                         apply_document_changes(
                             changes,
-                            None,
+                            jump,
                             root_graph_id,
                             workspace,
                             workspace_handlers,

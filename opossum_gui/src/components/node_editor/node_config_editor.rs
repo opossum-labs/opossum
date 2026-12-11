@@ -232,7 +232,10 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                                     OPOSSUM_UI_LOGS.write().add_log(warning);
                                 }
                                 workspace_processor.send(
-                                    GraphsWorkspaceAction::ApplyDocumentChanges(response.changes),
+                                    GraphsWorkspaceAction::ApplyDocumentChanges {
+                                        changes: response.changes,
+                                        jump: response.jump,
+                                    },
                                 );
                             })
                     }

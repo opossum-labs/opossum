@@ -310,11 +310,17 @@ pub async fn patch_node(
     if let Some(delta) = inversion {
         undo = Command::Batch(vec![undo, Command::UndoGraph(Box::new(delta))]);
     }
+    let mut jump = None;
     if !is_root {
+        jump = undo.jump_target(document.scenery().node_attr().uuid());
         push_undo_unless_unplaceable(&data, &mut document, undo, reject_unplaceable)?;
     }
     drop(document);
-    Ok(Json(NodePatchResponse { changes, warnings }))
+    Ok(Json(NodePatchResponse {
+        changes,
+        warnings,
+        jump,
+    }))
 }
 
 /// Delete a node
@@ -1133,8 +1139,8 @@ mod test {
     }
 
     /// Patching a connected node inverted, and renamed alongside, reports the moved connections and
-    /// the new flag, as one undo step that jumps to the General panel; undo and redo restore either
-    /// state.
+    /// the new flag, and jumps to the node's General panel; it is one undo step that jumps there as
+    /// well, and undo and redo restore either state.
     #[actix_web::test]
     async fn patching_a_connected_node_inverted_moves_its_connections_as_one_undo_step() {
         let app_state = Data::new(AppState::default());
@@ -1181,8 +1187,15 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let NodePatchResponse { changes, warnings } = test::read_body_json(resp).await;
+        let NodePatchResponse {
+            changes,
+            warnings,
+            jump,
+        } = test::read_body_json(resp).await;
         assert!(warnings.is_empty(), "{warnings:?}");
+        let jump = jump.expect("an inversion must carry a jump target");
+        assert_eq!(jump.node, Some(node_id));
+        assert_eq!(jump.panel, Some(NodeEditorPanel::General));
         let count = |f: fn(&DocumentChange) -> bool| changes.iter().filter(|c| f(c)).count();
         assert_eq!(
             count(|c| matches!(c, DocumentChange::EdgeRemoved { .. })),
