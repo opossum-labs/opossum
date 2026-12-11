@@ -424,10 +424,11 @@ async fn get_scene_manifest(
 /// where it placed each node - what a node switched to an absolute position starts from. It is the
 /// same positioning run the 3D view draws, made once per change of the model.
 ///
-/// A distance into a reference usually places nothing, as the reference takes the placement of
-/// the node it refers to, so an editor offers it only where the list names it. The marks name the
-/// nodes the positioning lost the optical axis at, with the reason, the nodes it left unplaced and
-/// every group holding one of them. The warnings are those the run logged, as why a source could
+/// A distance into a node placed otherwise places nothing - into a reference taking the placement
+/// of the node it refers to, into a node an earlier pass placed, or into one placed absolutely - so
+/// an editor offers it only where the list names it or the node it leads into is unplaced. The
+/// marks name the nodes the positioning lost the optical axis at, with the reason, the nodes it
+/// left unplaced and every group holding one of them. The warnings are those the run logged, as why a source could
 /// not be placed in front of what it feeds. A model without a source port cannot be positioned at
 /// all; it lists no connections, no reason, no placements, no marks and no warnings: that is a
 /// model still being built.

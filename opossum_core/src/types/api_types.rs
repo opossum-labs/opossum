@@ -1109,8 +1109,10 @@ pub struct PositioningSummary {
     /// node, also when the run stopped part way; `None` if the model could not be positioned at
     /// all, as it has no source port.
     ///
-    /// A distance into a reference usually places nothing, as the reference takes the placement
-    /// of the node it refers to, so an editor offers it only where this list names it.
+    /// A distance into a node placed otherwise places nothing - into a reference taking the
+    /// placement of the node it refers to, into a node an earlier pass placed, or into one placed
+    /// absolutely - so an editor offers it only where this list names it or the node it leads into
+    /// is unplaced.
     #[serde(default)]
     pub connections_placing_by_distance: Option<Vec<ConnectInfo>>,
     /// Why the run stopped part way, or `None` if it finished or could not start.

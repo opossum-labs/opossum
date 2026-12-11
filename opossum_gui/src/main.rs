@@ -146,10 +146,10 @@ static SCENE_VIEW_REQUEST: GlobalSignal<Option<SceneViewRequest>> = Signal::glob
 /// source node and source port, or `None` while the model cannot be positioned - it has no source
 /// port yet - or its positioning has not been fetched.
 ///
-/// Whether the distance of a connection into a reference places anything depends on the whole
-/// model, so only a positioning run can tell. The backend runs one per change of the model, and
+/// Whether the distance of a connection places anything depends on the whole model, so only a
+/// positioning run can tell. The backend runs one per change of the model, and
 /// [`use_positioning`](crate::components::positioning::use_positioning) fetches what it found:
-/// while there is no answer, every connection into a reference offers its distance.
+/// while there is no answer, every connection offers its distance.
 static CONNECTIONS_PLACING_BY_DISTANCE: GlobalSignal<Option<HashSet<(Uuid, String)>>> =
     Signal::global(|| None);
 /// Where the last positioning of the model placed each node it placed, without the node's
