@@ -61,8 +61,12 @@ pub fn GeneralEditor(
             },
         ];
         if invertible {
+            // Keyed by the refresh counter: a rejected inversion bumps it, so the checkbox is built
+            // anew with the stored value instead of keeping the click.
+            let refresh = crate::NODE_DETAILS_REFRESH();
             content.push(rsx! {
                 NodeInvertedInput {
+                    key: "{refresh}",
                     value: inverted,
                     label: "Invert Node",
                     on_valid_change: on_inverted_change,

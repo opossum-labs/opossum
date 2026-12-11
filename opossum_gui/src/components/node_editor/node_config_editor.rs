@@ -280,6 +280,9 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                     }
                     Err(err_str) => {
                         OPOSSUM_UI_LOGS.write().add_log(&err_str);
+                        // A rejected edit leaves the backend unchanged; refetching shows its value
+                        // again where an input kept what the user entered, as a checkbox does.
+                        *crate::NODE_DETAILS_REFRESH.write() += 1;
                     }
                 }
             }
