@@ -48,10 +48,6 @@
       <div class="row">
         <div class="col">
           <h3>{{ description }}</h3>
-          <div class="text-center">
-            <img src="scenery.svg" class="img-fluid" style="max-height: 600pt; break-after:all;"
-              alt="Optical scene diagram" />
-          </div>
           {% if let Some(name) = analyzer_name %}
           <div class="text-center my-3">
             <h4 class="text-secondary">{{ name }}</h4>
@@ -65,6 +61,21 @@
         </div>
       </div>
       <div class="accordion" id="nodeAccordion">
+        <!-- Collapsible optical scenery graph (collapsed by default) -->
+        <div class="accordion-item">
+          <h5 class="accordion-header">
+            <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse"
+              data-bs-target="#sceneryDiagram" aria-expanded="false" aria-controls="sceneryDiagram">
+              <span class="h5 me-2">Optical Scene</span><small class="muted">Graph</small>
+            </button>
+          </h5>
+          <div id="sceneryDiagram" class="accordion-collapse collapse">
+            <div class="accordion-body text-center">
+              <img src="scenery.svg" class="img-fluid" style="max-height: 600pt;"
+                alt="Optical scene diagram" />
+            </div>
+          </div>
+        </div>
         {% for node_report in node_reports %}
         {{ node_report|safe }}
         {% endfor %}
