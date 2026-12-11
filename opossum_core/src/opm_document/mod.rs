@@ -307,9 +307,10 @@ impl OpmDocument {
     }
 }
 
-/// Generates the canonical JSON Schema (Draft-07) for `OpmDocument` of the current file version
-/// ([`CURRENT_OPM_FILE_VERSION`]) as a pretty-printed string. The schemas of older versions are
-/// kept as they were published, so the code only generates the current one.
+/// Generates the canonical JSON Schema (Draft-07) for `OpmDocument` as a pretty-printed string.
+///
+/// It describes the current file version ([`CURRENT_OPM_FILE_VERSION`]). The schemas of older
+/// versions are kept as they were published, so the code only generates the current one.
 ///
 /// # Errors
 /// Returns a `serde_json::Error` if the generated schema cannot be serialized.

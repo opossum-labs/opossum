@@ -11,8 +11,8 @@ use opossum_core::{
     nodes::{GraphDelta, NodeReference, create_node_ref},
     prelude::{AnalyzerType, OpmDocument},
     types::api_types::{
-        AnalyzerItemDto, ConnectInfo, DeleteNodeResponse, DocumentChange, ErrorResponse, NewNode,
-        NewRefNode, NodeInfo, NodePatchResponse, UpdateNodeRequest,
+        AnalyzerItemDto, ConnectInfo, DeleteNodeResponse, ErrorResponse, NewNode, NewRefNode,
+        NodeInfo, NodePatchResponse, UpdateNodeRequest,
     },
 };
 use uuid::Uuid;
@@ -744,7 +744,7 @@ mod test {
     use opossum_core::{
         millimeter,
         nodes::{Dummy, NodeGroup},
-        types::api_types::{NodeEditorPanel, PositioningRequest, UndoRedoResponse},
+        types::api_types::{DocumentChange, NodeEditorPanel, PositioningRequest, UndoRedoResponse},
         utils::geom_transformation::Isometry,
     };
 
@@ -1117,7 +1117,7 @@ mod test {
             .document
             .lock()
             .scenery()
-            .with_node_attr(reference, |attr| attr.inverted())
+            .with_node_attr(reference, opossum_core::core_optics::NodeAttr::inverted)
             .unwrap();
         assert!(!inverted);
         assert_eq!(wiring(&app_state), forward);
@@ -1226,7 +1226,7 @@ mod test {
             .document
             .lock()
             .scenery()
-            .with_node_attr(node_id, |attr| attr.inverted())
+            .with_node_attr(node_id, opossum_core::core_optics::NodeAttr::inverted)
             .unwrap();
         assert!(is_inverted);
     }
