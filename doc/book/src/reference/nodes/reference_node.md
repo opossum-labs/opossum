@@ -70,9 +70,11 @@ reference, as in a double pass where the beam is referenced before it returns th
 component), the reference is placed from its own incoming beam and then places the target there,
 with the surface this pass enters it by turned towards the light.
 
-Inverting a reference does not change the anchor point of the target, about which its alignment
-acts: that follows the target's own `inverted` property (see
-[Inverted components](../../concepts/geometry.md#inverted-components)).
+A forward reference also gives the target its anchor point, about which the target's alignment
+acts. Placed by an inverted reference, the target is anchored as an inverted component, at the
+surface the light enters it by (see
+[Inverted components](../../concepts/geometry.md#inverted-components)). A reference the light
+reaches after the target is placed changes neither the target's place nor its anchor point.
 
 ## Ports
 

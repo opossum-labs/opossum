@@ -421,6 +421,42 @@ mod test {
         Ok(())
     }
 
+    /// A node behind a splitter whose other output is mapped can be inverted: the mapping belongs
+    /// to the splitter's other port and stays, and the node keeps its connections.
+    #[test]
+    fn invert_node_behind_a_splitter_with_a_mapped_other_output() -> OpmResult<()> {
+        let mut group = NodeGroup::default();
+        let src = group.add_node(SourcePort::default())?;
+        let splitter = group.add_node(BeamSplitter::default())?;
+        let node = group.add_node(Dummy::default())?;
+        let meter = group.add_node(EnergyMeter::default())?;
+        group.connect_nodes(src, "output_1", splitter, "input_1", millimeter!(100.0))?;
+        group.connect_nodes(
+            splitter,
+            "out1_trans1_refl2",
+            node,
+            "input_1",
+            millimeter!(200.0),
+        )?;
+        group.connect_nodes(node, "output_1", meter, "input_1", millimeter!(300.0))?;
+        group.map_output_port(splitter, "out2_trans2_refl1", "out")?;
+
+        group.invert_node(node, true)?;
+        assert_eq!(
+            wiring(&group),
+            vec![
+                ("input_1".into(), "input_1".into(), 0.3),
+                ("out1_trans1_refl2".into(), "output_1".into(), 0.2),
+                ("output_1".into(), "input_1".into(), 0.1),
+            ]
+        );
+        assert_eq!(
+            group.graph().port_map(&PortType::Output).get("out"),
+            Some(&(splitter, "out2_trans2_refl1".to_string()))
+        );
+        Ok(())
+    }
+
     /// Setting a node to the direction it already has changes nothing and records nothing.
     #[test]
     fn invert_node_to_the_same_direction_is_empty() -> OpmResult<()> {

@@ -220,8 +220,8 @@ without a port still exists and keeps its coating.
 ### Anchor and direction of the pass
 
 The *anchor* of a node is the frame its position and its alignment are stated in (`OpticNodeExt::anchor_frame`): the
-frame in which the optical axis enters the geometry through the face of the node's first input in its own orientation.
-For a face of a solid,
+frame in which the optical axis enters the geometry through the face of the node's first input, taken in the direction
+of the pass that placed the node (`NodeAttr::anchor_inverted`). For a face of a solid,
 `Geometry::axis_entrance_frame` gives that frame: at the vertex of the face, z along its normal into the material. A
 single surface has no inside, so its anchor is the node's own origin, as is that of a node standing forward. The
 geometry is placed by
@@ -230,21 +230,31 @@ geometry is placed by
 effective_node_iso = position ∘ alignment ∘ anchor⁻¹
 ```
 
-Two things swap the inputs and outputs of a node, and only one of them moves it:
+Two things swap the inputs and outputs of a node, and a third decides its anchor:
 
 | | In the file | Set by | Changes |
 |---|---|---|---|
-| Orientation, `inverted()` | yes | the user (`Invert Node`) | the anchor, and so where a solid stands; the ports |
+| Orientation, `inverted()` | yes | the user (`Invert Node`) | the ports; the anchor, unless a placing pass is set |
 | Direction of the pass, `passes_inverted()` | no | a reference or an inverted group, for its pass through a node (`OpticNode::reverse_pass`) | the ports |
+| Direction of the placing pass, `placing_pass_inverted()` | for an absolute position, where it differs from the orientation | a forward reference placing its target; the editor switching a node to an absolute position | the anchor |
+
+`anchor_inverted()` is the direction of the placing pass if one is set, else the orientation. A forward reference sets
+it on its target before it measures where the axis enters it, so the target is placed and aligned at the face the
+light enters by: an inverted lens reached first and a lens reached first through an inverted reference give the same
+`effective_node_iso`. Clearing an automatic placement (`NodeAttr::clear_cached_position`) drops it, so every
+positioning run sets it afresh. An absolute position keeps it: the editor sends it along with the placement a
+positioning run reports (`NodePlacement::anchor_inverted`), so the node does not move when it is switched. The user's
+`Invert Node` drops it (`NodeGroup::invert_node`), and its undo gives it back.
 
 `passes_inverted()` is the orientation, turned over while a pass runs against it. Whatever asks which way light runs
-reads it, while the placement reads the orientation alone. A node therefore stands still while light passes it the
-other way.
+reads it, while the placement reads the anchor. A node therefore stands still while a later pass runs through it the
+other way. An automatic source is placed in front of a node only if the pass reaching the node runs the way of its
+anchor (see [Positioning](../positioning.md#sources-in-front-of-a-component)).
 
 The positioning places a node by the port the axis enters it through: `position = world frame ∘ entrance⁻¹`, where
 `entrance` is the frame of the face under that port, seen from the anchor (`AnalysisRayTrace::axis_entrance_frame`).
-Through the face of the anchor it is the identity. Through the opposite face, as when a reference passing a lens
-backwards reaches it first, the lens stands with that face towards the light.
+Through the face of the anchor it is the identity, as for a node a forward reference places: the anchor is the face
+that pass enters by.
 
 What a node keeps while it is traced is its *runtime geometry*: the placed geometry with the optic surfaces of its
 faces and, for a volume node, the body as the node's *medium* with the inversion a gain model builds in it

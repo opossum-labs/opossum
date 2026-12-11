@@ -629,7 +629,9 @@ impl NodeGroup {
     /// Connect two optical nodes within this [`NodeGroup`].
     ///
     /// # Errors
-    /// Returns an error if ports are already connected, mapped, or form a cycle.
+    /// Returns an error if either port is already connected or mapped to the group, or if the
+    /// connection would form a cycle. A mapped port blocks only itself, not the other ports of
+    /// its node.
     pub fn connect_nodes(
         &mut self,
         src_id: Uuid,
@@ -638,22 +640,22 @@ impl NodeGroup {
         target_port: &str,
         distance: Length,
     ) -> OpmResult<GraphDelta> {
-        if !self
+        if self
             .graph()
             .port_map(&PortType::Input)
-            .assigned_ports_for_node(target_id)
-            .is_empty()
+            .external_port_name(target_id, target_port)
+            .is_some()
         {
             return Err(OpossumError::OpticPort(format!(
                 "Cannot connect node, as port '{target_port}' of node {} is already mapped!",
                 target_id.as_simple()
             )));
         }
-        if !self
+        if self
             .graph()
             .port_map(&PortType::Output)
-            .assigned_ports_for_node(src_id)
-            .is_empty()
+            .external_port_name(src_id, src_port)
+            .is_some()
         {
             return Err(OpossumError::OpticPort(format!(
                 "Cannot connect node, as port '{src_port}' of node {} is already mapped!",
@@ -1915,7 +1917,10 @@ mod test {
 #[cfg(test)]
 mod group_port_mapping_tests {
     use super::*;
-    use crate::{meter, nodes::Dummy};
+    use crate::{
+        meter,
+        nodes::{BeamSplitter, Dummy},
+    };
 
     #[test]
     fn connecting_already_mapped_port() -> OpmResult<()> {
@@ -1923,8 +1928,28 @@ mod group_port_mapping_tests {
         let n1 = group.add_node(Dummy::new("n1"))?;
         group.map_input_port(n1, "input_1", "in")?;
         let n2 = group.add_node(Dummy::default())?;
-        let result = group.connect_nodes(n2, "output_1", n1, "input_1", meter!(0.));
-        assert!(result.is_err());
+        let error = group
+            .connect_nodes(n2, "output_1", n1, "input_1", meter!(0.))
+            .unwrap_err();
+        assert!(error.to_string().contains("'input_1'"), "{error}");
+        Ok(())
+    }
+
+    /// A mapped port blocks only itself: the other ports of the node stay free to connect, on the
+    /// input side and on the output side.
+    #[test]
+    fn connecting_a_free_port_of_a_node_with_a_mapped_port() -> OpmResult<()> {
+        let mut group = NodeGroup::new("g");
+        let splitter = group.add_node(BeamSplitter::default())?;
+        let before = group.add_node(Dummy::default())?;
+        let after = group.add_node(Dummy::default())?;
+        group.map_input_port(splitter, "input_1", "in")?;
+        group.map_output_port(splitter, "out2_trans2_refl1", "out")?;
+        group.connect_nodes(before, "output_1", splitter, "input_2", meter!(0.1))?;
+        group.connect_nodes(splitter, "out1_trans1_refl2", after, "input_1", meter!(0.1))?;
+        assert_eq!(group.connections().len(), 2);
+        assert_eq!(group.graph().port_map(&PortType::Input).len(), 1);
+        assert_eq!(group.graph().port_map(&PortType::Output).len(), 1);
         Ok(())
     }
 }

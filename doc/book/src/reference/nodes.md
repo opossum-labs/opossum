@@ -48,7 +48,9 @@ All nodes con be configured through node properties. All nodes have a common set
   - A **group** cannot be inverted yet; invert a reference to it instead (see
     [Node group](./nodes/node_group.md#inverting-a-group)).
   - A **reference** passes the node it refers to in reverse. That node keeps its own orientation (see
-    [Reference node](./nodes/reference_node.md#ports)).
+    [Reference node](./nodes/reference_node.md#ports)); if the reference reaches it first, it places
+    the node and gives it the anchor point of an inverted component (see
+    [Reference node](./nodes/reference_node.md#positioning)).
 
   The connections of a node with one input and one output move to its swapped ports, and a mapping
   of one of its ports keeps its group port. A node with more ports loses its connections, and one

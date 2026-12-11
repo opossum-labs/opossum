@@ -88,11 +88,16 @@ On a wedge, the tilted rear surface then stands square to the optical axis, and 
 the tilted one. A mirror, a grating, a detector or any other component with a single surface is the
 same from both sides, so inverting it moves nothing.
 
-Only the component's own `Invert Node` changes its anchor point. An inverted
-[reference](../reference/nodes/reference_node.md) or [group](../reference/nodes/node_group.md)
-reverses the way the light passes a component that is already placed, without turning or moving it.
-In a double pass — a lens, a mirror at 0°, an inverted reference to the lens — the lens stays where
-the first pass placed it, with its anchor point and alignment.
+The pass that places a component decides its anchor point. Usually that is the component's own
+`Invert Node`. If an inverted [reference](../reference/nodes/reference_node.md) reaches the
+component first, though, that reference places it, and the component gets the anchor point of an
+inverted component, the center of its rear surface, although its own `Invert Node` is off. An
+inverted lens reached first and a lens reached first through an inverted reference are the same
+setup, so they stand alike, alignment included.
+
+A pass after the one that placed a component reverses the way the light passes it without turning
+or moving it. In a double pass — a lens, a mirror at 0°, an inverted reference to the lens — the
+lens stays where the first pass placed it, with its anchor point and alignment.
 
 ## When absolute positions are needed
 
