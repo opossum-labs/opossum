@@ -958,6 +958,16 @@ pub struct ViewportChangeRequest {
     pub merge_into_previous: bool,
 }
 
+/// Response returned by `PATCH /api/nodes/{uuid}`.
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct NodePatchResponse {
+    /// The changes for the canvas, as inverting a node moves its connections.
+    pub changes: Vec<DocumentChange>,
+    /// The warnings the patch logged, as the connections inverting a node with several inputs or
+    /// outputs cut; an editor shows them, as it sees no log of the backend.
+    pub warnings: Vec<String>,
+}
+
 /// Response returned by `POST /api/document/undo` and `POST /api/document/redo`.
 #[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
 pub struct UndoRedoResponse {
@@ -1113,6 +1123,10 @@ pub struct PositioningSummary {
     /// left unplaced, and every group holding one of them, the top-level group included.
     #[serde(default)]
     pub marks: Vec<NodeMark>,
+    /// The warnings the run logged, as why a source could not be placed in front of what it
+    /// feeds; an editor shows them, as it sees no log of the run.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 /// What a positioning run left wrong at a node, the worse last: a group holding nodes of both

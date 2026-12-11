@@ -19,14 +19,15 @@ use crate::{
 /// The backend positions the model once per change, whether a 3D view is open or not, so the
 /// editor knows the placement from the start: which distances into references place something
 /// (see [`CONNECTIONS_PLACING_BY_DISTANCE`]), where each node stands (see [`NODE_PLACEMENTS`]),
-/// what to highlight (see [`POSITIONING_MARKS`]), and why the positioning stops, logged once each
-/// time the reason changes. A burst of edits is fetched once, after it settles, as the 3D view
-/// does.
+/// what to highlight (see [`POSITIONING_MARKS`]), and why the positioning stops and what it warned
+/// about, logged once each time the reason or the warnings change. A burst of edits is fetched
+/// once, after it settles, as the 3D view does.
 ///
 /// Called once, by the layout that is mounted for as long as the app runs.
 pub fn use_positioning() {
     let mut fetches = use_signal(|| 0_usize);
     let mut stop_reason = use_signal(|| None::<String>);
+    let mut warnings = use_signal(Vec::<String>::new);
     let summary = use_resource(move || async move {
         SCENE_REVISION();
         if *fetches.peek() > 0 {
@@ -73,6 +74,12 @@ pub fn use_positioning() {
                                 .add_log(&format!("The model cannot be placed: {reason}"));
                         }
                         stop_reason.set(fetched.stop_reason);
+                    }
+                    if *warnings.peek() != fetched.warnings {
+                        for warning in &fetched.warnings {
+                            OPOSSUM_UI_LOGS.write().add_log(warning);
+                        }
+                        warnings.set(fetched.warnings);
                     }
                 }),
             );

@@ -4,8 +4,8 @@ use opossum_core::{
     prelude::*,
     types::api_types::{
         AddPortMappingRequest, ConnectInfo, ConvertToGroupRequest, ConvertToGroupResponse,
-        CutNodesResponse, DeleteNodeResponse, DocumentChange, MoveNodesRequest, MoveNodesResponse,
-        NewNode, NewRefNode, NodeInfo, NodePortsResponse, NodePropertiesResponse,
+        CutNodesResponse, DeleteNodeResponse, MoveNodesRequest, MoveNodesResponse, NewNode,
+        NewRefNode, NodeInfo, NodePatchResponse, NodePortsResponse, NodePropertiesResponse,
         PasteNodesResponse, PortMappingsResponse, PortNamesResponse, PositioningRequest,
         RemovePortMapResponse, UpdateConnectionRequest, UpdateNodeRequest,
     },
@@ -369,21 +369,23 @@ pub async fn update_node_isometry(
 /// - `inverted`: Whether the node should be inverted.
 ///
 /// # Returns
-/// The changes to mirror onto the canvas: the moved connections and the new flag.
+/// The changes to mirror onto the canvas - the moved connections and the new flag - and the
+/// warnings to show, as the connections inverting cut.
 ///
 /// # Errors
 /// This function returns an error if the request fails or the backend rejects the inversion,
-/// for example for a group or for a node with several ports and a mapped port.
+/// for example for a group, for a node with several ports and a mapped port, or for a reference
+/// that would have to place a group backwards.
 pub async fn update_node_inversion(
     node_id: Uuid,
     inverted: bool,
-) -> Result<Vec<DocumentChange>, String> {
+) -> Result<NodePatchResponse, String> {
     let update_node_request = UpdateNodeRequest {
         inverted: Some(inverted),
         ..Default::default()
     };
     HTTP_API_CLIENT()
-        .patch_receive::<UpdateNodeRequest, Vec<DocumentChange>>(
+        .patch_receive::<UpdateNodeRequest, NodePatchResponse>(
             &format!("/api/nodes/{node_id}"),
             update_node_request,
         )

@@ -227,9 +227,13 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                     NodeChangeAction::Inverted(inverted) => {
                         api::update_node_inversion(uuid, inverted)
                             .await
-                            .map(|changes| {
-                                workspace_processor
-                                    .send(GraphsWorkspaceAction::ApplyDocumentChanges(changes));
+                            .map(|response| {
+                                for warning in &response.warnings {
+                                    OPOSSUM_UI_LOGS.write().add_log(warning);
+                                }
+                                workspace_processor.send(
+                                    GraphsWorkspaceAction::ApplyDocumentChanges(response.changes),
+                                );
                             })
                     }
                     NodeChangeAction::AnalyzerType(analyzer_type) => {

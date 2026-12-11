@@ -12,7 +12,7 @@ use opossum_core::{
     prelude::{AnalyzerType, OpmDocument},
     types::api_types::{
         AnalyzerItemDto, ConnectInfo, DeleteNodeResponse, DocumentChange, ErrorResponse, NewNode,
-        NewRefNode, NodeInfo, UpdateNodeRequest,
+        NewRefNode, NodeInfo, NodePatchResponse, UpdateNodeRequest,
     },
 };
 use uuid::Uuid;
@@ -25,6 +25,7 @@ use crate::{
         is_reference_target, push_undo_unless_unplaceable, resolve_reference_chain,
         ron_or_json_response,
     },
+    sse_logger::capture_warnings,
     undo::{
         Command, PatchAmplifierNodes, PatchAnalyzer, PatchNode, PatchPumpScenario,
         capture_old_node_request,
@@ -237,14 +238,15 @@ fn propagate_rename_to_references(
 /// moves the node's connections and port mappings along (see `NodeGroup::invert_node`) and is
 /// applied first, as it may be rejected; the whole patch is one undo step. An inversion that leaves
 /// a model that could be placed unplaceable, as an inverted reference reaching a group before the
-/// group is placed, is undone and rejected (see `push_undo_unless_unplaceable`). Patching the
+/// group is placed, is undone and rejected (see `push_undo_unless_unplaceable`). The warnings
+/// inverting logs, as the connections it cuts, are returned for the GUI. Patching the
 /// scenery root itself is applied but not recorded as an undo step - the root is only ever patched
 /// programmatically (see the comment in the handler).
 #[utoipa::path(
     tag = "node",
     request_body = UpdateNodeRequest,
     responses(
-        (status = OK, body = Vec<DocumentChange>, description = "Node properties updated; the changes for the canvas"),
+        (status = OK, body = NodePatchResponse, description = "Node properties updated; the changes for the canvas and the warnings the patch logged"),
         (status = BAD_REQUEST, body = ErrorResponse, description = "UUID not found, invalid data, or an inversion that is rejected")
     )
 )]
@@ -253,21 +255,22 @@ pub async fn patch_node(
     data: web::Data<AppState>,
     path: web::Path<Uuid>,
     update: web::Json<UpdateNodeRequest>,
-) -> Result<Json<Vec<DocumentChange>>, BackEndErrorResponse> {
+) -> Result<Json<NodePatchResponse>, BackEndErrorResponse> {
     let uuid = path.into_inner();
     let mut new = update.into_inner();
     let mut document = data.document.lock();
     let reject_unplaceable = new.inverted.is_some() && document.unplaceable_reason().is_none();
-    let inversion = match new.inverted.take() {
+    let (inversion, warnings) = match new.inverted.take() {
         Some(inverted) => {
             let group_id = document.scenery().parent_group_id_or_self(uuid)?;
-            Some(
+            let (delta, warnings) = capture_warnings(|| {
                 document
                     .scenery_mut()
-                    .with_group_node_mut(group_id, |group| group.invert_node(uuid, inverted))??,
-            )
+                    .with_group_node_mut(group_id, |group| group.invert_node(uuid, inverted))
+            });
+            (Some(delta??), warnings)
         }
-        None => None,
+        None => (None, Vec::new()),
     };
 
     let old = document
@@ -311,7 +314,7 @@ pub async fn patch_node(
         push_undo_unless_unplaceable(&data, &mut document, undo, reject_unplaceable)?;
     }
     drop(document);
-    Ok(Json(changes))
+    Ok(Json(NodePatchResponse { changes, warnings }))
 }
 
 /// Delete a node
@@ -1024,6 +1027,58 @@ mod test {
         assert!(app_state.undo_stack.lock().is_empty());
     }
 
+    /// Inverting a beam splitter cuts its connections; the response names each cut one as a
+    /// warning, for the GUI, which sees no log of the backend.
+    #[actix_web::test]
+    async fn patching_a_splitter_inverted_returns_the_cut_connections_as_warnings() {
+        crate::sse_logger::init_logger();
+        let app_state = Data::new(AppState::default());
+        let splitter = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let src = scenery.add_node(Dummy::new("before")).unwrap();
+            let splitter = scenery
+                .add_node(opossum_core::nodes::BeamSplitter::default())
+                .unwrap();
+            let dst = scenery.add_node(Dummy::new("after")).unwrap();
+            scenery
+                .connect_nodes(src, "output_1", splitter, "input_1", millimeter!(10.0))
+                .unwrap();
+            scenery
+                .connect_nodes(
+                    splitter,
+                    "out1_trans1_refl2",
+                    dst,
+                    "input_1",
+                    millimeter!(10.0),
+                )
+                .unwrap();
+            splitter
+        };
+        let app =
+            test::init_service(App::new().app_data(app_state.clone()).service(patch_node)).await;
+
+        let req = test::TestRequest::patch()
+            .uri(&format!("/{splitter}"))
+            .set_json(UpdateNodeRequest {
+                inverted: Some(true),
+                ..Default::default()
+            })
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let NodePatchResponse { warnings, .. } = test::read_body_json(resp).await;
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(
+            warnings.iter().any(|w| w.contains("'before'")),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|w| w.contains("'after'")),
+            "{warnings:?}"
+        );
+    }
+
     /// Inverting a reference the light reaches before the group it refers to is rejected, as the
     /// reference would then have to place the group backwards: the reference stays forward with
     /// its connection, and no undo step is recorded.
@@ -1126,7 +1181,8 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let changes: Vec<DocumentChange> = test::read_body_json(resp).await;
+        let NodePatchResponse { changes, warnings } = test::read_body_json(resp).await;
+        assert!(warnings.is_empty(), "{warnings:?}");
         let count = |f: fn(&DocumentChange) -> bool| changes.iter().filter(|c| f(c)).count();
         assert_eq!(
             count(|c| matches!(c, DocumentChange::EdgeRemoved { .. })),

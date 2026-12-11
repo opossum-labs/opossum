@@ -427,8 +427,10 @@ async fn get_scene_manifest(
 /// A distance into a reference usually places nothing, as the reference takes the placement of
 /// the node it refers to, so an editor offers it only where the list names it. The marks name the
 /// nodes the positioning lost the optical axis at, with the reason, the nodes it left unplaced and
-/// every group holding one of them. A model without a source port cannot be positioned at all; it lists no connections, no
-/// reason, no placements and no marks: that is a model still being built.
+/// every group holding one of them. The warnings are those the run logged, as why a source could
+/// not be placed in front of what it feeds. A model without a source port cannot be positioned at
+/// all; it lists no connections, no reason, no placements, no marks and no warnings: that is a
+/// model still being built.
 #[utoipa::path(tag = "document",
     responses(
         (status = 200, description = "what the positioning of the model found", body = PositioningSummary)
@@ -458,6 +460,7 @@ async fn get_positioning(data: web::Data<AppState>) -> Json<PositioningSummary> 
             })
             .collect(),
         marks: run.marks(),
+        warnings: document.positioning_warnings(),
     };
     drop(document);
     Json(summary)
@@ -2295,6 +2298,55 @@ pub(crate) mod test {
         let reason = summary.stop_reason.clone().expect("the positioning stops");
         assert!(reason.contains("passed twice"), "{reason}");
         assert!(placing_pairs(&summary).contains(&(source, ahead)));
+    }
+
+    /// The positioning hands out the warnings it logged: here why an automatic source cannot stand
+    /// in front of the absolutely placed group it feeds.
+    #[actix_web::test]
+    async fn the_positioning_tells_its_warnings() {
+        use opossum_core::{
+            analyzers::{AnalyzerType, RayTraceConfig},
+            core_optics::{OpticNode, node_attr::NodePositioning},
+            light::lightdata::ray_data_builder::RayDataBuilder,
+            millimeter,
+            nodes::{Dummy, NodeGroup, SourcePort},
+            utils::geom_transformation::Isometry,
+        };
+        crate::sse_logger::init_logger();
+        let mut group = NodeGroup::new("group");
+        let inner = group.add_node(Dummy::default()).unwrap();
+        group.map_input_port(inner, "input_1", "input_1").unwrap();
+        group
+            .set_positioning(NodePositioning::Absolute(
+                Isometry::new_along_z(millimeter!(100.0)).unwrap(),
+            ))
+            .unwrap();
+        let mut source = SourcePort::default();
+        source
+            .set_positioning(NodePositioning::Automatic(None))
+            .unwrap();
+        let mut scenery = NodeGroup::default();
+        let group = scenery.add_node(group).unwrap();
+        let source = scenery.add_node(source).unwrap();
+        scenery
+            .connect_nodes(source, "output_1", group, "input_1", millimeter!(50.0))
+            .unwrap();
+        let mut document = OpmDocument::new(scenery);
+        let mut config = RayTraceConfig::default();
+        config.map_source(source, RayDataBuilder::default());
+        document.add_analyzer(AnalyzerType::RayTrace(config));
+        let app_state = Data::new(AppState::default());
+        *app_state.document.lock() = document;
+
+        let summary = request_positioning(&app_state).await;
+        assert!(
+            summary
+                .warnings
+                .iter()
+                .any(|w| w.contains("no surface at port")),
+            "{:?}",
+            summary.warnings
+        );
     }
 
     /// The positioning tells where it placed each node: here the lens, 100 mm along the axis of
