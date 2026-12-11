@@ -46,7 +46,7 @@ impl OpticGraph {
         mut ray_ends: Option<&mut Vec<Rays>>,
     ) -> OpmResult<LightResult> {
         let is_inverted = self.is_inverted();
-        let mut guard = InvertGraphGuard::new(self, is_inverted)?;
+        let mut guard = InvertGraphGuard::new(self, is_inverted);
 
         if !guard.is_single_tree() {
             warn!("group contains unconnected sub-trees. Analysis might not be complete.");
@@ -454,17 +454,18 @@ impl OpticGraph {
 
     /// Places the node at `idx`, which no axis reaches, in front of the first of its successors
     /// that is placed, so that the axis it sends on through the connecting port arrives where the
-    /// axis enters that successor, the connection's distance away. A node light passes through is
-    /// placed by its own response to the axis (see [`axis_response`](OpticGraph::axis_response)),
-    /// alignment included: a mirror is turned so that its reflection meets the successor. A node
-    /// nothing feeds, a source, stands with the face of its output port there, facing the
-    /// successor; its alignment then moves it from there. A reference hands the placement to the
-    /// node it refers to.
+    /// axis enters that successor, the connection's distance away. That is the face the connecting
+    /// port names, also if the pass goes against the one that placed the successor: a forward
+    /// reference to a lens an inverted reference placed is entered at its front face.
     ///
-    /// A placed successor is passed over, with a warning, if the light would pass it against the
-    /// way it is placed - a reference turned other than its target - if it has no surface at the
-    /// port to tell where the light enters it, as a group, or if no axis leaves the node at the
-    /// connecting port.
+    /// A node light passes through is placed by its own response to the axis (see
+    /// [`axis_response`](OpticGraph::axis_response)), alignment included: a mirror is turned so
+    /// that its reflection meets the successor. A node nothing feeds, a source, stands with the
+    /// face of its output port there, facing the successor; its alignment then moves it from
+    /// there. A reference hands the placement to the node it refers to.
+    ///
+    /// A placed successor is passed over, with a warning, if it has no surface at the port to tell
+    /// where the light enters it, as a group, or if no axis leaves the node at the connecting port.
     ///
     /// # Arguments
     ///
@@ -487,6 +488,13 @@ impl OpticGraph {
     ) -> OpmResult<InFront> {
         let mut refused = false;
         let node_info = format!("{}", self.g[idx]);
+        // A reference placing its target gives it its anchor; set before the probe clones it.
+        let placing_pass = self.g[idx]
+            .referenced_node_id()
+            .map(|_| self.g[idx].passes_inverted());
+        self.passed_node_mut(idx)?
+            .node_attr_mut()
+            .set_placing_pass_inverted(placing_pass);
         let geometry = self.passed_node_mut(idx)?.create_geometry()?;
         for port in self.g[idx].ports().names(&PortType::Output) {
             let Some((successor, entrance, distance)) = self
@@ -504,18 +512,10 @@ impl OpticGraph {
             else {
                 continue;
             };
-            let inverted = self.g[successor].inverted();
             let passed = self.passed_node_mut(successor)?;
             let Some(placed) = passed.positioning().effective_position().copied() else {
                 continue;
             };
-            if passed.inverted() != inverted {
-                warn!(
-                    "{node_info} cannot be placed in front of {passed}: the light would pass it against the way it is placed"
-                );
-                refused = true;
-                continue;
-            }
             if passed.face_of_port(&entrance).is_err() {
                 warn!(
                     "{node_info} cannot be placed in front of {passed}: it has no surface at port '{entrance}' to tell where the light enters it"
@@ -549,6 +549,9 @@ impl OpticGraph {
             self.mark_placed_by_distance(successor, &entrance);
             return Ok(InFront::Placed);
         }
+        self.passed_node_mut(idx)?
+            .node_attr_mut()
+            .set_placing_pass_inverted(None);
         Ok(if refused {
             InFront::Refused
         } else {
@@ -559,7 +562,7 @@ impl OpticGraph {
     /// Returns the frame in which the optical axis leaves the node at `idx` through its output
     /// port `port` when the node sits at the origin and the axis enters it through its first
     /// connected input: the node's own response to the axis, alignment included. A reference
-    /// answers for the node it refers to, turned the way the reference is.
+    /// answers for the node it refers to, passed the way the reference is.
     ///
     /// # Arguments
     ///
@@ -598,12 +601,14 @@ impl OpticGraph {
             return Ok(None);
         };
         let wavelength = self.feeding_wavelength(idx)?;
-        let inverted = self.g[idx].inverted();
+        let inverted = self.g[idx].passes_inverted();
         let mut probe = self.passed_node_mut(idx)?.clone();
         if probe.create_geometry()?.is_none() {
             return Ok(None);
         }
-        probe.set_inverted(inverted)?;
+        if probe.passes_inverted() != inverted {
+            probe.reverse_pass();
+        }
         probe.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         let frame = probe.axis_entrance_frame(&entrance)?;
         let mut axis = Ray::new_collimated(millimeter!(0.0, 0.0, 0.0), wavelength, joule!(1.0))?;
@@ -832,6 +837,21 @@ fn position_node(
     Ok(())
 }
 
+/// Places the node at `node_idx` on the axis arriving at it, unless it is placed already. A
+/// reference to a placed node takes that node's placement; a reference to an unplaced node places
+/// that node by its own pass, which also gives it its anchor.
+///
+/// # Arguments
+///
+/// * `graph` - the graph holding the node.
+/// * `node_idx` - the node to place.
+/// * `incoming_edges` - the axis arriving at the node, by input port.
+///
+/// # Errors
+///
+/// Returns [`OpossumError::Unplaceable`] if an inverted reference reaches a group before the
+/// group is placed, as a group cannot be placed backwards. Returns an error if the target of a
+/// reference cannot be found or the node cannot be placed.
 fn ensure_node_isometry(
     graph: &mut OpticGraph,
     node_idx: NodeIndex,
@@ -865,6 +885,20 @@ fn ensure_node_isometry(
             return Ok(());
         }
 
+        let placing_pass = graph.g[node_idx].passes_inverted();
+        let target = graph.reference_target_mut(target_uuid)?;
+        if placing_pass && target.as_any().is::<NodeGroup>() {
+            return Err(OpossumError::Unplaceable(format!(
+                "inverted reference {node_info} reaches group '{}' before the group is placed; a group cannot be placed backwards, connect the group forward first",
+                target.name()
+            )));
+        }
+        // The reference places its target, so its pass gives the target its anchor; set first, as
+        // the entrance frame placing the reference is measured from it.
+        graph
+            .reference_target_mut(target_uuid)?
+            .node_attr_mut()
+            .set_placing_pass_inverted(Some(placing_pass));
         position_node(graph, node_idx, incoming_edges)?;
 
         let calculated_iso = graph.g[node_idx]
@@ -872,13 +906,15 @@ fn ensure_node_isometry(
             .effective_position()
             .copied();
 
+        let target_node = graph.reference_target_mut(target_uuid)?;
         if let Some(calculated_iso) = calculated_iso {
-            let target_node = graph.reference_target_mut(target_uuid)?;
             info!(
                 "Forward reference {node_info} positioned target node {}.",
                 target_node.name()
             );
             target_node.set_positioning(NodePositioning::Automatic(Some(calculated_iso)))?;
+        } else {
+            target_node.node_attr_mut().set_placing_pass_inverted(None);
         }
         return Ok(());
     }
@@ -994,7 +1030,7 @@ mod test {
         millimeter, nanometer,
         nodes::{
             BeamSplitter, Dummy, IdealFilter, Lens, NodeGroup, NodeReference, ParaxialSurface,
-            ReflectiveGrating, SourcePort, SpotDiagram, ThinMirror,
+            ReflectiveGrating, SourcePort, SpotDiagram, ThinMirror, Wedge,
             ideal_filter::{FilterConst, FilterTypeBuilder},
             round_collimated_ray_builder,
         },
@@ -1045,17 +1081,49 @@ mod test {
             scenery.connect_nodes(upstream, "output_1", node, "input_1", millimeter!(100.0))?;
             upstream = node;
         }
+        position_from_source(&mut scenery, source)?;
+        Ok(scenery)
+    }
+    /// Position `scenery` along the optical axis of its source `source`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if positioning fails.
+    fn position_from_source(scenery: &mut NodeGroup, source: Uuid) -> OpmResult<()> {
         let mut config = RayTraceConfig::default();
         config.map_source(
             source,
             round_collimated_ray_builder(millimeter!(10.0), joule!(1.0), 1)?,
         );
         AnalysisRayTrace::calc_node_positions(
-            &mut scenery,
+            scenery,
             LightResult::default(),
             &config.for_positioning(),
         )?;
-        Ok(scenery)
+        Ok(())
+    }
+    /// Put a source 100 mm in front of port `entry` of the node `first` of `scenery` and a screen
+    /// 100 mm behind its port `exit`, and position the scenery.
+    ///
+    /// # Returns
+    ///
+    /// The positioned scenery and where the screen was placed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if positioning fails or does not place the screen.
+    fn place_screen_behind_port(
+        mut scenery: NodeGroup,
+        first: Uuid,
+        (entry, exit): (&str, &str),
+    ) -> OpmResult<(NodeGroup, Isometry)> {
+        let source = scenery.add_node(SourcePort::default())?;
+        let screen = scenery.add_node(Dummy::default())?;
+        scenery.connect_nodes(source, "output_1", first, entry, millimeter!(100.0))?;
+        scenery.connect_nodes(first, exit, screen, "input_1", millimeter!(100.0))?;
+        position_from_source(&mut scenery, source)?;
+        let screen = placement(&scenery, screen)?;
+        Ok((scenery, screen))
     }
     /// Put a source in front of and a screen behind the given row of nodes, 100 mm apart, and
     /// position the row.
@@ -1307,7 +1375,6 @@ mod test {
     ///
     /// * `first` - the source feeding the lens directly.
     /// * `second` - the source feeding the reference.
-    /// * `reference_inverted` - whether the reference passes the lens backwards.
     /// * `reference_strand_first` - whether `second` and the reference are added to the model
     ///   before `first`.
     ///
@@ -1321,14 +1388,11 @@ mod test {
     fn lens_fed_twice(
         first: SourcePort,
         second: SourcePort,
-        reference_inverted: bool,
         reference_strand_first: bool,
     ) -> OpmResult<(NodeGroup, Uuid, Uuid)> {
         let mut scenery = NodeGroup::default();
         let lens = scenery.add_node(Dummy::new("lens"))?;
-        let mut reference = NodeReference::from_node(&scenery.node(lens)?)?;
-        reference.set_inverted(reference_inverted)?;
-        let entrance = reference.ports().names(&PortType::Input)[0].clone();
+        let reference = NodeReference::from_node(&scenery.node(lens)?)?;
         let (first, second, reference) = if reference_strand_first {
             let second = scenery.add_node(second)?;
             let reference = scenery.add_node(reference)?;
@@ -1339,7 +1403,7 @@ mod test {
             (first, second, scenery.add_node(reference)?)
         };
         scenery.connect_nodes(first, "output_1", lens, "input_1", millimeter!(100.0))?;
-        scenery.connect_nodes(second, "output_1", reference, &entrance, millimeter!(100.0))?;
+        scenery.connect_nodes(second, "output_1", reference, "input_1", millimeter!(100.0))?;
         let mut config = RayTraceConfig::default();
         for source in [first, second] {
             config.map_source(
@@ -1379,7 +1443,7 @@ mod test {
                 degree!(0.0, 0.0, 0.0),
             )?))?;
             let (scenery, lens, _) =
-                lens_fed_twice(SourcePort::default(), aside, false, reference_strand_first)?;
+                lens_fed_twice(SourcePort::default(), aside, reference_strand_first)?;
             let at = placement(&scenery, lens)?.translation();
             assert!(
                 at.x.value.abs() < 1e-12 && (at.z.value - 0.1).abs() < 1e-12,
@@ -1402,7 +1466,7 @@ mod test {
             )?))?;
             let automatic = automatic_source("automatic")?.with_decenter(decenter)?;
             let (scenery, lens, automatic) =
-                lens_fed_twice(tilted, automatic, false, reference_strand_first)?;
+                lens_fed_twice(tilted, automatic, reference_strand_first)?;
             let in_front =
                 placement(&scenery, lens)?.append(&Isometry::new_along_z(millimeter!(-100.0))?);
             let aligned = in_front.append(&Isometry::new(decenter, degree!(0.0, 0.0, 0.0))?);
@@ -1519,20 +1583,11 @@ mod test {
         assert_relative_eq!(offset.normalize(), direction, epsilon = 1e-12);
         assert_relative_eq!(direction.z, 0.0, epsilon = 1e-12);
     }
-    /// An automatic source is not placed in front of a component the light would pass against the
-    /// way it is placed - a reference turned other than the lens it refers to - nor in front of a
-    /// group, which has no surface of its own to tell where the light enters it. It says why.
+    /// An automatic source is not placed in front of a group, which has no surface of its own to
+    /// tell where the light enters it. It says why.
     #[test]
-    fn an_automatic_source_is_not_placed_where_its_light_cannot_enter() -> OpmResult<()> {
+    fn an_automatic_source_is_not_placed_in_front_of_a_group() -> OpmResult<()> {
         testing_logger::setup();
-        let (scenery, _, automatic) = lens_fed_twice(
-            SourcePort::default(),
-            automatic_source("backwards")?,
-            true,
-            false,
-        )?;
-        assert!(scenery.node(automatic)?.effective_position().is_none());
-
         let mut group = NodeGroup::new("group");
         let inner = group.add_node(Dummy::default())?;
         group.map_input_port(inner, "input_1", "input_1")?;
@@ -1555,12 +1610,9 @@ mod test {
         )?;
         assert!(scenery.node(source)?.effective_position().is_none());
         testing_logger::validate(|logs| {
-            let warned = |about: &str| {
-                logs.iter()
-                    .any(|log| log.level == log::Level::Warn && log.body.contains(about))
-            };
-            assert!(warned("against the way it is placed"), "inverted reference");
-            assert!(warned("no surface at port"), "group");
+            assert!(logs.iter().any(
+                |log| log.level == log::Level::Warn && log.body.contains("no surface at port")
+            ));
         });
         Ok(())
     }
@@ -1578,12 +1630,8 @@ mod test {
     /// lens, or a source placed absolutely, is placed by no distance.
     #[test]
     fn the_connections_whose_distance_places_a_node_are_known() -> OpmResult<()> {
-        let (scenery, lens, automatic) = lens_fed_twice(
-            SourcePort::default(),
-            automatic_source("automatic")?,
-            false,
-            false,
-        )?;
+        let (scenery, lens, automatic) =
+            lens_fed_twice(SourcePort::default(), automatic_source("automatic")?, false)?;
         let placing = placed_by_distance(&scenery);
         assert!(placing.iter().any(|(_, to)| *to == lens), "{placing:?}");
         assert!(
@@ -1596,7 +1644,7 @@ mod test {
             millimeter!(5.0, 0.0, 0.0),
             degree!(0.0, 0.0, 0.0),
         )?))?;
-        let (scenery, lens, aside) = lens_fed_twice(SourcePort::default(), aside, false, false)?;
+        let (scenery, lens, aside) = lens_fed_twice(SourcePort::default(), aside, false)?;
         let placing = placed_by_distance(&scenery);
         assert!(placing.iter().any(|(_, to)| *to == lens), "{placing:?}");
         assert!(
@@ -1903,6 +1951,320 @@ mod test {
                 .is_some_and(|ray| (distance_between(ray.position(), rear) - 0.01).abs() < 1e-9)
         });
         assert!(ends_behind_the_lens, "the axis ends at the second pass");
+        Ok(())
+    }
+    /// Assert that the geometry of the default lens `lens` of `scenery`, nested in a group or not,
+    /// stands turned around on the optical axis, with the vertex of its rear face, where the axis
+    /// enters, 100 mm along it.
+    fn assert_turned_around_on_the_axis(scenery: &NodeGroup, lens: Uuid) -> OpmResult<()> {
+        let geometry = scenery
+            .node_recursive(lens)?
+            .0
+            .effective_node_iso()?
+            .ok_or_else(|| OpossumError::Other("the lens was not placed".into()))?;
+        assert_relative_eq!(
+            geometry.transform_vector_f64(&Vector3::z()),
+            -Vector3::z(),
+            epsilon = 1e-12
+        );
+        let rear_vertex = geometry.transform_point(&millimeter!(0.0, 0.0, 10.0));
+        assert_relative_eq!(rear_vertex.x.value, 0.0, epsilon = 1e-12);
+        assert_relative_eq!(rear_vertex.y.value, 0.0, epsilon = 1e-12);
+        assert_relative_eq!(rear_vertex.z.value, 0.1, epsilon = 1e-12);
+        Ok(())
+    }
+    /// A lens the light passes inverted on its first pass is placed by it, turned around, and the
+    /// axis leaves it through its front face, running on straight to the screen 100 mm behind it.
+    /// Its position is its anchor, the vertex of its rear face: the frame of the axis entering it.
+    ///
+    /// Regression test: the lens stood as if passed forward, so the axis missed its front face.
+    #[test]
+    fn an_inverted_lens_reached_first_stands_turned_around_on_the_axis() -> OpmResult<()> {
+        let mut lens = Lens::default();
+        lens.set_inverted(true)?;
+        let mut scenery = NodeGroup::default();
+        let lens = scenery.add_node(lens)?;
+        let (scenery, screen) = place_screen_behind_port(scenery, lens, ("output_1", "input_1"))?;
+        assert_turned_around_on_the_axis(&scenery, lens)?;
+        let anchor = placement(&scenery, lens)?;
+        assert_relative_eq!(anchor.translation().z.value, 0.1, epsilon = 1e-12);
+        assert_relative_eq!(
+            anchor.transform_vector_f64(&Vector3::z()),
+            Vector3::z(),
+            epsilon = 1e-12
+        );
+        assert_relative_eq!(screen.translation().z.value, 0.21, epsilon = 1e-12);
+        assert_relative_eq!(
+            screen.transform_vector_f64(&Vector3::z()),
+            Vector3::z(),
+            epsilon = 1e-12
+        );
+        Ok(())
+    }
+    /// An inverted reference the light reaches before the lens it refers to places that lens
+    /// turned around, as an inverted lens of its own is placed.
+    #[test]
+    fn an_inverted_reference_reached_first_turns_the_lens_it_places() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let lens = scenery.add_node(Lens::default())?;
+        let mut reference = NodeReference::from_node(&scenery.node(lens)?)?;
+        reference.set_inverted(true)?;
+        let reference = scenery.add_node(reference)?;
+        let (scenery, _) = place_screen_behind_port(scenery, reference, ("output_1", "input_1"))?;
+        assert_turned_around_on_the_axis(&scenery, lens)
+    }
+    /// Places the default lens, aligned by `alignment`, by the first pass through it, inverted:
+    /// by the lens itself if `by_reference` is `false`, else by an inverted reference to the lens
+    /// standing forward.
+    ///
+    /// # Returns
+    ///
+    /// The scenery and the uuid of the lens.
+    fn lens_placed_inverted(
+        alignment: impl Fn(Lens) -> OpmResult<Lens>,
+        by_reference: bool,
+    ) -> OpmResult<(NodeGroup, Uuid)> {
+        let mut lens = alignment(Lens::default())?;
+        lens.set_inverted(!by_reference)?;
+        let mut scenery = NodeGroup::default();
+        let lens = scenery.add_node(lens)?;
+        let first = if by_reference {
+            let mut reference = NodeReference::from_node(&scenery.node(lens)?)?;
+            reference.set_inverted(true)?;
+            scenery.add_node(reference)?
+        } else {
+            lens
+        };
+        let (scenery, _) = place_screen_behind_port(scenery, first, ("output_1", "input_1"))?;
+        Ok((scenery, lens))
+    }
+    /// An inverted lens reached first and a lens reached first through an inverted reference are
+    /// the same setup, so a tilted and decentered lens stands the same in both: the pass that
+    /// places it gives it its anchor.
+    ///
+    /// Regression test: placed through the reference, the lens was aligned about its front vertex.
+    #[test]
+    fn a_lens_placed_by_an_inverted_reference_stands_as_an_inverted_lens() -> OpmResult<()> {
+        let aligned = |lens: Lens| {
+            lens.with_decenter(millimeter!(0.0, 1.0, 0.0))?
+                .with_tilt(degree!(2.0, -1.0, 0.0))
+        };
+        let geometry = |by_reference| -> OpmResult<Isometry> {
+            let (scenery, lens) = lens_placed_inverted(aligned, by_reference)?;
+            scenery
+                .node(lens)?
+                .effective_node_iso()?
+                .ok_or_else(|| OpossumError::Other("the lens was not placed".into()))
+        };
+        assert_same_placements(&[geometry(false)?], &[geometry(true)?]);
+        Ok(())
+    }
+    /// A lens placed by an inverted reference tilts about its anchor, the vertex of its rear face
+    /// where the light enters it: tilted by θ about x, that vertex stays on the axis 100 mm from the
+    /// source, and the front vertex swings by `d·sin θ` across the axis.
+    #[test]
+    fn a_lens_placed_by_an_inverted_reference_tilts_about_its_rear_vertex() -> OpmResult<()> {
+        let tilt = 2.0_f64.to_radians();
+        let (scenery, lens) =
+            lens_placed_inverted(|lens| lens.with_tilt(degree!(2.0, 0.0, 0.0)), true)?;
+        let geometry = scenery
+            .node(lens)?
+            .effective_node_iso()?
+            .ok_or_else(|| OpossumError::Other("the lens was not placed".into()))?;
+        let vertex = |z| {
+            let at = geometry.transform_point(&millimeter!(0.0, 0.0, z));
+            Vector3::new(at.x.value, at.y.value, at.z.value)
+        };
+        assert_relative_eq!(vertex(10.0), Vector3::new(0.0, 0.0, 0.1), epsilon = 1e-12);
+        assert_relative_eq!(
+            vertex(0.0),
+            Vector3::new(0.0, -0.01 * tilt.sin(), 0.1 + 0.01 * tilt.cos()),
+            epsilon = 1e-12
+        );
+        Ok(())
+    }
+    /// An automatic source feeding a second reference to a 10 mm lens that an inverted reference
+    /// placed, rear vertex at z = 100 mm, stands 100 mm in front of the face that reference enters:
+    /// passed inverted as well, in front of the rear vertex at z = 0, facing +z; passed forward, in
+    /// front of the front vertex at z = 110 mm, at z = 210 mm, facing −z.
+    ///
+    /// Regression test: a reference passing the lens against its placing pass was refused.
+    #[test]
+    fn a_source_stands_in_front_of_the_face_its_reference_enters() -> OpmResult<()> {
+        for (second_inverted, z, direction) in [(true, 0.0, 1.0), (false, 0.21, -1.0)] {
+            let mut scenery = NodeGroup::default();
+            let lens = scenery.add_node(Lens::default())?;
+            let lens_node = scenery.node(lens)?;
+            let reference = |inverted| -> OpmResult<(NodeReference, String)> {
+                let mut reference = NodeReference::from_node(&lens_node)?;
+                reference.set_inverted(inverted)?;
+                let entrance = reference.ports().names(&PortType::Input)[0].clone();
+                Ok((reference, entrance))
+            };
+            let (first, first_entrance) = reference(true)?;
+            let (second, second_entrance) = reference(second_inverted)?;
+            let first = scenery.add_node(first)?;
+            let second = scenery.add_node(second)?;
+            let source = scenery.add_node(SourcePort::default())?;
+            let automatic = scenery.add_node(automatic_source("automatic")?)?;
+            scenery.connect_nodes(
+                source,
+                "output_1",
+                first,
+                &first_entrance,
+                millimeter!(100.0),
+            )?;
+            scenery.connect_nodes(
+                automatic,
+                "output_1",
+                second,
+                &second_entrance,
+                millimeter!(100.0),
+            )?;
+            let mut config = RayTraceConfig::default();
+            for source in [source, automatic] {
+                config.map_source(
+                    source,
+                    round_collimated_ray_builder(millimeter!(1.0), joule!(1.0), 1)?,
+                );
+            }
+            AnalysisRayTrace::calc_node_positions(
+                &mut scenery,
+                LightResult::default(),
+                &config.for_positioning(),
+            )?;
+            let at = placement(&scenery, automatic)?;
+            assert_relative_eq!(
+                Vector3::new(
+                    at.translation().x.value,
+                    at.translation().y.value,
+                    at.translation().z.value
+                ),
+                Vector3::new(0.0, 0.0, z),
+                epsilon = 1e-12
+            );
+            assert_relative_eq!(
+                at.transform_vector_f64(&Vector3::z()),
+                Vector3::new(0.0, 0.0, direction),
+                epsilon = 1e-12
+            );
+        }
+        Ok(())
+    }
+    /// A group holding one dummy, its input and output mapped to the group.
+    fn group_of_a_dummy() -> OpmResult<NodeGroup> {
+        let mut group = NodeGroup::new("group");
+        let inner = group.add_node(Dummy::default())?;
+        group.map_input_port(inner, "input_1", "input_1")?;
+        group.map_output_port(inner, "output_1", "output_1")?;
+        Ok(group)
+    }
+    /// An inverted reference the light reaches before the group it refers to cannot place that
+    /// group, as a group cannot be placed backwards: the positioning stops, saying so.
+    #[test]
+    fn an_inverted_reference_reaching_an_unplaced_group_first_is_unplaceable() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let group = scenery.add_node(group_of_a_dummy()?)?;
+        let mut reference = NodeReference::from_node(&scenery.node(group)?)?;
+        reference.set_inverted(true)?;
+        let reference = scenery.add_node(reference)?;
+        let error =
+            place_screen_behind_port(scenery, reference, ("output_1", "input_1")).unwrap_err();
+        assert!(
+            matches!(&error, OpossumError::Unplaceable(m) if m.contains("connect the group forward first")),
+            "{error}"
+        );
+        Ok(())
+    }
+    /// A group placed by its forward pass is passed back through an inverted reference behind a 0°
+    /// mirror without complaint: only placing a group backwards is refused.
+    #[test]
+    fn a_double_pass_through_an_inverted_reference_to_a_placed_group_is_placeable() -> OpmResult<()>
+    {
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let group = scenery.add_node(group_of_a_dummy()?)?;
+        let mirror = scenery.add_node(ThinMirror::default())?;
+        let mut back = NodeReference::from_node(&scenery.node(group)?)?;
+        back.set_inverted(true)?;
+        let back = scenery.add_node(back)?;
+        scenery.connect_nodes(source, "output_1", group, "input_1", millimeter!(100.0))?;
+        scenery.connect_nodes(group, "output_1", mirror, "input_1", millimeter!(100.0))?;
+        scenery.connect_nodes(mirror, "output_1", back, "output_1", millimeter!(100.0))?;
+        let outcome = position_from_source(&mut scenery, source);
+        assert!(
+            !matches!(outcome, Err(OpossumError::Unplaceable(_))),
+            "{outcome:?}"
+        );
+        Ok(())
+    }
+    /// An inverted wedge bends the axis as much as a forward one: entered square to its tilted
+    /// rear face, the axis meets the front face at the wedge angle α, as it meets the rear face on
+    /// a forward pass. Both bend it by `asin(n·sin α) − α`.
+    #[test]
+    fn an_inverted_wedge_bends_the_axis_as_much_as_a_forward_one() -> OpmResult<()> {
+        let bend = |inverted: bool| -> OpmResult<f64> {
+            let mut wedge =
+                Wedge::new("wedge", millimeter!(10.0), degree!(5.0), Material::n_bk7())?;
+            wedge.set_inverted(inverted)?;
+            let mut scenery = NodeGroup::default();
+            let wedge = scenery.add_node(wedge)?;
+            let ports = if inverted {
+                ("output_1", "input_1")
+            } else {
+                ("input_1", "output_1")
+            };
+            let (_, screen) = place_screen_behind_port(scenery, wedge, ports)?;
+            Ok(screen.transform_vector_f64(&Vector3::z()).z.acos())
+        };
+        let n = Material::n_bk7().refractive_index(SourcePort::default_alignment_wavelength()?)?;
+        let alpha = 5.0_f64.to_radians();
+        let expected = (n * alpha.sin()).asin() - alpha;
+        assert_relative_eq!(bend(false)?, expected, max_relative = 1e-6);
+        assert_relative_eq!(bend(true)?, expected, max_relative = 1e-6);
+        Ok(())
+    }
+    /// A tilted and decentered lens passed back through an inverted reference behind a 0° mirror
+    /// stays where its forward pass placed it: the return pass enters it through `output_1`, and
+    /// neither during nor after that pass does the lens move.
+    #[test]
+    fn a_double_pass_through_an_inverted_reference_leaves_the_lens_in_place() -> OpmResult<()> {
+        let lens = Lens::default()
+            .with_decenter(millimeter!(0.0, 1.0, 0.0))?
+            .with_tilt(degree!(1.0, 0.0, 0.0))?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let lens = scenery.add_node(lens)?;
+        let mirror = scenery.add_node(ThinMirror::default())?;
+        let mut back = NodeReference::from_node(&scenery.node(lens)?)?;
+        back.set_inverted(true)?;
+        let back = scenery.add_node(back)?;
+        let screen = scenery.add_node(Dummy::default())?;
+        scenery.connect_nodes(source, "output_1", lens, "input_1", millimeter!(100.0))?;
+        scenery.connect_nodes(lens, "output_1", mirror, "input_1", millimeter!(100.0))?;
+        scenery.connect_nodes(mirror, "output_1", back, "output_1", millimeter!(100.0))?;
+        scenery.connect_nodes(back, "input_1", screen, "input_1", millimeter!(100.0))?;
+        position_from_source(&mut scenery, source)?;
+        let placed = scenery.node(lens)?.effective_node_iso()?;
+        assert!(placed.is_some(), "the forward pass places the lens");
+
+        let graph = scenery.graph_mut();
+        let back = graph
+            .node_idx_by_uuid(back)
+            .ok_or_else(|| OpossumError::Other("reference not added".into()))?;
+        let (during, entry) = graph.evaluate_node_or_reference(back, |node| {
+            Ok((
+                node.effective_node_iso()?,
+                node.ports().names(&PortType::Input),
+            ))
+        })?;
+        assert_eq!(entry, vec!["output_1".to_owned()]);
+        assert_eq!(during, placed, "during the return pass");
+        assert_eq!(
+            scenery.node(lens)?.effective_node_iso()?,
+            placed,
+            "after it"
+        );
         Ok(())
     }
 }

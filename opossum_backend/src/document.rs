@@ -424,11 +424,14 @@ async fn get_scene_manifest(
 /// where it placed each node - what a node switched to an absolute position starts from. It is the
 /// same positioning run the 3D view draws, made once per change of the model.
 ///
-/// A distance into a reference usually places nothing, as the reference takes the placement of
-/// the node it refers to, so an editor offers it only where the list names it. The marks name the
-/// nodes the positioning lost the optical axis at, with the reason, the nodes it left unplaced and
-/// every group holding one of them. A model without a source port cannot be positioned at all; it lists no connections, no
-/// reason, no placements and no marks: that is a model still being built.
+/// A distance into a node placed otherwise places nothing - into a reference taking the placement
+/// of the node it refers to, into a node an earlier pass placed, or into one placed absolutely - so
+/// an editor offers it only where the list names it or the node it leads into is unplaced. The
+/// marks name the nodes the positioning lost the optical axis at, with the reason, the nodes it
+/// left unplaced and every group holding one of them. The warnings are those the run logged, as why a source could
+/// not be placed in front of what it feeds. A model without a source port cannot be positioned at
+/// all; it lists no connections, no reason, no placements, no marks and no warnings: that is a
+/// model still being built.
 #[utoipa::path(tag = "document",
     responses(
         (status = 200, description = "what the positioning of the model found", body = PositioningSummary)
@@ -450,10 +453,15 @@ async fn get_positioning(data: web::Data<AppState>) -> Json<PositioningSummary> 
             .placements()
             .into_iter()
             .filter_map(|(uid, placement)| {
-                placement.map(|placement| NodePlacement { uid, placement })
+                placement.map(|placement| NodePlacement {
+                    uid,
+                    placement: placement.position,
+                    anchor_inverted: placement.anchor_inverted,
+                })
             })
             .collect(),
         marks: run.marks(),
+        warnings: document.positioning_warnings(),
     };
     drop(document);
     Json(summary)
@@ -2156,6 +2164,51 @@ pub(crate) mod test {
         (app_state, root, vec![(first, lens), (second, reference)])
     }
 
+    /// A state whose model holds a source, a group of one dummy with its input and output mapped,
+    /// a 0° mirror and a reference to the group, nothing connected, traced by a ray trace
+    /// analyzer.
+    ///
+    /// # Arguments
+    ///
+    /// * `reference_inverted` - whether the reference passes the group backwards.
+    ///
+    /// # Returns
+    ///
+    /// The state, the uuid of the model's root group, and the uuids of the source, the group, the
+    /// mirror and the reference.
+    pub(crate) fn state_with_a_reference_to_a_group(
+        reference_inverted: bool,
+    ) -> (Data<AppState>, Uuid, [Uuid; 4]) {
+        use opossum_core::{
+            analyzers::{AnalyzerType, RayTraceConfig},
+            core_optics::OpticNode,
+            light::lightdata::ray_data_builder::RayDataBuilder,
+            nodes::{Dummy, NodeGroup, NodeReference, SourcePort, ThinMirror},
+        };
+
+        let mut group = NodeGroup::new("group");
+        let inner = group.add_node(Dummy::default()).unwrap();
+        group.map_input_port(inner, "input_1", "input_1").unwrap();
+        group
+            .map_output_port(inner, "output_1", "output_1")
+            .unwrap();
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default()).unwrap();
+        let group = scenery.add_node(group).unwrap();
+        let mirror = scenery.add_node(ThinMirror::default()).unwrap();
+        let mut reference = NodeReference::from_node(&scenery.node(group).unwrap()).unwrap();
+        reference.set_inverted(reference_inverted).unwrap();
+        let reference = scenery.add_node(reference).unwrap();
+        let root = scenery.node_attr().uuid();
+        let mut document = OpmDocument::new(scenery);
+        let mut config = RayTraceConfig::default();
+        config.map_source(source, RayDataBuilder::default());
+        document.add_analyzer(AnalyzerType::RayTrace(config));
+        let app_state = Data::new(AppState::default());
+        *app_state.document.lock() = document;
+        (app_state, root, [source, group, mirror, reference])
+    }
+
     /// Ask a state what the positioning of its model found.
     async fn request_positioning(app_state: &Data<AppState>) -> PositioningSummary {
         let app = test::init_service(
@@ -2246,6 +2299,55 @@ pub(crate) mod test {
         let reason = summary.stop_reason.clone().expect("the positioning stops");
         assert!(reason.contains("passed twice"), "{reason}");
         assert!(placing_pairs(&summary).contains(&(source, ahead)));
+    }
+
+    /// The positioning hands out the warnings it logged: here why an automatic source cannot stand
+    /// in front of the absolutely placed group it feeds.
+    #[actix_web::test]
+    async fn the_positioning_tells_its_warnings() {
+        use opossum_core::{
+            analyzers::{AnalyzerType, RayTraceConfig},
+            core_optics::{OpticNode, node_attr::NodePositioning},
+            light::lightdata::ray_data_builder::RayDataBuilder,
+            millimeter,
+            nodes::{Dummy, NodeGroup, SourcePort},
+            utils::geom_transformation::Isometry,
+        };
+        crate::sse_logger::init_logger();
+        let mut group = NodeGroup::new("group");
+        let inner = group.add_node(Dummy::default()).unwrap();
+        group.map_input_port(inner, "input_1", "input_1").unwrap();
+        group
+            .set_positioning(NodePositioning::Absolute(
+                Isometry::new_along_z(millimeter!(100.0)).unwrap(),
+            ))
+            .unwrap();
+        let mut source = SourcePort::default();
+        source
+            .set_positioning(NodePositioning::Automatic(None))
+            .unwrap();
+        let mut scenery = NodeGroup::default();
+        let group = scenery.add_node(group).unwrap();
+        let source = scenery.add_node(source).unwrap();
+        scenery
+            .connect_nodes(source, "output_1", group, "input_1", millimeter!(50.0))
+            .unwrap();
+        let mut document = OpmDocument::new(scenery);
+        let mut config = RayTraceConfig::default();
+        config.map_source(source, RayDataBuilder::default());
+        document.add_analyzer(AnalyzerType::RayTrace(config));
+        let app_state = Data::new(AppState::default());
+        *app_state.document.lock() = document;
+
+        let summary = request_positioning(&app_state).await;
+        assert!(
+            summary
+                .warnings
+                .iter()
+                .any(|w| w.contains("no surface at port")),
+            "{:?}",
+            summary.warnings
+        );
     }
 
     /// The positioning tells where it placed each node: here the lens, 100 mm along the axis of

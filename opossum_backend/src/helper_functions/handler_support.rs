@@ -39,6 +39,37 @@ pub fn pump_scenario_mut_or_404(
         .ok_or_else(BackEndErrorResponse::pump_scenario_not_found)
 }
 
+/// Pushes `inverse`, the undo of a change just made to `document`, onto the undo stack - unless
+/// `reject_unplaceable` is set and the change left the model unplaceable (see
+/// [`DocumentGuard::unplaceable_reason`]). Then the change is undone and rejected, so that an
+/// editor operation never leads to a setup the positioning cannot place.
+///
+/// # Arguments
+///
+/// - `data`: the state holding the undo stack
+/// - `document`: the document the change was made to
+/// - `inverse`: the command undoing the change
+/// - `reject_unplaceable`: whether to reject an unplaceable result; set it only where the model
+///   could be placed before the change, so that a model loaded unplaceable stays editable
+///
+/// # Errors
+///
+/// Returns the reason the model cannot be placed, after undoing the change, or an error if the
+/// change cannot be undone.
+pub fn push_undo_unless_unplaceable(
+    data: &AppState,
+    document: &mut DocumentGuard<'_>,
+    inverse: Command,
+    reject_unplaceable: bool,
+) -> Result<(), BackEndErrorResponse> {
+    if reject_unplaceable && let Some(reason) = document.unplaceable_reason() {
+        inverse.apply(document)?;
+        return Err(reason.into());
+    }
+    data.push_undo(inverse);
+    Ok(())
+}
+
 /// Applies `command` to `document`, pushes its inverse onto the undo stack (unless `record_undo` is
 /// `false` - used only for edits that are deliberately excluded from history, e.g. patching the
 /// scenery root), then drops `document`'s lock and returns the standard `204 No Content` response

@@ -174,47 +174,49 @@ fn serialization_is_strictly_deterministic_and_idempotent() -> opossum_core::err
     Ok(())
 }
 
+/// A file newer than this OPOSSUM asks for an upgrade; one older than version 1 is refused.
 #[test]
 fn rejects_unsupported_future_and_legacy_versions() {
-    let future_version = CURRENT_OPM_FILE_VERSION + 1;
-    let future_ron = format!(
-        r#"#![enable(unwrap_variant_newtypes)]
-        (
-            opm_file_version: {future_version},
-            scenery: (
-                node_type: "group",
-                name: "future",
-                uuid: "84d4007c-514e-44ca-8b63-bfa86bee265f",
-                graph: (nodes: [], edges: []),
-            ),
-        )"#
-    );
-    let err = OpmDocument::from_string(&future_ron).unwrap_err();
+    let err = OpmDocument::from_string(&ron_of_version(CURRENT_OPM_FILE_VERSION + 1)).unwrap_err();
     assert!(
         err.to_string().contains("Unsupported OPM file version"),
         "Unexpected error message for future version: {err}"
     );
 
-    if CURRENT_OPM_FILE_VERSION > 0 {
-        let legacy_version = CURRENT_OPM_FILE_VERSION - 1;
-        let legacy_ron = format!(
-            r#"#![enable(unwrap_variant_newtypes)]
-            (
-                opm_file_version: {legacy_version},
-                scenery: (
-                    node_type: "group",
-                    name: "legacy",
-                    uuid: "84d4007c-514e-44ca-8b63-bfa86bee265f",
-                    graph: (nodes: [], edges: []),
-                ),
-            )"#
-        );
-        let err = OpmDocument::from_string(&legacy_ron).unwrap_err();
-        assert!(
-            err.to_string().contains("no longer supported"),
-            "Unexpected error message for legacy version: {err}"
-        );
-    }
+    let err = OpmDocument::from_string(&ron_of_version(0)).unwrap_err();
+    assert!(
+        err.to_string().contains("no longer supported"),
+        "Unexpected error message for legacy version: {err}"
+    );
+}
+
+/// An empty model written with file version `version`.
+fn ron_of_version(version: u32) -> String {
+    format!(
+        r#"#![enable(unwrap_variant_newtypes)]
+        (
+            opm_file_version: {version},
+            scenery: (
+                node_type: "group",
+                name: "model",
+                uuid: "84d4007c-514e-44ca-8b63-bfa86bee265f",
+                graph: (nodes: [], edges: []),
+            ),
+        )"#
+    )
+}
+
+/// A file of version 1 is migrated: it loads, and it is written back as the current version.
+#[test]
+fn a_version_1_file_is_read_as_the_current_version() -> opossum_core::error::OpmResult<()> {
+    let document = OpmDocument::from_string(&ron_of_version(1))?;
+    assert_eq!(document.opm_file_version(), CURRENT_OPM_FILE_VERSION);
+    assert!(
+        document
+            .to_opm_file_string()?
+            .contains(&format!("opm_file_version: {CURRENT_OPM_FILE_VERSION},"))
+    );
+    Ok(())
 }
 
 #[test]

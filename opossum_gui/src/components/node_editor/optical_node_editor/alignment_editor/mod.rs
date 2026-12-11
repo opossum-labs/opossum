@@ -232,29 +232,36 @@ pub fn PositioningInputs(
             .unwrap_or_else(|| *last_absolute_position.read())
     });
 
-    // Stable save callback dispatching changes to the parent handler
-    let on_save = use_callback(move |new_positioning: NodePositioning| {
-        if let NodePositioning::Absolute(iso) = new_positioning {
-            last_absolute_position.set(iso);
-        }
-        positioning_sig.set(new_positioning);
-        on_change.call(NodeChangeEvent {
-            node_id: *node_id.peek(),
-            action: NodeChangeAction::Isometry(new_positioning),
-        });
-    });
+    // Stable save callback dispatching changes to the parent handler; an anchor of `None` keeps
+    // the node's anchor.
+    let on_save = use_callback(
+        move |(new_positioning, anchor_inverted): (NodePositioning, Option<bool>)| {
+            if let NodePositioning::Absolute(iso) = new_positioning {
+                last_absolute_position.set(iso);
+            }
+            positioning_sig.set(new_positioning);
+            on_change.call(NodeChangeEvent {
+                node_id: *node_id.peek(),
+                action: NodeChangeAction::Isometry(new_positioning, anchor_inverted),
+            });
+        },
+    );
 
     // Strategy selector callback switching between Automatic and Absolute modes
     let on_strategy_change = use_callback(move |e: Event<FormData>| {
         let selected_val = e.data.value();
         if selected_val == "Automatic" {
             // Reset back to uncalculated/default automatic positioning
-            on_save(NodePositioning::Automatic(None));
+            on_save((NodePositioning::Automatic(None), None));
         } else {
-            // Absolute starts where the node stands now, else where it last stood absolutely.
-            let placed = NODE_PLACEMENTS.peek().get(&*node_id.peek()).copied();
-            let abs_pos = placed.unwrap_or_else(|| *last_absolute_position.peek());
-            on_save(NodePositioning::Absolute(abs_pos));
+            // Absolute starts where the node stands now, with the anchor its placing pass gave
+            // it, else where it last stood absolutely.
+            let placed = NODE_PLACEMENTS.peek().get(&*node_id.peek()).cloned();
+            let (abs_pos, anchor_inverted) = placed.map_or_else(
+                || (*last_absolute_position.peek(), None),
+                |placed| (placed.placement, Some(placed.anchor_inverted)),
+            );
+            on_save((NodePositioning::Absolute(abs_pos), anchor_inverted));
         }
     });
 
@@ -269,7 +276,7 @@ pub fn PositioningInputs(
         if relative_ne!(old_angle.get::<degree>(), new_rot.get::<degree>()) {
             let mut new_iso = current_iso;
             if new_iso.set_rotation_of_axis(axis, new_rot).is_ok() {
-                on_save(NodePositioning::Absolute(new_iso));
+                on_save((NodePositioning::Absolute(new_iso), None));
             } else {
                 OPOSSUM_UI_LOGS
                     .write()
@@ -290,7 +297,7 @@ pub fn PositioningInputs(
             if relative_ne!(old_trans.value, new_trans.value, epsilon = 0.0) {
                 let mut new_iso = current_iso;
                 if new_iso.set_translation_of_axis(axis, new_trans).is_ok() {
-                    on_save(NodePositioning::Absolute(new_iso));
+                    on_save((NodePositioning::Absolute(new_iso), None));
                 } else {
                     OPOSSUM_UI_LOGS.write().add_log(&format!(
                         "Failed to set position translation for axis {axis}!"

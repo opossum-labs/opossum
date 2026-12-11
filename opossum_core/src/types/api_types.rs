@@ -252,7 +252,8 @@ pub struct UpdateNodeRequest {
     #[schema(example = "Lens 1")]
     pub name: Option<String>,
 
-    /// The new inverted status of the node
+    /// Whether the node is inverted; its connections and port mappings move along (see
+    /// [`NodeGroup::invert_node`](crate::nodes::NodeGroup::invert_node))
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(example = true)]
     pub inverted: Option<bool>,
@@ -261,6 +262,14 @@ pub struct UpdateNodeRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<PositioningRequest>)]
     pub positioning: Option<PositioningRequest>, // Option<Option> allows explicitly setting null!
+
+    /// The anchor of an absolute position: whether it is stated at the anchor of an inverted node
+    /// (see [`NodePlacement::anchor_inverted`]). An editor switching a node to an absolute
+    /// position sends it with the placement, so the node stays where it stands; left out, the
+    /// node keeps its anchor. Switching to automatic positioning drops it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = false)]
+    pub anchor_inverted: Option<bool>,
 
     /// The new alignment isometry (local decenter and tilt)
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -949,6 +958,20 @@ pub struct ViewportChangeRequest {
     pub merge_into_previous: bool,
 }
 
+/// Response returned by `PATCH /api/nodes/{uuid}`.
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct NodePatchResponse {
+    /// The changes for the canvas, as inverting a node moves its connections.
+    pub changes: Vec<DocumentChange>,
+    /// The warnings the patch logged, as the connections inverting a node with several inputs or
+    /// outputs cut; an editor shows them, as it sees no log of the backend.
+    pub warnings: Vec<String>,
+    /// Where the GUI focuses after applying `changes`, as after undoing the patch (see
+    /// [`UndoRedoResponse::jump`]): the patched node and its panel. Applying the changes may
+    /// reload a whole tab, which drops its selection; `None` for a patch recorded as no undo step.
+    pub jump: Option<JumpTarget>,
+}
+
 /// Response returned by `POST /api/document/undo` and `POST /api/document/redo`.
 #[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
 pub struct UndoRedoResponse {
@@ -1090,8 +1113,10 @@ pub struct PositioningSummary {
     /// node, also when the run stopped part way; `None` if the model could not be positioned at
     /// all, as it has no source port.
     ///
-    /// A distance into a reference usually places nothing, as the reference takes the placement
-    /// of the node it refers to, so an editor offers it only where this list names it.
+    /// A distance into a node placed otherwise places nothing - into a reference taking the
+    /// placement of the node it refers to, into a node an earlier pass placed, or into one placed
+    /// absolutely - so an editor offers it only where this list names it or the node it leads into
+    /// is unplaced.
     #[serde(default)]
     pub connections_placing_by_distance: Option<Vec<ConnectInfo>>,
     /// Why the run stopped part way, or `None` if it finished or could not start.
@@ -1104,6 +1129,10 @@ pub struct PositioningSummary {
     /// left unplaced, and every group holding one of them, the top-level group included.
     #[serde(default)]
     pub marks: Vec<NodeMark>,
+    /// The warnings the run logged, as why a source could not be placed in front of what it
+    /// feeds; an editor shows them, as it sees no log of the run.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 /// What a positioning run left wrong at a node, the worse last: a group holding nodes of both
@@ -1139,4 +1168,8 @@ pub struct NodePlacement {
     /// so that switching it to one keeps it where it stands.
     #[schema(value_type = Object)]
     pub placement: Isometry,
+    /// Whether the placement is stated at the anchor of an inverted node: the pass that placed it
+    /// went from its outputs to its inputs. An absolute position keeps it where it stands only
+    /// with this anchor.
+    pub anchor_inverted: bool,
 }

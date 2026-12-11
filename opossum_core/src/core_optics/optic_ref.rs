@@ -107,6 +107,8 @@ struct SerializedLeafNode<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     inverted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    placing_pass_inverted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     alignment: &'a Option<Isometry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     align_like_node_at_distance: &'a Option<(Uuid, Length)>,
@@ -125,6 +127,8 @@ struct SerializedGroupNode<'a> {
     positioning: &'a NodePositioning,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     inverted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    placing_pass_inverted: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     alignment: &'a Option<Isometry>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -146,6 +150,8 @@ pub(crate) struct DeserializedNode {
     pub(crate) positioning: NodePositioning,
     #[serde(default)]
     pub(crate) inverted: bool,
+    #[serde(default)]
+    pub(crate) placing_pass_inverted: Option<bool>,
     #[serde(default)]
     pub(crate) alignment: Option<Isometry>,
     #[serde(default)]
@@ -169,6 +175,7 @@ impl DeserializedNode {
         attr.set_properties(default_props);
         attr.set_positioning(self.positioning);
         attr.set_inverted(self.inverted);
+        attr.set_placing_pass_inverted(self.placing_pass_inverted);
         attr.set_alignment_option(self.alignment);
         if let Some((target_id, dist)) = self.align_like_node_at_distance {
             attr.set_align_like_node_at_distance(target_id, dist);
@@ -194,6 +201,7 @@ where
             props: attr.properties(),
             positioning: attr.positioning(),
             inverted: attr.inverted(),
+            placing_pass_inverted: attr.placing_pass_inverted(),
             alignment: attr.alignment(),
             align_like_node_at_distance: attr.get_align_like_node_at_distance(),
             gui_position: &attr.gui_position(),
@@ -208,6 +216,7 @@ where
             props: attr.properties(),
             positioning: attr.positioning(),
             inverted: attr.inverted(),
+            placing_pass_inverted: attr.placing_pass_inverted(),
             alignment: attr.alignment(),
             align_like_node_at_distance: attr.get_align_like_node_at_distance(),
             gui_position: &attr.gui_position(),
@@ -311,6 +320,24 @@ mod test {
             optic_ref.node_attr().get_property("surface")?,
             &Proptype::SurfaceConfig(SurfaceConfig::new(CoatingType::IdealAR, J_per_cm2!(1.0))?)
         );
+        Ok(())
+    }
+
+    /// The direction of a pass that placed a node against its own orientation is written with the
+    /// node and read back; a node anchored by its own orientation writes nothing of it.
+    #[test]
+    fn the_direction_of_the_placing_pass_is_written_and_read() -> OpmResult<()> {
+        let write = |optic_ref: &OpticRef| {
+            ron::to_string(optic_ref).map_err(|e| OpossumError::Other(e.to_string()))
+        };
+        let mut optic_ref = OpticRef::new(Box::new(Dummy::default()));
+        assert!(!write(&optic_ref)?.contains("placing_pass_inverted"));
+        optic_ref
+            .node_attr_mut()
+            .set_placing_pass_inverted(Some(true));
+        let read: OpticRef =
+            ron::from_str(&write(&optic_ref)?).map_err(|e| OpossumError::Other(e.to_string()))?;
+        assert_eq!(read.node_attr().placing_pass_inverted(), Some(true));
         Ok(())
     }
 

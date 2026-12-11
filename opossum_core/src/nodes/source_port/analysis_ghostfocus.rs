@@ -17,7 +17,7 @@ impl AnalysisGhostFocus for SourcePort {
         _ray_collection: &mut Vec<Rays>,
         bounce_lvl: usize,
     ) -> OpmResult<LightRays> {
-        let rays = if self.inverted() {
+        let rays = if self.passes_inverted() {
             // Light running back ends on the plane of the source. The source is no optical
             // component: it sends back no ghost and records no hit.
             let mut bundles = incoming_data.get("output_1").cloned().unwrap_or_default();

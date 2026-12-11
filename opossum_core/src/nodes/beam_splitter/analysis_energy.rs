@@ -12,7 +12,7 @@ impl AnalysisEnergy for BeamSplitter {
         incoming_data: LightResult,
         _config: &EnergyConfig,
     ) -> OpmResult<LightResult> {
-        let (input_port1, input_port2) = if self.inverted() {
+        let (input_port1, input_port2) = if self.passes_inverted() {
             ("out1_trans1_refl2", "out2_trans2_refl1")
         } else {
             ("input_1", "input_2")
@@ -23,7 +23,7 @@ impl AnalysisEnergy for BeamSplitter {
         if let Some(out1_data) = out1_data
             && let Some(out2_data) = out2_data
         {
-            let (target1, target2) = if self.inverted() {
+            let (target1, target2) = if self.passes_inverted() {
                 ("input_1", "input_2")
             } else {
                 ("out1_trans1_refl2", "out2_trans2_refl1")

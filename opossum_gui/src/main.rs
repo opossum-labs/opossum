@@ -21,10 +21,7 @@ use dioxus::{
     prelude::*,
     signals::{GlobalSignal, Signal},
 };
-use opossum_core::{
-    types::api_types::{NodeEditorPanel, NodeMark},
-    utils::geom_transformation::Isometry,
-};
+use opossum_core::types::api_types::{NodeEditorPanel, NodeMark, NodePlacement};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -149,18 +146,19 @@ static SCENE_VIEW_REQUEST: GlobalSignal<Option<SceneViewRequest>> = Signal::glob
 /// source node and source port, or `None` while the model cannot be positioned - it has no source
 /// port yet - or its positioning has not been fetched.
 ///
-/// Whether the distance of a connection into a reference places anything depends on the whole
-/// model, so only a positioning run can tell. The backend runs one per change of the model, and
+/// Whether the distance of a connection places anything depends on the whole model, so only a
+/// positioning run can tell. The backend runs one per change of the model, and
 /// [`use_positioning`](crate::components::positioning::use_positioning) fetches what it found:
-/// while there is no answer, every connection into a reference offers its distance.
+/// while there is no answer, every connection offers its distance.
 static CONNECTIONS_PLACING_BY_DISTANCE: GlobalSignal<Option<HashSet<(Uuid, String)>>> =
     Signal::global(|| None);
 /// Where the last positioning of the model placed each node it placed, without the node's
-/// alignment; fetched by [`use_positioning`](crate::components::positioning::use_positioning).
+/// alignment, and with the anchor that placement is stated at; fetched by
+/// [`use_positioning`](crate::components::positioning::use_positioning).
 ///
-/// A node switched to an absolute position starts from here, so it stays where it stands instead
-/// of jumping to the origin.
-static NODE_PLACEMENTS: GlobalSignal<HashMap<Uuid, Isometry>> = Signal::global(HashMap::new);
+/// A node switched to an absolute position starts from here, placement and anchor, so it stays
+/// where it stands instead of jumping to the origin or turning about another vertex.
+static NODE_PLACEMENTS: GlobalSignal<HashMap<Uuid, NodePlacement>> = Signal::global(HashMap::new);
 /// What the last positioning of the model left wrong at a node or group - where it lost the
 /// optical axis and why, what it did not place - for the canvas and the tabs to highlight; fetched
 /// by [`use_positioning`](crate::components::positioning::use_positioning).

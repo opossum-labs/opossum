@@ -12,7 +12,7 @@ impl AnalysisEnergy for SourcePort {
         config: &EnergyConfig,
     ) -> crate::prelude::OpmResult<LightResult> {
         // If the source port is inverted it acts as sink and does not emit any rays (since then it has no outgoing ports).
-        if self.inverted() {
+        if self.passes_inverted() {
             return Ok(LightResult::default());
         }
         let Some(energy_data_builder) =

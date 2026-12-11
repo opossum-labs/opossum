@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     app_state::AppState,
     error::BackEndErrorResponse,
-    helper_functions::{connect_infos, is_reference_target},
+    helper_functions::{connect_infos, is_reference_target, push_undo_unless_unplaceable},
     undo::Command,
 };
 
@@ -50,7 +50,9 @@ pub async fn get_connections(
 
 /// Connect two nodes
 ///
-/// Connect two optical nodes by the given connection info.
+/// Connect two optical nodes by the given connection info. A connection that leaves a model that
+/// could be placed unplaceable, as one through which an inverted reference reaches a group before
+/// the group is placed, is rejected (see `push_undo_unless_unplaceable`).
 #[utoipa::path(tag = "node",
     params(
         ("uuid" = Uuid, Path, description = "UUID of the group node"),
@@ -58,7 +60,7 @@ pub async fn get_connections(
     request_body = ConnectInfo,
     responses(
         (status = CREATED, description = "node connection created", body = ConnectInfo, content_type = "application/json"),
-        (status = BAD_REQUEST, body = ErrorResponse, description = "group UUID not found", content_type = "application/json")
+        (status = BAD_REQUEST, body = ErrorResponse, description = "group UUID not found, invalid connection, or a connection that leaves the model unplaceable", content_type = "application/json")
     )
 )]
 #[post("/{uuid}/connections")]
@@ -69,6 +71,7 @@ pub async fn post_connection(
 ) -> Result<HttpResponse, BackEndErrorResponse> {
     let group_uuid = path.into_inner();
     let mut document = data.document.lock();
+    let placeable_before = document.unplaceable_reason().is_none();
 
     // The core's connect_nodes returns GraphDelta::NodesConnected directly
     let delta = document
@@ -87,7 +90,12 @@ pub async fn post_connection(
     let mut connect_info = connect_info.into_inner();
     connect_info.set_is_reference(is_ref_node);
 
-    data.push_undo(Command::UndoGraph(Box::new(delta)));
+    push_undo_unless_unplaceable(
+        &data,
+        &mut document,
+        Command::UndoGraph(Box::new(delta)),
+        placeable_before,
+    )?;
     drop(document);
 
     Ok(HttpResponse::Created().json(connect_info))
@@ -174,8 +182,87 @@ pub async fn delete_connection(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::document::test::state_with_a_source_in_front_of_a_reference;
+    use crate::document::test::{
+        state_with_a_reference_to_a_group, state_with_a_source_in_front_of_a_reference,
+    };
     use actix_web::{App, dev::Service, http::StatusCode, test, web::Data};
+    use opossum_core::millimeter;
+
+    /// Post the connection `src`:`src_port` -> `target`:`target_port`, 100 mm long, to the group
+    /// `root` of `app_state`.
+    ///
+    /// # Returns
+    ///
+    /// The status of the response.
+    async fn post(
+        app_state: &Data<AppState>,
+        root: Uuid,
+        (src, src_port): (Uuid, &str),
+        (target, target_port): (Uuid, &str),
+    ) -> StatusCode {
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(post_connection),
+        )
+        .await;
+        let req = test::TestRequest::post()
+            .uri(&format!("/{root}/connections"))
+            .set_json(ConnectInfo::new(
+                src,
+                src_port.into(),
+                target,
+                target_port.into(),
+                0.1,
+                false,
+            ))
+            .to_request();
+        app.call(req).await.unwrap().status()
+    }
+
+    /// A connection through which an inverted reference reaches a group before the group is
+    /// placed is rejected: the model is left as it was, and no undo step is recorded.
+    #[actix_web::test]
+    async fn a_connection_making_an_inverted_reference_place_a_group_is_rejected() {
+        let (app_state, root, [source, _, _, reference]) = state_with_a_reference_to_a_group(true);
+        let status = post(
+            &app_state,
+            root,
+            (source, "output_1"),
+            (reference, "output_1"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(app_state.document.lock().scenery().connections().is_empty());
+        assert!(app_state.undo_stack.lock().is_empty());
+    }
+
+    /// The return pass of a double pass, through an inverted reference to a group its forward
+    /// pass placed, is connected.
+    #[actix_web::test]
+    async fn a_connection_passing_a_placed_group_back_is_accepted() {
+        let (app_state, root, [source, group, mirror, reference]) =
+            state_with_a_reference_to_a_group(true);
+        {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            scenery
+                .connect_nodes(source, "output_1", group, "input_1", millimeter!(100.0))
+                .unwrap();
+            scenery
+                .connect_nodes(group, "output_1", mirror, "input_1", millimeter!(100.0))
+                .unwrap();
+        }
+        let status = post(
+            &app_state,
+            root,
+            (mirror, "output_1"),
+            (reference, "output_1"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(app_state.undo_stack.lock().len(), 1);
+    }
 
     fn create_test_state() -> Data<AppState> {
         Data::new(AppState::default())

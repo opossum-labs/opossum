@@ -20,12 +20,9 @@ pub struct NodeChangeEvent {
 pub enum NodeChangeAction {
     Name(String),
     Alignment(Isometry),
-    Inverted {
-        inverted: bool,
-        graph_id: Uuid,
-    },
+    Inverted(bool),
     Property(String, Proptype),
-    Isometry(NodePositioning),
+    Isometry(NodePositioning, Option<bool>),
     AnalyzerType(AnalyzerType),
     /// The pump scenarios an analyzer is run in, in the given order - one report per entry, and a
     /// single passive run when empty.
@@ -224,24 +221,23 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                     NodeChangeAction::Property(key, prop) => {
                         api::update_node_property(uuid, (key.clone(), prop.clone())).await
                     }
-                    NodeChangeAction::Isometry(iso) => api::update_node_isometry(uuid, iso).await,
-                    NodeChangeAction::Inverted { inverted, graph_id } => {
-                        match api::update_node_inversion(uuid, inverted).await {
-                            Ok(()) => {
-                                // FIX THIS !!!!
-                                // workspace_processor.send(GraphsWorkspaceAction::UpdateEdges {
-                                //     connections,
-                                //     graph_id,
-                                // });
-                                workspace_processor.send(GraphsWorkspaceAction::InvertNode {
-                                    inverted,
-                                    graph_id,
-                                    node_id: uuid,
-                                });
-                                Ok(())
-                            }
-                            Err(e) => Err(e),
-                        }
+                    NodeChangeAction::Isometry(positioning, anchor_inverted) => {
+                        api::update_node_isometry(uuid, positioning, anchor_inverted).await
+                    }
+                    NodeChangeAction::Inverted(inverted) => {
+                        api::update_node_inversion(uuid, inverted)
+                            .await
+                            .map(|response| {
+                                for warning in &response.warnings {
+                                    OPOSSUM_UI_LOGS.write().add_log(warning);
+                                }
+                                workspace_processor.send(
+                                    GraphsWorkspaceAction::ApplyDocumentChanges {
+                                        changes: response.changes,
+                                        jump: response.jump,
+                                    },
+                                );
+                            })
                     }
                     NodeChangeAction::AnalyzerType(analyzer_type) => {
                         api::update_analyzer_config_ron(uuid, analyzer_type).await
@@ -287,6 +283,9 @@ fn use_node_config_processor(is_modified_handler: EventHandler<bool>) {
                     }
                     Err(err_str) => {
                         OPOSSUM_UI_LOGS.write().add_log(&err_str);
+                        // A rejected edit leaves the backend unchanged; refetching shows its value
+                        // again where an input kept what the user entered, as a checkbox does.
+                        *crate::NODE_DETAILS_REFRESH.write() += 1;
                     }
                 }
             }

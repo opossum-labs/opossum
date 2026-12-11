@@ -67,7 +67,18 @@ Ghost focus
 A reference shares the place of its target. When the light reaches the target first, the reference
 takes over the target's position. When the light reaches the reference first (a *forward*
 reference, as in a double pass where the beam is referenced before it returns through the
-component), the reference is placed from its own incoming beam and then places the target there.
+component), the reference is placed from its own incoming beam and then places the target there,
+with the surface this pass enters it by turned towards the light.
+
+A forward reference also gives the target its anchor point, about which the target's alignment
+acts. Placed by an inverted reference, the target is anchored as an inverted component, at the
+surface the light enters it by (see
+[Inverted components](../../concepts/geometry.md#inverted-components)). A reference the light
+reaches after the target is placed changes neither the target's place nor its anchor point.
+
+An inverted reference cannot place a [group](node_group.md), as a group cannot be placed backwards
+yet: the editor refuses the connection or the `Invert Node` that would let it reach the group first
+(see [Positioning → Multi-pass and Reference Nodes](../positioning.md#multi-pass-and-reference-nodes)).
 
 ## Ports
 

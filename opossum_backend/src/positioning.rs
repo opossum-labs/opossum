@@ -8,15 +8,52 @@ use opossum_core::{
     opm_document::{OpmDocument, PositioningRun},
 };
 
+use crate::sse_logger::capture_warnings;
+
 /// The positioning run of the document, with the revision of the document it was made at (see
-/// [`LiveDocument`](crate::live_document::LiveDocument), which keeps it next to the document).
+/// [`LiveDocument`](crate::live_document::LiveDocument), which keeps it next to the document), and
+/// the warnings it logged.
 ///
 /// The run is reused only while the document is still at that revision: any change since, a
 /// request or not, has raised it.
 #[derive(Debug, Clone, Default)]
-pub struct LastPositioning(Option<(u64, OpmResult<Arc<PositioningRun>>)>);
+pub struct LastPositioning(Option<KeptRun>);
+
+/// A positioning run as [`LastPositioning`] keeps it.
+#[derive(Debug, Clone)]
+struct KeptRun {
+    /// The revision of the document the run was made at.
+    revision: u64,
+    /// The run, or why it could not start.
+    run: OpmResult<Arc<PositioningRun>>,
+    /// The warnings the run logged, which the GUI shows as it sees no log of its own.
+    warnings: Vec<String>,
+}
 
 impl LastPositioning {
+    /// Returns the run kept for `revision` of `document`, making and keeping a new one if the one
+    /// kept was made at another revision.
+    fn kept_at(&mut self, document: &OpmDocument, revision: u64) -> &KeptRun {
+        let kept = match self.0.take() {
+            Some(kept) if kept.revision == revision => kept,
+            _ => {
+                let (run, warnings) = capture_warnings(|| document.run_positioning().map(Arc::new));
+                KeptRun {
+                    revision,
+                    run,
+                    warnings,
+                }
+            }
+        };
+        self.0.insert(kept)
+    }
+
+    /// Returns the warnings the positioning run of `document` at `revision` logged (see
+    /// [`run_at_revision`](Self::run_at_revision)).
+    pub fn warnings_at_revision(&mut self, document: &OpmDocument, revision: u64) -> Vec<String> {
+        self.kept_at(document, revision).warnings.clone()
+    }
+
     /// Returns the positioning run of `document` at `revision`: the one kept if it was made at
     /// that revision, else a new one, which is kept from now on.
     ///
@@ -34,14 +71,7 @@ impl LastPositioning {
         document: &OpmDocument,
         revision: u64,
     ) -> OpmResult<Arc<PositioningRun>> {
-        if let Some((kept_at, run)) = &self.0
-            && *kept_at == revision
-        {
-            return run.clone();
-        }
-        let run = document.run_positioning().map(Arc::new);
-        self.0 = Some((revision, run.clone()));
-        run
+        self.kept_at(document, revision).run.clone()
     }
 }
 
@@ -83,7 +113,7 @@ mod test {
             run.placements()
                 .into_iter()
                 .filter_map(|(_, placement)| placement)
-                .map(|placement| placement.translation().z.value)
+                .map(|placement| placement.position.translation().z.value)
                 .fold(f64::NEG_INFINITY, f64::max)
         };
         assert!(farthest_z(&after) > farthest_z(&before));

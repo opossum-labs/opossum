@@ -1195,7 +1195,7 @@ pub mod helper {
             })?;
             surfaces.push((port_type, name, placed));
         }
-        Ok(describe_surfaces(node, &surfaces))
+        describe_surfaces(node, &surfaces)
     }
 
     /// Return the ports of a node with the face each one sits on (see
@@ -1219,11 +1219,17 @@ pub mod helper {
     ///
     /// * `node` - the node the surfaces belong to.
     /// * `surfaces` - port type, port name and placed face of each surface.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the node's placement cannot be found.
     fn describe_surfaces<T: OpticNode + ?Sized>(
         node: &T,
         surfaces: &[(&str, &str, Face)],
-    ) -> Vec<String> {
-        let node_iso = node.effective_node_iso().unwrap_or_else(Isometry::identity);
+    ) -> OpmResult<Vec<String>> {
+        let node_iso = node
+            .effective_node_iso()?
+            .unwrap_or_else(Isometry::identity);
         let mut lines = Vec::with_capacity(surfaces.len());
         for (port_type, port_name, face) in surfaces {
             let shared = surfaces
@@ -1252,7 +1258,7 @@ pub mod helper {
                 rounded_vector(&anchor.transform_vector_f64(&Vector3::z())),
             ));
         }
-        lines
+        Ok(lines)
     }
 
     /// Compare labelled snapshots against the ones recorded when the behaviour was last accepted.
@@ -1396,9 +1402,11 @@ pub mod helper {
     ///
     /// # Errors
     ///
-    /// Returns an error if a ray cannot be built.
+    /// Returns an error if a ray cannot be built or the node's placement cannot be found.
     pub fn hit_snapshot<T: OpticNode + ?Sized>(node: &T) -> OpmResult<Vec<String>> {
-        let node_frame = node.effective_node_iso().unwrap_or_else(Isometry::identity);
+        let node_frame = node
+            .effective_node_iso()?
+            .unwrap_or_else(Isometry::identity);
         let Some(geometry) = node.node_attr().runtime_geometry() else {
             return Ok(Vec::new());
         };
