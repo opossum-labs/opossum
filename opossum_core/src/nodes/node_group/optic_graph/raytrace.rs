@@ -837,6 +837,21 @@ fn position_node(
     Ok(())
 }
 
+/// Places the node at `node_idx` on the axis arriving at it, unless it is placed already. A
+/// reference to a placed node takes that node's placement; a reference to an unplaced node places
+/// that node by its own pass, which also gives it its anchor.
+///
+/// # Arguments
+///
+/// * `graph` - the graph holding the node.
+/// * `node_idx` - the node to place.
+/// * `incoming_edges` - the axis arriving at the node, by input port.
+///
+/// # Errors
+///
+/// Returns [`OpossumError::Unplaceable`] if an inverted reference reaches a group before the
+/// group is placed, as a group cannot be placed backwards. Returns an error if the target of a
+/// reference cannot be found or the node cannot be placed.
 fn ensure_node_isometry(
     graph: &mut OpticGraph,
     node_idx: NodeIndex,
@@ -870,9 +885,16 @@ fn ensure_node_isometry(
             return Ok(());
         }
 
+        let placing_pass = graph.g[node_idx].passes_inverted();
+        let target = graph.reference_target_mut(target_uuid)?;
+        if placing_pass && target.as_any().is::<NodeGroup>() {
+            return Err(OpossumError::Unplaceable(format!(
+                "inverted reference {node_info} reaches group '{}' before the group is placed; a group cannot be placed backwards, connect the group forward first",
+                target.name()
+            )));
+        }
         // The reference places its target, so its pass gives the target its anchor; set first, as
         // the entrance frame placing the reference is measured from it.
-        let placing_pass = graph.g[node_idx].passes_inverted();
         graph
             .reference_target_mut(target_uuid)?
             .node_attr_mut()
@@ -2127,6 +2149,53 @@ mod test {
                 epsilon = 1e-12
             );
         }
+        Ok(())
+    }
+    /// A group holding one dummy, its input and output mapped to the group.
+    fn group_of_a_dummy() -> OpmResult<NodeGroup> {
+        let mut group = NodeGroup::new("group");
+        let inner = group.add_node(Dummy::default())?;
+        group.map_input_port(inner, "input_1", "input_1")?;
+        group.map_output_port(inner, "output_1", "output_1")?;
+        Ok(group)
+    }
+    /// An inverted reference the light reaches before the group it refers to cannot place that
+    /// group, as a group cannot be placed backwards: the positioning stops, saying so.
+    #[test]
+    fn an_inverted_reference_reaching_an_unplaced_group_first_is_unplaceable() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let group = scenery.add_node(group_of_a_dummy()?)?;
+        let mut reference = NodeReference::from_node(&scenery.node(group)?)?;
+        reference.set_inverted(true)?;
+        let reference = scenery.add_node(reference)?;
+        let error =
+            place_screen_behind_port(scenery, reference, ("output_1", "input_1")).unwrap_err();
+        assert!(
+            matches!(&error, OpossumError::Unplaceable(m) if m.contains("connect the group forward first")),
+            "{error}"
+        );
+        Ok(())
+    }
+    /// A group placed by its forward pass is passed back through an inverted reference behind a 0°
+    /// mirror without complaint: only placing a group backwards is refused.
+    #[test]
+    fn a_double_pass_through_an_inverted_reference_to_a_placed_group_is_placeable() -> OpmResult<()>
+    {
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let group = scenery.add_node(group_of_a_dummy()?)?;
+        let mirror = scenery.add_node(ThinMirror::default())?;
+        let mut back = NodeReference::from_node(&scenery.node(group)?)?;
+        back.set_inverted(true)?;
+        let back = scenery.add_node(back)?;
+        scenery.connect_nodes(source, "output_1", group, "input_1", millimeter!(100.0))?;
+        scenery.connect_nodes(group, "output_1", mirror, "input_1", millimeter!(100.0))?;
+        scenery.connect_nodes(mirror, "output_1", back, "output_1", millimeter!(100.0))?;
+        let outcome = position_from_source(&mut scenery, source);
+        assert!(
+            !matches!(outcome, Err(OpossumError::Unplaceable(_))),
+            "{outcome:?}"
+        );
         Ok(())
     }
     /// An inverted wedge bends the axis as much as a forward one: entered square to its tilted

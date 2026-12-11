@@ -56,6 +56,7 @@ impl From<OpossumError> for BackEndErrorResponse {
             OpossumError::Console(_) => (400, "Console"),
             OpossumError::Properties(_) => (400, "Properties"),
             OpossumError::Registry(_) => (400, "Registry"),
+            OpossumError::Unplaceable(_) => (400, "Unplaceable"),
             OpossumError::Other(_) => (400, "Other"),
         };
 
@@ -125,6 +126,10 @@ mod tests {
             (OpossumError::Console("console error".into()), "Console"),
             (OpossumError::Properties("props error".into()), "Properties"),
             (OpossumError::Registry("reg error".into()), "Registry"),
+            (
+                OpossumError::Unplaceable("unplaceable error".into()),
+                "Unplaceable",
+            ),
             (OpossumError::Other("other error".into()), "Other"),
         ];
 
