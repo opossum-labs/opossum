@@ -29,7 +29,9 @@ group (see [Reference → Ports](reference_node.md#ports)).
 
 A group cannot be inverted yet: the node editor shows no `Invert Node` switch for a group, and the
 backend rejects the change. To pass a group backwards, invert a [reference](reference_node.md) to it
-instead.
+instead, behind the group itself: the group has to be placed by a forward pass first. The editor
+refuses a connection or an `Invert Node` after which an inverted reference would reach the group
+before it is placed.
 
 A model from an older version may still contain an inverted group. It loads unchanged and is passed
 backwards: the light enters at its output ports, runs through its nodes in reverse order, each from

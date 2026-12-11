@@ -76,6 +76,10 @@ surface the light enters it by (see
 [Inverted components](../../concepts/geometry.md#inverted-components)). A reference the light
 reaches after the target is placed changes neither the target's place nor its anchor point.
 
+An inverted reference cannot place a [group](node_group.md), as a group cannot be placed backwards
+yet: the editor refuses the connection or the `Invert Node` that would let it reach the group first
+(see [Positioning → Multi-pass and Reference Nodes](../positioning.md#multi-pass-and-reference-nodes)).
+
 ## Ports
 
 The ports of a reference are those of its target. When the target gains or loses a port, for
