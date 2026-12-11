@@ -2160,6 +2160,51 @@ pub(crate) mod test {
         (app_state, root, vec![(first, lens), (second, reference)])
     }
 
+    /// A state whose model holds a source, a group of one dummy with its input and output mapped,
+    /// a 0° mirror and a reference to the group, nothing connected, traced by a ray trace
+    /// analyzer.
+    ///
+    /// # Arguments
+    ///
+    /// * `reference_inverted` - whether the reference passes the group backwards.
+    ///
+    /// # Returns
+    ///
+    /// The state, the uuid of the model's root group, and the uuids of the source, the group, the
+    /// mirror and the reference.
+    pub(crate) fn state_with_a_reference_to_a_group(
+        reference_inverted: bool,
+    ) -> (Data<AppState>, Uuid, [Uuid; 4]) {
+        use opossum_core::{
+            analyzers::{AnalyzerType, RayTraceConfig},
+            core_optics::OpticNode,
+            light::lightdata::ray_data_builder::RayDataBuilder,
+            nodes::{Dummy, NodeGroup, NodeReference, SourcePort, ThinMirror},
+        };
+
+        let mut group = NodeGroup::new("group");
+        let inner = group.add_node(Dummy::default()).unwrap();
+        group.map_input_port(inner, "input_1", "input_1").unwrap();
+        group
+            .map_output_port(inner, "output_1", "output_1")
+            .unwrap();
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default()).unwrap();
+        let group = scenery.add_node(group).unwrap();
+        let mirror = scenery.add_node(ThinMirror::default()).unwrap();
+        let mut reference = NodeReference::from_node(&scenery.node(group).unwrap()).unwrap();
+        reference.set_inverted(reference_inverted).unwrap();
+        let reference = scenery.add_node(reference).unwrap();
+        let root = scenery.node_attr().uuid();
+        let mut document = OpmDocument::new(scenery);
+        let mut config = RayTraceConfig::default();
+        config.map_source(source, RayDataBuilder::default());
+        document.add_analyzer(AnalyzerType::RayTrace(config));
+        let app_state = Data::new(AppState::default());
+        *app_state.document.lock() = document;
+        (app_state, root, [source, group, mirror, reference])
+    }
+
     /// Ask a state what the positioning of its model found.
     async fn request_positioning(app_state: &Data<AppState>) -> PositioningSummary {
         let app = test::init_service(

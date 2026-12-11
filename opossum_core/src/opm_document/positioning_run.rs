@@ -2,7 +2,7 @@
 
 use crate::{
     core_optics::node_attr::{HasNodeAttr, Placement},
-    error::OpmResult,
+    error::{OpmResult, OpossumError},
     light::Rays,
     nodes::{ConnectionInfo, NodeGroup, PositioningStop},
     types::api_types::NodeMark,
@@ -94,6 +94,24 @@ impl PositioningRun {
     #[must_use]
     pub fn placements(&self) -> Vec<(Uuid, Option<Placement>)> {
         self.scenery.placements()
+    }
+
+    /// Returns why the model describes a setup the positioning cannot place (see
+    /// [`OpossumError::Unplaceable`]), whether the run stopped there or, the failing node ending a
+    /// strand, went on past it. An editor operation leading to such a model is rejected.
+    ///
+    /// # Returns
+    ///
+    /// The first such error, or `None` if the run met none.
+    #[must_use]
+    pub fn unplaceable_reason(&self) -> Option<OpossumError> {
+        self.outcome
+            .as_ref()
+            .err()
+            .into_iter()
+            .chain(self.stops.iter().map(PositioningStop::reason))
+            .find(|reason| matches!(reason, OpossumError::Unplaceable(_)))
+            .cloned()
     }
 
     /// Returns what the run left wrong: the nodes it lost the optical axis at (see

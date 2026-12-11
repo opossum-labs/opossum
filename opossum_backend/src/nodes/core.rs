@@ -21,7 +21,10 @@ use crate::{
     analyzers::light_new_source,
     app_state::AppState,
     error::BackEndErrorResponse,
-    helper_functions::{is_reference_target, resolve_reference_chain, ron_or_json_response},
+    helper_functions::{
+        is_reference_target, push_undo_unless_unplaceable, resolve_reference_chain,
+        ron_or_json_response,
+    },
     undo::{
         Command, PatchAmplifierNodes, PatchAnalyzer, PatchNode, PatchPumpScenario,
         capture_old_node_request,
@@ -232,8 +235,10 @@ fn propagate_rename_to_references(
 /// Modifies the standard properties (name, inversion, isometries, GUI position) of an optical node
 /// specified by its UUID. Only the fields provided in the request body will be updated. Inverting
 /// moves the node's connections and port mappings along (see `NodeGroup::invert_node`) and is
-/// applied first, as it may be rejected; the whole patch is one undo step. Patching the scenery root
-/// itself is applied but not recorded as an undo step - the root is only ever patched
+/// applied first, as it may be rejected; the whole patch is one undo step. An inversion that leaves
+/// a model that could be placed unplaceable, as an inverted reference reaching a group before the
+/// group is placed, is undone and rejected (see `push_undo_unless_unplaceable`). Patching the
+/// scenery root itself is applied but not recorded as an undo step - the root is only ever patched
 /// programmatically (see the comment in the handler).
 #[utoipa::path(
     tag = "node",
@@ -252,6 +257,7 @@ pub async fn patch_node(
     let uuid = path.into_inner();
     let mut new = update.into_inner();
     let mut document = data.document.lock();
+    let reject_unplaceable = new.inverted.is_some() && document.unplaceable_reason().is_none();
     let inversion = match new.inverted.take() {
         Some(inverted) => {
             let group_id = document.scenery().parent_group_id_or_self(uuid)?;
@@ -302,7 +308,7 @@ pub async fn patch_node(
         undo = Command::Batch(vec![undo, Command::UndoGraph(Box::new(delta))]);
     }
     if !is_root {
-        data.push_undo(undo);
+        push_undo_unless_unplaceable(&data, &mut document, undo, reject_unplaceable)?;
     }
     drop(document);
     Ok(Json(changes))
@@ -1015,6 +1021,45 @@ mod test {
             .unwrap();
         assert_eq!(name, "inner");
         assert!(!inverted);
+        assert!(app_state.undo_stack.lock().is_empty());
+    }
+
+    /// Inverting a reference the light reaches before the group it refers to is rejected, as the
+    /// reference would then have to place the group backwards: the reference stays forward with
+    /// its connection, and no undo step is recorded.
+    #[actix_web::test]
+    async fn inverting_a_reference_that_would_place_a_group_backwards_is_rejected() {
+        let (app_state, _, [source, _, _, reference]) =
+            crate::document::test::state_with_a_reference_to_a_group(false);
+        app_state
+            .document
+            .lock()
+            .scenery_mut()
+            .connect_nodes(source, "output_1", reference, "input_1", millimeter!(100.0))
+            .unwrap();
+        let forward = wiring(&app_state);
+        let app =
+            test::init_service(App::new().app_data(app_state.clone()).service(patch_node)).await;
+
+        let req = test::TestRequest::patch()
+            .uri(&format!("/{reference}"))
+            .set_json(UpdateNodeRequest {
+                inverted: Some(true),
+                ..Default::default()
+            })
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        let inverted = app_state
+            .document
+            .lock()
+            .scenery()
+            .with_node_attr(reference, |attr| attr.inverted())
+            .unwrap();
+        assert!(!inverted);
+        assert_eq!(wiring(&app_state), forward);
         assert!(app_state.undo_stack.lock().is_empty());
     }
 

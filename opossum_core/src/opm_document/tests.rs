@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     analyzers::{AnalyzerType, RayTraceConfig, energy::EnergyConfig, raytrace::AnalysisRayTrace},
-    core_optics::{Alignable, OpticRef, node_attr::HasNodeAttr},
+    core_optics::{Alignable, OpticNode, OpticRef, node_attr::HasNodeAttr},
     degree,
     gain::{ConstGain, GainModel},
     joule,
@@ -971,5 +971,59 @@ fn opm_document_optimization_config_roundtrip() -> OpmResult<()> {
     let restored_cleared = OpmDocument::from_string(&cleared_opm_string)?;
     assert!(restored_cleared.optimization_config().is_none());
 
+    Ok(())
+}
+
+/// A source feeding an inverted reference to a group no pass placed before. With `screen`, the
+/// reference feeds a screen 100 mm behind it, so the run stops there; without, it ends a strand,
+/// and the run goes on past the stop.
+fn source_into_an_inverted_reference_to_a_group(screen: bool) -> OpmResult<NodeGroup> {
+    let mut group = NodeGroup::new("group");
+    let inner = group.add_node(Dummy::default())?;
+    group.map_input_port(inner, "input_1", "input_1")?;
+    group.map_output_port(inner, "output_1", "output_1")?;
+    let mut scenery = NodeGroup::default();
+    let group = scenery.add_node(group)?;
+    let mut reference = NodeReference::from_node(&scenery.node(group)?)?;
+    reference.set_inverted(true)?;
+    let reference = scenery.add_node(reference)?;
+    let source = scenery.add_node(SourcePort::default())?;
+    scenery.connect_nodes(
+        source,
+        "output_1",
+        reference,
+        "output_1",
+        millimeter!(100.0),
+    )?;
+    if screen {
+        let screen = scenery.add_node(Dummy::new("screen"))?;
+        scenery.connect_nodes(reference, "input_1", screen, "input_1", millimeter!(100.0))?;
+    }
+    Ok(scenery)
+}
+
+/// A run tells why the model cannot be placed when an inverted reference reaches a group before
+/// the group is placed, whether the run stops there or, the reference ending a strand, goes on.
+#[test]
+fn a_run_tells_an_inverted_reference_placing_a_group() -> OpmResult<()> {
+    for screen in [true, false] {
+        let run = OpmDocument::new(source_into_an_inverted_reference_to_a_group(screen)?)
+            .run_positioning()?;
+        assert!(
+            matches!(run.unplaceable_reason(), Some(OpossumError::Unplaceable(_))),
+            "screen behind the reference: {screen}"
+        );
+    }
+    Ok(())
+}
+
+/// A run that stops for another reason, as at a grating swallowing the axis, tells no reason the
+/// model cannot be placed.
+#[test]
+fn a_run_stopped_by_light_tells_no_unplaceable_reason() -> OpmResult<()> {
+    let (scenery, _, _) = source_then_untilted_grating(true)?;
+    let run = OpmDocument::new(scenery).run_positioning()?;
+    assert!(!run.stops().is_empty());
+    assert_eq!(run.unplaceable_reason(), None);
     Ok(())
 }
