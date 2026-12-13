@@ -300,7 +300,9 @@ mod test {
         let mut actual = Vec::new();
         for (label, node) in placed_configurations()? {
             if node.encloses_volume()? {
-                let frame = node.effective_node_iso().unwrap_or_else(Isometry::identity);
+                let frame = node
+                    .effective_node_iso()?
+                    .unwrap_or_else(Isometry::identity);
                 actual.push((
                     label,
                     body_snapshot(body_of(&placed_geometry(&*node)?)?, &frame)?,
@@ -374,7 +376,7 @@ mod test {
                 (
                     "inverted lens",
                     &[
-                        "frame t=(10.406345, -17.828447, 30.345311) x=(0.964207, 0.204382, 0.168918) z=(-0.136689, -0.162745, 0.977154)",
+                        "frame t=(9.722898, -18.642171, 35.231082) x=(-0.964207, -0.204382, -0.168918) z=(0.136689, 0.162745, -0.977154)",
                         "box x=[-12.500000, 12.500000] y=[-12.500000, 12.500000] z=[0.000000, 5.000000]",
                         "chord from (0, 0) at 0 deg: 5.000000",
                         "chord from (0, 0) at 10 deg: 3.668928",

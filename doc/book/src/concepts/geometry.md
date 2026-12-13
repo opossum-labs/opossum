@@ -67,8 +67,37 @@ have to be moved by hand.*
 
 A component is not a point: it has a size. The point it is placed by is its *anchor point*, usually
 the center of the surface the light enters first, and a tilt or a decenter turns or shifts the
-component around this point. How the surfaces of a component are built around it is described in
+component around this point. The distance of the edge into a component ends there, and an absolute
+position states where it stands. How the surfaces of a component are built around it is described in
 [Component geometry](../reference/developers/component_geometry.md).
+
+### Inverted components
+
+Setting `Invert Node` on a component swaps its inputs and outputs: the light passes it from
+`output_1` to `input_1`. A component with a volume — a lens, a cylindric lens, a wedge or a bored
+mirror — is thereby turned around in the beam:
+
+* Light enters it by its rear surface, so its anchor point is the center of the **rear** surface,
+  with its z axis along the normal of that surface into the material.
+* The distance of the edge into it ends at the rear surface, and an absolute position states where
+  the rear surface stands.
+* The alignment shifts and turns it about this point. A long rod thus tilts about the end the beam
+  goes in.
+
+On a wedge, the tilted rear surface then stands square to the optical axis, and the front surface is
+the tilted one. A mirror, a grating, a detector or any other component with a single surface is the
+same from both sides, so inverting it moves nothing.
+
+The pass that places a component decides its anchor point. Usually that is the component's own
+`Invert Node`. If an inverted [reference](../reference/nodes/reference_node.md) reaches the
+component first, though, that reference places it, and the component gets the anchor point of an
+inverted component, the center of its rear surface, although its own `Invert Node` is off. An
+inverted lens reached first and a lens reached first through an inverted reference are the same
+setup, so they stand alike, alignment included.
+
+A pass after the one that placed a component reverses the way the light passes it without turning
+or moving it. In a double pass — a lens, a mirror at 0°, an inverted reference to the lens — the
+lens stays where the first pass placed it, with its anchor point and alignment.
 
 ## When absolute positions are needed
 

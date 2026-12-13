@@ -29,6 +29,9 @@ pub enum OpossumError {
     Properties(String),
     /// errors in connection with the asset registry (e.g., filesystem, indexing, syncing)
     Registry(String),
+    /// the model describes a setup the positioning cannot place, as an inverted reference reaching
+    /// a group before the group is placed; an editor operation leading to it is rejected
+    Unplaceable(String),
     /// errors not falling in one of the categories above
     Other(String),
 }
@@ -45,6 +48,7 @@ impl Display for OpossumError {
             Self::Properties(m) => write!(f, "Properties:{m}"),
             Self::Console(m) => write!(f, "Console:{m}"),
             Self::Registry(m) => write!(f, "Registry:{m}"),
+            Self::Unplaceable(m) => write!(f, "Unplaceable:{m}"),
             Self::Other(m) => write!(f, "Opossum Error:Other:{m}"),
         }
     }
@@ -86,6 +90,10 @@ mod test {
         assert_eq!(
             format!("{}", OpossumError::Registry("test".to_string())),
             "Registry:test"
+        );
+        assert_eq!(
+            format!("{}", OpossumError::Unplaceable("test".to_string())),
+            "Unplaceable:test"
         );
         assert_eq!(
             format!("{}", OpossumError::Other("test".to_string())),

@@ -25,6 +25,22 @@ A reference to the group sits next to the group, never inside it. To pass a sing
 the group a second time, put a reference to it inside the group and map that reference's port to the
 group (see [Reference → Ports](reference_node.md#ports)).
 
+## Inverting a group
+
+A group cannot be inverted yet: the node editor shows no `Invert Node` switch for a group, and the
+backend rejects the change. To pass a group backwards, invert a [reference](reference_node.md) to it
+instead, behind the group itself: the group has to be placed by a forward pass first. The editor
+refuses a connection or an `Invert Node` after which an inverted reference would reach the group
+before it is placed.
+
+A model from an older version may still contain an inverted group. It loads unchanged and is passed
+backwards: the light enters at its output ports, runs through its nodes in reverse order, each from
+its outputs to its inputs, and leaves at its input ports. Each component keeps the anchor point and
+alignment its own `inverted` property gives it (see
+[Inverted components](../../concepts/geometry.md#inverted-components)). The positioning does not
+place the components inside such a group. The node editor shows `Invert Node` for it, so that it can
+be set back to forward.
+
 ## Properties
 
 `expand view`

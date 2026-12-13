@@ -6,7 +6,7 @@ use std::{
 };
 
 use opossum_core::{
-    error::OpmResult,
+    error::{OpmResult, OpossumError},
     opm_document::{OpmDocument, PositioningRun},
 };
 use parking_lot::{Mutex, MutexGuard};
@@ -68,6 +68,27 @@ impl DocumentGuard<'_> {
             positioning,
         } = &mut *self.0;
         positioning.run_at_revision(document, *revision)
+    }
+
+    /// Returns the warnings the positioning run of the document logged (see
+    /// [`positioning_run`](Self::positioning_run)), made once per revision as the run is.
+    pub fn positioning_warnings(&mut self) -> Vec<String> {
+        let Revised {
+            document,
+            revision,
+            positioning,
+        } = &mut *self.0;
+        positioning.warnings_at_revision(document, *revision)
+    }
+
+    /// Returns why the model cannot be placed (see [`PositioningRun::unplaceable_reason`]), from
+    /// the positioning run of this revision (see [`positioning_run`](Self::positioning_run)).
+    ///
+    /// # Returns
+    ///
+    /// The reason, or `None` if the run met none or cannot start.
+    pub fn unplaceable_reason(&mut self) -> Option<OpossumError> {
+        self.positioning_run().ok()?.unplaceable_reason()
     }
 }
 

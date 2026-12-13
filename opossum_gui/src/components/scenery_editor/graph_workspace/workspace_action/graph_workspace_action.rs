@@ -7,7 +7,7 @@ use opossum_core::{
     gain::{GainModel, PumpSource},
     material::Material,
     prelude::{AnalyzerType, PortType},
-    types::api_types::{ConnectInfo, NewRefNode},
+    types::api_types::{ConnectInfo, DocumentChange, JumpTarget, NewRefNode},
 };
 use std::{collections::HashSet, path::PathBuf};
 use uuid::Uuid;
@@ -286,14 +286,14 @@ pub enum GraphsWorkspaceAction {
         graph_id: Uuid,
     },
 
-    /// Sets whether a node is inverted.
-    InvertNode {
-        /// Whether the node should be inverted.
-        inverted: bool,
-        /// The ID of the graph containing the node.
-        graph_id: Uuid,
-        /// The ID of the node to modify.
-        node_id: Uuid,
+    /// Mirrors changes the backend reports for an edit made elsewhere, such as inverting a node,
+    /// onto the canvas, the same way an undo or redo does, and focuses where `jump` says: applying
+    /// the changes may reload a whole tab, which drops its selection.
+    ApplyDocumentChanges {
+        /// The changes to mirror.
+        changes: Vec<DocumentChange>,
+        /// Where to focus afterwards, if anywhere.
+        jump: Option<JumpTarget>,
     },
 
     /// Sets the display name of a node.

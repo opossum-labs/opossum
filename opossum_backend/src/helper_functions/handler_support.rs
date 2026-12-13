@@ -41,6 +41,25 @@ pub fn pump_scenario_mut_or_404(
         .ok_or_else(BackEndErrorResponse::pump_scenario_not_found)
 }
 
+/// Rolls back `delta` on `document` if `reject_unplaceable` is set and the change left the model
+/// unplaceable (see [`DocumentGuard::unplaceable_reason`]).
+///
+/// # Errors
+///
+/// Returns the reason the model cannot be placed, after undoing the change, or an error if the
+/// change cannot be undone.
+pub fn rollback_if_unplaceable(
+    document: &mut DocumentGuard<'_>,
+    delta: &DocumentDelta,
+    reject_unplaceable: bool,
+) -> Result<(), BackEndErrorResponse> {
+    if reject_unplaceable && let Some(reason) = document.unplaceable_reason() {
+        document.apply_delta(delta, DeltaDirection::Undo)?;
+        return Err(reason.into());
+    }
+    Ok(())
+}
+
 /// Serializes a [`DocumentDelta`] into an [`EncodedDocumentDelta`] (RON).
 ///
 /// # Errors

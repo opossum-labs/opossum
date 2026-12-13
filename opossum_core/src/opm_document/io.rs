@@ -127,16 +127,18 @@ impl OpmDocument {
     }
 
     /// Migrates raw RON document strings from older supported schema versions to `CURRENT_OPM_FILE_VERSION`.
+    ///
+    /// Version 1 reads as version 2 unchanged: version 2 only adds the optional
+    /// `placing_pass_inverted` of a node.
     fn migrate_file_string(file_string: &str, found_version: u32) -> OpmResult<String> {
         match found_version {
-            super::CURRENT_OPM_FILE_VERSION => Ok(file_string.to_string()),
+            1 | super::CURRENT_OPM_FILE_VERSION => Ok(file_string.to_string()),
             v if v > super::CURRENT_OPM_FILE_VERSION => Err(OpossumError::OpmDocument(format!(
                 "Unsupported OPM file version {v}: this version of OPOSSUM supports up to version {}. Please upgrade OPOSSUM.",
                 super::CURRENT_OPM_FILE_VERSION
             ))),
             v => Err(OpossumError::OpmDocument(format!(
-                "Legacy OPM file version {v} is no longer supported (minimum supported version is {}).",
-                super::CURRENT_OPM_FILE_VERSION
+                "Legacy OPM file version {v} is no longer supported (minimum supported version is 1)."
             ))),
         }
     }
@@ -155,6 +157,8 @@ impl OpmDocument {
 
         let mut document: Self = ron::from_str(&migrated_ron)
             .map_err(|e| OpossumError::OpmDocument(format!("parsing of model failed: {e}")))?;
+        // Migrated, the model is of the current version and is saved as such.
+        document.opm_file_version = super::CURRENT_OPM_FILE_VERSION;
 
         document.scenery.after_deserialization_hook()?;
         document.scenery.graph_mut().resolve_all_references()?;

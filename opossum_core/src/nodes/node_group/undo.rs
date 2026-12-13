@@ -95,6 +95,18 @@ impl NodeGroup {
                     g.update_connection_distance(*src_id, src_port, *old_distance)
                 })?;
             }
+            GraphDelta::NodeInverted {
+                node_id,
+                inverted,
+                placing_pass_inverted,
+                ..
+            } => {
+                self.with_node_mut(*node_id, |node| {
+                    node.node_attr_mut()
+                        .set_placing_pass_inverted(*placing_pass_inverted);
+                    node.set_inverted(!*inverted)
+                })??;
+            }
             GraphDelta::PortMapped(mapping) => {
                 self.with_target_group_graph_mut(mapping.group_id, |g| {
                     g.remove_mapped_port(&mapping.external_name, mapping.port_type);
@@ -166,6 +178,15 @@ impl NodeGroup {
             } => self.with_group_node_mut(*group_id, |g| {
                 g.update_connection_distance(*src_id, src_port, *new_distance)
             })?,
+            GraphDelta::NodeInverted {
+                node_id, inverted, ..
+            } => {
+                self.with_node_mut(*node_id, |node| {
+                    node.node_attr_mut().set_placing_pass_inverted(None);
+                    node.set_inverted(*inverted)
+                })??;
+                Ok(delta.clone())
+            }
             GraphDelta::PortMapped(mapping) => {
                 let fresh =
                     self.with_group_node_mut(mapping.group_id, |g| match mapping.port_type {

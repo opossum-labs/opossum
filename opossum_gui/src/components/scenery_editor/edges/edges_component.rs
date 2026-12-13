@@ -1,5 +1,5 @@
 use crate::{
-    CONNECTIONS_PLACING_BY_DISTANCE,
+    CONNECTIONS_PLACING_BY_DISTANCE, NODE_PLACEMENTS,
     components::scenery_editor::{
         EditorStateStoreExt, GraphState,
         edges::{edge_component::EdgeComponent, edge_path},
@@ -81,10 +81,13 @@ impl EdgeCreation {
 }
 /// Draw the connections of the graph.
 ///
-/// Which of them place a node by their distance is what the last positioning of the model found
-/// (see [`CONNECTIONS_PLACING_BY_DISTANCE`]): whether a distance places a node depends on the
-/// whole model, not on the connection alone. While there is no answer, every connection counts as
-/// placing one.
+/// A connection offers its distance where the distance places something: where the last
+/// positioning of the model placed a node by it (see [`CONNECTIONS_PLACING_BY_DISTANCE`]), or where
+/// the node it leads into is not placed, so that the distance may still place it, as behind a stop
+/// of the positioning. A connection into a node placed otherwise - by an earlier pass, as a
+/// reference taking the placement of the node it refers to, or absolutely - offers none. Whether a
+/// distance places a node depends on the whole model, not on the connection alone; while there is
+/// no answer, every connection offers its distance.
 #[component]
 pub fn EdgesComponent() -> Element {
     let graph_state = use_context::<ReadStore<GraphState>>();
@@ -93,11 +96,12 @@ pub fn EdgesComponent() -> Element {
         for edge in graph_store.edges().iter() {
             EdgeComponent {
                 key: "{edge.read().src_uuid()}-{edge.read().src_port()}-{edge.read().target_uuid()}-{edge.read().target_port()}",
-                distance_places: CONNECTIONS_PLACING_BY_DISTANCE
+                distance_offered: CONNECTIONS_PLACING_BY_DISTANCE
                     .read()
                     .as_ref()
                     .is_none_or(|placing| {
                         placing.contains(&(edge.read().src_uuid(), edge.read().src_port().to_owned()))
+                            || !NODE_PLACEMENTS.read().contains_key(&edge.read().target_uuid())
                     }),
                 edge,
             }

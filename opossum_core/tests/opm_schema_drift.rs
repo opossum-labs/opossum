@@ -2,17 +2,18 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use opossum_core::opm_document::generate_opm_v1_schema_json;
+use opossum_core::opm_document::{CURRENT_OPM_FILE_VERSION, generate_opm_schema_json};
 
-/// Returns the path to `spec/v1/opm_v1.schema.json` relative to the workspace root.
+/// Returns the path to `spec/v<N>/opm_v<N>.schema.json` of the current file version `N`. The
+/// schemas of older versions stay beside it, frozen.
 fn schema_file_path() -> PathBuf {
     // `CARGO_MANIFEST_DIR` points to `<workspace>/opossum_core`
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     manifest_dir
         .join("files_for_testing")
         .join("spec")
-        .join("v1")
-        .join("opm_v1.schema.json")
+        .join(format!("v{CURRENT_OPM_FILE_VERSION}"))
+        .join(format!("opm_v{CURRENT_OPM_FILE_VERSION}.schema.json"))
 }
 
 /// Normalizes CRLF (`\r\n`) to LF (`\n`) and trims trailing whitespace.
@@ -59,14 +60,14 @@ fn format_line_diff(expected: &str, actual: &str) -> String {
 }
 
 #[test]
-fn verify_opm_v1_schema_up_to_date() {
+fn verify_current_opm_schema_up_to_date() {
     let generated_raw =
-        generate_opm_v1_schema_json().expect("Failed to serialize OpmDocument JSON schema");
+        generate_opm_schema_json().expect("Failed to serialize OpmDocument JSON schema");
     let schema_path = schema_file_path();
 
     if env::var("UPDATE_SCHEMA").as_deref() == Ok("1") {
         if let Some(parent) = schema_path.parent() {
-            fs::create_dir_all(parent).expect("Failed to create spec/v1 directory");
+            fs::create_dir_all(parent).expect("Failed to create the spec directory");
         }
         let normalized = normalize_newlines(&generated_raw);
         fs::write(&schema_path, format!("{normalized}\n"))

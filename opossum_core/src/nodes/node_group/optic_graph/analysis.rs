@@ -1,4 +1,4 @@
-use log::{error, warn};
+use log::warn;
 use nalgebra::Vector3;
 use petgraph::{Direction, algo::toposort, graph::NodeIndex, visit::EdgeRef};
 use std::{
@@ -32,29 +32,23 @@ pub struct InvertGraphGuard<'a> {
 }
 
 impl<'a> InvertGraphGuard<'a> {
-    /// Creates a new guard, inverting the graph if `invert` is true.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`OpossumError::OpticGroup`] if inverting the graph fails
-    /// (e.g. if the graph contains a non-invertible node).
-    pub(crate) fn new(graph: &'a mut OpticGraph, invert: bool) -> OpmResult<Self> {
+    /// Creates a new guard, inverting the graph if `invert` is true (see
+    /// [`OpticGraph::invert_graph`]); dropping the guard inverts it back.
+    pub(crate) fn new(graph: &'a mut OpticGraph, invert: bool) -> Self {
         if invert {
-            graph.invert_graph()?;
+            graph.invert_graph();
         }
-        Ok(Self {
+        Self {
             graph,
             needs_revert: invert,
-        })
+        }
     }
 }
 
 impl Drop for InvertGraphGuard<'_> {
     fn drop(&mut self) {
-        if self.needs_revert
-            && let Err(e) = self.graph.invert_graph()
-        {
-            error!("Critical: Failed to revert graph inversion during cleanup: {e}");
+        if self.needs_revert {
+            self.graph.invert_graph();
         }
     }
 }
@@ -127,37 +121,34 @@ impl OpticGraph {
     /// Evaluates an analysis action on the node at `idx`.
     ///
     /// If the node is a reference proxy (`referenced_node_id` is present), this method
-    /// looks up the target node, turns it the way the reference is turned for the duration of
-    /// `action`, turns it back as it was, and attaches proper error context. The reference's own
-    /// flag decides, since an inverted walk has turned both the reference and the target.
+    /// looks up the target node, runs the pass through it the way the reference is passed for the
+    /// duration of `action`, restores the pass as it was, and attaches proper error context. The
+    /// target's orientation stays as it is: a reference passes a component, it does not turn it.
+    /// The reference's own pass decides, since an inverted walk has reversed the passes through
+    /// both the reference and the target.
     /// If the node is a standard node, `action` is executed directly.
     ///
     /// # Errors
     ///
     /// Returns an [`OpossumError::Analysis`] if:
     /// - A referenced node with the target UUID is not found in the graph.
-    /// - A referenced node cannot be inverted or reverted.
     /// - The analysis `action` closure fails on the target node.
     pub fn evaluate_node_or_reference<F, R>(&mut self, idx: NodeIndex, action: F) -> OpmResult<R>
     where
         F: FnOnce(&mut OpticRef) -> OpmResult<R>,
     {
         if let Some(target_uuid) = self.g[idx].referenced_node_id() {
-            let pass_inverted = self.g[idx].inverted();
+            let pass_inverted = self.g[idx].passes_inverted();
             let target_node = self.reference_target_mut(target_uuid)?;
-            let target_inverted = target_node.inverted();
-            if pass_inverted != target_inverted {
-                target_node.set_inverted(pass_inverted).map_err(|_e| {
-                    OpossumError::Analysis(format!(
-                        "referenced node {target_node} cannot be inverted"
-                    ))
-                })?;
+            let reversed = pass_inverted != target_node.passes_inverted();
+            if reversed {
+                target_node.reverse_pass();
             }
 
             let res = action(target_node);
 
-            if pass_inverted != target_inverted {
-                target_node.set_inverted(target_inverted)?;
+            if reversed {
+                target_node.reverse_pass();
             }
 
             let node_name = format!("{target_node}");
@@ -339,7 +330,7 @@ impl OpticGraph {
         config: &EnergyConfig,
     ) -> OpmResult<LightResult> {
         let is_inverted = self.is_inverted();
-        let mut guard = InvertGraphGuard::new(self, is_inverted)?;
+        let mut guard = InvertGraphGuard::new(self, is_inverted);
 
         if !guard.is_single_tree() {
             warn!("group contains unconnected sub-trees. Analysis might not be complete.");
@@ -608,19 +599,21 @@ mod test {
     use crate::{
         coatings::SplittingConfigBuilder,
         core_optics::OpticNode,
-        core_optics::PortType,
+        core_optics::{OpticNodeExt, PortType},
+        degree,
         light::spectrum_helper::create_he_ne_spec,
         millimeter,
-        nodes::{BeamSplitter, Dummy, NodeReference, SourcePort},
+        nodes::{BeamSplitter, Dummy, Lens, NodeReference, SourcePort},
         utils::{geom_transformation::Isometry, test_helper::helper::check_logs},
     };
     use approx::assert_abs_diff_eq;
     use num_traits::Zero;
 
-    /// A pass through a reference runs through its target the way the reference is turned, whatever
-    /// way an inverted walk has turned the target itself, and leaves the target turned as it was.
+    /// A pass through a reference runs through its target the way the reference is passed,
+    /// whatever way an inverted walk has passed the target itself, and leaves the pass through the
+    /// target as it was. The target is never turned: its orientation stays as the user set it.
     #[test]
-    fn a_reference_pass_turns_its_target_like_the_reference() -> OpmResult<()> {
+    fn a_reference_pass_runs_through_its_target_like_the_reference() -> OpmResult<()> {
         for (target_inverted, reference_inverted) in
             [(false, false), (false, true), (true, false), (true, true)]
         {
@@ -634,15 +627,104 @@ mod test {
             let idx = graph
                 .node_idx_by_uuid(reference)
                 .ok_or_else(|| OpossumError::Other("reference not added".into()))?;
-            let seen = graph.evaluate_node_or_reference(idx, |node| Ok(node.inverted()))?;
+            let (passed, turned) = graph.evaluate_node_or_reference(idx, |node| {
+                Ok((node.passes_inverted(), node.inverted()))
+            })?;
             let case = format!("target {target_inverted}, reference {reference_inverted}");
-            assert_eq!(seen, reference_inverted, "turned during the pass: {case}");
+            assert_eq!(passed, reference_inverted, "pass during the pass: {case}");
             assert_eq!(
-                graph.node(target)?.inverted(),
+                turned, target_inverted,
+                "orientation during the pass: {case}"
+            );
+            let target = graph.node(target)?;
+            assert_eq!(
+                target.passes_inverted(),
                 target_inverted,
-                "turned after the pass: {case}"
+                "pass after the pass: {case}"
+            );
+            assert_eq!(
+                target.inverted(),
+                target_inverted,
+                "orientation after: {case}"
             );
         }
+        Ok(())
+    }
+
+    /// An inverted walk reverses the pass through each node of a graph, a nested group walking
+    /// its own graph the other way too, without turning any node; once the walk ends every node is
+    /// passed as before.
+    #[test]
+    fn an_inverted_walk_reverses_the_passes_but_turns_no_node() -> OpmResult<()> {
+        let mut graph = OpticGraph::default();
+        let forward = graph.add_node(Dummy::default())?;
+        let mut turned = Dummy::default();
+        turned.set_inverted(true)?;
+        let turned = graph.add_node(turned)?;
+        let group = graph.add_node(NodeGroup::default())?;
+        let walks_inverted = |graph: &OpticGraph| -> OpmResult<bool> {
+            graph
+                .node(group)?
+                .as_any()
+                .downcast_ref::<NodeGroup>()
+                .map(|group| group.graph().is_inverted())
+                .ok_or_else(|| OpossumError::Other("not a group".into()))
+        };
+        let nodes = [(forward, false), (turned, true), (group, false)];
+        {
+            let walk = InvertGraphGuard::new(&mut graph, true);
+            for (id, inverted) in nodes {
+                assert_eq!(
+                    walk.node(id)?.inverted(),
+                    inverted,
+                    "turned during the walk"
+                );
+                assert_eq!(
+                    walk.node(id)?.passes_inverted(),
+                    !inverted,
+                    "passed during the walk"
+                );
+            }
+            assert!(
+                walks_inverted(&walk)?,
+                "the nested group walks the other way"
+            );
+        }
+        for (id, inverted) in nodes {
+            assert_eq!(
+                graph.node(id)?.inverted(),
+                inverted,
+                "turned after the walk"
+            );
+            assert_eq!(
+                graph.node(id)?.passes_inverted(),
+                inverted,
+                "passed after the walk"
+            );
+        }
+        assert!(
+            !walks_inverted(&graph)?,
+            "the nested group walks forward again"
+        );
+        Ok(())
+    }
+
+    /// An inverted walk leaves every node where it stands: it reverses the pass through a node,
+    /// not its orientation, so the anchor the node is placed and aligned at stays the same.
+    #[test]
+    fn an_inverted_walk_moves_no_node() -> OpmResult<()> {
+        let mut lens = Lens::default();
+        lens.set_positioning(NodePositioning::Absolute(Isometry::new(
+            millimeter!(1.0, 2.0, 3.0),
+            degree!(4.0, 5.0, 6.0),
+        )?))?;
+        lens.set_alignment(millimeter!(0.5, 0.0, 0.0), degree!(1.0, 0.0, 0.0))?;
+        let mut graph = OpticGraph::default();
+        let lens = graph.add_node(lens)?;
+        let placed = graph.node(lens)?.effective_node_iso()?;
+        assert!(placed.is_some());
+        let walk = InvertGraphGuard::new(&mut graph, true);
+        assert_eq!(walk.node(lens)?.effective_node_iso()?, placed);
         Ok(())
     }
 

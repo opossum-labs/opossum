@@ -252,20 +252,26 @@ impl DocumentDelta {
     }
 }
 
-/// Applies `new`'s populated fields to `node_attr`.
+/// Applies `new`'s populated fields to `node_attr`. Switching to automatic positioning drops the
+/// anchor of an absolute position; an anchor sent along is stored only where it differs from the
+/// node's own orientation.
 pub fn apply_node_request(node_attr: &mut NodeAttr, new: &UpdateNodeRequest) {
     if let Some(name) = &new.name {
         node_attr.set_name(name);
     }
-    if let Some(inverted) = new.inverted {
-        node_attr.set_inverted(inverted);
-    }
     if let Some(positioning_req) = &new.positioning {
         let domain_positioning = match positioning_req {
             PositioningRequest::Absolute(iso) => NodePositioning::Absolute(*iso),
-            PositioningRequest::Automatic => NodePositioning::Automatic(None),
+            PositioningRequest::Automatic => {
+                node_attr.set_placing_pass_inverted(None);
+                NodePositioning::Automatic(None)
+            }
         };
         node_attr.set_positioning(domain_positioning);
+    }
+    if let Some(anchor_inverted) = new.anchor_inverted {
+        let differs = anchor_inverted != node_attr.inverted();
+        node_attr.set_placing_pass_inverted(differs.then_some(anchor_inverted));
     }
     if let Some(align_opt) = new.alignment {
         node_attr.set_alignment_option(align_opt);
@@ -284,7 +290,8 @@ pub fn capture_old_node_request(
 ) -> UpdateNodeRequest {
     UpdateNodeRequest {
         name: new.name.as_ref().map(|_| node_attr.name().to_string()),
-        inverted: new.inverted.map(|_| node_attr.inverted()),
+        // Inverting is undone through its graph delta (see `patch_node`), not by this patch.
+        inverted: None,
         positioning: new
             .positioning
             .as_ref()
@@ -292,6 +299,9 @@ pub fn capture_old_node_request(
                 NodePositioning::Absolute(iso) => PositioningRequest::Absolute(*iso),
                 NodePositioning::Automatic(_) => PositioningRequest::Automatic,
             }),
+        // Switching to automatic drops the anchor, so a change of the positioning records it too.
+        anchor_inverted: (new.positioning.is_some() || new.anchor_inverted.is_some())
+            .then(|| node_attr.anchor_inverted()),
         alignment: new.alignment.map(|_| *node_attr.alignment()),
         gui_position: new
             .gui_position

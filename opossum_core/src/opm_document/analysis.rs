@@ -983,7 +983,7 @@ mod tests {
         run.placements()
             .into_iter()
             .find(|(id, _)| *id == node)
-            .map(|(_, placement)| placement.map(|iso| iso.translation().z.value))
+            .map(|(_, placement)| placement.map(|placed| placed.position.translation().z.value))
             .ok_or_else(|| OpossumError::Other(format!("node {node} is not listed")))
     }
 
@@ -1019,7 +1019,42 @@ mod tests {
             .nth(1)
             .and_then(|(_, placement)| placement)
             .ok_or_else(|| OpossumError::Other("the lens was not placed".into()))?;
-        assert_relative_eq!(lens.translation().y.value, 0.0, epsilon = 1e-12);
+        assert_relative_eq!(lens.position.translation().y.value, 0.0, epsilon = 1e-12);
+        Ok(())
+    }
+
+    /// A placement tells which way the node's anchor is taken: a lens an inverted reference
+    /// reached first is anchored as an inverted lens, the source by its own orientation. Switched
+    /// to an absolute position, the lens keeps standing where it stands only with that anchor.
+    #[test]
+    fn a_placement_tells_the_anchor_the_placing_pass_gave() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let lens = scenery.add_node(Lens::default())?;
+        let mut reference = NodeReference::from_node(&scenery.node(lens)?)?;
+        reference.set_inverted(true)?;
+        let reference = scenery.add_node(reference)?;
+        scenery.connect_nodes(
+            source,
+            "output_1",
+            reference,
+            "output_1",
+            millimeter!(100.0),
+        )?;
+        let mut document = OpmDocument::new(scenery);
+        let mut config = RayTraceConfig::default();
+        config.map_source(source, RayDataBuilder::default());
+        document.add_analyzer(AnalyzerType::RayTrace(config));
+        let run = document.run_positioning()?;
+        let anchor = |id: Uuid| {
+            run.placements()
+                .into_iter()
+                .find(|(placed, _)| *placed == id)
+                .and_then(|(_, placement)| placement)
+                .map(|placement| placement.anchor_inverted)
+        };
+        assert_eq!(anchor(lens), Some(true));
+        assert_eq!(anchor(source), Some(false));
         Ok(())
     }
 

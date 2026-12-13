@@ -18,6 +18,7 @@ pub use graph_lookup::{
 };
 pub use handler_support::{
     analyzer_mut_or_404, apply_and_encode_delta, encode_delta, pump_scenario_mut_or_404,
+    rollback_if_unplaceable,
 };
 #[allow(unused_imports)]
 pub use opossum_core::opm_document::relocation::{

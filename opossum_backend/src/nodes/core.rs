@@ -9,11 +9,11 @@ use opossum_core::{
     core_optics::{NodeAttrExt, node_attr::HasNodeAttr},
     gain::PumpScenario,
     nodes::{GraphDelta, NodeReference, create_node_ref},
-    opm_document::delta::{DocumentDelta, capture_old_node_request},
+    opm_document::delta::{DeltaDirection, DocumentDelta, capture_old_node_request},
     prelude::{AnalyzerType, OpmDocument},
     types::api_types::{
         AnalyzerItemDto, ConnectInfo, DeleteNodeResponse, EncodedDocumentDelta, ErrorResponse,
-        MutationResult, NewNode, NewRefNode, NodeInfo, UpdateNodeRequest,
+        MutationResult, NewNode, NewRefNode, NodeInfo, NodePatchResponse, UpdateNodeRequest,
     },
 };
 use uuid::Uuid;
@@ -23,9 +23,11 @@ use crate::{
     app_state::AppState,
     error::BackEndErrorResponse,
     helper_functions::{
-        apply_and_encode_delta, encode_delta, is_reference_target, resolve_reference_chain,
+        encode_delta, is_reference_target, resolve_reference_chain, rollback_if_unplaceable,
         ron_or_json_response,
     },
+    sse_logger::capture_warnings,
+    undo::{describe_delta, jump_target_for_delta},
 };
 
 /// Get all nodes of a group node
@@ -234,15 +236,20 @@ fn propagate_rename_to_references(
 /// Update optical node properties
 ///
 /// Modifies the standard properties (name, inversion, isometries, GUI position) of an optical node
-/// specified by its UUID. Only the fields provided in the request body will be updated. Patching
-/// the scenery root itself is applied but not recorded as an undo step - the root is only ever
-/// patched programmatically (see the comment in the handler).
+/// specified by its UUID. Only the fields provided in the request body will be updated. Inverting
+/// moves the node's connections and port mappings along (see `NodeGroup::invert_node`) and is
+/// applied first, as it may be rejected; the whole patch is one undo step. An inversion that leaves
+/// a model that could be placed unplaceable, as an inverted reference reaching a group before the
+/// group is placed, is undone and rejected (see `rollback_if_unplaceable`). The warnings
+/// inverting logs, as the connections it cuts, are returned for the GUI. Patching the
+/// scenery root itself is applied but not recorded as an undo step - the root is only ever patched
+/// programmatically (see the comment in the handler).
 #[utoipa::path(
     tag = "node",
     request_body = UpdateNodeRequest,
     responses(
-        (status = OK, description = "Node properties successfully updated", body = Option<EncodedDocumentDelta>),
-        (status = BAD_REQUEST, body = ErrorResponse, description = "UUID not found or invalid data")
+        (status = OK, body = MutationResult<NodePatchResponse>, description = "Node properties updated; the changes for the canvas, the warnings the patch logged, and the optional undo delta"),
+        (status = BAD_REQUEST, body = ErrorResponse, description = "UUID not found, invalid data, or an inversion that is rejected")
     )
 )]
 #[patch("/{uuid}")]
@@ -250,10 +257,23 @@ pub async fn patch_node(
     data: web::Data<AppState>,
     path: web::Path<Uuid>,
     update: web::Json<UpdateNodeRequest>,
-) -> Result<HttpResponse, BackEndErrorResponse> {
+) -> Result<Json<MutationResult<NodePatchResponse>>, BackEndErrorResponse> {
     let uuid = path.into_inner();
-    let new = update.into_inner();
-    let document = data.document.lock();
+    let mut new = update.into_inner();
+    let mut document = data.document.lock();
+    let reject_unplaceable = new.inverted.is_some() && document.unplaceable_reason().is_none();
+    let (inversion, warnings) = match new.inverted.take() {
+        Some(inverted) => {
+            let group_id = document.scenery().parent_group_id_or_self(uuid)?;
+            let (delta, warnings) = capture_warnings(|| {
+                document
+                    .scenery_mut()
+                    .with_group_node_mut(group_id, |group| group.invert_node(uuid, inverted))
+            });
+            (Some(delta??), warnings)
+        }
+        None => (None, Vec::new()),
+    };
 
     let old = document
         .scenery()
@@ -281,9 +301,36 @@ pub async fn patch_node(
     // A single delta stays a single delta (no needless Batch wrapper); a rename with references
     // becomes one Batch = one undo step. `deltas` always has at least the node's own PatchNode, so
     // this can never collapse to `None`.
-    let delta = DocumentDelta::from_vec(deltas)
+    let patch_delta = DocumentDelta::from_vec(deltas)
         .expect("deltas always has at least the node's own PatchNode");
-    apply_and_encode_delta(document, delta, !is_root)
+    document.apply_delta(&patch_delta, DeltaDirection::Redo)?;
+    let full_delta = match inversion {
+        Some(inv) => DocumentDelta::Batch(vec![DocumentDelta::Graph(Box::new(inv)), patch_delta]),
+        None => patch_delta,
+    };
+    let changes = describe_delta(&full_delta, DeltaDirection::Redo, &document);
+    let jump = (!is_root)
+        .then(|| {
+            jump_target_for_delta(
+                &full_delta,
+                DeltaDirection::Redo,
+                document.scenery().node_attr().uuid(),
+            )
+        })
+        .flatten();
+    if !is_root {
+        rollback_if_unplaceable(&mut document, &full_delta, reject_unplaceable)?;
+    }
+    let delta = (!is_root).then(|| encode_delta(&full_delta)).transpose()?;
+    drop(document);
+    Ok(Json(MutationResult {
+        data: NodePatchResponse {
+            changes,
+            warnings,
+            jump,
+        },
+        delta,
+    }))
 }
 
 /// Delete a node
@@ -694,11 +741,92 @@ mod test {
     use actix_web::{App, dev::Service, http::StatusCode, test, web::Data};
     use opossum_core::{
         millimeter,
-        nodes::Dummy,
+        nodes::{Dummy, NodeGroup},
         opm_document::delta::DeltaDirection,
-        types::api_types::{ApplyDeltaResponse, NodeEditorPanel, PositioningRequest},
+        types::api_types::{
+            ApplyDeltaResponse, DocumentChange, NodeEditorPanel, NodePatchResponse,
+            PositioningRequest,
+        },
         utils::geom_transformation::Isometry,
     };
+
+    /// A tilted and decentered lens that an inverted reference placed, switched to an absolute
+    /// position with the placement and anchor a positioning run gives, stands where it stood; an
+    /// undo makes it automatic again and drops the anchor.
+    #[actix_web::test]
+    async fn switching_a_lens_placed_by_an_inverted_reference_to_absolute_keeps_it_in_place() {
+        use opossum_core::{
+            analyzers::{AnalyzerType, RayTraceConfig},
+            core_optics::{Alignable, OpticNode, OpticNodeExt},
+            degree,
+            light::lightdata::ray_data_builder::RayDataBuilder,
+            nodes::{Lens, NodeReference, SourcePort},
+        };
+        let app_state = Data::new(AppState::default());
+        let lens = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let source = scenery.add_node(SourcePort::default()).unwrap();
+            let lens = Lens::default()
+                .with_decenter(millimeter!(0.0, 1.0, 0.0))
+                .unwrap()
+                .with_tilt(degree!(2.0, -1.0, 0.0))
+                .unwrap();
+            let lens = scenery.add_node(lens).unwrap();
+            let mut reference = NodeReference::from_node(&scenery.node(lens).unwrap()).unwrap();
+            reference.set_inverted(true).unwrap();
+            let reference = scenery.add_node(reference).unwrap();
+            scenery
+                .connect_nodes(
+                    source,
+                    "output_1",
+                    reference,
+                    "output_1",
+                    millimeter!(100.0),
+                )
+                .unwrap();
+            let mut config = RayTraceConfig::default();
+            config.map_source(source, RayDataBuilder::default());
+            document.add_analyzer(AnalyzerType::RayTrace(config));
+            lens
+        };
+        let run = app_state.document.lock().run_positioning().unwrap();
+        let placed = run.scenery().node(lens).unwrap();
+        let placement = placed.node_attr().placement().unwrap();
+        let standing = placed.effective_node_iso().unwrap();
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(patch_node)
+                .service(apply_document_delta),
+        )
+        .await;
+
+        let req = test::TestRequest::patch()
+            .uri(&format!("/{lens}"))
+            .set_json(UpdateNodeRequest {
+                positioning: Some(PositioningRequest::Absolute(placement.position)),
+                anchor_inverted: Some(placement.anchor_inverted),
+                ..Default::default()
+            })
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let patched: MutationResult<NodePatchResponse> = test::read_body_json(resp).await;
+        let delta = patched.delta.expect("patch_node must return delta");
+        let absolute = app_state.document.lock().scenery().node(lens).unwrap();
+        assert!(absolute.positioning().is_absolute());
+        assert_eq!(absolute.effective_node_iso().unwrap(), standing);
+
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let undone = app_state.document.lock().scenery().node(lens).unwrap();
+        assert!(undone.positioning().is_automatic());
+        assert_eq!(undone.node_attr().placing_pass_inverted(), None);
+    }
 
     /// Regression test for the bug where undoing an alignment change didn't restore the old value.
     /// `UpdateNodeRequest::alignment` used to be a single `Option`, which can express "set to X" but
@@ -740,8 +868,8 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let delta_a: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
-        let delta_a = delta_a.expect("patch_node must return delta");
+        let resp_a: MutationResult<NodePatchResponse> = test::read_body_json(resp).await;
+        let delta_a = resp_a.delta.expect("patch_node must return delta");
 
         let iso_b = Isometry::new_along_z(millimeter!(20.0)).unwrap();
         let req = test::TestRequest::patch()
@@ -753,8 +881,8 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let delta_b: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
-        let delta_b = delta_b.expect("patch_node must return delta");
+        let resp_b: MutationResult<NodePatchResponse> = test::read_body_json(resp).await;
+        let delta_b = resp_b.delta.expect("patch_node must return delta");
 
         // First undo: alignment must go from iso_b back to iso_a (the already-working case).
         let resp = app
@@ -819,8 +947,8 @@ mod test {
                     .to_request();
                 let resp = app.call(req).await.unwrap();
                 assert_eq!(resp.status(), StatusCode::OK);
-                let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
-                let delta = delta.expect("patch_node must return delta");
+                let patched: MutationResult<NodePatchResponse> = test::read_body_json(resp).await;
+                let delta = patched.delta.expect("patch_node must return delta");
                 let resp = app
                     .call(apply_delta_request(delta, DeltaDirection::Undo))
                     .await
@@ -844,16 +972,6 @@ mod test {
             jump_panel(body),
             Some(NodeEditorPanel::General),
             "a name-only patch must jump to the General panel"
-        );
-
-        let body = patch_and_undo!(UpdateNodeRequest {
-            inverted: Some(true),
-            ..Default::default()
-        });
-        assert_eq!(
-            jump_panel(body),
-            Some(NodeEditorPanel::General),
-            "an inverted-only patch must jump to the General panel"
         );
 
         let body = patch_and_undo!(UpdateNodeRequest {
@@ -896,6 +1014,256 @@ mod test {
             None,
             "a gui_position-only patch (a canvas drag) must jump with no panel"
         );
+    }
+
+    /// Inverting a group is rejected with 400: neither the flag nor a field patched alongside it
+    /// changes, and no undo step is recorded.
+    #[actix_web::test]
+    async fn patching_a_group_inverted_is_rejected() {
+        let app_state = Data::new(AppState::default());
+        let group_id = {
+            let mut document = app_state.document.lock();
+            document
+                .scenery_mut()
+                .add_node(NodeGroup::new("inner"))
+                .unwrap()
+        };
+        let app =
+            test::init_service(App::new().app_data(app_state.clone()).service(patch_node)).await;
+
+        let req = test::TestRequest::patch()
+            .uri(&format!("/{group_id}"))
+            .set_json(UpdateNodeRequest {
+                name: Some("renamed".to_string()),
+                inverted: Some(true),
+                ..Default::default()
+            })
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        let (name, inverted) = app_state
+            .document
+            .lock()
+            .scenery()
+            .with_node_attr(group_id, |attr| (attr.name().to_string(), attr.inverted()))
+            .unwrap();
+        assert_eq!(name, "inner");
+        assert!(!inverted);
+    }
+
+    /// Inverting a beam splitter cuts its connections; the response names each cut one as a
+    /// warning, for the GUI, which sees no log of the backend.
+    #[actix_web::test]
+    async fn patching_a_splitter_inverted_returns_the_cut_connections_as_warnings() {
+        crate::sse_logger::init_logger();
+        let app_state = Data::new(AppState::default());
+        let splitter = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let src = scenery.add_node(Dummy::new("before")).unwrap();
+            let splitter = scenery
+                .add_node(opossum_core::nodes::BeamSplitter::default())
+                .unwrap();
+            let dst = scenery.add_node(Dummy::new("after")).unwrap();
+            scenery
+                .connect_nodes(src, "output_1", splitter, "input_1", millimeter!(10.0))
+                .unwrap();
+            scenery
+                .connect_nodes(
+                    splitter,
+                    "out1_trans1_refl2",
+                    dst,
+                    "input_1",
+                    millimeter!(10.0),
+                )
+                .unwrap();
+            splitter
+        };
+        let app =
+            test::init_service(App::new().app_data(app_state.clone()).service(patch_node)).await;
+
+        let req = test::TestRequest::patch()
+            .uri(&format!("/{splitter}"))
+            .set_json(UpdateNodeRequest {
+                inverted: Some(true),
+                ..Default::default()
+            })
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let MutationResult {
+            data: NodePatchResponse { warnings, .. },
+            ..
+        } = test::read_body_json(resp).await;
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(
+            warnings.iter().any(|w| w.contains("'before'")),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|w| w.contains("'after'")),
+            "{warnings:?}"
+        );
+    }
+
+    /// Inverting a reference the light reaches before the group it refers to is rejected, as the
+    /// reference would then have to place the group backwards: the reference stays forward with
+    /// its connection, and no undo step is recorded.
+    #[actix_web::test]
+    async fn inverting_a_reference_that_would_place_a_group_backwards_is_rejected() {
+        let (app_state, _, [source, _, _, reference]) =
+            crate::document::test::state_with_a_reference_to_a_group(false);
+        app_state
+            .document
+            .lock()
+            .scenery_mut()
+            .connect_nodes(source, "output_1", reference, "input_1", millimeter!(100.0))
+            .unwrap();
+        let forward = wiring(&app_state);
+        let app =
+            test::init_service(App::new().app_data(app_state.clone()).service(patch_node)).await;
+
+        let req = test::TestRequest::patch()
+            .uri(&format!("/{reference}"))
+            .set_json(UpdateNodeRequest {
+                inverted: Some(true),
+                ..Default::default()
+            })
+            .to_request();
+        assert_eq!(
+            app.call(req).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        let inverted = app_state
+            .document
+            .lock()
+            .scenery()
+            .with_node_attr(reference, opossum_core::core_optics::NodeAttr::inverted)
+            .unwrap();
+        assert!(!inverted);
+        assert_eq!(wiring(&app_state), forward);
+    }
+
+    /// The connections of the root of `app_state` as `(source port, target port)`, sorted.
+    fn wiring(app_state: &AppState) -> Vec<(String, String)> {
+        let mut wiring: Vec<_> = app_state
+            .document
+            .lock()
+            .scenery()
+            .connections()
+            .into_iter()
+            .map(|c| (c.src_port, c.target_port))
+            .collect();
+        wiring.sort();
+        wiring
+    }
+
+    /// Patching a connected node inverted, and renamed alongside, reports the moved connections and
+    /// the new flag, and jumps to the node's General panel; it is one undo step that jumps there as
+    /// well, and undo and redo restore either state.
+    #[actix_web::test]
+    async fn patching_a_connected_node_inverted_moves_its_connections_as_one_undo_step() {
+        let app_state = Data::new(AppState::default());
+        let node_id = {
+            let mut document = app_state.document.lock();
+            let scenery = document.scenery_mut();
+            let src = scenery.add_node(Dummy::default()).unwrap();
+            let node = scenery.add_node(Dummy::default()).unwrap();
+            let dst = scenery.add_node(Dummy::default()).unwrap();
+            scenery
+                .connect_nodes(src, "output_1", node, "input_1", millimeter!(10.0))
+                .unwrap();
+            scenery
+                .connect_nodes(node, "output_1", dst, "input_1", millimeter!(10.0))
+                .unwrap();
+            node
+        };
+        let forward = wiring(&app_state);
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(patch_node)
+                .service(apply_document_delta),
+        )
+        .await;
+        let name = |app_state: &AppState| {
+            app_state
+                .document
+                .lock()
+                .scenery()
+                .with_node_attr(node_id, |attr| attr.name().to_string())
+                .unwrap()
+        };
+        let forward_name = name(&app_state);
+
+        let req = test::TestRequest::patch()
+            .uri(&format!("/{node_id}"))
+            .set_json(UpdateNodeRequest {
+                name: Some("renamed".to_string()),
+                inverted: Some(true),
+                ..Default::default()
+            })
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let MutationResult {
+            data:
+                NodePatchResponse {
+                    changes,
+                    warnings,
+                    jump,
+                },
+            delta,
+        } = test::read_body_json(resp).await;
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let jump = jump.expect("an inversion must carry a jump target");
+        assert_eq!(jump.node, Some(node_id));
+        assert_eq!(jump.panel, Some(NodeEditorPanel::General));
+        let count = |f: fn(&DocumentChange) -> bool| changes.iter().filter(|c| f(c)).count();
+        assert_eq!(
+            count(|c| matches!(c, DocumentChange::EdgeRemoved { .. })),
+            2
+        );
+        assert_eq!(count(|c| matches!(c, DocumentChange::EdgeAdded { .. })), 2);
+        assert!(changes.iter().any(|c| matches!(
+            c,
+            DocumentChange::NodePatched { uuid, inverted: Some(true), .. } if *uuid == node_id
+        )));
+        let inverted = wiring(&app_state);
+        assert_ne!(inverted, forward);
+        let delta = delta.expect("an inversion must return an undo delta");
+
+        let body: ApplyDeltaResponse = test::read_body_json(
+            app.call(apply_delta_request(delta, DeltaDirection::Undo))
+                .await
+                .unwrap(),
+        )
+        .await;
+        let jump = body.jump.expect("an undo must carry a jump target");
+        assert_eq!(jump.node, Some(node_id));
+        assert_eq!(jump.panel, Some(NodeEditorPanel::General));
+        assert_eq!(wiring(&app_state), forward);
+        assert_eq!(name(&app_state), forward_name);
+
+        let resp = app
+            .call(apply_delta_request(
+                body.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(wiring(&app_state), inverted);
+        assert_eq!(name(&app_state), "renamed");
+        let is_inverted = app_state
+            .document
+            .lock()
+            .scenery()
+            .with_node_attr(node_id, opossum_core::core_optics::NodeAttr::inverted)
+            .unwrap();
+        assert!(is_inverted);
     }
 
     /// Regression test for the bug where `PATCH /api/nodes/{uuid}` always 400ed when `uuid` named the
@@ -962,7 +1330,8 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let root_delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let root_res: MutationResult<NodePatchResponse> = test::read_body_json(resp).await;
+        let root_delta = root_res.delta;
         assert_eq!(
             app_state.document.lock().scenery().node_attr().name(),
             "unsaved",
@@ -983,9 +1352,9 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let node_delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let node_res: MutationResult<NodePatchResponse> = test::read_body_json(resp).await;
         assert!(
-            node_delta.is_some(),
+            node_res.delta.is_some(),
             "a normal node rename must remain undoable"
         );
     }
@@ -1680,8 +2049,8 @@ mod test {
             .to_request();
         let resp = app.call(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let rename_delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
-        let rename_delta = rename_delta.expect("rename must return a delta");
+        let rename_res: MutationResult<NodePatchResponse> = test::read_body_json(resp).await;
+        let rename_delta = rename_res.delta.expect("rename must return a delta");
 
         let read_name = |id| {
             app_state

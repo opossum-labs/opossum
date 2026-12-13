@@ -13,12 +13,10 @@ use opossum_core::{prelude::*, types::api_types::ConnectInfo};
 
 /// Draw one connection with the field for its distance.
 ///
-/// The distance of a connection into a reference usually places nothing - the reference takes the
-/// placement of the node it refers to - so its field is offered only where `distance_places` says
-/// it does: into a reference the light reaches before that node, or with a source standing in
-/// front of it, and wherever that is not known yet.
+/// The field is offered only where `distance_offered` says the distance places something (see
+/// `EdgesComponent`); elsewhere it is hidden and read-only.
 #[component]
-pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_places: bool) -> Element {
+pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_offered: bool) -> Element {
     let edge = edge();
     let graph_state = use_context::<ReadStore<GraphState>>();
     let graph_store = graph_state.graph_store();
@@ -56,7 +54,6 @@ pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_places: bool) -> Ele
         f64::midpoint(start_position().x, end_position().x) - EDGE_DISTANCE_FIELD_WIDTH / 2.0,
         f64::midpoint(start_position().y, end_position().y) - EDGE_DISTANCE_FIELD_HEIGHT / 2.0,
     );
-    let distance_offered = !edge.targets_reference() || distance_places;
 
     // Construct persistent, deterministic test IDs for path and input field separately
     let edge_test_id = format!("edge-{}", edge.edge_index());

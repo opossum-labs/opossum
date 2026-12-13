@@ -5,9 +5,10 @@ use opossum_core::{
     types::api_types::{
         AddPortMappingRequest, ConnectInfo, ConvertToGroupRequest, ConvertToGroupResponse,
         CutNodesResponse, DeleteNodeResponse, EncodedDocumentDelta, MoveNodesRequest,
-        MoveNodesResponse, MutationResult, NewNode, NewRefNode, NodeInfo, NodePortsResponse,
-        NodePropertiesResponse, PasteNodesResponse, PortMappingsResponse, PortNamesResponse,
-        PositioningRequest, RemovePortMapResponse, UpdateConnectionRequest, UpdateNodeRequest,
+        MoveNodesResponse, MutationResult, NewNode, NewRefNode, NodeInfo, NodePatchResponse,
+        NodePortsResponse, NodePropertiesResponse, PasteNodesResponse, PortMappingsResponse,
+        PortNamesResponse, PositioningRequest, RemovePortMapResponse, UpdateConnectionRequest,
+        UpdateNodeRequest,
     },
 };
 use std::collections::{HashMap, HashSet};
@@ -247,11 +248,12 @@ pub async fn update_node_name(
         ..Default::default()
     };
     HTTP_API_CLIENT()
-        .patch_receive_json::<UpdateNodeRequest, Option<EncodedDocumentDelta>>(
+        .patch_receive_json::<UpdateNodeRequest, MutationResult<NodePatchResponse>>(
             &format!("/api/nodes/{node_id}"),
             update_request,
         )
         .await
+        .map(|r| r.delta)
 }
 
 pub async fn get_node_references(node_id: Uuid) -> Result<HashMap<Uuid, Vec<Uuid>>, String> {
@@ -273,11 +275,12 @@ pub async fn update_node_alignment(
         ..Default::default()
     };
     HTTP_API_CLIENT()
-        .patch_receive_json::<UpdateNodeRequest, Option<EncodedDocumentDelta>>(
+        .patch_receive_json::<UpdateNodeRequest, MutationResult<NodePatchResponse>>(
             &format!("/api/nodes/{node_id}"),
             update_node_request,
         )
         .await
+        .map(|r| r.delta)
 }
 
 /// Get the hierarchy of the group with the given `group_id`.
@@ -359,9 +362,11 @@ pub async fn update_node_property(
 /// Updates the isometry (position and orientation) of a node.
 ///
 /// # Parameters
-/// - `client`: An instance of [`crate::HTTPClient`] used to send the request.
 /// - `node_id`: The unique identifier of the node whose isometry is to be updated.
-/// - `iso`: The new [`Isometry`] data to apply to the node.
+/// - `positioning`: The new positioning of the node.
+/// - `anchor_inverted`: The anchor an absolute position is stated at, as a positioning run gave
+///   it (see [`NodePlacement`](opossum_core::types::api_types::NodePlacement)); `None` keeps the
+///   node's anchor.
 ///
 /// # Returns
 /// A [`Result`] containing:
@@ -376,6 +381,7 @@ pub async fn update_node_property(
 pub async fn update_node_isometry(
     node_id: Uuid,
     positioning: NodePositioning,
+    anchor_inverted: Option<bool>,
 ) -> Result<Option<EncodedDocumentDelta>, String> {
     let positioning_req = match positioning {
         NodePositioning::Absolute(pos) => PositioningRequest::Absolute(pos),
@@ -383,43 +389,42 @@ pub async fn update_node_isometry(
     };
     let update_node_request = UpdateNodeRequest {
         positioning: Some(positioning_req),
+        anchor_inverted,
         ..Default::default()
     };
     HTTP_API_CLIENT()
-        .patch_receive_json::<UpdateNodeRequest, Option<EncodedDocumentDelta>>(
+        .patch_receive_json::<UpdateNodeRequest, MutationResult<NodePatchResponse>>(
             &format!("/api/nodes/{node_id}"),
             update_node_request,
         )
         .await
+        .map(|r| r.delta)
 }
 
-/// Update the inversion state of a node.
+/// Inverts a node, or sets it back; the backend moves its connections along.
 ///
 /// # Parameters
-/// - `client`: An instance of [`crate::HTTPClient`] used to send the request.
-/// - `node_id`: The unique identifier of the node whose inversion state is to be updated.
-/// - `inverted`: A boolean indicating whether the node should be inverted or not.
+/// - `node_id`: The unique identifier of the node to invert.
+/// - `inverted`: Whether the node should be inverted.
 ///
 /// # Returns
-/// A [`Result`] containing:
-/// - `Ok(String)`: The server's response if the update is successful.
-/// - `Err(String)`: An error message returned from the server or the HTTP client.
+/// The changes to mirror onto the canvas - the moved connections and the new flag - and the
+/// warnings to show, as the connections inverting cut, plus the optional undo delta.
 ///
 /// # Errors
-/// This function returns an error if:
-/// - The HTTP request fails to reach the server (e.g., network issues).
-/// - The server responds with an error status code (e.g., 4xx or 5xx).
-/// - Serialization of the boolean payload fails before sending.
+/// This function returns an error if the request fails or the backend rejects the inversion,
+/// for example for a group, for a node with several ports and a mapped port, or for a reference
+/// that would have to place a group backwards.
 pub async fn update_node_inversion(
     node_id: Uuid,
     inverted: bool,
-) -> Result<Option<EncodedDocumentDelta>, String> {
+) -> Result<MutationResult<NodePatchResponse>, String> {
     let update_node_request = UpdateNodeRequest {
         inverted: Some(inverted),
         ..Default::default()
     };
     HTTP_API_CLIENT()
-        .patch_receive_json::<UpdateNodeRequest, Option<EncodedDocumentDelta>>(
+        .patch_receive_json::<UpdateNodeRequest, MutationResult<NodePatchResponse>>(
             &format!("/api/nodes/{node_id}"),
             update_node_request,
         )

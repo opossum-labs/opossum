@@ -483,7 +483,7 @@ pub trait Splitter: OpticNode {
     ///
     /// This function returns an error if the node does not have exactly two such ports.
     fn port_pair(&self, port_type: PortType) -> OpmResult<(String, String)> {
-        let physical = if self.inverted() {
+        let physical = if self.passes_inverted() {
             port_type.opposite()
         } else {
             port_type

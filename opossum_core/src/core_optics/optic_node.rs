@@ -193,10 +193,11 @@ pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
 
     /// Return the effective (input & output) ports of this [`OpticNode`].
     ///
-    /// Accounts for node inversion if the node is configured in reverse orientation.
+    /// Inputs and outputs are swapped while the light passes the node from its outputs to its
+    /// inputs (see [`NodeAttr::passes_inverted`](crate::core_optics::NodeAttr::passes_inverted)).
     fn ports(&self) -> OpticPorts {
         let mut ports = self.node_attr().raw_ports().clone();
-        if self.node_attr().inverted() {
+        if self.node_attr().passes_inverted() {
             ports.set_inverted(true);
         }
         ports
@@ -222,6 +223,15 @@ pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
     fn set_inverted(&mut self, inverted: bool) -> OpmResult<()> {
         self.node_attr_mut().set_inverted(inverted);
         Ok(())
+    }
+
+    /// Turns the direction of the pass running now through this [`OpticNode`], leaving its
+    /// orientation as it is; a second call restores the pass.
+    ///
+    /// References and inverted groups need it: they pass a component the other way without
+    /// turning the component itself (see `OpticGraph::evaluate_node_or_reference`).
+    fn reverse_pass(&mut self) {
+        self.node_attr_mut().reverse_pass();
     }
 
     /// Return [`NodeReportResult`] of the current state of this [`OpticNode`].
@@ -371,7 +381,7 @@ mod tests {
         let local_trans = millimeter!(4.0, 5.0, 6.0);
         node.set_alignment(local_trans, degree!(0.0, 0.0, 0.0))?;
         let iso = node
-            .effective_node_iso()
+            .effective_node_iso()?
             .ok_or_else(|| OpossumError::OpmDocument("Error getting effective iso".to_string()))?;
         assert_abs_diff_eq!(
             iso.translation().x.value,

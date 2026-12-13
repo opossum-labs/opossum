@@ -6,10 +6,7 @@ use super::{
     parameters::{AxisScaling, LegendMode, PlotParameters},
     renderer::PlotType,
 };
-use crate::{
-    ReporterError, ReporterResult,
-    plotting::{BoundsMargin, PlotBounds},
-};
+use crate::{ReporterError, ReporterResult};
 use plotly::{
     Bar, Layout, Plot as PlotlyChart, Scatter,
     color::Rgba,
@@ -35,12 +32,6 @@ pub fn render_plotly_html_snippet(
 ) -> ReporterResult<String> {
     let params = plt_type.get_plot_params();
 
-    // Compute pure data bounds without square-pixel padding distortion
-    let mut data_bounds = PlotBounds::default();
-    for series in plt_series_vec {
-        data_bounds.join(&series.define_data_based_axes_bounds(BoundsMargin::Exact));
-    }
-
     let mut chart = PlotlyChart::new();
     let mut custom_bar_widths: Vec<Vec<f64>> = Vec::new();
 
@@ -58,7 +49,7 @@ pub fn render_plotly_html_snippet(
         }
     }
 
-    let layout = build_plotly_layout(params, &data_bounds);
+    let layout = build_plotly_layout(params);
     chart.set_layout(layout);
 
     let mut chart_val = serde_json::to_value(&chart)
@@ -100,7 +91,15 @@ pub fn render_plotly_html_snippet(
     Ok(html)
 }
 
-fn build_plotly_layout(params: &PlotParameters, data_bounds: &PlotBounds) -> Layout {
+/// Builds the Plotly layout of a plot: axis titles, explicit limits if set, and equal axis
+/// scaling if the plot parameters ask for it, so that the HTML report shows what they describe.
+///
+/// # Arguments
+/// * `params` - the parameters of the plot.
+///
+/// # Returns
+/// The layout; with [`AxisScaling::Equal`] the y axis is anchored to the x axis at a ratio of 1.
+fn build_plotly_layout(params: &PlotParameters) -> Layout {
     let mut x_axis = Axis::new()
         .title(params.get_x_label())
         .zero_line(true)
@@ -124,21 +123,7 @@ fn build_plotly_layout(params: &PlotParameters, data_bounds: &PlotBounds) -> Lay
         y_axis = y_axis.auto_range(true);
     }
 
-    // Use 1:1 scaling only when x and y extents are reasonably close (within ~3x);
-    // for elongated beam paths, fall back to independent autoscale so the rays fill the plot.
-    let enforce_equal_scale = match (
-        params.get_axis_scaling(),
-        data_bounds.get_x_range(),
-        data_bounds.get_y_range(),
-    ) {
-        (AxisScaling::Equal, Some(x_range), Some(y_range)) if x_range > 0.0 && y_range > 0.0 => {
-            (y_range / x_range).log10().abs() <= 0.5
-        }
-        (AxisScaling::Equal, _, _) => true,
-        (AxisScaling::Independent, _, _) => false,
-    };
-
-    if enforce_equal_scale {
+    if params.get_axis_scaling() == AxisScaling::Equal {
         y_axis = y_axis.scale_anchor("x").scale_ratio(1.0);
     }
 
@@ -293,5 +278,36 @@ fn add_multiline_2d_traces(chart: &mut PlotlyChart, series_vec: &[PlotSeries]) {
             }
             chart.add_trace(trace);
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::plotting::PlotArgs;
+    use nalgebra::MatrixXx2;
+
+    /// Renders a line 1000 times longer than high with the given axis scaling.
+    fn render_elongated_line(axis_scaling: AxisScaling) -> ReporterResult<String> {
+        let mut params = PlotParameters::default();
+        params.set(&PlotArgs::AxisEqual(axis_scaling))?;
+        let line = PlotData::new_dim2(MatrixXx2::from_row_slice(&[0.0, 0.0, 1000.0, 1.0]))?;
+        let series = PlotSeries::new(&line, RGBAColor(0, 0, 0, 1.0), None);
+        render_plotly_html_snippet(&PlotType::Line2D(params), &[series], "test")
+    }
+
+    #[test]
+    fn equal_axes_are_enforced_even_for_elongated_data() -> ReporterResult<()> {
+        let html = render_elongated_line(AxisScaling::Equal)?;
+        assert!(html.contains(r#""scaleanchor":"x""#));
+        assert!(html.contains(r#""scaleratio":1.0"#));
+        Ok(())
+    }
+
+    #[test]
+    fn independent_axes_are_not_anchored() -> ReporterResult<()> {
+        let html = render_elongated_line(AxisScaling::Independent)?;
+        assert!(!html.contains("scaleanchor"));
+        Ok(())
     }
 }

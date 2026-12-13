@@ -7,6 +7,27 @@ thread_local! {
     pub (crate) static SENDER: RefCell<Option<mpsc::Sender<String>>> = const {RefCell::new(None)};
 }
 
+// The warnings logged on this thread while `capture_warnings` runs.
+thread_local! {
+    static WARNINGS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` and collects the warnings and errors logged on this thread meanwhile, so that a
+/// request can hand them to the GUI, which sees only what a response carries. A capture inside
+/// another keeps its warnings to itself.
+///
+/// # Returns
+///
+/// What `f` returned, and the messages of the warnings and errors, in the order they were logged.
+pub fn capture_warnings<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    let outer = WARNINGS.with(|cell| cell.replace(Some(Vec::new())));
+    let value = f();
+    let warnings = WARNINGS
+        .with(|cell| cell.replace(outer))
+        .unwrap_or_default();
+    (value, warnings)
+}
+
 // Our custom logger struct.
 pub struct SseLogger;
 
@@ -19,6 +40,13 @@ impl Log for SseLogger {
 
     fn log(&self, record: &Record<'_>) {
         if self.enabled(record.metadata()) {
+            if record.level() <= Level::Warn {
+                WARNINGS.with(|cell| {
+                    if let Some(warnings) = cell.borrow_mut().as_mut() {
+                        warnings.push(record.args().to_string());
+                    }
+                });
+            }
             let log_type = record.level().as_str();
             let log_message = format!("{}##{}", log_type, record.args());
 
@@ -63,6 +91,24 @@ mod tests {
     use super::*;
     use log::{Level, Metadata, Record};
     use tokio::sync::mpsc;
+
+    /// A capture collects the warnings and errors logged meanwhile, not the infos; a capture inside
+    /// it keeps its own, and nothing is collected after it.
+    #[test]
+    fn capture_warnings_collects_what_is_logged_meanwhile() {
+        init_logger();
+        let (inner, outer) = capture_warnings(|| {
+            log::info!("info");
+            log::warn!("outer warning");
+            let ((), inner) = capture_warnings(|| log::error!("inner error"));
+            log::warn!("second outer warning");
+            inner
+        });
+        assert_eq!(outer, vec!["outer warning", "second outer warning"]);
+        assert_eq!(inner, vec!["inner error"]);
+        log::warn!("not captured");
+        assert!(WARNINGS.with(|cell| cell.borrow().is_none()));
+    }
 
     #[test]
     fn test_init_logger_idempotent() {

@@ -30,9 +30,9 @@ fn node_info(node: &OpticRef) -> NodeInfo {
 pub const fn panel_for_update(new: &UpdateNodeRequest) -> Option<NodeEditorPanel> {
     if new.alignment.is_some() {
         Some(NodeEditorPanel::Alignment)
-    } else if new.positioning.is_some() {
+    } else if new.positioning.is_some() || new.anchor_inverted.is_some() {
         Some(NodeEditorPanel::Positioning)
-    } else if new.name.is_some() || new.inverted.is_some() {
+    } else if new.name.is_some() {
         Some(NodeEditorPanel::General)
     } else {
         None
@@ -63,7 +63,7 @@ pub fn describe_delta(
                 graph_id: *parent_group_id,
                 uuid: *uuid,
                 name: target.name.clone(),
-                inverted: target.inverted,
+                inverted: None,
                 gui_position: target.gui_position,
             }]
         }
@@ -372,6 +372,18 @@ fn describe_graph_delta(
                 graph_id: *group_id,
             }]
         }
+        GraphDelta::NodeInverted {
+            group_id,
+            node_id,
+            inverted,
+            ..
+        } => vec![DocumentChange::NodePatched {
+            graph_id: *group_id,
+            uuid: *node_id,
+            name: None,
+            inverted: Some(*inverted != is_undo),
+            gui_position: None,
+        }],
         GraphDelta::PortMapped(mapping) | GraphDelta::PortUnmapped(mapping) => {
             refresh_changes(graphs_showing_ports_of(document, mapping.group_id))
         }
@@ -501,14 +513,25 @@ fn jump_target_for_graph_delta(
         | GraphDelta::PortUnmapped(RemovedPortMapping { group_id, .. }) => {
             Some(JumpTarget::new_from_graph_id(*group_id))
         }
+        GraphDelta::NodeInverted {
+            group_id, node_id, ..
+        } => Some(JumpTarget {
+            graph_id: *group_id,
+            node: Some(*node_id),
+            panel: Some(NodeEditorPanel::General),
+            source_port: None,
+        }),
         GraphDelta::Composite(deltas) => deltas
             .iter()
-            .rev()
-            .find_map(|d| match d {
-                GraphDelta::PortMapped(m) | GraphDelta::PortUnmapped(m) => {
-                    Some(JumpTarget::new_from_graph_id(m.group_id))
-                }
-                _ => None,
+            .find(|d| matches!(d, GraphDelta::NodeInverted { .. }))
+            .and_then(|d| jump_target_for_graph_delta(d, is_undo, root_id))
+            .or_else(|| {
+                deltas.iter().rev().find_map(|d| match d {
+                    GraphDelta::PortMapped(m) | GraphDelta::PortUnmapped(m) => {
+                        Some(JumpTarget::new_from_graph_id(m.group_id))
+                    }
+                    _ => None,
+                })
             })
             .or_else(|| {
                 deltas

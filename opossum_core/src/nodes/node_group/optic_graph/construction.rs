@@ -599,90 +599,19 @@ impl OpticGraph {
         }
     }
 
-    /// Update the connections of a single inverted node.
+    /// Inverts the [`OpticGraph`]: reverses its connections and the pass through each of its
+    /// nodes, leaving their orientation as it is; a second call restores the graph.
     ///
-    /// # Errors
-    ///
-    /// This function will return an error if the node with the given [`Uuid`] does not exist.
-    pub fn update_connections_of_single_inverted_node(&mut self, node_id: Uuid) -> OpmResult<()> {
-        let node_index = self.node_idx_by_uuid(node_id).ok_or_else(|| {
-            OpossumError::OpticScenery("node with given index does not exist".into())
-        })?;
-        let outgoing_edges: Vec<(EdgeIndex, NodeIndex, NodeIndex, LightFlow)> = self
-            .g
-            .edges_directed(node_index, Direction::Outgoing)
-            .map(|e| (e.id(), e.target(), e.source(), e.weight().clone()))
-            .collect();
-        let incoming_edges: Vec<(EdgeIndex, NodeIndex, NodeIndex, LightFlow)> = self
-            .g
-            .edges_directed(node_index, Direction::Incoming)
-            .map(|e| (e.id(), e.target(), e.source(), e.weight().clone()))
-            .collect();
-
-        self.delete_edges_of_node(node_index);
-
-        if !self.input_port_map.contains_node(node_id)
-            && !self.output_port_map.contains_node(node_id)
-        {
-            if let Some(changed_node) = self.g.node_weight(node_index).cloned() {
-                let ports = changed_node.ports();
-                let input_ports = ports.ports(&PortType::Input).clone();
-                let output_ports = ports.ports(&PortType::Output).clone();
-                if output_ports.len() == 1 && input_ports.len() == 1 {
-                    if let Some(outgoing_edge) = outgoing_edges.first()
-                        && outgoing_edges.len() == 1
-                        && let (Some(output_port), Some(target_node)) =
-                            (output_ports.first(), self.g.node_weight(outgoing_edge.1))
-                    {
-                        self.connect_nodes(
-                            node_id,
-                            output_port,
-                            target_node.uuid(),
-                            outgoing_edge.3.target_port(),
-                            *outgoing_edge.3.distance(),
-                        )?;
-                    }
-                    if let Some(incoming_edge) = incoming_edges.first()
-                        && incoming_edges.len() == 1
-                        && let (Some(input_port), Some(src_node)) =
-                            (input_ports.first(), self.g.node_weight(incoming_edge.2))
-                    {
-                        self.connect_nodes(
-                            src_node.uuid(),
-                            incoming_edge.3.src_port(),
-                            node_id,
-                            input_port,
-                            *incoming_edge.3.distance(),
-                        )?;
-                    }
-                }
-            }
-        } else {
-            self.input_port_map.remove_all_from_uuid(node_id);
-            self.output_port_map.remove_all_from_uuid(node_id);
-        }
-        Ok(())
-    }
-
-    /// Inverts the [`OpticGraph`].
-    ///
-    /// # Errors
-    ///
-    /// This function will return an error if trying to invert a graph containing a non-invertible node.
-    pub fn invert_graph(&mut self) -> OpmResult<()> {
+    /// An inverted group is walked this way, as the light passes it from its outputs to its
+    /// inputs.
+    pub fn invert_graph(&mut self) {
         for node in self.g.node_weights_mut() {
-            let node_to_be_inverted = !node.inverted();
-            node.set_inverted(node_to_be_inverted).map_err(|_| {
-                OpossumError::OpticGroup(
-                    "group cannot be inverted because it contains a non-invertable node".into(),
-                )
-            })?;
+            node.reverse_pass();
         }
         for edge in self.g.edge_weights_mut() {
             edge.inverse();
         }
         self.g.reverse();
-        Ok(())
     }
 
     fn external_nodes(&self, port_type: PortType) -> Vec<NodeIndex> {

@@ -8,6 +8,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 mod analysis_energy;
 mod analysis_ghostfocus;
 mod analysis_raytrace;
+mod inversion;
 pub mod optic_graph;
 pub mod port_map;
 mod positioning_stop;
@@ -20,7 +21,8 @@ use crate::{
     },
     core_optics::{
         NodeAttr, NodeAttrExt, OpticNode, OpticPorts, OpticRef, PortType, SurfacePorts,
-        node_attr::HasNodeAttr, optic_ref::DeserializedNode,
+        node_attr::{HasNodeAttr, Placement},
+        optic_ref::DeserializedNode,
     },
     error::{OpmResult, OpossumError},
     geometry::Geometry,
@@ -39,7 +41,6 @@ use crate::{
         report_note::{ReportLevel, ReportNote},
     },
     types::api_types::{NodeMark, PositioningMark},
-    utils::geom_transformation::Isometry,
 };
 pub use optic_graph::{ConnectionInfo, OpticGraph};
 pub use positioning_stop::PositioningStop;
@@ -628,7 +629,9 @@ impl NodeGroup {
     /// Connect two optical nodes within this [`NodeGroup`].
     ///
     /// # Errors
-    /// Returns an error if ports are already connected, mapped, or form a cycle.
+    /// Returns an error if either port is already connected or mapped to the group, or if the
+    /// connection would form a cycle. A mapped port blocks only itself, not the other ports of
+    /// its node.
     pub fn connect_nodes(
         &mut self,
         src_id: Uuid,
@@ -637,22 +640,22 @@ impl NodeGroup {
         target_port: &str,
         distance: Length,
     ) -> OpmResult<GraphDelta> {
-        if !self
+        if self
             .graph()
             .port_map(&PortType::Input)
-            .assigned_ports_for_node(target_id)
-            .is_empty()
+            .external_port_name(target_id, target_port)
+            .is_some()
         {
             return Err(OpossumError::OpticPort(format!(
                 "Cannot connect node, as port '{target_port}' of node {} is already mapped!",
                 target_id.as_simple()
             )));
         }
-        if !self
+        if self
             .graph()
             .port_map(&PortType::Output)
-            .assigned_ports_for_node(src_id)
-            .is_empty()
+            .external_port_name(src_id, src_port)
+            .is_some()
         {
             return Err(OpossumError::OpticPort(format!(
                 "Cannot connect node, as port '{src_port}' of node {} is already mapped!",
@@ -996,21 +999,18 @@ impl NodeGroup {
     }
 
     /// Returns where each node of this group and of the groups nested in it is placed: its
-    /// placement without its alignment - what an absolute position of the node states - or `None`
-    /// if it is not placed. A positioning run hands them out (see
+    /// placement without its alignment, with its anchor - what an absolute position of the node
+    /// states - or `None` if it is not placed. A positioning run hands them out (see
     /// [`PositioningRun::placements`](crate::opm_document::PositioningRun::placements)).
     ///
     /// # Returns
     ///
     /// One entry per node, in node-index order, the nodes of a nested group right after it.
     #[must_use]
-    pub fn placements(&self) -> Vec<(Uuid, Option<Isometry>)> {
+    pub fn placements(&self) -> Vec<(Uuid, Option<Placement>)> {
         let mut result = Vec::new();
         for node_ref in self.nodes() {
-            result.push((
-                node_ref.uuid(),
-                node_ref.positioning().effective_position().copied(),
-            ));
+            result.push((node_ref.uuid(), node_ref.node_attr().placement()));
             if let Some(group) = node_ref.as_any().downcast_ref::<Self>() {
                 result.extend(group.placements());
             }
@@ -1204,6 +1204,12 @@ impl OpticNode for NodeGroup {
         self.graph.set_is_inverted(inverted);
         self.node_attr_mut().set_inverted(inverted);
         Ok(())
+    }
+
+    /// A group passed the other way walks its graph the other way too.
+    fn reverse_pass(&mut self) {
+        self.node_attr_mut().reverse_pass();
+        self.graph.set_is_inverted(self.node_attr.passes_inverted());
     }
 
     /// A group follows the ray tubes if one of its nodes does.
@@ -1911,7 +1917,10 @@ mod test {
 #[cfg(test)]
 mod group_port_mapping_tests {
     use super::*;
-    use crate::{meter, nodes::Dummy};
+    use crate::{
+        meter,
+        nodes::{BeamSplitter, Dummy},
+    };
 
     #[test]
     fn connecting_already_mapped_port() -> OpmResult<()> {
@@ -1919,8 +1928,28 @@ mod group_port_mapping_tests {
         let n1 = group.add_node(Dummy::new("n1"))?;
         group.map_input_port(n1, "input_1", "in")?;
         let n2 = group.add_node(Dummy::default())?;
-        let result = group.connect_nodes(n2, "output_1", n1, "input_1", meter!(0.));
-        assert!(result.is_err());
+        let error = group
+            .connect_nodes(n2, "output_1", n1, "input_1", meter!(0.))
+            .unwrap_err();
+        assert!(error.to_string().contains("'input_1'"), "{error}");
+        Ok(())
+    }
+
+    /// A mapped port blocks only itself: the other ports of the node stay free to connect, on the
+    /// input side and on the output side.
+    #[test]
+    fn connecting_a_free_port_of_a_node_with_a_mapped_port() -> OpmResult<()> {
+        let mut group = NodeGroup::new("g");
+        let splitter = group.add_node(BeamSplitter::default())?;
+        let before = group.add_node(Dummy::default())?;
+        let after = group.add_node(Dummy::default())?;
+        group.map_input_port(splitter, "input_1", "in")?;
+        group.map_output_port(splitter, "out2_trans2_refl1", "out")?;
+        group.connect_nodes(before, "output_1", splitter, "input_2", meter!(0.1))?;
+        group.connect_nodes(splitter, "out1_trans1_refl2", after, "input_1", meter!(0.1))?;
+        assert_eq!(group.connections().len(), 2);
+        assert_eq!(group.graph().port_map(&PortType::Input).len(), 1);
+        assert_eq!(group.graph().port_map(&PortType::Output).len(), 1);
         Ok(())
     }
 }

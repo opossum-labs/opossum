@@ -1,12 +1,11 @@
 //! The result of a positioning run on a copy of a model.
 
 use crate::{
-    core_optics::node_attr::HasNodeAttr,
-    error::OpmResult,
+    core_optics::node_attr::{HasNodeAttr, Placement},
+    error::{OpmResult, OpossumError},
     light::Rays,
     nodes::{ConnectionInfo, NodeGroup, PositioningStop},
     types::api_types::NodeMark,
-    utils::geom_transformation::Isometry,
 };
 use uuid::Uuid;
 
@@ -93,8 +92,26 @@ impl PositioningRun {
     /// A run that stopped part way gives the placements it made before it stopped. A node switched
     /// to an absolute position in the editor starts from its placement.
     #[must_use]
-    pub fn placements(&self) -> Vec<(Uuid, Option<Isometry>)> {
+    pub fn placements(&self) -> Vec<(Uuid, Option<Placement>)> {
         self.scenery.placements()
+    }
+
+    /// Returns why the model describes a setup the positioning cannot place (see
+    /// [`OpossumError::Unplaceable`]), whether the run stopped there or, the failing node ending a
+    /// strand, went on past it. An editor operation leading to such a model is rejected.
+    ///
+    /// # Returns
+    ///
+    /// The first such error, or `None` if the run met none.
+    #[must_use]
+    pub fn unplaceable_reason(&self) -> Option<OpossumError> {
+        self.outcome
+            .as_ref()
+            .err()
+            .into_iter()
+            .chain(self.stops.iter().map(PositioningStop::reason))
+            .find(|reason| matches!(reason, OpossumError::Unplaceable(_)))
+            .cloned()
     }
 
     /// Returns what the run left wrong: the nodes it lost the optical axis at (see

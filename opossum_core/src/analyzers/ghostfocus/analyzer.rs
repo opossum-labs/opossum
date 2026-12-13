@@ -844,7 +844,7 @@ mod test_ghost_analysis_nested_groups_inversion {
             {
                 return false;
             }
-            if opt_ref.inverted() {
+            if opt_ref.passes_inverted() {
                 return false;
             }
         }

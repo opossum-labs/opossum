@@ -226,13 +226,14 @@ impl AnalysisRayTrace for BoredMirror {
     ) -> OpmResult<LightResult> {
         self.split_axis(incoming_data, config)
     }
-    /// Return the local frame the optical axis enters the given input port from (see
-    /// [`AnalysisRayTrace::axis_entrance_frame`]).
+    /// Return the frame, relative to the mirror's position, the optical axis enters the given
+    /// input port from (see [`AnalysisRayTrace::axis_entrance_frame`]).
     ///
-    /// At the front face the axis enters as at every node, along +z through the origin. At the
-    /// rear face light only passes the bore, so the axis enters from behind along the axis of the
-    /// bore, through its center on the rear face, towards its center on the front face. The
-    /// alignment of the node turns and shifts that frame with the mirror.
+    /// At the front face the axis enters as at every node (see
+    /// [`OpticNodeExt::axis_entrance_frame_through`]). At the rear face light only passes the
+    /// bore, so the axis enters from behind along the axis of the bore, through its center on the
+    /// rear face, towards its center on the front face. The alignment of the node turns and
+    /// shifts that frame with the mirror.
     ///
     /// # Errors
     ///
@@ -241,7 +242,7 @@ impl AnalysisRayTrace for BoredMirror {
     fn axis_entrance_frame(&self, port_name: &str) -> OpmResult<Isometry> {
         let face = self.face_of_port(port_name)?;
         if face != Extruded::REAR {
-            return Ok(Isometry::identity());
+            return self.axis_entrance_frame_through(face);
         }
         let no_bore = || {
             OpossumError::Analysis(format!(
@@ -258,7 +259,10 @@ impl AnalysisRayTrace for BoredMirror {
         let (entry, exit) = (center_on(Extruded::REAR)?, center_on(Extruded::FRONT)?);
         let through = (exit - entry).map(|length| length.value);
         let alignment = (*self.node_attr.alignment()).unwrap_or_else(Isometry::identity);
-        Ok(alignment.append(&Isometry::new_from_view(entry, through, Vector3::y())))
+        let anchor = self.anchor_frame()?;
+        Ok(alignment
+            .append(&Isometry::new_from_transform(anchor.get_inv_transform()))
+            .append(&Isometry::new_from_view(entry, through, Vector3::y())))
     }
 }
 impl AnalysisGhostFocus for BoredMirror {
@@ -652,8 +656,13 @@ mod test {
     /// from behind along the axis of the bore, through the center of the bore on the rear face.
     /// On [`a_scraper_along_the_beam`] that center lies at (−1, 0, 6) mm of the mirror's own frame,
     /// which the turn carries to (3.536, 0, 4.950) mm, and the axis enters along −z. `mirror`
-    /// keeps the axis of every node. Inverted, the port on the rear face, `behind`, enters the same
-    /// way and the one on the front face, `in_front`, like `mirror`.
+    /// keeps the axis of every node.
+    ///
+    /// Inverted, the mirror stands at its anchor, the vertex of its rear face turned around. The
+    /// port on the rear face, `behind`, enters along the bore too, so the same axis places the
+    /// inverted mirror where it places the forward one through `through_bore`. The port on the
+    /// front face, `in_front`, enters at the front vertex, 6 mm from the anchor, heading back
+    /// towards it.
     #[test]
     fn the_bore_input_enters_along_the_bore_from_behind() -> OpmResult<()> {
         let mut mirror = a_scraper_along_the_beam()?;
@@ -672,13 +681,53 @@ mod test {
             );
         }
         assert_eq!(mirror.axis_entrance_frame("mirror")?, Isometry::identity());
+        let forward = placed_by_the_axis_into(&mut mirror, "through_bore")?;
         mirror.set_inverted(true)?;
-        assert_eq!(mirror.axis_entrance_frame("behind")?, through_the_bore);
-        assert_eq!(
-            mirror.axis_entrance_frame("in_front")?,
-            Isometry::identity()
+        let inverted = placed_by_the_axis_into(&mut mirror, "behind")?;
+        assert_abs_diff_eq!(
+            inverted.translation_vec().map(|length| length.value),
+            forward.translation_vec().map(|length| length.value),
+            epsilon = 1e-15
+        );
+        for axis in [Vector3::x(), Vector3::z()] {
+            assert_abs_diff_eq!(
+                inverted.transform_vector_f64(&axis),
+                forward.transform_vector_f64(&axis),
+                epsilon = 1e-12
+            );
+        }
+        let in_front = mirror.axis_entrance_frame("in_front")?;
+        let entry = in_front.translation();
+        assert_abs_diff_eq!(
+            Vector3::new(entry.x.value, entry.y.value, entry.z.value),
+            millimeters(0.0, 0.0, 6.0),
+            epsilon = 1e-15
+        );
+        assert_abs_diff_eq!(
+            in_front.transform_vector_f64(&Vector3::z()),
+            -Vector3::z(),
+            epsilon = 1e-12
         );
         Ok(())
+    }
+    /// Place `mirror` where an optical axis running along z through the origin, entering its
+    /// port `port`, places it.
+    ///
+    /// # Returns
+    ///
+    /// The frame the geometry of the mirror is placed by.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the axis cannot enter the port or the mirror cannot be placed.
+    fn placed_by_the_axis_into(mirror: &mut BoredMirror, port: &str) -> OpmResult<Isometry> {
+        let entrance = mirror.axis_entrance_frame(port)?;
+        mirror.set_positioning(NodePositioning::Absolute(Isometry::new_from_transform(
+            entrance.get_inv_transform(),
+        )))?;
+        mirror
+            .effective_node_iso()?
+            .ok_or_else(|| OpossumError::Other("the mirror was not placed".into()))
     }
     /// A mirror shifted by its alignment takes the entrance of its bore along: the axis still
     /// enters through the center of the bore, 2 mm further along y.
