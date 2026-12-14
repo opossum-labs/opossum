@@ -1,0 +1,293 @@
+//! Interactive browser playground for `dioxus_uom_input` components.
+//!
+//! Run in browser:
+//! `dx serve --example demo --platform web --features web`
+//!
+//! Or as native desktop window:
+//! `dx serve --example demo --platform desktop --features desktop`
+
+use dioxus::prelude::*;
+use dioxus_uom_input::{QuantityDisplay, QuantityInput, UnitDisplayMode};
+use uom::si::angle::radian;
+use uom::si::energy::millijoule;
+use uom::si::f64::{Angle, Energy, Length, RadiantExposure};
+use uom::si::length::{meter, millimeter, nanometer};
+use uom::si::radiant_exposure::joule_per_square_centimeter;
+
+const DEMO_CSS: &str = r#"
+body {
+    font-family: system-ui, -apple-system, sans-serif;
+    max-width: 820px;
+    margin: 2rem auto;
+    padding: 0 1rem;
+    color: #1f2937;
+    background: #f9fafb;
+}
+h1 {
+    font-size: 1.5rem;
+    margin-bottom: 0.5rem;
+}
+.toolbar {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    margin-bottom: 1.5rem;
+    padding: 0.75rem 1rem;
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+}
+.grid {
+    display: grid;
+    grid-template-columns: 220px 220px 1fr;
+    gap: 0.75rem 1rem;
+    align-items: center;
+    background: #ffffff;
+    padding: 1.25rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+}
+.header {
+    font-weight: 600;
+    font-size: 0.85rem;
+    color: #6b7280;
+    text-transform: uppercase;
+}
+.uom-input {
+    padding: 0.45rem 0.65rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    font-size: 0.95rem;
+    width: 100%;
+    box-sizing: border-box;
+    text-align: right;
+    transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
+}
+.uom-input:focus {
+    outline: none;
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+.uom-input--invalid,
+.uom-input--invalid:focus {
+    border-color: #dc2626 !important;
+    background-color: #fef2f2;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.2);
+}
+.uom-input--readonly {
+    background-color: #f1f5f9;
+    color: #64748b;
+    cursor: not-allowed;
+}
+.uom-display {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.9rem;
+    color: #334155;
+    background: #f8fafc;
+    padding: 0.25rem 0.5rem;
+    border-radius: 4px;
+    border: 1px solid #e2e8f0;
+    display: inline-block;
+    min-width: 6.5rem;
+    text-align: right;
+    margin-right: 0.4rem;
+}
+button {
+    padding: 0.4rem 0.8rem;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    cursor: pointer;
+    font-size: 0.9rem;
+}
+button:hover {
+    background: #f1f5f9;
+}
+"#;
+
+fn main() {
+    #[cfg(any(feature = "web", feature = "desktop"))]
+    dioxus::launch(DemoApp);
+}
+
+#[cfg_attr(not(any(feature = "web", feature = "desktop")), allow(dead_code))]
+#[component]
+fn DemoApp() -> Element {
+    let mut focal_length = use_signal(|| Length::new::<millimeter>(500.0));
+    let mut beam_path = use_signal(|| Length::new::<meter>(12.5));
+    let mut wavelength = use_signal(|| Length::new::<nanometer>(1064.0));
+    let mut fluence = use_signal(|| RadiantExposure::new::<joule_per_square_centimeter>(2.5));
+    let mut pulse_energy = use_signal(|| Energy::new::<millijoule>(150.0));
+    let mut divergence = use_signal(|| Angle::new::<radian>(1.2e-3));
+    let mut readonly = use_signal(|| false);
+
+    rsx! {
+        style { "{DEMO_CSS}" }
+
+        h1 { "dioxus_uom_input Interactive Sandbox" }
+        p {
+            "Commit values with Enter or blur. Try bare numbers (e.g. \"250\"), comma decimals (\"1,5\"), or compound units (\"15 mJ/mm²\")."
+        }
+
+        div { class: "toolbar",
+            label {
+                input {
+                    id: "toggle-readonly",
+                    r#type: "checkbox",
+                    checked: *readonly.read(),
+                    onchange: move |evt| readonly.set(evt.checked()),
+                }
+                " Lock inputs (readonly)"
+            }
+            button {
+                id: "preset-shg",
+                onclick: move |_| {
+                    wavelength.set(Length::new::<nanometer>(532.0));
+                    focal_length.set(Length::new::<millimeter>(250.0));
+                    fluence.set(RadiantExposure::new::<joule_per_square_centimeter>(1.2));
+                },
+                "Load 532 nm Preset"
+            }
+            button {
+                id: "preset-long-path",
+                onclick: move |_| {
+                    beam_path.set(Length::new::<meter>(2500.0));
+                },
+                "Set Beam Path = 2500 m"
+            }
+        }
+
+        div { class: "grid",
+            div { class: "header", "Parameter (Mode)" }
+            div { class: "header", "QuantityInput" }
+            div { class: "header", "Live QuantityDisplay" }
+
+            // 1. KeepUnit with default "mm"
+            label { r#for: "input-focal-length", "Focal Length (KeepUnit, mm)" }
+            QuantityInput::<Length> {
+                id: "input-focal-length".to_string(),
+                value: focal_length,
+                onchange: move |v| focal_length.set(v),
+                default_unit: "mm",
+                display_mode: UnitDisplayMode::KeepUnit,
+                decimals: Some(3),
+                readonly: *readonly.read(),
+            }
+            div {
+                QuantityDisplay::<Length> {
+                    id: "display-focal-mm".to_string(),
+                    value: focal_length,
+                    unit: "mm",
+                    decimals: Some(3),
+                }
+                QuantityDisplay::<Length> {
+                    id: "display-focal-m".to_string(),
+                    value: focal_length,
+                    unit: "m",
+                    decimals: Some(4),
+                }
+            }
+
+            // 2. AutoSiPrefix (e.g. 2500 m -> 2.5 km)
+            label { r#for: "input-beam-path", "Beam Path (AutoSiPrefix)" }
+            QuantityInput::<Length> {
+                id: "input-beam-path".to_string(),
+                value: beam_path,
+                onchange: move |v| beam_path.set(v),
+                default_unit: "m",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                decimals: Some(3),
+                readonly: *readonly.read(),
+            }
+            div {
+                QuantityDisplay::<Length> {
+                    value: beam_path,
+                    unit: "m",
+                    display_mode: UnitDisplayMode::AutoSiPrefix,
+                    decimals: Some(3),
+                }
+            }
+
+            // 3. DefaultUnit normalization (always displays in "nm")
+            label { r#for: "input-wavelength", "Wavelength (DefaultUnit, nm)" }
+            QuantityInput::<Length> {
+                id: "input-wavelength".to_string(),
+                value: wavelength,
+                onchange: move |v| wavelength.set(v),
+                default_unit: "nm",
+                display_mode: UnitDisplayMode::DefaultUnit,
+                decimals: Some(2),
+                readonly: *readonly.read(),
+            }
+            div {
+                QuantityDisplay::<Length> {
+                    value: wavelength,
+                    unit: "µm",
+                    decimals: Some(4),
+                }
+            }
+
+            // 4. Compound power unit: Fluence (J/cm², mJ/mm²)
+            label { r#for: "input-fluence", "LIDT Fluence (KeepUnit, J/cm²)" }
+            QuantityInput::<RadiantExposure> {
+                id: "input-fluence".to_string(),
+                value: fluence,
+                onchange: move |v| fluence.set(v),
+                default_unit: "J/cm²",
+                display_mode: UnitDisplayMode::KeepUnit,
+                decimals: Some(3),
+                readonly: *readonly.read(),
+            }
+            div {
+                QuantityDisplay::<RadiantExposure> {
+                    value: fluence,
+                    unit: "J/cm²",
+                    decimals: Some(3),
+                }
+                QuantityDisplay::<RadiantExposure> {
+                    value: fluence,
+                    unit: "mJ/mm²",
+                    decimals: Some(3),
+                }
+            }
+
+            // 5. Energy (eV, mJ, J)
+            label { r#for: "input-energy", "Pulse Energy (KeepUnit, mJ)" }
+            QuantityInput::<Energy> {
+                id: "input-energy".to_string(),
+                value: pulse_energy,
+                onchange: move |v| pulse_energy.set(v),
+                default_unit: "mJ",
+                display_mode: UnitDisplayMode::KeepUnit,
+                decimals: Some(3),
+                readonly: *readonly.read(),
+            }
+            div {
+                QuantityDisplay::<Energy> {
+                    value: pulse_energy,
+                    unit: "J",
+                    decimals: Some(5),
+                }
+            }
+
+            // 6. Angle (mrad, deg, °)
+            label { r#for: "input-divergence", "Divergence (KeepUnit, mrad)" }
+            QuantityInput::<Angle> {
+                id: "input-divergence".to_string(),
+                value: divergence,
+                onchange: move |v| divergence.set(v),
+                default_unit: "mrad",
+                display_mode: UnitDisplayMode::KeepUnit,
+                decimals: Some(3),
+                readonly: *readonly.read(),
+            }
+            div {
+                QuantityDisplay::<Angle> {
+                    value: divergence,
+                    unit: "deg",
+                    decimals: Some(4),
+                }
+            }
+        }
+    }
+}

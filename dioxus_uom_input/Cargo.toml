@@ -1,0 +1,15 @@
+[package]
+name = "dioxus_uom_input"
+version = "0.1.0"
+edition = "2024"
+description = "Headless Dioxus 0.7 input and display components for uom physical quantities"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = []
+web = ["dioxus/web", "dioxus/launch"]
+desktop = ["dioxus/desktop", "dioxus/launch"]
+
+[dependencies]
+dioxus = { version = "0.7.10", default-features = false, features = ["html", "hooks", "macro", "signals"] }
+uom = { version = "0.38.0", default-features = false, features = ["si", "f64", "std"] }

@@ -2423,6 +2423,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dioxus_uom_input"
+version = "0.1.0"
+dependencies = [
+ "dioxus",
+ "uom",
+]
+
+[[package]]
 name = "directories"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

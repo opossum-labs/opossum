@@ -1,0 +1,266 @@
+//! Headless Dioxus 0.7 components for editing and displaying `uom` quantities.
+
+use crate::format::{UnitDisplayMode, auto_scale_unit, format_quantity_value};
+use crate::parser::{UnitExpr, parse_quantity};
+use crate::quantity::UnitQuantity;
+use dioxus::prelude::*;
+
+/// Properties for [`QuantityInput`].
+#[derive(Props, Clone, PartialEq)]
+pub struct QuantityInputProps<Q: UnitQuantity> {
+    /// Reactive quantity value supplied by the parent component.
+    pub value: ReadSignal<Q>,
+    /// Callback invoked on `Enter` or `blur` when the input parses to a valid quantity `Q`
+    /// and differs from the previously committed value.
+    pub onchange: EventHandler<Q>,
+    /// Default unit used for initial formatting and when the user enters a bare number
+    /// (e.g. `"mm"`, `"nm"`, `"J/cm²"`).
+    pub default_unit: &'static str,
+    /// Unit selection strategy after commits or external value updates.
+    #[props(default)]
+    pub display_mode: UnitDisplayMode,
+    /// Optional maximum number of fractional digits (trailing zeroes are trimmed).
+    #[props(default)]
+    pub decimals: Option<usize>,
+    /// Dynamically locks editing when `true`.
+    #[props(default = false)]
+    pub readonly: bool,
+    /// Optional HTML `id` attribute forwarded to the `<input>` element.
+    #[props(default)]
+    pub id: Option<String>,
+    /// Optional placeholder attribute for the `<input>` element.
+    #[props(default)]
+    pub placeholder: Option<String>,
+    /// Optional extra CSS classes appended to the semantic `uom-input` classes.
+    #[props(default)]
+    pub class: Option<String>,
+}
+
+/// Headless numeric input component bound to a typed `uom` physical quantity `Q`.
+///
+/// Keyboard interactions:
+/// * `Enter` — parses, formats, and commits the entered quantity.
+/// * `Escape` — discards uncommitted changes and restores the last valid quantity.
+///
+/// Emits semantic CSS classes:
+/// * `uom-input` (always present)
+/// * `uom-input--invalid` (updated live while typing whenever parsing or dimension checks fail)
+/// * `uom-input--readonly` (when `readonly` is `true`)
+#[component]
+pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
+    let default_unit_str = props.default_unit;
+    let display_mode = props.display_mode;
+    let decimals = props.decimals;
+    let readonly = props.readonly;
+    let value_signal = props.value;
+    let onchange = props.onchange;
+
+    let default_expr = resolve_default_unit(default_unit_str);
+    let initial_si = normalize_zero(value_signal.read().to_si_value());
+    let initial_unit = compute_display_unit(&default_expr, &default_expr, display_mode, initial_si);
+    let initial_text = format_quantity_value(initial_si, &initial_unit, decimals);
+
+    let mut active_unit = use_signal(move || initial_unit);
+    let mut text = use_signal(move || initial_text);
+    let mut last_synced_si = use_signal(move || initial_si);
+    let mut is_invalid = use_signal(|| false);
+    let mut is_focused = use_signal(|| false);
+
+    // Subscribe directly to `value_signal` during render so external updates synchronize
+    // synchronously within the same render cycle whenever the input is not focused.
+    let external_si = normalize_zero(value_signal.read().to_si_value());
+    if !*is_focused.peek() && last_synced_si.peek().to_bits() != external_si.to_bits() {
+        let current_active = active_unit.peek().clone();
+        let next_unit =
+            compute_display_unit(&current_active, &default_expr, display_mode, external_si);
+        let formatted = format_quantity_value(external_si, &next_unit, decimals);
+        active_unit.set(next_unit);
+        text.set(formatted);
+        is_invalid.set(false);
+        last_synced_si.set(external_si);
+    }
+
+    let default_expr_for_input = default_expr.clone();
+    let default_expr_for_escape = default_expr.clone();
+    let default_expr_for_commit = default_expr;
+    let commit_input = move || {
+        if readonly {
+            return;
+        }
+        let raw = text.read().clone();
+        match parse_quantity::<Q>(&raw, &default_expr_for_commit) {
+            Ok(parsed) => {
+                is_invalid.set(false);
+                let normalized_si = normalize_zero(parsed.si_value);
+                let previous_si = *last_synced_si.peek();
+                let next_unit = match display_mode {
+                    UnitDisplayMode::KeepUnit => parsed.unit,
+                    UnitDisplayMode::DefaultUnit => default_expr_for_commit.clone(),
+                    UnitDisplayMode::AutoSiPrefix => {
+                        auto_scale_unit(&parsed.unit, normalized_si)
+                    }
+                };
+                let formatted = format_quantity_value(normalized_si, &next_unit, decimals);
+                active_unit.set(next_unit);
+                text.set(formatted);
+                last_synced_si.set(normalized_si);
+                if normalized_si.to_bits() != previous_si.to_bits() {
+                    onchange.call(parsed.quantity);
+                }
+            }
+            Err(_) => {
+                is_invalid.set(true);
+            }
+        }
+    };
+
+    let mut commit_on_blur = commit_input.clone();
+    let mut commit_on_key = commit_input;
+
+    let mut classes = String::from("uom-input");
+    if *is_invalid.read() {
+        classes.push_str(" uom-input--invalid");
+    }
+    if readonly {
+        classes.push_str(" uom-input--readonly");
+    }
+    if let Some(extra) = &props.class
+        && !extra.trim().is_empty()
+    {
+        classes.push(' ');
+        classes.push_str(extra.trim());
+    }
+
+    rsx! {
+        input {
+            r#type: "text",
+            id: props.id,
+            class: "{classes}",
+            style: "text-align: right;",
+            value: "{text}",
+            placeholder: props.placeholder,
+            readonly: readonly,
+            aria_invalid: *is_invalid.read(),
+            oninput: move |evt| {
+                if !readonly {
+                    let current = evt.value();
+                    let invalid = parse_quantity::<Q>(&current, &default_expr_for_input).is_err();
+                    is_invalid.set(invalid);
+                    text.set(current);
+                }
+            },
+            onfocus: move |_| {
+                is_focused.set(true);
+            },
+            onblur: move |_| {
+                is_focused.set(false);
+                commit_on_blur();
+            },
+            onkeydown: move |evt| {
+                if readonly {
+                    return;
+                }
+                match evt.key() {
+                    Key::Enter => {
+                        evt.prevent_default();
+                        commit_on_key();
+                    }
+                    Key::Escape => {
+                        evt.prevent_default();
+                        let revert_si = normalize_zero(value_signal.peek().to_si_value());
+                        let current_active = active_unit.peek().clone();
+                        let revert_unit = compute_display_unit(
+                            &current_active,
+                            &default_expr_for_escape,
+                            display_mode,
+                            revert_si,
+                        );
+                        let formatted = format_quantity_value(revert_si, &revert_unit, decimals);
+                        active_unit.set(revert_unit);
+                        text.set(formatted);
+                        last_synced_si.set(revert_si);
+                        is_invalid.set(false);
+                    }
+                    _ => {}
+                }
+            },
+        }
+    }
+}
+
+/// Properties for [`QuantityDisplay`].
+#[derive(Props, Clone, PartialEq)]
+pub struct QuantityDisplayProps<Q: UnitQuantity> {
+    /// Reactive quantity value to format and render.
+    pub value: ReadSignal<Q>,
+    /// Unit used for formatting (e.g. `"nm"`, `"J/cm²"`).
+    pub unit: &'static str,
+    /// Unit scaling mode (`KeepUnit` / `DefaultUnit` use `unit` directly; `AutoSiPrefix` scales SI prefixes).
+    #[props(default)]
+    pub display_mode: UnitDisplayMode,
+    /// Optional maximum number of fractional digits (trailing zeroes are trimmed).
+    #[props(default)]
+    pub decimals: Option<usize>,
+    /// Optional HTML `id` attribute forwarded to the `<span>` element.
+    #[props(default)]
+    pub id: Option<String>,
+    /// Optional extra CSS classes appended to `uom-display`.
+    #[props(default)]
+    pub class: Option<String>,
+}
+
+/// Lightweight read-only display component for rendering `uom` quantities in lists and tables.
+#[component]
+pub fn QuantityDisplay<Q: UnitQuantity>(props: QuantityDisplayProps<Q>) -> Element {
+    let base_unit = resolve_default_unit(props.unit);
+    let si_value = props.value.read().to_si_value();
+    let effective_unit = match props.display_mode {
+        UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&base_unit, si_value),
+        UnitDisplayMode::KeepUnit | UnitDisplayMode::DefaultUnit => base_unit,
+    };
+    let formatted = format_quantity_value(si_value, &effective_unit, props.decimals);
+
+    let mut classes = String::from("uom-display");
+    if let Some(extra) = &props.class
+        && !extra.trim().is_empty()
+    {
+        classes.push(' ');
+        classes.push_str(extra.trim());
+    }
+
+    rsx! {
+        span {
+            id: props.id,
+            class: "{classes}",
+            style: "text-align: right;",
+            "{formatted}"
+        }
+    }
+}
+
+#[inline]
+fn normalize_zero(value: f64) -> f64 {
+    if value == 0.0 { 0.0 } else { value }
+}
+
+fn resolve_default_unit(unit_str: &str) -> UnitExpr {
+    UnitExpr::parse(unit_str).unwrap_or_else(|_| UnitExpr {
+        text: unit_str.trim().to_string(),
+        to_si_factor: 1.0,
+        dimension: crate::dimension::SiDimension::DIMENSIONLESS,
+        simple_unit: None,
+    })
+}
+
+fn compute_display_unit(
+    current_unit: &UnitExpr,
+    default_unit: &UnitExpr,
+    display_mode: UnitDisplayMode,
+    si_value: f64,
+) -> UnitExpr {
+    match display_mode {
+        UnitDisplayMode::KeepUnit => current_unit.clone(),
+        UnitDisplayMode::DefaultUnit => default_unit.clone(),
+        UnitDisplayMode::AutoSiPrefix => auto_scale_unit(current_unit, si_value),
+    }
+}
