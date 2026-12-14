@@ -46,9 +46,6 @@ In this tutorial, we will model a simple Kepler telescope consisting of a source
 
 ### Adding an Optical Node and Using the Canvas
 
-<!-- TODO: the screenshots in this section still show the pre-split menu bar (File Edit Layout Help)
-     without the "Node" menu added when Add Node/Add Analyzer were split out of Edit. Recapture them
-     next time the tutorial images are updated. -->
 
 Use the `Node` menu to add either an optical node or an analyzer node. Let's start by selecting an optical node: a `Source` node, which represents the starting point of our optical system.
 
@@ -57,6 +54,7 @@ Once selected, the source port node appears on the canvas. You can move the node
 ![first step](../images/opossum_gui_first_steps_1.PNG)
 
 The canvas itself is virtually infinite. You can pan the viewport by clicking and dragging on the background, and zoom in or out using the mouse wheel.
+Because a source has been placed, the system tries to position all nodes geometrically. The nodes are, however, not connected and can therefore not be placed automatically. This is displayed by an orange outline of the nodes as well as messages in the log system.
 
 ![second step](../images/opossum_gui_first_steps_2.PNG)
 
@@ -122,52 +120,63 @@ OPOSSUM places every node in 3D space by following the optical axis from the sou
 
 ## Along the optical axis
 
-Consider the following diagram:
+Consider the example from before. Here:
+
+* The **Source port** is placed at `(0mm, 0mm, 0mm)`.
+* The first **Lens** is placed at `(0mm, 0mm, 10mm)`.
+* The second **Lens** is placed at `(0mm, 0mm, 210mm)`.
+* The **Spot diagram** is placed at `(0mm, 0mm, 260mm)`.
+* The **Ray Visualizer** is placed at `(0mm, 0mm, 260mm)`.
+
+Per default, sources are placed in the origin and the optical axis extends in the +z direction. Crucially, the optical axis follows physical laws regarding reflection and refraction. For example, if we place a mirror in the beamline in between the two lenses we can change the direction of the optical axis:
 
 ![geometry1](../images/geometry_1.PNG)
 
-In this example:
-
-* The **Source port** is placed at `(0mm, 0mm, 0mm)`.
-* The **Lens** is placed at `(0mm, 0mm, 100mm)`.
-
-Crucially, the optical axis follows physical laws regarding reflection and refraction. For example, if we place a mirror in the beamline:
-
-![geometry2](../images/geometry_2.PNG)
-
 The situation is as follows:
 
-1. The **Source port** is at `(0mm, 0mm, 0mm)`.
-2. The **Mirror** is placed at `(0mm, 0mm, 100mm)`.
+* The **Source port** is placed at `(0mm, 0mm, 0mm)`.
+* The first **Lens** is placed at `(0mm, 0mm, 10mm)`.
+* The **Mirror** is placed at `(0mm, 0mm, 110mm)`.
+* The second **Lens** is placed at `(0mm, 0mm, 10mm)`.
+* The **Spot diagram** is placed at `(0mm, 0mm, -40mm)`.
+* The **Ray Visualizer** is placed at `(0mm, 0mm, -40mm)`.
 
-By default, a mirror node has an alignment of 0°. This means the light (and thus the optical axis) is reflected directly back towards the source. If a lens is connected after the mirror with a distance of 100 mm, it is placed along this *reflected* optical axis. Consequently, the lens would land back at `(0mm, 0mm, 0mm)`, facing the opposite direction.
+By default, a mirror node has an alignment of 0°. This means the light (and thus the optical axis) is reflected directly back towards the source. If a lens is connected after the mirror with a distance of 100 mm, it is placed along this *reflected* optical axis. Consequently, the lens falls back to `(0mm, 0mm, 10mm)`, facing the opposite direction.
 
-To deflect the reflected beam by 90°, the mirror must be turned by 45°. This is done in the `Node Editor` panel under the `Alignment` section: set **Pitch** (the rotation about the x axis) to **45°**, and the reflected beam runs along +y. **Yaw** (the rotation about the y axis) would send it sideways along x instead; **Roll** turns the mirror about the beam and does not deflect it.
+To deflect the reflected beam by 90°, the mirror must be turned by -45°. This is done in the `Node Editor` panel under the `Alignment` section: set **Yaw** (the rotation of the mirror around the y axis) to **45°**, and the reflected beam runs along -x. **Pitch** (the rotation of the mirror around the x axis) would send it up-/downwards along y instead; **Roll** turns the mirror about the beam and does not deflect it.
 
-![geometry3](../images/geometry_3.PNG)
+![geometry2](../images/geometry_2.PNG)
 
 With this setting, the components are placed as follows:
 
 | Component | Position            |
 |-----------|---------------------|
 | Source    | (0mm, 0mm, 0mm)     |
-| Mirror    | (0mm, 0mm, 100mm)   |
-| Lens      | (0mm, 100mm, 100mm) |
+| 1st Lens  | (0mm, 0mm, 10mm) |
+| Mirror    | (0mm, 0mm, 110mm)   |
+| 2nd Lens  | (0mm, 100mm, 110mm) |
+| Spot diagram  | (0mm, 150mm, 110mm) |
+| Ray Visualizer  | (0mm, 150mm, 110mm) |
 
 ## Absolute positions
 
-Consider the following example:
+Sometimes it is useful to set a node in absolute coordinates instead of relative ones. This can be done by clicking on the Position drop down of the node's configuration menu and switching from relative to absolute positioning.
 
-![geometry4](../images/geometry_4.PNG)
+![geometry3](../images/geometry_3.PNG)
 
-In this model:
-
-1. The `Sourceport` is at the origin `(0, 0, 0)` by default.
-2. The `Lens` has the `Position Strategy` of its `Position` section set to `Absolute`, with explicit coordinates `(0mm, 0mm, 200mm)`.
+Here, you can choose any postiion and initial raotaion as you like. Switching a component's `Position Strategy` to `Absolute` in the `Node Editor` starts it where the positioning placed it, so it stays where it stands and its coordinates can be edited from there. A component the positioning did not place starts at the absolute position it last had.
+What one can also see is that the distance input field between the source and the first lens vanished because there is not relative relationship between these two nodes. The subsequently following nodes are, however, still placed relative to the nodes before them, thereby keeping the distance input field.
 
 The rules for such a component are listed under [Absolute Placement](../reference/positioning.md#absolute-placement).
 
-Switching a component's `Position Strategy` to `Absolute` in the `Node Editor` starts it where the positioning placed it, so it stays where it stands and its coordinates can be edited from there. A component the positioning did not place starts at the absolute position it last had.
+## Observing the setup in the 3D View
+
+While positioning a small number of nodes is easy, it will be hard to remember all the alignment of the nodes and construct a larger optical system in your head. Running a simulation all the time using a ray visualizer to check if everythin is placed as intended can also be tedious. 
+Therefore, it is advised to use the 3D viewer while constructing. For this, open the *3D View* menu and press *Show 3D view* which will open a new tab displaying the optical system. To place your system you **need** a source port to define the alignment wavelength. Otherwise nothing is displayed in the 3D view. If you also want to display the rays bundles as they are injected by an analyzer, you just have to add an analyzer and press *L* with the 3D view tab in focus. Ideally you split the plane by right clicking on the 3D-view tab or the small arrows on he top-right. Pressing *ctrl+shift+a* on the graph view and *F* on the 3D view re-arranges the graph and fits the 3D view to show the full setup accordingly.
+
+Our example from befre then looks like this:
+![geometry4](../images/geometry_4.PNG)
+
 
 ## Placing While You Edit
 
@@ -181,70 +190,26 @@ Where the placement goes wrong, the graph shows it:
 
 Hovering a frame or a dot tells what it means; on a red one it also gives the reason. Why the positioning stops is noted in the log as well, once each time the reason changes, and so are its warnings, such as why a source with an automatic position could not be placed, once each time they change. A group changes none of this: a setup is framed, and the positioning stops, exactly as it would without the group. A model without a source port cannot be placed at all and shows no frames: it is still being built.
 
-# Positioning nodes
+### Performing a Simulation
 
-OPOSSUM places every node in 3D space by following the optical axis from the source: the distance of each connection says how far along the axis the next node stands. [Model geometry](../concepts/geometry.md) explains the idea, and [Positioning](../reference/positioning.md) lists the exact rules. This section shows how positions look and how they are set in the GUI.
+We are now ready to run the simulation. First, save your model by selecting `File -> Save` (saved as an `.opm` file).
 
-## Along the optical axis
+Start the simulation by clicking the green **Simulate** button at the top. On the first run, you will be asked to select a report directory where the output files will be stored.
 
-Consider the following diagram:
+**Note:** Use a dedicated directory that does not contain other important files (like your model file), as the contents may be overwritten or deleted between simulation runs.
 
-![geometry1](../images/geometry_1.PNG)
+After selecting the directory, the simulation will start in a separate window.
 
-In this example:
+![eighth step](../images/opossum_gui_first_steps_8.PNG)
 
-* The **Source port** is placed at `(0mm, 0mm, 0mm)`.
-* The **Lens** is placed at `(0mm, 0mm, 100mm)`.
+Once the simulation finishes, you can close the simulation window.
 
-Crucially, the optical axis follows physical laws regarding reflection and refraction. For example, if we place a mirror in the beamline:
+### Viewing the Report
 
-![geometry2](../images/geometry_2.PNG)
+The analysis data has been written to your selected report directory. OPOSSUM generates an HTML report (e.g., `<report dir>/report_0.html`) which you can open in any web browser. It should look similar to this:
 
-The situation is as follows:
+![ninth step](../images/opossum_gui_first_steps_9.png)
 
-1. The **Source port** is at `(0mm, 0mm, 0mm)`.
-2. The **Mirror** is placed at `(0mm, 0mm, 100mm)`.
-
-By default, a mirror node has an alignment of 0°. This means the light (and thus the optical axis) is reflected directly back towards the source. If a lens is connected after the mirror with a distance of 100 mm, it is placed along this *reflected* optical axis. Consequently, the lens would land back at `(0mm, 0mm, 0mm)`, facing the opposite direction.
-
-To deflect the reflected beam by 90°, the mirror must be turned by 45°. This is done in the `Node Editor` panel under the `Alignment` section: set **Pitch** (the rotation about the x axis) to **45°**, and the reflected beam runs along +y. **Yaw** (the rotation about the y axis) would send it sideways along x instead; **Roll** turns the mirror about the beam and does not deflect it.
-
-![geometry3](../images/geometry_3.PNG)
-
-With this setting, the components are placed as follows:
-
-| Component | Position            |
-|-----------|---------------------|
-| Source    | (0mm, 0mm, 0mm)     |
-| Mirror    | (0mm, 0mm, 100mm)   |
-| Lens      | (0mm, 100mm, 100mm) |
-
-## Absolute positions
-
-Consider the following example:
-
-![geometry4](../images/geometry_4.PNG)
-
-In this model:
-
-1. The `Sourceport` is at the origin `(0, 0, 0)` by default.
-2. The `Lens` has the `Position Strategy` of its `Position` section set to `Absolute`, with explicit coordinates `(0mm, 0mm, 200mm)`.
-
-The rules for such a component are listed under [Absolute Placement](../reference/positioning.md#absolute-placement).
-
-Switching a component's `Position Strategy` to `Absolute` in the `Node Editor` starts it where the positioning placed it, so it stays where it stands and its coordinates can be edited from there. A component the positioning did not place starts at the absolute position it last had.
-
-## Placing While You Edit
-
-The GUI places the model again after every change, whether a 3D view is open or not, and the editor works with that placement: it decides which connection distances are offered (see [Connecting Nodes](#connecting-nodes)), and a component switched to an absolute position starts from it (see [Absolute positions](#absolute-positions)).
-
-Where the placement goes wrong, the graph shows it:
-
-* A node where the optical axis is lost — it misses the node, say, or a grating cannot pass it on (see [Misaligned Absolute Components](../reference/positioning.md#misaligned-absolute-components)) — gets a red frame. If nodes come after it, the positioning stops there. If nothing does, the axis just ends there and the rest of the model is placed all the same.
-* The nodes it does not place — those after a stop, and any strand no source feeds — get an amber frame.
-* A group holding such a node is framed as well, red if it holds a node where the axis is lost. So is the tab of every graph holding one, with a dot after its name.
-
-Hovering a frame or a dot tells what it means; on a red one it also gives the reason. Why the positioning stops is noted in the log as well, once each time the reason changes, and so are its warnings, such as why a source with an automatic position could not be placed, once each time they change. A group changes none of this: a setup is framed, and the positioning stops, exactly as it would without the group. A model without a source port cannot be placed at all and shows no frames: it is still being built.
 
 ### Undo and Redo
 
@@ -290,26 +255,6 @@ A group can have one input port and one output port. When using a beam splitter,
 #### Working with Groups
 
 When a group is opened, the individual nodes inside the group remain accessible and can be edited independently. In the main system view, the group is displayed as a single simplified element.
-
-### Performing a Simulation
-
-We are now ready to run the simulation. First, save your model by selecting `File -> Save` (saved as an `.opm` file).
-
-Start the simulation by clicking the green **Simulate** button at the top. On the first run, you will be asked to select a report directory where the output files will be stored.
-
-**Note:** Use a dedicated directory that does not contain other important files (like your model file), as the contents may be overwritten or deleted between simulation runs.
-
-After selecting the directory, the simulation will start in a separate window.
-
-![eighth step](../images/opossum_gui_first_steps_8.PNG)
-
-Once the simulation finishes, you can close the simulation window.
-
-### Viewing the Report
-
-The analysis data has been written to your selected report directory. OPOSSUM generates an HTML report (e.g., `<report dir>/report_0.html`) which you can open in any web browser. It should look similar to this:
-
-![ninth step](../images/opossum_gui_first_steps_9.png)
 
 ## Further Reading
 

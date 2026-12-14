@@ -8,6 +8,9 @@ title = "OPOSSUM Handbook"
 [rust]
 edition = "2024"
 
+[output.html]
+additional-css = ["screenshots.css"]
+
 [preprocessor.katex]
 after = ["links"]
 optional = true
