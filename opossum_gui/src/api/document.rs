@@ -1,8 +1,9 @@
 use opossum_core::{
     material::Material,
+    opm_document::delta::DeltaDirection,
     types::api_types::{
-        LoadDocumentResponse, PositionUpdate, PositioningSummary, SceneManifest, UndoRedoResponse,
-        Viewport, ViewportChangeRequest,
+        ApplyDeltaRequest, ApplyDeltaResponse, EncodedDocumentDelta, LoadDocumentResponse,
+        PositionUpdate, PositioningSummary, SceneManifest,
     },
 };
 use uuid::Uuid;
@@ -47,9 +48,14 @@ pub async fn get_ambient_material() -> Result<Material, String> {
 /// # Errors
 ///
 /// This function will return an error if the request fails.
-pub async fn patch_ambient_material(material: Material) -> Result<(), String> {
+pub async fn patch_ambient_material(
+    material: Material,
+) -> Result<Option<EncodedDocumentDelta>, String> {
     HTTP_API_CLIENT()
-        .patch_ron::<Material>("/api/document/ambient_material", material)
+        .patch_ron_receive_json::<Material, Option<EncodedDocumentDelta>>(
+            "/api/document/ambient_material",
+            material,
+        )
         .await
 }
 /// Send request to receive the `OPM` file representation (as string) of the scenery.
@@ -74,63 +80,33 @@ pub async fn put_document(opm_string: String) -> Result<LoadDocumentResponse, St
         .await
 }
 
-/// Undo the last checkpointed document edit.
+/// Apply a [`DocumentDelta`] on the backend in either `Undo` or `Redo` direction.
 ///
 /// # Errors
 ///
-/// This function will return an error if there is nothing to undo, or the request fails.
-pub async fn undo_document() -> Result<UndoRedoResponse, String> {
-    HTTP_API_CLIENT().post("/api/document/undo", ()).await
+/// Returns an error if the delta cannot be applied or the request fails.
+pub async fn apply_document_delta(
+    delta: EncodedDocumentDelta,
+    direction: DeltaDirection,
+) -> Result<ApplyDeltaResponse, String> {
+    HTTP_API_CLIENT()
+        .post(
+            "/api/document/delta",
+            ApplyDeltaRequest { delta, direction },
+        )
+        .await
 }
 
-/// Redo the last undone document edit.
-///
-/// # Errors
-///
-/// This function will return an error if there is nothing to redo, or the request fails.
-pub async fn redo_document() -> Result<UndoRedoResponse, String> {
-    HTTP_API_CLIENT().post("/api/document/redo", ()).await
-}
-pub async fn delete_undo_history() -> Result<(), String> {
-    HTTP_API_CLIENT().delete("/api/document/undo").await
-}
 /// Batch-update the GUI positions of several nodes/analyzers in one undo step.
 ///
 /// # Errors
 ///
 /// This function will return an error if the request fails.
-pub async fn patch_positions(updates: Vec<PositionUpdate>) -> Result<(), String> {
+pub async fn patch_positions(
+    updates: Vec<PositionUpdate>,
+) -> Result<Option<EncodedDocumentDelta>, String> {
     HTTP_API_CLIENT()
-        .patch("/api/document/positions", updates)
-        .await
-}
-
-/// Record a canvas viewport change (pan/zoom of a tab), given the viewport `before` and `after` the
-/// gesture. `coalesce` = true for scroll-zoom ticks (a whole burst collapses to one undo step
-/// backend-side), false for discrete gestures (pan, center, zoom-to-fit) so they stay separate undo
-/// steps and never merge with an adjacent zoom. `merge_into_previous` = true folds this change into
-/// the immediately preceding edit's undo entry instead of pushing its own (Auto Layout's post-layout
-/// fit, so one undo reverts both).
-///
-/// # Errors
-///
-/// This function will return an error if the request fails.
-pub async fn post_viewport_change(
-    before: Viewport,
-    after: Viewport,
-    coalesce: bool,
-    merge_into_previous: bool,
-) -> Result<(), String> {
-    HTTP_API_CLIENT()
-        .post_receive_no_content(
-            "/api/document/viewport_change",
-            ViewportChangeRequest {
-                before,
-                after,
-                coalesce,
-                merge_into_previous,
-            },
-        )
+        .patch_receive_json("/api/document/positions", updates)
         .await
 }
 

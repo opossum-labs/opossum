@@ -10,13 +10,15 @@ use crate::components::primitives::{
     button::{Button, ButtonSize, ButtonVariant},
     card::{Card, CardAction, CardContent, CardHeader, CardTitle},
 };
+use opossum_core::opm_document::delta::DeltaDirection;
+
 use crate::{
     api::{
-        eval_action_run, get_optimization_schema, post_abort_optimization,
+        apply_document_delta, eval_action_run, get_optimization_schema, post_abort_optimization,
         post_save_optimization_config, post_start_optimization, subscribe_optimization_events,
-        undo_document,
     },
     components::scenery_editor::NodeEditorCommand,
+    undo_history::HistoryEntry,
 };
 use dioxus::prelude::*;
 use dioxus_free_icons::{
@@ -123,11 +125,12 @@ pub fn OptimizationModal(
                     OptimizationProgressEvent::Finished {
                         final_cost,
                         optimized_parameters,
+                        delta,
                     } => {
                         current_cost.set(final_cost);
                         is_running.set(false);
                         model.write().update_values(&optimized_parameters);
-                        *crate::UNDO_REDO_STATUS.write() = (true, false);
+                        crate::UNDO_HISTORY.write().push_document_delta(delta);
                         node_editor_command_handler.call(Some(NodeEditorCommand::Refresh {
                             preserve_undo: true,
                         }));
@@ -135,6 +138,7 @@ pub fn OptimizationModal(
                     OptimizationProgressEvent::Aborted {
                         last_cost,
                         best_parameters,
+                        delta,
                     } => {
                         if !last_cost.is_nan() {
                             current_cost.set(last_cost);
@@ -142,8 +146,8 @@ pub fn OptimizationModal(
                         is_running.set(false);
                         if !best_parameters.is_empty() {
                             model.write().update_values(&best_parameters);
-                            *crate::UNDO_REDO_STATUS.write() = (true, false);
                         }
+                        crate::UNDO_HISTORY.write().push_document_delta(delta);
                         node_editor_command_handler.call(Some(NodeEditorCommand::Refresh {
                             preserve_undo: true,
                         }));
@@ -200,19 +204,42 @@ pub fn OptimizationModal(
 
     let can_start = model.read().can_start_optimization();
 
-    // Revert to initial baseline via backend undo stack
+    // Revert to initial baseline via frontend undo history
     let revert_to_baseline = move || {
         spawn(async move {
-            let res = undo_document().await;
-            eval_action_run(
-                res,
-                Some(move |r: opossum_core::types::api_types::UndoRedoResponse| {
-                    *crate::UNDO_REDO_STATUS.write() = (r.can_undo, r.can_redo);
-                    node_editor_command_handler.call(Some(NodeEditorCommand::Refresh {
-                        preserve_undo: true,
-                    }));
-                }),
-            );
+            let entry = crate::UNDO_HISTORY.write().pop_undo();
+            match entry {
+                Some(HistoryEntry::Document(delta)) => {
+                    let res = apply_document_delta(delta.clone(), DeltaDirection::Undo).await;
+                    match res {
+                        Ok(r) => {
+                            crate::UNDO_HISTORY
+                                .write()
+                                .push_redo(HistoryEntry::Document(r.updated_delta));
+                            eval_action_run(
+                                Ok(()),
+                                Some(move |()| {
+                                    node_editor_command_handler.call(Some(
+                                        NodeEditorCommand::Refresh {
+                                            preserve_undo: true,
+                                        },
+                                    ));
+                                }),
+                            );
+                        }
+                        Err(err) => {
+                            crate::UNDO_HISTORY
+                                .write()
+                                .restore_undo_on_failure(HistoryEntry::Document(delta));
+                            eval_action_run(Err::<(), _>(err), None::<fn(())>);
+                        }
+                    }
+                }
+                Some(other) => {
+                    crate::UNDO_HISTORY.write().restore_undo_on_failure(other);
+                }
+                None => {}
+            }
             let schema_res = get_optimization_schema().await;
             eval_action_run(
                 schema_res,

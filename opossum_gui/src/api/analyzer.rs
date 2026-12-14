@@ -4,7 +4,9 @@ use crate::HTTP_API_CLIENT;
 use opossum_core::{
     opm_document::AnalyzerInfo,
     prelude::AnalyzerType,
-    types::api_types::{AnalyzerItemDto, NewAnalyzerInfo, SourcePortDto},
+    types::api_types::{
+        AnalyzerItemDto, EncodedDocumentDelta, MutationResult, NewAnalyzerInfo, SourcePortDto,
+    },
 };
 use uuid::Uuid;
 
@@ -14,9 +16,11 @@ use uuid::Uuid;
 ///
 /// This function will return an error if
 /// - the provided [`AnalyzerType`] cannot be serialized.
-pub async fn post_add_analyzer(new_analyzer_info: NewAnalyzerInfo) -> Result<Uuid, String> {
+pub async fn post_add_analyzer(
+    new_analyzer_info: NewAnalyzerInfo,
+) -> Result<MutationResult<Uuid>, String> {
     HTTP_API_CLIENT()
-        .post::<NewAnalyzerInfo, Uuid>("/api/analyzers", new_analyzer_info)
+        .post::<NewAnalyzerInfo, MutationResult<Uuid>>("/api/analyzers", new_analyzer_info)
         .await
 }
 /// Get all available analyzers.
@@ -54,9 +58,12 @@ pub async fn get_analyzers() -> Result<Vec<AnalyzerItemDto>, String> {
 pub async fn update_analyzer_config_ron(
     node_id: Uuid,
     analyzer_type: AnalyzerType,
-) -> Result<(), String> {
+) -> Result<Option<EncodedDocumentDelta>, String> {
     HTTP_API_CLIENT()
-        .patch_ron::<AnalyzerType>(&format!("/api/analyzers/{node_id}"), analyzer_type)
+        .patch_ron_receive_json::<AnalyzerType, Option<EncodedDocumentDelta>>(
+            &format!("/api/analyzers/{node_id}"),
+            analyzer_type,
+        )
         .await
 }
 /// Get the information about an analyzer node.
@@ -86,9 +93,12 @@ pub async fn get_available_sources() -> Result<Vec<SourcePortDto>, String> {
 /// # Errors
 ///
 /// Returns an error if the request fails or the analyzer UUID is not found.
-pub async fn update_analyzer_name(analyzer_id: Uuid, name: &str) -> Result<(), String> {
+pub async fn update_analyzer_name(
+    analyzer_id: Uuid,
+    name: &str,
+) -> Result<Option<EncodedDocumentDelta>, String> {
     HTTP_API_CLIENT()
-        .put(
+        .put_receive_json(
             &format!("/api/analyzers/{analyzer_id}/name"),
             name.to_string(),
         )

@@ -68,13 +68,16 @@ pub fn PumpScenarioEditor() -> Element {
         spawn(async move {
             api::eval_action_run(
                 api::post_pump_scenario(&name).await,
-                Some(move |_id: Uuid| {
-                    new_scenario_name.set(String::new());
-                    scenarios_resource.restart();
-                    // Activates it right away if it's the document's first scenario - otherwise a
-                    // no-op, since a previously active scenario is still perfectly valid.
-                    workspace_processor.send(GraphsWorkspaceAction::EnsureActivePumpScenario);
-                }),
+                Some(
+                    move |res: opossum_core::types::api_types::MutationResult<Uuid>| {
+                        crate::UNDO_HISTORY.write().push_document_delta(res.delta);
+                        new_scenario_name.set(String::new());
+                        scenarios_resource.restart();
+                        // Activates it right away if it's the document's first scenario - otherwise a
+                        // no-op, since a previously active scenario is still perfectly valid.
+                        workspace_processor.send(GraphsWorkspaceAction::EnsureActivePumpScenario);
+                    },
+                ),
             );
         });
     };
@@ -185,7 +188,8 @@ fn ScenarioCard(
         spawn(async move {
             api::eval_action_run(
                 api::put_pump_scenario_name(id, new_name.clone()).await,
-                Some(move |()| {
+                Some(move |delta| {
+                    crate::UNDO_HISTORY.write().push_document_delta(delta);
                     original_name.set(new_name);
                     *PUMP_SCENARIO_LIST_REFRESH.write() += 1;
                     on_changed.call(());
@@ -238,7 +242,8 @@ fn ScenarioCard(
                                 spawn(async move {
                                     api::eval_action_run(
                                         api::post_pump_scenario_duplicate(id).await,
-                                        Some(move |_new_id: Uuid| {
+                                        Some(move |res: opossum_core::types::api_types::MutationResult<Uuid>| {
+                                            crate::UNDO_HISTORY.write().push_document_delta(res.delta);
                                             *PUMP_SCENARIO_LIST_REFRESH.write() += 1;
                                             on_changed.call(());
                                         }),
@@ -265,7 +270,8 @@ fn ScenarioCard(
                                 spawn(async move {
                                     api::eval_action_run(
                                         api::delete_pump_scenario(id).await,
-                                        Some(move |()| {
+                                        Some(move |delta| {
+                                            crate::UNDO_HISTORY.write().push_document_delta(delta);
                                             // If this was the active scenario, activates another
                                             // remaining one instead of leaving the selection empty -
                                             // see `EnsureActivePumpScenario`'s doc comment. A no-op if
@@ -311,7 +317,8 @@ fn ScenarioCard(
                         spawn(async move {
                             api::eval_action_run(
                                 api::post_pump_scenario_duplicate(id).await,
-                                Some(move |_new_id: Uuid| {
+                                Some(move |res: opossum_core::types::api_types::MutationResult<Uuid>| {
+                                    crate::UNDO_HISTORY.write().push_document_delta(res.delta);
                                     *PUMP_SCENARIO_LIST_REFRESH.write() += 1;
                                     on_changed.call(());
                                 }),

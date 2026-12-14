@@ -1,4 +1,4 @@
-use opossum_core::{
+use crate::{
     core_optics::OpticRef,
     error::OpmResult,
     nodes::{GraphDelta, NodeGroup},
@@ -8,12 +8,13 @@ use opossum_core::{
 use uuid::Uuid;
 
 use super::{
-    connection_classification::{connect_from_info, split_sort_connections_from_document},
+    connect_from_info,
     connection_preservation::{
         GroupPortMaps, PreservedConnections, disconnect_moved_node_connections,
         keep_names_of_handed_on_ports, reconnect_moved_node_connections,
     },
     port_map_cascade::{PortMapCascadeRemoval, disconnect_exposed_port_cascades_for_node},
+    split_sort_connections_from_document,
 };
 
 /// Removes every node in `node_ids` from `source_group_id` **without** cascading to reference nodes.
@@ -41,7 +42,8 @@ pub fn remove_relocated_nodes(
     }
     Ok(())
 }
-
+/// Relocation Outcome
+///
 /// Everything a single-group relocation ([`relocate_nodes_in_document`]) changed: the GUI-facing
 /// connection side effects plus what was re-established to keep links alive across the move. Mirrors the
 /// fields of [`MoveNodesResponse`](opossum_core::types::api_types::MoveNodesResponse), which every caller
@@ -56,8 +58,9 @@ pub struct RelocationOutcome {
     pub group_handing_on_ports: Option<Uuid>,
 }
 
-/// Relocates `node_ids` from `from_group_id` to `to_group_id` in an already-locked document, **preserving
-/// each node's uuid** (a move, not a copy). Boundary connections and pre-existing port mappings are
+/// Relocates `node_ids` from `from_group_id` to `to_group_id` in an already-locked document
+///
+/// It **preserves each node's uuid** (a move, not a copy). Boundary connections and pre-existing port mappings are
 /// rerouted rather than lost, references to a moved node survive (non-cascading removal via
 /// [`remove_relocated_nodes`]), and connections purely between the moved nodes are re-established in the
 /// destination. The moved nodes are the same live [`OpticRef`]s, so their whole internal subtree (for a
@@ -67,7 +70,7 @@ pub struct RelocationOutcome {
 /// This is the shared core of the forward move (`post_move_nodes`), its undo/redo (`apply_move_nodes`),
 /// and the cut operation - all three relocate a set of nodes between two groups in exactly this way.
 /// Whether a reference may end up unable to reach its target is for the caller to decide: the forward
-/// operations run this inside [`with_references_kept_resolvable`](crate::document::with_references_kept_resolvable),
+/// operations run this inside a reference-resolvability guard,
 /// undo and redo do not.
 ///
 /// # Errors
@@ -138,6 +141,8 @@ pub fn relocate_nodes_in_document(
     })
 }
 
+/// Severed Links Outcome
+///
 /// Everything [`sever_external_links`] tore down for a set of co-parented nodes: the direct external
 /// connections dropped and the outward-exposed port-map chains cascade-removed - plus, unlike
 /// [`CutRelocationOutcome`], the internal connections it deliberately left alone, for a relocating caller
@@ -147,8 +152,8 @@ pub struct SeveredLinksOutcome {
     /// it, paired with `group_id`. Reported to the GUI and restored on undo.
     pub removed_connections: Vec<(Uuid, ConnectInfo)>,
     /// The outward port-map chains torn down - flattened for the GUI response via
-    /// [`split_cascades_for_response`](crate::helper_functions::split_cascades_for_response) and turned
-    /// into the undo restore via `Command::from(&PortMapCascadeRemoval)`.
+    /// [`split_cascades_for_response`](super::split_cascades_for_response) and turned
+    /// into the undo restore.
     pub cascades: Vec<PortMapCascadeRemoval>,
     /// Groups whose port maps changed (every cascade level's group plus `group_id` itself), so the GUI
     /// re-fetches their exposed ports.
@@ -157,10 +162,12 @@ pub struct SeveredLinksOutcome {
     /// function; a caller that relocates the nodes elsewhere must re-create these at the destination to
     /// keep them alive.
     pub inside: Vec<ConnectInfo>,
+    /// Composite delta recording all severed boundary connections for undo.
     pub severed_delta: GraphDelta,
 }
 
 /// Severs every link a set of co-parented nodes has to something *outside* that set, within
+///
 /// `group_id`'s graph - the shared teardown both branches of a cut use, whether or not the nodes end up
 /// relocating. Connections between two `node_ids` members are deliberately left alone (see
 /// [`SeveredLinksOutcome::inside`]); only connections crossing the `node_ids` boundary are severed.
@@ -237,18 +244,20 @@ pub fn sever_external_links(
 pub struct CutRelocationOutcome {
     /// Every direct connection in `from_group_id`'s graph between a moved node and a node left behind,
     /// paired with `from_group_id`. Dropped when the nodes are removed; reported to the GUI and restored
-    /// on undo (one [`Command::AddEdge`](crate::undo::Command::AddEdge) each).
+    /// on undo (one `NodesDisconnected` delta each).
     pub removed_connections: Vec<(Uuid, ConnectInfo)>,
     /// The outward port-map chains torn down - flattened for the GUI response via
-    /// [`split_cascades_for_response`](crate::helper_functions::split_cascades_for_response) and turned
-    /// into the undo restore via `Command::from(&PortMapCascadeRemoval)`.
+    /// [`split_cascades_for_response`](super::split_cascades_for_response) and turned
+    /// into the undo restore.
     pub cascades: Vec<PortMapCascadeRemoval>,
     /// Groups whose port maps changed (every cascade level's group plus `from_group_id`), so the GUI
     /// re-fetches their exposed ports.
     pub port_map_groups_changed: Vec<Uuid>,
 }
 
-/// Relocates `node_ids` from `from_group_id` to `to_group_id` **preserving each node's uuid**. Unlike
+/// Relocates `node_ids` from `from_group_id` to `to_group_id` **preserving each node's uuid**.
+///
+/// Unlike
 /// [`relocate_nodes_in_document`], boundary connections (to a node left behind) are **severed** rather
 /// than rerouted through a new port mapping - this is the cut operation's relocation: a cut node keeps
 /// its identity (so a [`NodeReference`](opossum_core::prelude::NodeReference) pointing at it stays valid)

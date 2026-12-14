@@ -7,9 +7,11 @@
 //! This module also orchestrates model analysis and handles reading and writing of `.opm` files.
 mod analysis;
 mod analyzer_info;
+pub mod delta;
 mod io;
 pub mod optimization;
 mod positioning_run;
+pub mod relocation;
 #[cfg(test)]
 mod tests;
 use crate::{

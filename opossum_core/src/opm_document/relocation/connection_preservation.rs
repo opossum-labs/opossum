@@ -1,4 +1,4 @@
-use opossum_core::{
+use crate::{
     core_optics::node_attr::HasNodeAttr,
     error::{OpmResult, OpossumError},
     meter,
@@ -8,7 +8,7 @@ use opossum_core::{
 };
 use uuid::Uuid;
 
-use super::{connection_classification::build_connect_info, graph_lookup::map_port};
+use super::{build_connect_info, map_port};
 
 /// What ultimately consumes a pre-existing external mapping on the group a node is being moved out
 /// of, as discovered by [`find_pre_existing_mapping_consumer`].
@@ -30,7 +30,7 @@ enum PreExistingMappingConsumer {
 
 /// Walks outward from `from_group_id`'s own port-map entry (`external_name`, `port_type`) to find
 /// whatever ultimately consumes it, for [`disconnect_moved_node_connections`]. Read-only - unlike
-/// [`remove_port_map_cascade`](crate::helper_functions::remove_port_map_cascade), this has no
+/// [`remove_port_map_cascade`](super::remove_port_map_cascade), this has no
 /// "current level's own entry" to remove first, since `from_group_id`'s entry is exactly what the
 /// caller is about to act on based on the result.
 ///
@@ -49,7 +49,7 @@ enum PreExistingMappingConsumer {
 /// ever runs, not just the single level a single drag-and-drop move produces.
 ///
 /// Always terminates and never revisits a group, for the same reason
-/// [`remove_port_map_cascade`](crate::helper_functions::remove_port_map_cascade) does: containment
+/// [`remove_port_map_cascade`](super::remove_port_map_cascade) does: containment
 /// is a strict tree, so each step (moving to the current group's own parent)
 /// strictly decreases distance-to-root.
 ///

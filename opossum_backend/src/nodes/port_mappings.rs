@@ -5,17 +5,19 @@ use actix_web::{
 use opossum_core::{
     error::OpossumError,
     nodes::GraphDelta,
+    opm_document::delta::DocumentDelta,
     prelude::{OpticNode, PortType},
     types::api_types::{
-        AddPortMappingRequest, ErrorResponse, PortMappingsResponse, PortNamesResponse,
-        RemovePortMapQuery, RemovePortMapResponse,
+        AddPortMappingRequest, ErrorResponse, MutationResult, PortMappingsResponse,
+        PortNamesResponse, RemovePortMapQuery, RemovePortMapResponse,
     },
 };
 use uuid::Uuid;
 
 use crate::{
-    app_state::AppState, error::BackEndErrorResponse, helper_functions::remove_port_map_cascade,
-    undo::Command,
+    app_state::AppState,
+    error::BackEndErrorResponse,
+    helper_functions::{encode_delta, remove_port_map_cascade},
 };
 
 /// Get the port mappings of a group node
@@ -96,10 +98,14 @@ pub async fn post_port_mapping(
         .refresh_reference_ports()?;
     drop(document);
 
-    data.push_undo(Command::UndoGraph(Box::new(delta)));
+    let doc_delta = DocumentDelta::Graph(Box::new(delta));
+    let encoded = encode_delta(&doc_delta)?;
 
     let response = PortNamesResponse { inputs, outputs };
-    Ok(HttpResponse::Created().json(response))
+    Ok(HttpResponse::Created().json(MutationResult {
+        data: response,
+        delta: Some(encoded),
+    }))
 }
 
 /// Remove a port mapping from a group
@@ -139,11 +145,14 @@ pub async fn remove_port_map(
             removed_port_mappings: Vec::new(),
             disconnected_connections: Vec::new(),
         };
-        return Ok(HttpResponse::Ok().json(response));
+        return Ok(HttpResponse::Ok().json(MutationResult {
+            data: response,
+            delta: None,
+        }));
     };
 
-    // Store the composite graph delta directly on the undo stack
-    data.push_undo(Command::UndoGraph(Box::new(cascade.delta)));
+    let doc_delta = DocumentDelta::Graph(Box::new(cascade.delta));
+    let encoded = encode_delta(&doc_delta)?;
 
     let removed_port_mappings = cascade
         .levels
@@ -163,7 +172,10 @@ pub async fn remove_port_map(
         removed_port_mappings,
         disconnected_connections: cascade.disconnected_connections,
     };
-    Ok(HttpResponse::Ok().json(response))
+    Ok(HttpResponse::Ok().json(MutationResult {
+        data: response,
+        delta: Some(encoded),
+    }))
 }
 
 #[cfg(test)]
@@ -289,8 +301,11 @@ mod test {
     #[actix_web::test]
     async fn test_undo_redo_remove_port_map_updates_the_ports_of_a_reference_to_the_group() {
         use crate::{
-            document::{redo_document, undo_document},
-            test_helpers::{add_group_with_reference, port_names},
+            document::apply_document_delta,
+            test_helpers::{add_group_with_reference, apply_delta_request, port_names},
+        };
+        use opossum_core::{
+            opm_document::delta::DeltaDirection, types::api_types::ApplyDeltaResponse,
         };
 
         let app_state = create_test_state();
@@ -299,8 +314,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(remove_port_map)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
         let req = test::TestRequest::delete()
@@ -308,17 +322,30 @@ mod test {
                 "/{g}/port_mappings?external_port_name=out_2&port_type=Output"
             ))
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let removed: MutationResult<RemovePortMapResponse> = test::read_body_json(resp).await;
+        let delta = removed.delta.expect("remove_port_map must return a delta");
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert_eq!(
             port_names(&app_state.document.lock(), r, PortType::Output),
             vec!["out_1", "out_2"]
         );
 
-        let req = test::TestRequest::post().uri("/redo").to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app
+            .call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             port_names(&app_state.document.lock(), r, PortType::Output),
             vec!["out_1"]
@@ -330,12 +357,15 @@ mod test {
     #[actix_web::test]
     async fn test_undo_redo_remove_port_map_refreshes_the_graph_holding_a_reference() {
         use crate::{
-            document::{redo_document, undo_document},
+            document::apply_document_delta,
             test_helpers::{
-                add_group_holding_reference_to, add_group_with_reference, refreshed_graph_ids,
+                add_group_holding_reference_to, add_group_with_reference, apply_delta_request,
+                refreshed_graph_ids,
             },
         };
-        use opossum_core::types::api_types::UndoRedoResponse;
+        use opossum_core::{
+            opm_document::delta::DeltaDirection, types::api_types::ApplyDeltaResponse,
+        };
 
         let app_state = create_test_state();
         let mut document = app_state.document.lock();
@@ -346,8 +376,7 @@ mod test {
             App::new()
                 .app_data(app_state)
                 .service(remove_port_map)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
         let req = test::TestRequest::delete()
@@ -355,14 +384,21 @@ mod test {
                 "/{g}/port_mappings?external_port_name=out_2&port_type=Output"
             ))
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let removed: MutationResult<RemovePortMapResponse> = test::read_body_json(resp).await;
+        let mut delta = removed.delta.expect("remove_port_map must return a delta");
 
-        for uri in ["/undo", "/redo"] {
-            let req = test::TestRequest::post().uri(uri).to_request();
-            let response: UndoRedoResponse =
-                test::read_body_json(app.call(req).await.unwrap()).await;
+        for direction in [DeltaDirection::Undo, DeltaDirection::Redo] {
+            let response: ApplyDeltaResponse = test::read_body_json(
+                app.call(apply_delta_request(delta, direction))
+                    .await
+                    .unwrap(),
+            )
+            .await;
             let refreshed = refreshed_graph_ids(&response.changes);
-            assert!(refreshed.contains(&holder), "{uri}: {refreshed:?}");
+            assert!(refreshed.contains(&holder), "{direction:?}: {refreshed:?}");
+            delta = response.updated_delta;
         }
     }
 
@@ -372,13 +408,16 @@ mod test {
     #[actix_web::test]
     async fn test_remove_port_map_removes_the_links_of_a_reference_to_the_group() {
         use crate::{
-            document::{redo_document, undo_document},
+            document::apply_document_delta,
             test_helpers::{
-                add_group_holding_reference_to, add_group_with_reference, connect_to_new_dummy,
+                add_group_holding_reference_to, add_group_with_reference, apply_delta_request,
+                connect_to_new_dummy,
             },
         };
         use opossum_core::{
-            core_optics::node_attr::HasNodeAttr, types::api_types::UndoRedoResponse,
+            core_optics::node_attr::HasNodeAttr,
+            opm_document::delta::DeltaDirection,
+            types::api_types::{ApplyDeltaResponse, MutationResult, RemovePortMapResponse},
         };
 
         let app_state = create_test_state();
@@ -400,8 +439,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(remove_port_map)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
         let nr_of_connections = || app_state.document.lock().scenery().connections().len();
@@ -411,8 +449,10 @@ mod test {
                 "/{g}/port_mappings?external_port_name=out_2&port_type=Output"
             ))
             .to_request();
-        let response: RemovePortMapResponse =
+        let response: MutationResult<RemovePortMapResponse> =
             test::read_body_json(app.call(req).await.unwrap()).await;
+        let mut delta = response.delta.expect("remove_port_map must return a delta");
+        let response = response.data;
         assert_eq!(
             response.removed_port_mappings,
             vec![
@@ -428,12 +468,20 @@ mod test {
         );
         assert_eq!(nr_of_connections(), 0);
 
-        for (uri, expected) in [("/undo", 1), ("/redo", 0)] {
-            let req = test::TestRequest::post().uri(uri).to_request();
-            let response: UndoRedoResponse =
-                test::read_body_json(app.call(req).await.unwrap()).await;
-            assert_eq!(nr_of_connections(), expected, "{uri}");
-            assert_eq!(response.jump.map(|jump| jump.graph_id), Some(g), "{uri}");
+        for (direction, expected) in [(DeltaDirection::Undo, 1), (DeltaDirection::Redo, 0)] {
+            let response: ApplyDeltaResponse = test::read_body_json(
+                app.call(apply_delta_request(delta, direction))
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(nr_of_connections(), expected, "{direction:?}");
+            assert_eq!(
+                response.jump.map(|jump| jump.graph_id),
+                Some(g),
+                "{direction:?}"
+            );
+            delta = response.updated_delta;
         }
     }
 }

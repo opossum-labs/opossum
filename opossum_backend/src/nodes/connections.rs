@@ -5,7 +5,10 @@ use actix_web::{
 use opossum_core::{
     meter,
     nodes::NodeGroup,
-    types::api_types::{ConnectInfo, ErrorResponse, UpdateConnectionRequest},
+    opm_document::delta::DocumentDelta,
+    types::api_types::{
+        ConnectInfo, EncodedDocumentDelta, ErrorResponse, MutationResult, UpdateConnectionRequest,
+    },
 };
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -14,8 +17,7 @@ use uuid::Uuid;
 use crate::{
     app_state::AppState,
     error::BackEndErrorResponse,
-    helper_functions::{connect_infos, is_reference_target, push_undo_unless_unplaceable},
-    undo::Command,
+    helper_functions::{connect_infos, encode_delta, is_reference_target, rollback_if_unplaceable},
 };
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -52,7 +54,7 @@ pub async fn get_connections(
 ///
 /// Connect two optical nodes by the given connection info. A connection that leaves a model that
 /// could be placed unplaceable, as one through which an inverted reference reaches a group before
-/// the group is placed, is rejected (see `push_undo_unless_unplaceable`).
+/// the group is placed, is rejected (see `rollback_if_unplaceable`).
 #[utoipa::path(tag = "node",
     params(
         ("uuid" = Uuid, Path, description = "UUID of the group node"),
@@ -90,15 +92,15 @@ pub async fn post_connection(
     let mut connect_info = connect_info.into_inner();
     connect_info.set_is_reference(is_ref_node);
 
-    push_undo_unless_unplaceable(
-        &data,
-        &mut document,
-        Command::UndoGraph(Box::new(delta)),
-        placeable_before,
-    )?;
+    let doc_delta = DocumentDelta::Graph(Box::new(delta));
+    rollback_if_unplaceable(&mut document, &doc_delta, placeable_before)?;
+    let encoded = encode_delta(&doc_delta)?;
     drop(document);
 
-    Ok(HttpResponse::Created().json(connect_info))
+    Ok(HttpResponse::Created().json(MutationResult {
+        data: connect_info,
+        delta: Some(encoded),
+    }))
 }
 
 /// Update a connection distance
@@ -111,7 +113,7 @@ pub async fn post_connection(
     ),
     request_body = UpdateConnectionRequest,
     responses(
-        (status = NO_CONTENT, description = "Node connection successfully updated"),
+        (status = OK, description = "Node connection successfully updated", body = Option<EncodedDocumentDelta>),
         (status = BAD_REQUEST, body = ErrorResponse, description = "Group UUID not found or connection invalid", content_type = "application/json")
     )
 )]
@@ -136,10 +138,11 @@ pub async fn update_connection(
             )
         })??;
 
-    data.push_undo(Command::UndoGraph(Box::new(delta)));
+    let doc_delta = DocumentDelta::Graph(Box::new(delta));
+    let encoded = encode_delta(&doc_delta)?;
     drop(document);
 
-    Ok(HttpResponse::NoContent().finish())
+    Ok(HttpResponse::Ok().json(Some(encoded)))
 }
 
 /// Disconnect two nodes
@@ -152,7 +155,7 @@ pub async fn update_connection(
         DeleteConnectionQuery
     ),
     responses(
-        (status = NO_CONTENT, description = "node connection successfully deleted"),
+        (status = OK, description = "node connection successfully deleted", body = Option<EncodedDocumentDelta>),
         (status = BAD_REQUEST, body = ErrorResponse, description = "group UUID not found or disconnection failed", content_type = "application/json")
     )
 )]
@@ -173,10 +176,11 @@ pub async fn delete_connection(
             group.disconnect_nodes(query.src_uuid, &query.src_port)
         })??;
 
-    data.push_undo(Command::UndoGraph(Box::new(delta)));
+    let doc_delta = DocumentDelta::Graph(Box::new(delta));
+    let encoded = encode_delta(&doc_delta)?;
     drop(document);
 
-    Ok(HttpResponse::NoContent().finish())
+    Ok(HttpResponse::Ok().json(Some(encoded)))
 }
 
 #[cfg(test)]
@@ -234,7 +238,6 @@ mod test {
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(app_state.document.lock().scenery().connections().is_empty());
-        assert!(app_state.undo_stack.lock().is_empty());
     }
 
     /// The return pass of a double pass, through an inverted reference to a group its forward
@@ -261,7 +264,6 @@ mod test {
         )
         .await;
         assert_eq!(status, StatusCode::CREATED);
-        assert_eq!(app_state.undo_stack.lock().len(), 1);
     }
 
     fn create_test_state() -> Data<AppState> {
@@ -373,7 +375,7 @@ mod test {
             .set_json(&valid_req)
             .to_request();
         let resp_valid = app.call(patch_valid).await.unwrap();
-        assert_eq!(resp_valid.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp_valid.status(), StatusCode::OK);
     }
 
     #[actix_web::test]
@@ -404,7 +406,7 @@ mod test {
             ))
             .to_request();
         let del_resp = app.call(del_req).await.unwrap();
-        assert_eq!(del_resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(del_resp.status(), StatusCode::OK);
 
         // 1. Creating a connection with a negative distance must return 400 Bad Request
         conn_info.set_distance(-0.05);

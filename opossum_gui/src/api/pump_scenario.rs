@@ -4,8 +4,8 @@ use crate::HTTP_API_CLIENT;
 use opossum_core::{
     gain::{GainModel, PumpScenario, PumpSource},
     types::api_types::{
-        NewPumpScenario, PumpScenarioItemDto, ScenarioAmplifierDto, SetScenarioGainModel,
-        SetScenarioPumpSource,
+        EncodedDocumentDelta, MutationResult, NewPumpScenario, PumpScenarioItemDto,
+        ScenarioAmplifierDto, SetScenarioGainModel, SetScenarioPumpSource,
     },
 };
 use uuid::Uuid;
@@ -52,9 +52,12 @@ pub async fn get_pump_scenario_amplifiers(uuid: Uuid) -> Result<Vec<ScenarioAmpl
 /// # Errors
 ///
 /// This function will return an error if the request fails or the response cannot be deserialized.
-pub async fn post_pump_scenario(name: &str) -> Result<Uuid, String> {
+pub async fn post_pump_scenario(name: &str) -> Result<MutationResult<Uuid>, String> {
     HTTP_API_CLIENT()
-        .post::<NewPumpScenario, Uuid>("/api/pump_scenarios", NewPumpScenario { name: name.into() })
+        .post::<NewPumpScenario, MutationResult<Uuid>>(
+            "/api/pump_scenarios",
+            NewPumpScenario { name: name.into() },
+        )
         .await
 }
 
@@ -66,9 +69,9 @@ pub async fn post_pump_scenario(name: &str) -> Result<Uuid, String> {
 /// # Errors
 ///
 /// This function will return an error if the request fails or the UUID is not found.
-pub async fn post_pump_scenario_duplicate(uuid: Uuid) -> Result<Uuid, String> {
+pub async fn post_pump_scenario_duplicate(uuid: Uuid) -> Result<MutationResult<Uuid>, String> {
     HTTP_API_CLIENT()
-        .post_no_body::<Uuid>(&format!("/api/pump_scenarios/{uuid}/duplicate"))
+        .post_no_body::<MutationResult<Uuid>>(&format!("/api/pump_scenarios/{uuid}/duplicate"))
         .await
 }
 
@@ -80,9 +83,9 @@ pub async fn post_pump_scenario_duplicate(uuid: Uuid) -> Result<Uuid, String> {
 /// # Errors
 ///
 /// This function will return an error if the request fails or the UUID is not found.
-pub async fn delete_pump_scenario(uuid: Uuid) -> Result<(), String> {
+pub async fn delete_pump_scenario(uuid: Uuid) -> Result<Option<EncodedDocumentDelta>, String> {
     HTTP_API_CLIENT()
-        .delete_no_content(&format!("/api/pump_scenarios/{uuid}"))
+        .delete::<Option<EncodedDocumentDelta>>(&format!("/api/pump_scenarios/{uuid}"))
         .await
 }
 
@@ -91,9 +94,12 @@ pub async fn delete_pump_scenario(uuid: Uuid) -> Result<(), String> {
 /// # Errors
 ///
 /// This function will return an error if the request fails or the UUID is not found.
-pub async fn put_pump_scenario_name(uuid: Uuid, name: String) -> Result<(), String> {
+pub async fn put_pump_scenario_name(
+    uuid: Uuid,
+    name: String,
+) -> Result<Option<EncodedDocumentDelta>, String> {
     HTTP_API_CLIENT()
-        .put(&format!("/api/pump_scenarios/{uuid}/name"), name)
+        .put_receive_json(&format!("/api/pump_scenarios/{uuid}/name"), name)
         .await
 }
 
@@ -108,9 +114,9 @@ pub async fn put_pump_scenario_gain_model(
     scenario_id: Uuid,
     node_id: Uuid,
     gain_model: GainModel,
-) -> Result<(), String> {
+) -> Result<Option<EncodedDocumentDelta>, String> {
     HTTP_API_CLIENT()
-        .put(
+        .put_receive_json(
             &format!("/api/pump_scenarios/{scenario_id}/gain_model"),
             SetScenarioGainModel {
                 node_id,
@@ -133,9 +139,9 @@ pub async fn put_pump_scenario_pump_source(
     scenario_id: Uuid,
     node_id: Uuid,
     pump: PumpSource,
-) -> Result<(), String> {
+) -> Result<Option<EncodedDocumentDelta>, String> {
     HTTP_API_CLIENT()
-        .put(
+        .put_receive_json(
             &format!("/api/pump_scenarios/{scenario_id}/pump_source"),
             SetScenarioPumpSource { node_id, pump },
         )
@@ -158,9 +164,9 @@ pub async fn put_pump_scenario_pump_source(
 pub async fn put_analyzer_pump_scenarios(
     analyzer_id: Uuid,
     scenarios: Vec<Uuid>,
-) -> Result<(), String> {
+) -> Result<Option<EncodedDocumentDelta>, String> {
     HTTP_API_CLIENT()
-        .put(
+        .put_receive_json(
             &format!("/api/analyzers/{analyzer_id}/pump_scenarios"),
             scenarios,
         )

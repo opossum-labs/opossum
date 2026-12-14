@@ -8,11 +8,11 @@ use nalgebra::Point2;
 use opossum_core::{
     core_optics::node_attr::HasNodeAttr,
     nodes::GraphDelta,
-    opm_document::OpmDocument,
+    opm_document::{OpmDocument, delta::DocumentDelta},
     prelude::PortType,
     types::api_types::{
-        ConnectInfo, CutNodesResponse, ErrorResponse, MoveNodesRequest, NodeInfo, PositionUpdate,
-        RelocatedNode,
+        ConnectInfo, CutNodesResponse, ErrorResponse, MoveNodesRequest, MutationResult, NodeInfo,
+        PositionUpdate, RelocatedNode,
     },
 };
 use uuid::Uuid;
@@ -23,10 +23,9 @@ use crate::{
     document::{apply_position_updates, with_references_kept_resolvable},
     error::BackEndErrorResponse,
     helper_functions::{
-        lowest_common_ancestor_group, relocate_nodes_severing_external_links, sever_external_links,
-        split_cascades_for_response,
+        encode_delta, lowest_common_ancestor_group, relocate_nodes_severing_external_links,
+        sever_external_links, split_cascades_for_response,
     },
-    undo::{Command, MoveNodes},
 };
 
 /// Resolves each of `optical_ids`' current parent group in `document`, keyed by that group regardless
@@ -48,10 +47,10 @@ fn group_cut_nodes_by_parent(
 
 /// Aggregated side effects of [`sever_or_relocate_sources`], across every source group a cut touched.
 struct SeverOrRelocateOutcome {
-    /// One inverse [`Command::MoveNodes`] per relocated (cross-group) source, moving those nodes back.
-    move_inverses: Vec<Command>,
-    /// Edge and port-map-cascade inverses restoring every torn-down link, the last one first.
-    restore_commands: Vec<Command>,
+    /// One forward [`DocumentDelta::MoveNodes`] per relocated (cross-group) source.
+    move_deltas: Vec<DocumentDelta>,
+    /// Edge and port-map-cascade deltas in forward teardown order (undo runs in reverse).
+    sever_deltas: Vec<DocumentDelta>,
     /// `(node_id, source_group_id)` for every node that was relocated (i.e. wasn't already in the
     /// target group).
     relocated_pairs: Vec<(Uuid, Uuid)>,
@@ -60,21 +59,13 @@ struct SeverOrRelocateOutcome {
     removed_port_mappings: Vec<(Uuid, Uuid, String, PortType)>,
 }
 
-/// Sorts `groups_by_parent`'s keys for determinism (`HashMap` iteration order isn't stable), then for
-/// each source group: if it's already `target_group_id`, severs its cut nodes' links to anything left
-/// behind in place ([`sever_external_links`]); otherwise relocates them into `target_group_id`,
-/// severing external links the same way ([`relocate_nodes_severing_external_links`]). Aggregates the
-/// GUI-facing side effects and one inverse `MoveNodes` per relocated source group.
-///
-/// # Errors
-/// Returns an error if a sever/relocate step fails.
 fn sever_or_relocate_sources(
     document: &mut OpmDocument,
     target_group_id: Uuid,
     mut groups_by_parent: HashMap<Uuid, Vec<Uuid>>,
 ) -> Result<SeverOrRelocateOutcome, BackEndErrorResponse> {
-    let mut move_inverses = Vec::<Command>::new();
-    let mut restore_commands = Vec::<Command>::new();
+    let mut move_deltas = Vec::<DocumentDelta>::new();
+    let mut sever_deltas = Vec::<DocumentDelta>::new();
     let mut relocated_pairs = Vec::<(Uuid, Uuid)>::new();
     let mut removed_connections = Vec::<(Uuid, ConnectInfo)>::new();
     let mut port_map_groups_changed = Vec::<Uuid>::new();
@@ -92,11 +83,9 @@ fn sever_or_relocate_sources(
             let (cascade_connections, cascade_port_mappings) =
                 split_cascades_for_response(&outcome.cascades);
 
-            // Push severed boundary connections as UndoGraph
-            restore_commands.push(Command::UndoGraph(Box::new(outcome.severed_delta)));
-            // Push each cascade delta as UndoGraph
+            sever_deltas.push(DocumentDelta::Graph(Box::new(outcome.severed_delta)));
             for cascade in &outcome.cascades {
-                restore_commands.push(Command::UndoGraph(Box::new(cascade.delta.clone())));
+                sever_deltas.push(DocumentDelta::Graph(Box::new(cascade.delta.clone())));
             }
 
             removed_connections.extend(outcome.removed_connections);
@@ -112,9 +101,8 @@ fn sever_or_relocate_sources(
         let (cascade_connections, cascade_port_mappings) =
             split_cascades_for_response(&outcome.cascades);
 
-        // Undo restores the torn-down links via UndoGraph
-        restore_commands.extend(outcome.removed_connections.iter().map(|(group_id, c)| {
-            Command::UndoGraph(Box::new(GraphDelta::NodesDisconnected {
+        sever_deltas.extend(outcome.removed_connections.iter().map(|(group_id, c)| {
+            DocumentDelta::Graph(Box::new(GraphDelta::NodesDisconnected {
                 group_id: *group_id,
                 connection: opossum_core::nodes::ConnectionInfo {
                     src_id: c.src_uuid(),
@@ -126,9 +114,8 @@ fn sever_or_relocate_sources(
             }))
         }));
 
-        // Push each cascade delta as UndoGraph (replaces old Command::from)
         for cascade in &outcome.cascades {
-            restore_commands.push(Command::UndoGraph(Box::new(cascade.delta.clone())));
+            sever_deltas.push(DocumentDelta::Graph(Box::new(cascade.delta.clone())));
         }
 
         removed_connections.extend(outcome.removed_connections);
@@ -143,15 +130,15 @@ fn sever_or_relocate_sources(
         affected.dedup();
         port_map_groups_changed.extend(affected.iter().copied());
 
-        move_inverses.push(Command::MoveNodes(MoveNodes {
+        move_deltas.push(DocumentDelta::MoveNodes {
             request: MoveNodesRequest {
-                source_group_id: target_group_id,
-                target_group_id: source,
+                source_group_id: source,
+                target_group_id,
                 nodes_to_move: ids.clone(),
             },
             affected_groups: affected,
             focus_group_id,
-        }));
+        });
 
         for id in ids {
             relocated_pairs.push((id, source));
@@ -160,12 +147,10 @@ fn sever_or_relocate_sources(
 
     port_map_groups_changed.sort();
     port_map_groups_changed.dedup();
-    // Last torn down, first restored: an earlier connection may need a port that went later
-    restore_commands.reverse();
 
     Ok(SeverOrRelocateOutcome {
-        move_inverses,
-        restore_commands,
+        move_deltas,
+        sever_deltas,
         relocated_pairs,
         removed_connections,
         port_map_groups_changed,
@@ -173,16 +158,6 @@ fn sever_or_relocate_sources(
     })
 }
 
-/// Repositions every cut node (relocated or same-group) - and every cut analyzer, when cutting into the
-/// scenery root - to its shifted position. `PositionUpdate`s carry *absolute* positions, so `shift` is
-/// added to each node's current position (a relocation preserves `gui_position`, so it's still the
-/// original). Returns the reposition inverses (for the undo batch) and the subset of updates the GUI
-/// must apply itself - `relocated_nodes` already carries the new position for anything that also moved
-/// groups, via `relocated_set`.
-///
-/// # Errors
-///
-/// Returns an error if applying a position update fails.
 fn reposition_cut_nodes(
     document: &mut OpmDocument,
     target_group_id: Uuid,
@@ -191,7 +166,7 @@ fn reposition_cut_nodes(
     analyzer_ids: &[Uuid],
     shift: Point2<f64>,
     relocated_set: &HashSet<Uuid>,
-) -> Result<(Vec<PositionUpdate>, Vec<Command>), BackEndErrorResponse> {
+) -> Result<(Vec<PositionUpdate>, Vec<DocumentDelta>), BackEndErrorResponse> {
     let mut position_updates = Vec::<PositionUpdate>::new();
     for id in optical_ids {
         if let Ok(maybe_pos) = document
@@ -288,7 +263,7 @@ fn build_relocated_node_infos(
         content_type = "application/json",
     ),
     responses(
-        (status = OK, body = CutNodesResponse, description = "Nodes successfully cut (moved) into the group", content_type = "application/json"),
+        (status = OK, body = MutationResult<CutNodesResponse>, description = "Nodes successfully cut (moved) into the group", content_type = "application/json"),
         (status = BAD_REQUEST, body = ErrorResponse, description = "UUID not found", content_type = "application/json")
     )
 )]
@@ -297,7 +272,7 @@ fn build_relocated_node_infos(
 pub(super) async fn post_cut_nodes(
     data: web::Data<AppState>,
     body: web::Json<(Uuid, (f64, f64))>,
-) -> Result<Json<CutNodesResponse>, BackEndErrorResponse> {
+) -> Result<Json<MutationResult<CutNodesResponse>>, BackEndErrorResponse> {
     let (target_group_id, pos) = body.into_inner();
 
     // Drain the copy cache (a cut is one-shot). Compute the paste shift from the cached nodes' current
@@ -321,8 +296,8 @@ pub(super) async fn post_cut_nodes(
     let groups_by_parent = group_cut_nodes_by_parent(&document, &optical_ids);
 
     let SeverOrRelocateOutcome {
-        move_inverses,
-        mut restore_commands,
+        mut move_deltas,
+        mut sever_deltas,
         relocated_pairs,
         removed_connections,
         port_map_groups_changed,
@@ -332,7 +307,7 @@ pub(super) async fn post_cut_nodes(
     })?;
     let relocated_set: HashSet<Uuid> = relocated_pairs.iter().map(|(id, _)| *id).collect();
 
-    let (repositioned, mut position_inverses) = reposition_cut_nodes(
+    let (repositioned, mut position_deltas) = reposition_cut_nodes(
         &mut document,
         target_group_id,
         scenery_root,
@@ -345,29 +320,33 @@ pub(super) async fn post_cut_nodes(
     // Now that positions are final, capture each relocated node's `NodeInfo` for the target tab.
     let relocated_nodes = build_relocated_node_infos(&document, target_group_id, relocated_pairs);
 
-    // One undo step for the whole gesture, ordered so each step's prerequisites already exist when it
-    // runs (`Command::Batch` applies in order): first the relocate-back moves (every cut node returns to
-    // its source group), then the link restores (`AddEdge` / `AddPortMap`, which reference those nodes in
-    // their source group), then the reposition-back patches. Redo replays the reversed order - links torn
-    // down again before the nodes move back out.
-    let mut undo_batch = move_inverses;
-    undo_batch.append(&mut restore_commands);
-    undo_batch.append(&mut position_inverses);
-    if !undo_batch.is_empty() {
-        data.push_undo(Command::Batch(undo_batch));
-    }
+    // One undo step in forward chronological order: sever external links -> relocate nodes ->
+    // reposition nodes. Undo applies in reverse order (reposition back -> relocate back -> restore
+    // links), and redo replays forward.
+    let mut cut_deltas = Vec::new();
+    cut_deltas.append(&mut sever_deltas);
+    cut_deltas.append(&mut move_deltas);
+    cut_deltas.append(&mut position_deltas);
+    let encoded = if let Some(doc_delta) = DocumentDelta::from_vec(cut_deltas) {
+        Some(encode_delta(&doc_delta)?)
+    } else {
+        None
+    };
 
     drop(document);
-    Ok(Json(CutNodesResponse {
-        relocated_nodes,
-        repositioned,
-        // A cut severs boundary links rather than rerouting them, and any internal link it preserves
-        // already existed - either untouched (same-group) or recreated silently and picked up by the
-        // relocated tab's full refill (cross-group) - so nothing needs reporting as newly connected here.
-        new_connections: Vec::new(),
-        removed_connections,
-        port_map_groups_changed,
-        removed_port_mappings,
+    Ok(Json(MutationResult {
+        data: CutNodesResponse {
+            relocated_nodes,
+            repositioned,
+            // A cut severs boundary links rather than rerouting them, and any internal link it preserves
+            // already existed - either untouched (same-group) or recreated silently and picked up by the
+            // relocated tab's full refill (cross-group) - so nothing needs reporting as newly connected here.
+            new_connections: Vec::new(),
+            removed_connections,
+            port_map_groups_changed,
+            removed_port_mappings,
+        },
+        delta: encoded,
     }))
 }
 
@@ -381,9 +360,12 @@ mod test {
 
     use super::*;
     use crate::{
-        app_state::AppState,
-        document::{redo_document, undo_document},
-        operations::copy::post_copy_nodes,
+        app_state::AppState, document::apply_document_delta, operations::copy::post_copy_nodes,
+        test_helpers::apply_delta_request,
+    };
+    use opossum_core::{
+        opm_document::delta::DeltaDirection,
+        types::api_types::{ApplyDeltaResponse, MutationResult},
     };
 
     /// Regression test for the redo bug this branch's original cut mechanism had: create a node and a
@@ -414,8 +396,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_copy_nodes)
                 .service(post_cut_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -435,7 +416,10 @@ mod test {
             .uri("/cut_nodes")
             .set_json((root_id, (500.0, 500.0)))
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let cut: MutationResult<CutNodesResponse> = test::read_body_json(resp).await;
+        let cut_delta = cut.delta.expect("cut_nodes must return a delta");
 
         {
             let document = app_state.document.lock();
@@ -466,19 +450,24 @@ mod test {
         }
 
         // Undo, then redo - the redo is what used to fail with a 400.
+        let resp = app
+            .call(apply_delta_request(cut_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(
-            app.call(test::TestRequest::post().uri("/undo").to_request())
-                .await
-                .unwrap()
-                .status(),
+            resp.status(),
             StatusCode::OK,
             "undo of the cut must succeed"
         );
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert_eq!(
-            app.call(test::TestRequest::post().uri("/redo").to_request())
-                .await
-                .unwrap()
-                .status(),
+            app.call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap()
+            .status(),
             StatusCode::OK,
             "redo of the cut must succeed (regression: used to be 400 'node with given uuid does not exist')"
         );
@@ -536,8 +525,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_copy_nodes)
                 .service(post_cut_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -557,7 +545,10 @@ mod test {
             .uri("/cut_nodes")
             .set_json((root_id, (500.0, 500.0)))
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let cut: MutationResult<CutNodesResponse> = test::read_body_json(resp).await;
+        let cut_delta = cut.delta.expect("cut_nodes must return a delta");
 
         // Directly query nodes by checking their UUIDs without intermediate Result conversions
         let node_a_in = |group: Uuid| {
@@ -585,21 +576,23 @@ mod test {
         );
 
         // Undo puts A back in the group; redo moves it out again - both must succeed.
-        assert_eq!(
-            app.call(test::TestRequest::post().uri("/undo").to_request())
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::OK
-        );
+        let resp = app
+            .call(apply_delta_request(cut_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert!(node_a_in(group_id), "undo must move A back into the group");
         assert!(!node_a_in(root_id), "undo must remove A from the root");
 
         assert_eq!(
-            app.call(test::TestRequest::post().uri("/redo").to_request())
-                .await
-                .unwrap()
-                .status(),
+            app.call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap()
+            .status(),
             StatusCode::OK,
             "redo of the cross-group cut must succeed"
         );
@@ -679,8 +672,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_copy_nodes)
                 .service(post_cut_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -700,11 +692,14 @@ mod test {
             .uri("/cut_nodes")
             .set_json((root_id, (500.0, 500.0)))
             .to_request();
+        let resp = app.call(req).await.unwrap();
         assert_eq!(
-            app.call(req).await.unwrap().status(),
+            resp.status(),
             StatusCode::OK,
             "cutting a connected node out of a nested group must not error"
         );
+        let cut: MutationResult<CutNodesResponse> = test::read_body_json(resp).await;
+        let cut_delta = cut.delta.expect("cut_nodes must return a delta");
 
         let parent_of = |id: Uuid| {
             app_state
@@ -778,13 +773,12 @@ mod test {
         );
 
         // Undo restores everything: B back in G, with B -> C, the g_in mapping, and the A -> G edge.
-        assert_eq!(
-            app.call(test::TestRequest::post().uri("/undo").to_request())
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::OK
-        );
+        let resp = app
+            .call(apply_delta_request(cut_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert_eq!(parent_of(node_b), group_id, "undo must put B back in G");
         assert!(b_to_c_edge(&app_state), "undo must restore B -> C");
         assert!(
@@ -795,10 +789,13 @@ mod test {
 
         // Redo cascade-deletes the links again and moves B back out.
         assert_eq!(
-            app.call(test::TestRequest::post().uri("/redo").to_request())
-                .await
-                .unwrap()
-                .status(),
+            app.call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap()
+            .status(),
             StatusCode::OK,
             "redo of the cascade-deleting cut must succeed"
         );
@@ -846,8 +843,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_copy_nodes)
                 .service(post_cut_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -882,7 +878,10 @@ mod test {
             .uri("/cut_nodes")
             .set_json((root_id, (500.0, 500.0)))
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let cut: MutationResult<CutNodesResponse> = test::read_body_json(resp).await;
+        let cut_delta = cut.delta.expect("cut_nodes must return a delta");
 
         assert!(
             !a_to_b_edge(&app_state),
@@ -890,22 +889,27 @@ mod test {
         );
 
         // Undo restores the severed link.
+        let resp = app
+            .call(apply_delta_request(cut_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(
-            app.call(test::TestRequest::post().uri("/undo").to_request())
-                .await
-                .unwrap()
-                .status(),
+            resp.status(),
             StatusCode::OK,
             "undo of the same-group cut must succeed"
         );
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert!(a_to_b_edge(&app_state), "undo must restore A -> B");
 
         // Redo severs it again.
         assert_eq!(
-            app.call(test::TestRequest::post().uri("/redo").to_request())
-                .await
-                .unwrap()
-                .status(),
+            app.call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap()
+            .status(),
             StatusCode::OK,
             "redo of the same-group cut must succeed"
         );
@@ -944,8 +948,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_copy_nodes)
                 .service(post_cut_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -966,7 +969,10 @@ mod test {
             .uri("/cut_nodes")
             .set_json((root_id, (500.0, 500.0)))
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let cut: MutationResult<CutNodesResponse> = test::read_body_json(resp).await;
+        let cut_delta = cut.delta.expect("cut_nodes must return a delta");
 
         let b_to_c_edge_at_root = |app_state: &Data<AppState>| {
             app_state
@@ -984,14 +990,16 @@ mod test {
         );
 
         // Undo moves B and C back into the group, still connected.
+        let resp = app
+            .call(apply_delta_request(cut_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(
-            app.call(test::TestRequest::post().uri("/undo").to_request())
-                .await
-                .unwrap()
-                .status(),
+            resp.status(),
             StatusCode::OK,
             "undo of the cross-group cut must succeed"
         );
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         let b_to_c_edge_in_group = |app_state: &Data<AppState>| {
             app_state
                 .document
@@ -1009,10 +1017,13 @@ mod test {
 
         // Redo moves them back out, still connected.
         assert_eq!(
-            app.call(test::TestRequest::post().uri("/redo").to_request())
-                .await
-                .unwrap()
-                .status(),
+            app.call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap()
+            .status(),
             StatusCode::OK,
             "redo of the cross-group cut must succeed"
         );
@@ -1058,8 +1069,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_copy_nodes)
                 .service(post_cut_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1111,11 +1121,14 @@ mod test {
             .uri("/cut_nodes")
             .set_json((group_id, (50.0, 50.0)))
             .to_request();
+        let resp = app.call(req).await.unwrap();
         assert_eq!(
-            app.call(req).await.unwrap().status(),
+            resp.status(),
             StatusCode::OK,
             "cutting B back into its own group must not error"
         );
+        let cut: MutationResult<CutNodesResponse> = test::read_body_json(resp).await;
+        let cut_delta = cut.delta.expect("cut_nodes must return a delta");
 
         assert!(
             !g_in_maps_b(&app_state),
@@ -1128,7 +1141,7 @@ mod test {
 
         // Undo restores the mapping and the edge it fed.
         assert_eq!(
-            app.call(test::TestRequest::post().uri("/undo").to_request())
+            app.call(apply_delta_request(cut_delta, DeltaDirection::Undo))
                 .await
                 .unwrap()
                 .status(),
@@ -1414,8 +1427,7 @@ mod test {
                 .app_data(app_state.clone())
                 .service(post_copy_nodes)
                 .service(post_cut_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
         let req = test::TestRequest::post()
@@ -1431,18 +1443,25 @@ mod test {
             .uri("/cut_nodes")
             .set_json((root_id, (500.0, 500.0)))
             .to_request();
-        let response: CutNodesResponse = test::read_body_json(app.call(req).await.unwrap()).await;
+        let response: MutationResult<CutNodesResponse> =
+            test::read_body_json(app.call(req).await.unwrap()).await;
+        let mut delta = response.delta.expect("cut_nodes must return a delta");
+        let response = response.data;
         assert_eq!(response.removed_connections.len(), nr_removed);
         assert_eq!(nr_of_connections(), before - nr_removed);
 
-        for (uri, expected) in [("/undo", before), ("/redo", before - nr_removed)] {
-            let req = test::TestRequest::post().uri(uri).to_request();
-            assert_eq!(
-                app.call(req).await.unwrap().status(),
-                StatusCode::OK,
-                "{uri}"
-            );
-            assert_eq!(nr_of_connections(), expected, "{uri}");
+        for (direction, expected) in [
+            (DeltaDirection::Undo, before),
+            (DeltaDirection::Redo, before - nr_removed),
+        ] {
+            let resp = app
+                .call(apply_delta_request(delta, direction))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{direction:?}");
+            let body: ApplyDeltaResponse = test::read_body_json(resp).await;
+            delta = body.updated_delta;
+            assert_eq!(nr_of_connections(), expected, "{direction:?}");
         }
     }
 

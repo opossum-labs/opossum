@@ -6,7 +6,8 @@ use opossum_core::{
     core_optics::node_attr::HasNodeAttr,
     error::{OpmResult, OpossumError},
     nodes::{NodeGroup, node_group::optic_graph::delta::GraphDeletionDelta},
-    types::api_types::{ErrorResponse, MoveNodesRequest, MoveNodesResponse},
+    opm_document::delta::DocumentDelta,
+    types::api_types::{ErrorResponse, MoveNodesRequest, MoveNodesResponse, MutationResult},
 };
 use uuid::Uuid;
 
@@ -14,8 +15,7 @@ use crate::{
     app_state::AppState,
     document::with_references_kept_resolvable,
     error::BackEndErrorResponse,
-    helper_functions::{lowest_common_ancestor_group, relocate_nodes_in_document},
-    undo::{Command, MoveNodes},
+    helper_functions::{encode_delta, lowest_common_ancestor_group, relocate_nodes_in_document},
 };
 
 /// Rejects a move that cut off `lost_links` in `scenery`, naming them so the user can disconnect them
@@ -112,7 +112,7 @@ fn note_on_following_references(
         content_type = "application/json"
     ),
     responses(
-        (status = OK, description = "Nodes successfully transferred to group; body reports any connections rerouted as a side effect and which groups' port maps changed", body = MoveNodesResponse),
+        (status = OK, description = "Nodes successfully transferred to group; body reports any connections rerouted as a side effect and which groups' port maps changed", body = MutationResult<MoveNodesResponse>),
         (status = BAD_REQUEST, body = ErrorResponse, description = "UUID not found, or the move would cut off what hangs on a reference", content_type="application/json")
     )
 )]
@@ -120,7 +120,7 @@ fn note_on_following_references(
 pub async fn post_move_nodes(
     data: web::Data<AppState>,
     request: web::Json<MoveNodesRequest>,
-) -> Result<Json<MoveNodesResponse>, BackEndErrorResponse> {
+) -> Result<Json<MutationResult<MoveNodesResponse>>, BackEndErrorResponse> {
     // Unpack data from the request body
     let req = request.into_inner();
     let from_group_id = req.source_group_id;
@@ -157,23 +157,27 @@ pub async fn post_move_nodes(
 
     // Carry the touched-group set into the undo command so undo/redo refreshes every affected tab, not
     // just source and target.
-    data.push_undo(Command::MoveNodes(MoveNodes {
+    let doc_delta = DocumentDelta::MoveNodes {
         request: MoveNodesRequest {
-            source_group_id: drop_group_id,
-            target_group_id: from_group_id,
+            source_group_id: from_group_id,
+            target_group_id: drop_group_id,
             nodes_to_move: original_node_ids,
         },
         affected_groups: port_map_groups_changed.clone(),
         focus_group_id,
-    }));
+    };
+    let encoded = encode_delta(&doc_delta)?;
 
     drop(document);
-    Ok(Json(MoveNodesResponse {
-        new_connections: outcome.preserved.new_connections,
-        removed_connections: outcome.removed_connections,
-        port_map_groups_changed,
-        removed_port_mappings: outcome.preserved.removed_port_mappings,
-        note,
+    Ok(Json(MutationResult {
+        data: MoveNodesResponse {
+            new_connections: outcome.preserved.new_connections,
+            removed_connections: outcome.removed_connections,
+            port_map_groups_changed,
+            removed_port_mappings: outcome.preserved.removed_port_mappings,
+            note,
+        },
+        delta: Some(encoded),
     }))
 }
 
@@ -184,8 +188,11 @@ mod test {
 
     use super::*;
     use crate::{
-        app_state::AppState,
-        document::{redo_document, undo_document},
+        app_state::AppState, document::apply_document_delta, test_helpers::apply_delta_request,
+    };
+    use opossum_core::{
+        opm_document::delta::DeltaDirection,
+        types::api_types::{ApplyDeltaResponse, MutationResult},
     };
 
     #[actix_web::test]
@@ -224,8 +231,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(post_move_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -378,7 +384,9 @@ mod test {
 
         let resp = app.call(move_req()).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let response: MoveNodesResponse = test::read_body_json(resp).await;
+        let response: MutationResult<MoveNodesResponse> = test::read_body_json(resp).await;
+        let move_delta = response.delta.expect("move_nodes must return a delta");
+        let response = response.data;
         assert_eq!(
             response.new_connections.len(),
             1,
@@ -392,25 +400,34 @@ mod test {
         );
         assert_moved_state(&app_state);
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::OK,
-            "undo must not error"
-        );
+        let resp = app
+            .call(apply_delta_request(move_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "undo must not error");
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert_pristine_state(&app_state);
 
-        let req = test::TestRequest::post().uri("/redo").to_request();
-        assert_eq!(
-            app.call(req).await.unwrap().status(),
-            StatusCode::OK,
-            "redo must not error"
-        );
+        let resp = app
+            .call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "redo must not error");
+        let redone: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert_moved_state(&app_state);
 
-        let req = test::TestRequest::post().uri("/undo").to_request();
+        let resp = app
+            .call(apply_delta_request(
+                redone.updated_delta,
+                DeltaDirection::Undo,
+            ))
+            .await
+            .unwrap();
         assert_eq!(
-            app.call(req).await.unwrap().status(),
+            resp.status(),
             StatusCode::OK,
             "the second undo must not error"
         );
@@ -447,8 +464,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(post_move_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -461,16 +477,23 @@ mod test {
                 nodes_to_move: vec![node_a, ref_r],
             })
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let moved: MutationResult<MoveNodesResponse> = test::read_body_json(resp).await;
+        let move_delta = moved.delta.expect("move_nodes must return a delta");
 
         // The regression: undo must not error on the internal cascade (delete A cascades R, then R must
         // not be deleted again), and must relocate both nodes back to the source group.
-        let req = test::TestRequest::post().uri("/undo").to_request();
+        let resp = app
+            .call(apply_delta_request(move_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(
-            app.call(req).await.unwrap().status(),
+            resp.status(),
             StatusCode::OK,
             "undo of a move containing a node and a reference to it must not error"
         );
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         {
             let document = app_state.document.lock();
             assert!(
@@ -490,9 +513,15 @@ mod test {
         }
 
         // Redo must likewise not error and re-relocate both nodes to the target group.
-        let req = test::TestRequest::post().uri("/redo").to_request();
+        let resp = app
+            .call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
         assert_eq!(
-            app.call(req).await.unwrap().status(),
+            resp.status(),
             StatusCode::OK,
             "redo of the same move must not error either"
         );
@@ -578,8 +607,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(post_move_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -591,28 +619,37 @@ mod test {
                 nodes_to_move: vec![node_a],
             })
             .to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let moved: MutationResult<MoveNodesResponse> = test::read_body_json(resp).await;
+        let move_delta = moved.delta.expect("move_nodes must return a delta");
 
-        // The pushed undo command (stacks are push_back/pop_back, so the top is `back`) must focus the
-        // outer root tab, not the inner group.
-        let undo_jump = {
-            let stack = app_state.undo_stack.lock();
-            stack.back().unwrap().jump_target(root_id).unwrap()
-        };
+        // Undoing the move must focus the outer root tab, not the inner group.
+        let resp = app
+            .call(apply_delta_request(move_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert_eq!(
-            undo_jump.graph_id, root_id,
+            undone.jump.expect("undo must have jump target").graph_id,
+            root_id,
             "undo of a move-into-group must focus the outer tab"
         );
 
-        // Undo, then the re-inverted redo command must focus the *same* outer tab - not the inner group.
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
-        let redo_jump = {
-            let stack = app_state.redo_stack.lock();
-            stack.back().unwrap().jump_target(root_id).unwrap()
-        };
+        // Redoing the move must focus the *same* outer tab - not the inner group.
+        let resp = app
+            .call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let redone: ApplyDeltaResponse = test::read_body_json(resp).await;
         assert_eq!(
-            redo_jump.graph_id, root_id,
+            redone.jump.expect("redo must have jump target").graph_id,
+            root_id,
             "redo of the same move must focus the same outer tab, not jump into the group"
         );
     }
@@ -882,14 +919,21 @@ mod test {
 
         let (status, body) = request_move(&app_state, &[reference], [h_id, g_id]).await;
         assert_eq!(status, StatusCode::OK, "{body}");
+        let moved: MutationResult<MoveNodesResponse> = serde_json::from_str(&body).unwrap();
+        let move_delta = moved.delta.expect("move_nodes must return a delta");
         let app = test::init_service(
             App::new()
                 .app_data(app_state.clone())
-                .service(undo_document),
+                .service(apply_document_delta),
         )
         .await;
-        let req = test::TestRequest::post().uri("/undo").to_request();
-        assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(
+            app.call(apply_delta_request(move_delta, DeltaDirection::Undo))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
         assert!(
             app_state
                 .document
@@ -981,8 +1025,7 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(post_move_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
@@ -1001,7 +1044,9 @@ mod test {
             StatusCode::OK,
             "dragging an upstream neighbour into the group must succeed, not return a loop error"
         );
-        let response: MoveNodesResponse = test::read_body_json(resp).await;
+        let response: MutationResult<MoveNodesResponse> = test::read_body_json(resp).await;
+        let move_delta = response.delta.expect("move_nodes must return a delta");
+        let response = response.data;
 
         // The response must carry the new internal edge (n1 → n2 inside G) and report
         // the dropped input mapping so the GUI can prune it.
@@ -1079,12 +1124,16 @@ mod test {
         }
 
         // Undo must restore n1 to the root and re-establish the original topology.
-        let req = test::TestRequest::post().uri("/undo").to_request();
+        let resp = app
+            .call(apply_delta_request(move_delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
         assert_eq!(
-            app.call(req).await.unwrap().status(),
+            resp.status(),
             StatusCode::OK,
             "undo of the absorbing move must not error"
         );
+        let undone: ApplyDeltaResponse = test::read_body_json(resp).await;
         {
             let document = app_state.document.lock();
             assert!(
@@ -1118,9 +1167,14 @@ mod test {
         }
 
         // Redo must re-apply the absorbing move.
-        let req = test::TestRequest::post().uri("/redo").to_request();
         assert_eq!(
-            app.call(req).await.unwrap().status(),
+            app.call(apply_delta_request(
+                undone.updated_delta,
+                DeltaDirection::Redo,
+            ))
+            .await
+            .unwrap()
+            .status(),
             StatusCode::OK,
             "redo of the absorbing move must not error"
         );
@@ -1201,7 +1255,8 @@ mod test {
             StatusCode::OK,
             "dragging a downstream neighbour into the group must succeed"
         );
-        let response: MoveNodesResponse = test::read_body_json(resp).await;
+        let response: MutationResult<MoveNodesResponse> = test::read_body_json(resp).await;
+        let response = response.data;
 
         assert_eq!(
             response.removed_port_mappings.len(),
@@ -1335,7 +1390,8 @@ mod test {
             StatusCode::OK,
             "moving n1 (with upstream sibling X) into G must succeed"
         );
-        let response: MoveNodesResponse = test::read_body_json(resp).await;
+        let response: MutationResult<MoveNodesResponse> = test::read_body_json(resp).await;
+        let response = response.data;
 
         // Both the absorbed n1→n2 edge and the rerouted X→G edge must appear as new connections.
         assert_eq!(
@@ -1479,7 +1535,7 @@ mod test {
                 .collect();
             let connections = format!("{:?}", document.scenery().connections());
             drop(document);
-            (parents, connections, app_state.undo_stack.lock().len())
+            (parents, connections)
         };
         let before = state();
         let (status, message) = request_move(app_state, nodes, [source, target]).await;
@@ -1636,8 +1692,7 @@ mod test {
                 App::new()
                     .app_data(app_state.clone())
                     .service(post_move_nodes)
-                    .service(undo_document)
-                    .service(redo_document),
+                    .service(apply_document_delta),
             )
             .await;
 
@@ -1651,7 +1706,9 @@ mod test {
                 .to_request();
             let response = app.call(req).await.unwrap();
             assert_eq!(response.status(), StatusCode::OK, "{out}");
-            let response: MoveNodesResponse = test::read_body_json(response).await;
+            let response: MutationResult<MoveNodesResponse> = test::read_body_json(response).await;
+            let mut delta = response.delta.expect("move_nodes must return a delta");
+            let response = response.data;
             assert_state(d, 1 + nr_of_links_at_reference);
             assert!(
                 response
@@ -1669,10 +1726,16 @@ mod test {
                 with_reference.then(|| "'ref (G)' follows 'G' and now also passes 'D'".to_string())
             );
 
-            for (uri, exposed, nr) in [("/undo", c, 2), ("/redo", d, 1)] {
-                let req = test::TestRequest::post().uri(uri).to_request();
-                let status = app.call(req).await.unwrap().status();
-                assert_eq!(status, StatusCode::OK, "{out} {uri}");
+            for (direction, exposed, nr) in
+                [(DeltaDirection::Undo, c, 2), (DeltaDirection::Redo, d, 1)]
+            {
+                let resp = app
+                    .call(apply_delta_request(delta, direction))
+                    .await
+                    .unwrap();
+                assert_eq!(resp.status(), StatusCode::OK, "{out} {direction:?}");
+                let body: ApplyDeltaResponse = test::read_body_json(resp).await;
+                delta = body.updated_delta;
                 assert_state(exposed, nr + nr_of_links_at_reference);
             }
         }
@@ -1732,12 +1795,12 @@ mod test {
             App::new()
                 .app_data(app_state.clone())
                 .service(post_move_nodes)
-                .service(undo_document)
-                .service(redo_document),
+                .service(apply_document_delta),
         )
         .await;
 
         let mut states = vec![state()];
+        let mut undo_stack = Vec::new();
         for node in [b, d] {
             let req = test::TestRequest::post()
                 .uri("/move_nodes")
@@ -1747,7 +1810,10 @@ mod test {
                     nodes_to_move: vec![node],
                 })
                 .to_request();
-            assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK);
+            let resp = app.call(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            let moved: MutationResult<MoveNodesResponse> = test::read_body_json(resp).await;
+            undo_stack.push(moved.delta.expect("move_nodes must return a delta"));
             states.push(state());
         }
         assert_eq!(
@@ -1758,14 +1824,26 @@ mod test {
                 (Some(b), Some(d), Some(g), true),
             ]
         );
-        for (uri, expected) in [("/undo", 1), ("/undo", 0), ("/redo", 1), ("/redo", 2)] {
-            let req = test::TestRequest::post().uri(uri).to_request();
-            assert_eq!(
-                app.call(req).await.unwrap().status(),
-                StatusCode::OK,
-                "{uri}"
-            );
-            assert_eq!(state(), states[expected], "{uri}");
+        let mut redo_stack = Vec::new();
+        for expected in [1, 0] {
+            let delta = undo_stack.pop().unwrap();
+            let resp = app
+                .call(apply_delta_request(delta, DeltaDirection::Undo))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "undo to state {expected}");
+            let body: ApplyDeltaResponse = test::read_body_json(resp).await;
+            redo_stack.push(body.updated_delta);
+            assert_eq!(state(), states[expected], "undo to state {expected}");
+        }
+        for expected in [1, 2] {
+            let delta = redo_stack.pop().unwrap();
+            let resp = app
+                .call(apply_delta_request(delta, DeltaDirection::Redo))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "redo to state {expected}");
+            assert_eq!(state(), states[expected], "redo to state {expected}");
         }
     }
 

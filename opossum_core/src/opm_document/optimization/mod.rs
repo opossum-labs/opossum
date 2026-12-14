@@ -13,6 +13,7 @@
 //! - **Algorithms** ([`OptimizationAlgorithm`]): configures local and global numerical solvers.
 mod address;
 mod algorithm;
+mod applier;
 mod config;
 mod coupling;
 mod discovery;
