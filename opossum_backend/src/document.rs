@@ -308,7 +308,7 @@ async fn patch_ambient_material(
         old: Box::new(old),
         new: Box::new(body.into_inner()),
     };
-    apply_and_encode_delta(document, delta, true)
+    apply_and_encode_delta(document, &delta, true)
 }
 
 /// Get the document as an (OPM file) string

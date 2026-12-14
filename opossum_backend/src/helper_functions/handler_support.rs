@@ -79,10 +79,10 @@ pub fn encode_delta(delta: &DocumentDelta) -> Result<EncodedDocumentDelta, BackE
 /// Returns an error if `document.apply_delta` or RON encoding fails.
 pub fn apply_and_encode_delta(
     mut document: DocumentGuard<'_>,
-    delta: DocumentDelta,
+    delta: &DocumentDelta,
     record_undo: bool,
 ) -> Result<HttpResponse, BackEndErrorResponse> {
-    let updated = document.apply_delta(&delta, DeltaDirection::Redo)?;
+    let updated = document.apply_delta(delta, DeltaDirection::Redo)?;
     drop(document);
     let encoded = if record_undo {
         Some(encode_delta(&updated)?)

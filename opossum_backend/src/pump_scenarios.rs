@@ -290,7 +290,7 @@ pub async fn put_pump_scenario_name(
     new.set_name(&name);
 
     let delta = DocumentDelta::PatchPumpScenario { id: uuid, old, new };
-    apply_and_encode_delta(document, delta, true)
+    apply_and_encode_delta(document, &delta, true)
 }
 
 /// Set the gain model a node runs with within a pump scenario
@@ -323,7 +323,7 @@ pub async fn put_pump_scenario_gain_model(
     new.set_gain_model(node_id, gain_model);
 
     let delta = DocumentDelta::PatchPumpScenario { id: uuid, old, new };
-    apply_and_encode_delta(document, delta, true)
+    apply_and_encode_delta(document, &delta, true)
 }
 
 /// Set how a node's medium is pumped within a pump scenario
@@ -356,7 +356,7 @@ pub async fn put_pump_scenario_pump_source(
     new.set_pump_source(node_id, pump);
 
     let delta = DocumentDelta::PatchPumpScenario { id: uuid, old, new };
-    apply_and_encode_delta(document, delta, true)
+    apply_and_encode_delta(document, &delta, true)
 }
 
 pub fn config(cfg: &mut ServiceConfig<'_>) {

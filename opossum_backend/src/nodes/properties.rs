@@ -104,7 +104,7 @@ pub async fn patch_property(
         old: Box::new(old_value),
         new: Box::new(new_value),
     };
-    apply_and_encode_delta(document, delta, true)
+    apply_and_encode_delta(document, &delta, true)
 }
 
 #[cfg(test)]

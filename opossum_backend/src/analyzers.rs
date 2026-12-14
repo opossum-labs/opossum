@@ -298,7 +298,7 @@ pub async fn patch_analyzer(
         old: Box::new(old),
         new: Box::new(new),
     };
-    apply_and_encode_delta(document, delta, true)
+    apply_and_encode_delta(document, &delta, true)
 }
 
 /// Update the GUI position of an analyzer
@@ -338,7 +338,7 @@ pub async fn put_analyzer_gui_position(
         old_pos,
         new_pos,
     };
-    apply_and_encode_delta(document, delta, true)
+    apply_and_encode_delta(document, &delta, true)
 }
 
 /// Set which pump scenarios an analyzer runs in
@@ -379,7 +379,7 @@ pub async fn put_analyzer_pump_scenarios(
         .pump_scenarios()
         .to_vec();
     let delta = DocumentDelta::PatchAnalyzerPumpScenarios { id: uuid, old, new };
-    apply_and_encode_delta(document, delta, true)
+    apply_and_encode_delta(document, &delta, true)
 }
 
 /// Get all available `SourcePort` nodes (UUID and Name) in the entire document recursively
@@ -436,7 +436,7 @@ pub async fn put_analyzer_name(
         .to_string();
 
     let delta = DocumentDelta::PatchAnalyzerName { id: uuid, old, new };
-    apply_and_encode_delta(document, delta, true)
+    apply_and_encode_delta(document, &delta, true)
 }
 
 pub fn config(cfg: &mut ServiceConfig<'_>) {

@@ -278,14 +278,14 @@ fn spawn_optimization_worker(
                 if is_aborted {
                     // Only apply intermediate best parameters if aborted manually by the user.
                     // If aborted due to client disconnect, leave the document untouched.
-                    let delta = if !was_disconnected {
+                    let delta = if was_disconnected {
+                        None
+                    } else {
                         apply_results_and_record_undo(
                             &app_state,
                             &summary.optimized_parameters,
                             &original_values,
                         )
-                    } else {
-                        None
                     };
                     *app_state.optimization.status.write() = OptimizationStatus::Aborted;
                     let _ = tx.send(OptimizationProgressEvent::Aborted {
