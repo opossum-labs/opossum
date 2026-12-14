@@ -14,7 +14,6 @@ use crate::{
     nodes::{EdgeThickness, NodeRegistration},
     properties::{Proptype, validator::Validator},
 };
-use log::warn;
 use num_traits::Zero;
 use opm_macros_lib::OpmNode;
 use uom::si::{f64::Length, length::millimeter};
@@ -174,22 +173,14 @@ impl Lens {
         // Exact geometric sagitta using uom: Length * Length -> Area, Area.sqrt() -> Length
         let sag_magnitude = r - (r * r - y * y).sqrt();
 
-        let sag = if is_front {
-            // Front surface: R > 0 is convex (curves into lens body, reduces edge thickness)
-            if roc.is_sign_positive() {
-                sag_magnitude
-            } else {
-                -sag_magnitude
-            }
+        // A surface is convex (curves into the lens body, reducing edge thickness) when the
+        // front face curves with positive RoC or the rear face curves with negative RoC.
+        let is_convex = roc.is_sign_positive() == is_front;
+        let sag = if is_convex {
+            sag_magnitude
         } else {
-            // Rear surface: R < 0 is convex (curves into lens body, reduces edge thickness)
-            if roc.is_sign_negative() {
-                sag_magnitude
-            } else {
-                -sag_magnitude
-            }
+            -sag_magnitude
         };
-
         Ok(sag)
     }
 }
