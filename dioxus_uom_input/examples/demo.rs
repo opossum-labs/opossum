@@ -8,11 +8,14 @@
 
 use dioxus::prelude::*;
 use dioxus_uom_input::{QuantityDisplay, QuantityInput, UnitDisplayMode};
-use uom::si::angle::radian;
-use uom::si::energy::millijoule;
-use uom::si::f64::{Angle, Energy, Length, RadiantExposure};
-use uom::si::length::{meter, millimeter, nanometer};
-use uom::si::radiant_exposure::joule_per_square_centimeter;
+use uom::si::{
+    angle::radian,
+    energy::millijoule,
+    f64::{Angle, Energy, Length, RadiantExposure, Ratio},
+    length::{meter, millimeter, nanometer},
+    radiant_exposure::joule_per_square_centimeter,
+    ratio::percent,
+};
 
 const DEMO_CSS: &str = r#"
 body {
@@ -119,6 +122,7 @@ fn DemoApp() -> Element {
     let mut fluence = use_signal(|| RadiantExposure::new::<joule_per_square_centimeter>(2.5));
     let mut pulse_energy = use_signal(|| Energy::new::<millijoule>(150.0));
     let mut divergence = use_signal(|| Angle::new::<radian>(1.2e-3));
+    let mut transmission = use_signal(|| Ratio::new::<percent>(98.5));
     let mut readonly = use_signal(|| false);
 
     rsx! {
@@ -286,6 +290,31 @@ fn DemoApp() -> Element {
                     value: divergence,
                     unit: "deg",
                     decimals: Some(4),
+                }
+            }
+            // 7. Dimensionless Ratio / Transmission (%)
+            label { r#for: "input-transmission", "Transmission (KeepUnit, %)" }
+            QuantityInput::<Ratio> {
+                id: "input-transmission".to_string(),
+                value: transmission,
+                onchange: move |v| transmission.set(v),
+                default_unit: "%",
+                display_mode: UnitDisplayMode::KeepUnit,
+                decimals: Some(3),
+                readonly: *readonly.read(),
+            }
+            div {
+                QuantityDisplay::<Ratio> {
+                    id: "display-transmission-pct".to_string(),
+                    value: transmission,
+                    unit: "%",
+                    decimals: Some(3),
+                }
+                QuantityDisplay::<Ratio> {
+                    id: "display-transmission-ratio".to_string(),
+                    value: transmission,
+                    unit: "",
+                    decimals: Some(5),
                 }
             }
         }

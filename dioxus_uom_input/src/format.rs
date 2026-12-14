@@ -76,10 +76,7 @@ pub fn format_number(value: f64, decimals: Option<usize>) -> String {
         return value.to_string();
     }
 
-    let raw = match decimals {
-        Some(prec) => format!("{value:.prec$}"),
-        None => format!("{value}"),
-    };
+    let raw = decimals.map_or_else(|| format!("{value}"), |prec| format!("{value:.prec$}"));
 
     let trimmed = if raw.contains('.') && !raw.contains(['e', 'E']) {
         raw.trim_end_matches('0').trim_end_matches('.')
@@ -101,6 +98,8 @@ pub fn format_quantity_value(si_value: f64, unit: &UnitExpr, decimals: Option<us
     let num_str = format_number(scaled, decimals);
     if unit.text.is_empty() {
         num_str
+    } else if matches!(unit.text.as_str(), "\"" | "″") {
+        format!("{num_str}{}", unit.text)
     } else {
         format!("{num_str} {}", unit.text)
     }
@@ -146,5 +145,11 @@ mod tests {
             format_quantity_value(25_000.0, &scaled, Some(3)),
             "2.5 J/cm²"
         );
+    }
+    #[test]
+    fn format_inch_without_space() {
+        let inch = UnitExpr::parse("\"").expect("valid inch unit");
+        assert_eq!(format_quantity_value(0.0508, &inch, Some(3)), "2\"");
+        assert_eq!(format_quantity_value(0.0127, &inch, Some(3)), "0.5\"");
     }
 }

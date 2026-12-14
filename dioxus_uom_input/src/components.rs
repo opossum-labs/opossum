@@ -1,4 +1,5 @@
 //! Headless Dioxus 0.7 components for editing and displaying `uom` quantities.
+#![allow(clippy::empty_enums)]
 
 use crate::format::{UnitDisplayMode, auto_scale_unit, format_quantity_value};
 use crate::parser::{UnitExpr, parse_quantity};
@@ -96,9 +97,7 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
                 let next_unit = match display_mode {
                     UnitDisplayMode::KeepUnit => parsed.unit,
                     UnitDisplayMode::DefaultUnit => default_expr_for_commit.clone(),
-                    UnitDisplayMode::AutoSiPrefix => {
-                        auto_scale_unit(&parsed.unit, normalized_si)
-                    }
+                    UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&parsed.unit, normalized_si),
                 };
                 let formatted = format_quantity_value(normalized_si, &next_unit, decimals);
                 active_unit.set(next_unit);

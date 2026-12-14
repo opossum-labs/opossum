@@ -7,8 +7,8 @@ export default defineConfig({
   testDir: '.',
   fullyParallel: true,
   workers: 2,
-  forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 2 : 0,
+  forbidOnly: false,
+  retries: 0,
   reporter: 'list',
   use: {
     baseURL: BASE_URL,
@@ -24,7 +24,7 @@ export default defineConfig({
     command: `dx build --example demo --platform web --features web && dx serve --example demo --platform web --features web --addr 127.0.0.1 --port ${PORT}`,
     cwd: '..',
     url: BASE_URL,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: true,
     timeout: 180_000,
   },
 });

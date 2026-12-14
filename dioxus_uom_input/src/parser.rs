@@ -37,7 +37,10 @@ impl fmt::Display for ParseError {
             Self::InvalidUnitSyntax(msg) => write!(f, "invalid unit syntax: {msg}"),
             Self::UnknownUnit(unit) => write!(f, "unknown unit: '{unit}'"),
             Self::DimensionMismatch { expected, actual } => {
-                write!(f, "dimension mismatch: expected [{expected}], got [{actual}]")
+                write!(
+                    f,
+                    "dimension mismatch: expected [{expected}], got [{actual}]"
+                )
             }
         }
     }
@@ -277,12 +280,16 @@ fn tokenize_unit(input: &str) -> Result<Vec<UnitToken>, ParseError> {
                     ));
                 }
                 let raw_digits = &input[start..end];
-                if sign == 1 && raw_digits == "1" && !matches!(tokens.last(), Some(UnitToken::Caret))
+                if sign == 1
+                    && raw_digits == "1"
+                    && !matches!(tokens.last(), Some(UnitToken::Caret))
                 {
                     tokens.push(UnitToken::One);
                 } else {
                     let magnitude: i8 = raw_digits.parse().map_err(|_| {
-                        ParseError::InvalidUnitSyntax(format!("exponent out of range: {raw_digits}"))
+                        ParseError::InvalidUnitSyntax(format!(
+                            "exponent out of range: {raw_digits}"
+                        ))
                     })?;
                     let value = sign.checked_mul(magnitude).ok_or_else(|| {
                         ParseError::InvalidUnitSyntax("exponent overflow".to_string())
@@ -320,7 +327,7 @@ fn tokenize_unit(input: &str) -> Result<Vec<UnitToken>, ParseError> {
 }
 
 fn is_unit_ident_char(c: char) -> bool {
-    c.is_alphabetic() || matches!(c, 'µ' | 'μ' | '°' | 'Ω' | 'Ω' | '%')
+    c.is_alphabetic() || matches!(c, 'µ' | 'μ' | '°' | 'Ω' | 'Ω' | '%' | '‰' | '"' | '″')
 }
 
 const fn is_unicode_superscript(c: char) -> bool {
@@ -520,54 +527,320 @@ struct UnitDef {
 
 const UNIT_DEFS: &[UnitDef] = &[
     // Length
-    UnitDef { symbol: "m", canonical_symbol: "m", to_si: 1.0, dimension: SiDimension::LENGTH, allow_si_prefix: true },
-    UnitDef { symbol: "in", canonical_symbol: "in", to_si: 0.0254, dimension: SiDimension::LENGTH, allow_si_prefix: false },
-    UnitDef { symbol: "inch", canonical_symbol: "in", to_si: 0.0254, dimension: SiDimension::LENGTH, allow_si_prefix: false },
-    UnitDef { symbol: "ft", canonical_symbol: "ft", to_si: 0.3048, dimension: SiDimension::LENGTH, allow_si_prefix: false },
-    UnitDef { symbol: "Å", canonical_symbol: "Å", to_si: 1e-10, dimension: SiDimension::LENGTH, allow_si_prefix: false },
+    UnitDef {
+        symbol: "m",
+        canonical_symbol: "m",
+        to_si: 1.0,
+        dimension: SiDimension::LENGTH,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "in",
+        canonical_symbol: "in",
+        to_si: 0.0254,
+        dimension: SiDimension::LENGTH,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "inch",
+        canonical_symbol: "in",
+        to_si: 0.0254,
+        dimension: SiDimension::LENGTH,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "\"",
+        canonical_symbol: "\"",
+        to_si: 0.0254,
+        dimension: SiDimension::LENGTH,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "″",
+        canonical_symbol: "\"",
+        to_si: 0.0254,
+        dimension: SiDimension::LENGTH,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "ft",
+        canonical_symbol: "ft",
+        to_si: 0.3048,
+        dimension: SiDimension::LENGTH,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "Å",
+        canonical_symbol: "Å",
+        to_si: 1e-10,
+        dimension: SiDimension::LENGTH,
+        allow_si_prefix: false,
+    },
     // Mass (base SI unit is kg; defining "g" with 1e-3 makes "kg" evaluate to 1.0 kg)
-    UnitDef { symbol: "g", canonical_symbol: "g", to_si: 1e-3, dimension: SiDimension::MASS, allow_si_prefix: true },
-    UnitDef { symbol: "t", canonical_symbol: "t", to_si: 1e3, dimension: SiDimension::MASS, allow_si_prefix: false },
+    UnitDef {
+        symbol: "g",
+        canonical_symbol: "g",
+        to_si: 1e-3,
+        dimension: SiDimension::MASS,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "t",
+        canonical_symbol: "t",
+        to_si: 1e3,
+        dimension: SiDimension::MASS,
+        allow_si_prefix: false,
+    },
     // Time
-    UnitDef { symbol: "s", canonical_symbol: "s", to_si: 1.0, dimension: SiDimension::TIME, allow_si_prefix: true },
-    UnitDef { symbol: "sec", canonical_symbol: "s", to_si: 1.0, dimension: SiDimension::TIME, allow_si_prefix: false },
-    UnitDef { symbol: "min", canonical_symbol: "min", to_si: 60.0, dimension: SiDimension::TIME, allow_si_prefix: false },
-    UnitDef { symbol: "h", canonical_symbol: "h", to_si: 3600.0, dimension: SiDimension::TIME, allow_si_prefix: false },
-    UnitDef { symbol: "hr", canonical_symbol: "h", to_si: 3600.0, dimension: SiDimension::TIME, allow_si_prefix: false },
-    UnitDef { symbol: "d", canonical_symbol: "d", to_si: 86_400.0, dimension: SiDimension::TIME, allow_si_prefix: false },
+    UnitDef {
+        symbol: "s",
+        canonical_symbol: "s",
+        to_si: 1.0,
+        dimension: SiDimension::TIME,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "sec",
+        canonical_symbol: "s",
+        to_si: 1.0,
+        dimension: SiDimension::TIME,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "min",
+        canonical_symbol: "min",
+        to_si: 60.0,
+        dimension: SiDimension::TIME,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "h",
+        canonical_symbol: "h",
+        to_si: 3600.0,
+        dimension: SiDimension::TIME,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "hr",
+        canonical_symbol: "h",
+        to_si: 3600.0,
+        dimension: SiDimension::TIME,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "d",
+        canonical_symbol: "d",
+        to_si: 86_400.0,
+        dimension: SiDimension::TIME,
+        allow_si_prefix: false,
+    },
     // Electric current, temperature, substance, luminosity
-    UnitDef { symbol: "A", canonical_symbol: "A", to_si: 1.0, dimension: SiDimension::ELECTRIC_CURRENT, allow_si_prefix: true },
-    UnitDef { symbol: "K", canonical_symbol: "K", to_si: 1.0, dimension: SiDimension::TEMPERATURE, allow_si_prefix: true },
-    UnitDef { symbol: "mol", canonical_symbol: "mol", to_si: 1.0, dimension: SiDimension::AMOUNT_OF_SUBSTANCE, allow_si_prefix: true },
-    UnitDef { symbol: "cd", canonical_symbol: "cd", to_si: 1.0, dimension: SiDimension::LUMINOUS_INTENSITY, allow_si_prefix: true },
+    UnitDef {
+        symbol: "A",
+        canonical_symbol: "A",
+        to_si: 1.0,
+        dimension: SiDimension::ELECTRIC_CURRENT,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "K",
+        canonical_symbol: "K",
+        to_si: 1.0,
+        dimension: SiDimension::TEMPERATURE,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "mol",
+        canonical_symbol: "mol",
+        to_si: 1.0,
+        dimension: SiDimension::AMOUNT_OF_SUBSTANCE,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "cd",
+        canonical_symbol: "cd",
+        to_si: 1.0,
+        dimension: SiDimension::LUMINOUS_INTENSITY,
+        allow_si_prefix: true,
+    },
     // Angles
-    UnitDef { symbol: "rad", canonical_symbol: "rad", to_si: 1.0, dimension: SiDimension::ANGLE, allow_si_prefix: true },
-    UnitDef { symbol: "deg", canonical_symbol: "deg", to_si: PI / 180.0, dimension: SiDimension::ANGLE, allow_si_prefix: false },
-    UnitDef { symbol: "°", canonical_symbol: "°", to_si: PI / 180.0, dimension: SiDimension::ANGLE, allow_si_prefix: false },
-    UnitDef { symbol: "arcmin", canonical_symbol: "arcmin", to_si: PI / 10_800.0, dimension: SiDimension::ANGLE, allow_si_prefix: false },
-    UnitDef { symbol: "arcsec", canonical_symbol: "arcsec", to_si: PI / 648_000.0, dimension: SiDimension::ANGLE, allow_si_prefix: false },
-    UnitDef { symbol: "sr", canonical_symbol: "sr", to_si: 1.0, dimension: SiDimension::SOLID_ANGLE, allow_si_prefix: true },
+    UnitDef {
+        symbol: "rad",
+        canonical_symbol: "rad",
+        to_si: 1.0,
+        dimension: SiDimension::ANGLE,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "deg",
+        canonical_symbol: "deg",
+        to_si: PI / 180.0,
+        dimension: SiDimension::ANGLE,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "°",
+        canonical_symbol: "°",
+        to_si: PI / 180.0,
+        dimension: SiDimension::ANGLE,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "arcmin",
+        canonical_symbol: "arcmin",
+        to_si: PI / 10_800.0,
+        dimension: SiDimension::ANGLE,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "arcsec",
+        canonical_symbol: "arcsec",
+        to_si: PI / 648_000.0,
+        dimension: SiDimension::ANGLE,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "sr",
+        canonical_symbol: "sr",
+        to_si: 1.0,
+        dimension: SiDimension::SOLID_ANGLE,
+        allow_si_prefix: true,
+    },
     // Derived SI units
-    UnitDef { symbol: "Hz", canonical_symbol: "Hz", to_si: 1.0, dimension: SiDimension::FREQUENCY, allow_si_prefix: true },
-    UnitDef { symbol: "N", canonical_symbol: "N", to_si: 1.0, dimension: SiDimension::FORCE, allow_si_prefix: true },
-    UnitDef { symbol: "Pa", canonical_symbol: "Pa", to_si: 1.0, dimension: SiDimension::PRESSURE, allow_si_prefix: true },
-    UnitDef { symbol: "bar", canonical_symbol: "bar", to_si: 1e5, dimension: SiDimension::PRESSURE, allow_si_prefix: true },
-    UnitDef { symbol: "J", canonical_symbol: "J", to_si: 1.0, dimension: SiDimension::ENERGY, allow_si_prefix: true },
-    UnitDef { symbol: "eV", canonical_symbol: "eV", to_si: 1.602_176_634e-19, dimension: SiDimension::ENERGY, allow_si_prefix: true },
-    UnitDef { symbol: "W", canonical_symbol: "W", to_si: 1.0, dimension: SiDimension::POWER, allow_si_prefix: true },
-    UnitDef { symbol: "C", canonical_symbol: "C", to_si: 1.0, dimension: SiDimension::ELECTRIC_CHARGE, allow_si_prefix: true },
-    UnitDef { symbol: "V", canonical_symbol: "V", to_si: 1.0, dimension: SiDimension::ELECTRIC_POTENTIAL, allow_si_prefix: true },
-    UnitDef { symbol: "Ohm", canonical_symbol: "Ω", to_si: 1.0, dimension: SiDimension::ELECTRICAL_RESISTANCE, allow_si_prefix: true },
-    UnitDef { symbol: "Ω", canonical_symbol: "Ω", to_si: 1.0, dimension: SiDimension::ELECTRICAL_RESISTANCE, allow_si_prefix: true },
-    UnitDef { symbol: "Ω", canonical_symbol: "Ω", to_si: 1.0, dimension: SiDimension::ELECTRICAL_RESISTANCE, allow_si_prefix: true },
-    UnitDef { symbol: "F", canonical_symbol: "F", to_si: 1.0, dimension: SiDimension::CAPACITANCE, allow_si_prefix: true },
-    UnitDef { symbol: "Wb", canonical_symbol: "Wb", to_si: 1.0, dimension: SiDimension::MAGNETIC_FLUX, allow_si_prefix: true },
-    UnitDef { symbol: "T", canonical_symbol: "T", to_si: 1.0, dimension: SiDimension::MAGNETIC_FLUX_DENSITY, allow_si_prefix: true },
-    UnitDef { symbol: "H", canonical_symbol: "H", to_si: 1.0, dimension: SiDimension::INDUCTANCE, allow_si_prefix: true },
+    UnitDef {
+        symbol: "Hz",
+        canonical_symbol: "Hz",
+        to_si: 1.0,
+        dimension: SiDimension::FREQUENCY,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "N",
+        canonical_symbol: "N",
+        to_si: 1.0,
+        dimension: SiDimension::FORCE,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "Pa",
+        canonical_symbol: "Pa",
+        to_si: 1.0,
+        dimension: SiDimension::PRESSURE,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "bar",
+        canonical_symbol: "bar",
+        to_si: 1e5,
+        dimension: SiDimension::PRESSURE,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "J",
+        canonical_symbol: "J",
+        to_si: 1.0,
+        dimension: SiDimension::ENERGY,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "eV",
+        canonical_symbol: "eV",
+        to_si: 1.602_176_634e-19,
+        dimension: SiDimension::ENERGY,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "W",
+        canonical_symbol: "W",
+        to_si: 1.0,
+        dimension: SiDimension::POWER,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "C",
+        canonical_symbol: "C",
+        to_si: 1.0,
+        dimension: SiDimension::ELECTRIC_CHARGE,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "V",
+        canonical_symbol: "V",
+        to_si: 1.0,
+        dimension: SiDimension::ELECTRIC_POTENTIAL,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "Ohm",
+        canonical_symbol: "Ω",
+        to_si: 1.0,
+        dimension: SiDimension::ELECTRICAL_RESISTANCE,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "Ω",
+        canonical_symbol: "Ω",
+        to_si: 1.0,
+        dimension: SiDimension::ELECTRICAL_RESISTANCE,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "Ω",
+        canonical_symbol: "Ω",
+        to_si: 1.0,
+        dimension: SiDimension::ELECTRICAL_RESISTANCE,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "F",
+        canonical_symbol: "F",
+        to_si: 1.0,
+        dimension: SiDimension::CAPACITANCE,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "Wb",
+        canonical_symbol: "Wb",
+        to_si: 1.0,
+        dimension: SiDimension::MAGNETIC_FLUX,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "T",
+        canonical_symbol: "T",
+        to_si: 1.0,
+        dimension: SiDimension::MAGNETIC_FLUX_DENSITY,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "H",
+        canonical_symbol: "H",
+        to_si: 1.0,
+        dimension: SiDimension::INDUCTANCE,
+        allow_si_prefix: true,
+    },
     // Dimensionless ratios
-    UnitDef { symbol: "%", canonical_symbol: "%", to_si: 1e-2, dimension: SiDimension::DIMENSIONLESS, allow_si_prefix: false },
-    UnitDef { symbol: "ppm", canonical_symbol: "ppm", to_si: 1e-6, dimension: SiDimension::DIMENSIONLESS, allow_si_prefix: false },
-    UnitDef { symbol: "ppb", canonical_symbol: "ppb", to_si: 1e-9, dimension: SiDimension::DIMENSIONLESS, allow_si_prefix: false },
+    UnitDef {
+        symbol: "%",
+        canonical_symbol: "%",
+        to_si: 1e-2,
+        dimension: SiDimension::DIMENSIONLESS,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "ppm",
+        canonical_symbol: "ppm",
+        to_si: 1e-6,
+        dimension: SiDimension::DIMENSIONLESS,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "ppb",
+        canonical_symbol: "ppb",
+        to_si: 1e-9,
+        dimension: SiDimension::DIMENSIONLESS,
+        allow_si_prefix: false,
+    },
 ];
 
 const SI_PREFIXES: &[(&str, f64)] = &[
@@ -683,8 +956,8 @@ mod tests {
         let default_fluence = UnitExpr::parse("J/cm²").expect("valid unit");
 
         // 2.5 J/cm^2 = 2.5e4 J/m^2
-        let p1 = parse_quantity::<RadiantExposure>("2.5 J/cm²", &default_fluence)
-            .expect("parse J/cm²");
+        let p1 =
+            parse_quantity::<RadiantExposure>("2.5 J/cm²", &default_fluence).expect("parse J/cm²");
         assert_approx(p1.si_value, 2.5e4, 1e-12);
 
         // 10 mJ/mm^2 = 10 * 1e-3 J / (1e-3 m)^2 = 1e4 J/m^2
@@ -738,5 +1011,25 @@ mod tests {
         let power = UnitExpr::parse("GW").expect("GW");
         assert_eq!(power.dimension, Power::DIMENSION);
         assert_approx(power.to_si_factor, 1e9, 1e-12);
+    }
+    #[test]
+    fn parse_inch_symbol_and_double_prime() {
+        let default_inch = UnitExpr::parse("\"").expect("valid inch symbol");
+
+        // Bare number with default_unit "\"" -> 2" = 50.8 mm
+        let bare = parse_quantity::<Length>("2", &default_inch).expect("parse bare 2");
+        assert_approx(bare.si_value, 0.0508, 1e-12);
+        assert_eq!(bare.unit.text, "\"");
+
+        // Explicit ASCII quote without and with space
+        let explicit = parse_quantity::<Length>("1.5\"", &default_inch).expect("parse 1.5\"");
+        assert_approx(explicit.si_value, 0.0381, 1e-12);
+
+        let spaced = parse_quantity::<Length>("0,5 \"", &default_inch).expect("parse 0,5 \"");
+        assert_approx(spaced.si_value, 0.0127, 1e-12);
+
+        // Unicode double prime (U+2033) from datasheets
+        let unicode_prime = parse_quantity::<Length>("2″", &default_inch).expect("parse 2″");
+        assert_approx(unicode_prime.si_value, 0.0508, 1e-12);
     }
 }

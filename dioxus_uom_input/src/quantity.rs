@@ -94,11 +94,7 @@ impl_unit_quantity!(
     SiDimension::ACCELERATION,
     uom::si::acceleration::meter_per_second_squared
 );
-impl_unit_quantity!(
-    Frequency,
-    SiDimension::FREQUENCY,
-    uom::si::frequency::hertz
-);
+impl_unit_quantity!(Frequency, SiDimension::FREQUENCY, uom::si::frequency::hertz);
 impl_unit_quantity!(Force, SiDimension::FORCE, uom::si::force::newton);
 impl_unit_quantity!(Pressure, SiDimension::PRESSURE, uom::si::pressure::pascal);
 impl_unit_quantity!(Energy, SiDimension::ENERGY, uom::si::energy::joule);
