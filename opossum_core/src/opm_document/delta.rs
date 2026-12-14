@@ -252,9 +252,10 @@ impl DocumentDelta {
     }
 }
 
-/// Applies `new`'s populated fields to `node_attr`. Switching to automatic positioning drops the
-/// anchor of an absolute position; an anchor sent along is stored only where it differs from the
-/// node's own orientation.
+/// Applies `new`'s populated fields to `node_attr`.
+///
+/// Switching to automatic positioning drops the anchor of an absolute position; an anchor sent
+/// along is stored only where it differs from the node's own orientation.
 pub fn apply_node_request(node_attr: &mut NodeAttr, new: &UpdateNodeRequest) {
     if let Some(name) = &new.name {
         node_attr.set_name(name);

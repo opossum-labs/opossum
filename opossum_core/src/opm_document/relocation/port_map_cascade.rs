@@ -15,8 +15,10 @@ type CascadeRemovalResult = (
 );
 
 /// Flattens the cascades torn down by `remove_port_map_cascade` into the two
-/// response shapes the GUI consumes: every external connection disconnected and
-/// every port-map entry removed across all cascade levels.
+/// response shapes the GUI consumes
+///
+/// every external connection disconnected and every port-map entry removed across all
+/// cascade levels.
 #[must_use]
 pub fn split_cascades_for_response(cascades: &[PortMapCascadeRemoval]) -> CascadeRemovalResult {
     let mut disconnected_connections = Vec::new();

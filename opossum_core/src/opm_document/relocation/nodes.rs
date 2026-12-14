@@ -42,7 +42,8 @@ pub fn remove_relocated_nodes(
     }
     Ok(())
 }
-
+/// Relocation Outcome
+///
 /// Everything a single-group relocation ([`relocate_nodes_in_document`]) changed: the GUI-facing
 /// connection side effects plus what was re-established to keep links alive across the move. Mirrors the
 /// fields of [`MoveNodesResponse`](opossum_core::types::api_types::MoveNodesResponse), which every caller
@@ -57,8 +58,9 @@ pub struct RelocationOutcome {
     pub group_handing_on_ports: Option<Uuid>,
 }
 
-/// Relocates `node_ids` from `from_group_id` to `to_group_id` in an already-locked document, **preserving
-/// each node's uuid** (a move, not a copy). Boundary connections and pre-existing port mappings are
+/// Relocates `node_ids` from `from_group_id` to `to_group_id` in an already-locked document
+///
+/// It **preserves each node's uuid** (a move, not a copy). Boundary connections and pre-existing port mappings are
 /// rerouted rather than lost, references to a moved node survive (non-cascading removal via
 /// [`remove_relocated_nodes`]), and connections purely between the moved nodes are re-established in the
 /// destination. The moved nodes are the same live [`OpticRef`]s, so their whole internal subtree (for a
@@ -139,6 +141,8 @@ pub fn relocate_nodes_in_document(
     })
 }
 
+/// Severed Links Outcome
+///
 /// Everything [`sever_external_links`] tore down for a set of co-parented nodes: the direct external
 /// connections dropped and the outward-exposed port-map chains cascade-removed - plus, unlike
 /// [`CutRelocationOutcome`], the internal connections it deliberately left alone, for a relocating caller
@@ -163,6 +167,7 @@ pub struct SeveredLinksOutcome {
 }
 
 /// Severs every link a set of co-parented nodes has to something *outside* that set, within
+///
 /// `group_id`'s graph - the shared teardown both branches of a cut use, whether or not the nodes end up
 /// relocating. Connections between two `node_ids` members are deliberately left alone (see
 /// [`SeveredLinksOutcome::inside`]); only connections crossing the `node_ids` boundary are severed.
@@ -250,7 +255,9 @@ pub struct CutRelocationOutcome {
     pub port_map_groups_changed: Vec<Uuid>,
 }
 
-/// Relocates `node_ids` from `from_group_id` to `to_group_id` **preserving each node's uuid**. Unlike
+/// Relocates `node_ids` from `from_group_id` to `to_group_id` **preserving each node's uuid**.
+///
+/// Unlike
 /// [`relocate_nodes_in_document`], boundary connections (to a node left behind) are **severed** rather
 /// than rerouted through a new port mapping - this is the cut operation's relocation: a cut node keeps
 /// its identity (so a [`NodeReference`](opossum_core::prelude::NodeReference) pointing at it stays valid)
