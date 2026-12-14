@@ -206,7 +206,7 @@ pub fn use_workspace_processor(
                             && let (Some(before), Some(after)) =
                                 (before, current_viewport(workspace, graph_id))
                         {
-                            push_viewport_change(before, after, false);
+                            push_viewport_change(&before, after, false);
                         }
                     }
                     GraphsWorkspaceAction::ZoomToFit {
@@ -219,7 +219,7 @@ pub fn use_workspace_processor(
                         if let (Some(before), Some(after)) =
                             (before, current_viewport(workspace, graph_id))
                         {
-                            push_viewport_change(before, after, merge_into_previous_undo);
+                            push_viewport_change(&before, after, merge_into_previous_undo);
                         }
                     }
                     // GraphsWorkspaceAction::UpdateEdges {
@@ -413,7 +413,7 @@ pub fn use_workspace_processor(
                                     && let Some(after) =
                                         current_viewport(workspace, before.graph_id)
                                 {
-                                    push_viewport_change(before, after, false);
+                                    push_viewport_change(&before, after, false);
                                 }
                             }
                             _ => {}
@@ -602,13 +602,13 @@ pub fn use_workspace_processor(
                     GraphsWorkspaceAction::Undo => {
                         let entry = crate::UNDO_HISTORY.write().pop_undo();
                         if let Some(entry) = entry {
-                            match apply_history_entry(
+                            match Box::pin(apply_history_entry(
                                 entry,
                                 DeltaDirection::Undo,
                                 root_graph_id,
                                 workspace,
                                 workspace_handlers,
-                            )
+                            ))
                             .await
                             {
                                 Ok(updated) => {
@@ -624,13 +624,13 @@ pub fn use_workspace_processor(
                     GraphsWorkspaceAction::Redo => {
                         let entry = crate::UNDO_HISTORY.write().pop_redo();
                         if let Some(entry) = entry {
-                            match apply_history_entry(
+                            match Box::pin(apply_history_entry(
                                 entry,
                                 DeltaDirection::Redo,
                                 root_graph_id,
                                 workspace,
                                 workspace_handlers,
-                            )
+                            ))
                             .await
                             {
                                 Ok(updated) => {
@@ -683,7 +683,7 @@ fn current_viewport(
 /// `merge_into_previous` folds this move into the immediately preceding edit's undo entry instead of
 /// pushing its own - used for the zoom-to-fit Auto Layout runs right after re-positioning the nodes,
 /// so a single undo reverts both.
-fn push_viewport_change(before: Viewport, after: Viewport, merge_into_previous: bool) {
+fn push_viewport_change(before: &Viewport, after: Viewport, merge_into_previous: bool) {
     crate::UNDO_HISTORY
         .write()
         .push_viewport_change(before, after, false, merge_into_previous);

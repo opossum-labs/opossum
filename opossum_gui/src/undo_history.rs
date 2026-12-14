@@ -96,12 +96,12 @@ impl UndoHistory {
     ///   the same tab, extends that entry's `to` viewport instead of pushing a new step.
     pub fn push_viewport_change(
         &mut self,
-        before: Viewport,
+        before: &Viewport,
         after: Viewport,
         coalesce: bool,
         merge_into_previous: bool,
     ) {
-        if before == after {
+        if *before == after {
             return;
         }
 
@@ -218,12 +218,12 @@ mod tests {
         let tab = Uuid::new_v4();
 
         // Identical viewport is a no-op
-        history.push_viewport_change(vp(tab, 1.0, 0.0), vp(tab, 1.0, 0.0), true, false);
+        history.push_viewport_change(&vp(tab, 1.0, 0.0), vp(tab, 1.0, 0.0), true, false);
         assert!(!history.can_undo());
 
         // Two coalescing zoom ticks on the same tab collapse into one entry
-        history.push_viewport_change(vp(tab, 1.0, 0.0), vp(tab, 1.5, 0.0), true, false);
-        history.push_viewport_change(vp(tab, 1.5, 0.0), vp(tab, 2.0, 0.0), true, false);
+        history.push_viewport_change(&vp(tab, 1.0, 0.0), vp(tab, 1.5, 0.0), true, false);
+        history.push_viewport_change(&vp(tab, 1.5, 0.0), vp(tab, 2.0, 0.0), true, false);
         assert_eq!(history.undo_stack.len(), 1);
         let Some(HistoryEntry::Gui(GuiAction::SetViewport { from, to, .. })) =
             history.undo_stack.back()
@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(*to, vp(tab, 2.0, 0.0));
 
         // Discrete pan stays separate from preceding zoom
-        history.push_viewport_change(vp(tab, 2.0, 0.0), vp(tab, 2.0, 50.0), false, false);
+        history.push_viewport_change(&vp(tab, 2.0, 0.0), vp(tab, 2.0, 50.0), false, false);
         assert_eq!(history.undo_stack.len(), 2);
     }
 
@@ -243,7 +243,7 @@ mod tests {
         let mut history = UndoHistory::default();
         let tab = Uuid::new_v4();
         history.push_document_delta(Some(EncodedDocumentDelta("layout".into())));
-        history.push_viewport_change(vp(tab, 1.0, 0.0), vp(tab, 2.0, 10.0), false, true);
+        history.push_viewport_change(&vp(tab, 1.0, 0.0), vp(tab, 2.0, 10.0), false, true);
 
         assert_eq!(history.undo_stack.len(), 1);
         let Some(HistoryEntry::Composite(items)) = history.undo_stack.back() else {

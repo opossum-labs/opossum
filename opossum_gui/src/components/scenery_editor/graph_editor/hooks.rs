@@ -118,7 +118,7 @@ pub fn use_zoom() -> impl FnMut(WheelEvent) {
                 // the burst itself is recorded once the debounce timer settles.
                 crate::UNDO_HISTORY
                     .write()
-                    .push_viewport_change(start, end, true, false);
+                    .push_viewport_change(&start, end, true, false);
             }
         });
     }
