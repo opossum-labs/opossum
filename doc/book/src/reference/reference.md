@@ -13,6 +13,8 @@ and the [How-to Guides](../howto%20guides/howto%20guide.md).
   axis.
 * [**Nodes**](./nodes.md) — the sources, modifiers and detectors a model is built from, with their
   ports, properties and behavior in each analysis.
+* [**Edges**](./edges.md) — how nodes are connected, what a connection carries and which connections
+  are refused.
 * [**Materials**](./materials.md) — what a material consists of and how absorption is modeled.
 * [**Material catalog**](./material_catalogue.md) — how materials are stored, versioned and
   synchronized.
