@@ -1,0 +1,5 @@
+/* Screenshots are the PNG images; the SVG diagrams and icons stay flat.
+   The border keeps the edge visible on dark themes, where the shadow hardly shows. */
+.content img[src$=".png" i] {
+    box-shadow: 4px 4px 12px rgba(0, 0, 0, 0.6);
+}

@@ -46,9 +46,6 @@ In this tutorial, we will model a simple Kepler telescope consisting of a source
 
 ### Adding an Optical Node and Using the Canvas
 
-<!-- TODO: the screenshots in this section still show the pre-split menu bar (File Edit Layout Help)
-     without the "Node" menu added when Add Node/Add Analyzer were split out of Edit. Recapture them
-     next time the tutorial images are updated. -->
 
 Use the `Node` menu to add either an optical node or an analyzer node. Let's start by selecting an optical node: a `Source` node, which represents the starting point of our optical system.
 
@@ -57,6 +54,7 @@ Once selected, the source port node appears on the canvas. You can move the node
 ![first step](../images/opossum_gui_first_steps_1.PNG)
 
 The canvas itself is virtually infinite. You can pan the viewport by clicking and dragging on the background, and zoom in or out using the mouse wheel.
+Because a source has been placed, the system tries to position all nodes geometrically. The nodes are, however, not connected and can therefore not be placed automatically. This is displayed by amber frames around the nodes as well as messages in the log system.
 
 ![second step](../images/opossum_gui_first_steps_2.PNG)
 
@@ -91,11 +89,11 @@ Auto Layout places the analyzers at the top, unconnected nodes below them, and t
 Now that the optical system structure is set, we need to define the parameters for each component. For this tutorial, we will configure only the essential parameters.
 
 Start with the first lens. Click on the node to highlight it. Its properties are displayed in the `Node Editor` panel on the left. Focus on the `Properties` section, which shows the center thickness and the radii of curvature.
-Set the **Center Thickness** to **3 mm**, the **Front Radius** to **60 mm**, and check the box for a **Plane Back Surface**. Leave the refractive index at **1.5**. This configures the component as a convex-plano lens.
+Set the **Center thickness** to **3 mm** and the **Front radius of curvature** to **60 mm**, and uncheck **Curved** next to the **Rear radius of curvature** to make the back surface flat. Leave the material at its default, **N-BK7**. This configures the component as a convex-plano lens.
 
 ![fifth step](../images/opossum_gui_first_steps_5.PNG)
 
-Repeat this step for the second lens: Set the **Center Thickness** to **3 mm**, the **Front Surface** to **Flat** (Plane), and the **Back Surface** to **-40 mm**.
+Repeat this step for the second lens: Set the **Center thickness** to **3 mm**, uncheck **Curved** next to the **Front radius of curvature**, and set the **Rear radius of curvature** to **-40 mm**.
 
 ### Adding an Analyzer
 
@@ -116,60 +114,73 @@ For now, connect the detectors and set a distance of **50 mm** between the last 
 
 ![seventh step](../images/opossum_gui_first_steps_7.PNG)
 
-# Positioning nodes
+## Positioning nodes
 
 OPOSSUM places every node in 3D space by following the optical axis from the source: the distance of each connection says how far along the axis the next node stands. [Model geometry](../concepts/geometry.md) explains the idea, and [Positioning](../reference/positioning.md) lists the exact rules. This section shows how positions look and how they are set in the GUI.
 
-## Along the optical axis
+### Along the optical axis
 
-Consider the following diagram:
+Consider the example from before. Here:
+
+* The **Source port** is placed at `(0mm, 0mm, 0mm)`.
+* The first **Lens** is placed at `(0mm, 0mm, 10mm)`.
+* The second **Lens** is placed at `(0mm, 0mm, 213mm)`.
+* The **Spot diagram** is placed at `(0mm, 0mm, 266mm)`.
+* The **Ray Propagation** detector is placed at `(0mm, 0mm, 266mm)`.
+
+A distance counts from the surface where the light leaves a component, so the 3 mm thickness of each lens adds to the positions behind it.
+
+By default, sources are placed in the origin and the optical axis extends in the +z direction. Crucially, the optical axis follows physical laws regarding reflection and refraction. For example, if we place a mirror between the two lenses, with a distance of 100 mm before and after it, we can change the direction of the optical axis:
 
 ![geometry1](../images/geometry_1.PNG)
 
-In this example:
+The situation is as follows:
 
 * The **Source port** is placed at `(0mm, 0mm, 0mm)`.
-* The **Lens** is placed at `(0mm, 0mm, 100mm)`.
+* The first **Lens** is placed at `(0mm, 0mm, 10mm)`.
+* The **Mirror** is placed at `(0mm, 0mm, 113mm)`.
+* The second **Lens** is placed at `(0mm, 0mm, 13mm)`.
+* The **Spot diagram** is placed at `(0mm, 0mm, -40mm)`.
+* The **Ray Propagation** detector is placed at `(0mm, 0mm, -40mm)`.
 
-Crucially, the optical axis follows physical laws regarding reflection and refraction. For example, if we place a mirror in the beamline:
+By default, a mirror node has an alignment of 0°. This means the light (and thus the optical axis) is reflected directly back towards the source. If a lens is connected after the mirror with a distance of 100 mm, it is placed along this *reflected* optical axis. Consequently, the lens falls back to `(0mm, 0mm, 13mm)`, facing the opposite direction.
+
+To deflect the reflected beam by 90°, the mirror must be turned by 45°. This is done in the `Node Editor` panel under the `Alignment` section: set **Yaw** (the rotation of the mirror around the y axis) to **-45°**, and the reflected beam runs along +x. **Pitch** (the rotation of the mirror around the x axis) would send it up-/downwards along y instead; **Roll** turns the mirror about the beam and does not deflect it.
 
 ![geometry2](../images/geometry_2.PNG)
 
-The situation is as follows:
+With this setting, the components are placed as follows:
 
-1. The **Source port** is at `(0mm, 0mm, 0mm)`.
-2. The **Mirror** is placed at `(0mm, 0mm, 100mm)`.
+| Component       | Position            |
+|-----------------|---------------------|
+| Source          | (0mm, 0mm, 0mm)     |
+| 1st Lens        | (0mm, 0mm, 10mm)    |
+| Mirror          | (0mm, 0mm, 113mm)   |
+| 2nd Lens        | (100mm, 0mm, 113mm) |
+| Spot diagram    | (153mm, 0mm, 113mm) |
+| Ray Propagation | (153mm, 0mm, 113mm) |
 
-By default, a mirror node has an alignment of 0°. This means the light (and thus the optical axis) is reflected directly back towards the source. If a lens is connected after the mirror with a distance of 100 mm, it is placed along this *reflected* optical axis. Consequently, the lens would land back at `(0mm, 0mm, 0mm)`, facing the opposite direction.
+### Absolute positions
 
-To deflect the reflected beam by 90°, the mirror must be turned by 45°. This is done in the `Node Editor` panel under the `Alignment` section: set **Pitch** (the rotation about the x axis) to **45°**, and the reflected beam runs along +y. **Yaw** (the rotation about the y axis) would send it sideways along x instead; **Roll** turns the mirror about the beam and does not deflect it.
+Sometimes it is useful to set a node in absolute coordinates instead of relative ones. To do so, open the `Position` section of the `Node Editor` and switch the `Position Strategy` from `Automatic` to `Absolute`.
 
 ![geometry3](../images/geometry_3.PNG)
 
-With this setting, the components are placed as follows:
-
-| Component | Position            |
-|-----------|---------------------|
-| Source    | (0mm, 0mm, 0mm)     |
-| Mirror    | (0mm, 0mm, 100mm)   |
-| Lens      | (0mm, 100mm, 100mm) |
-
-## Absolute positions
-
-Consider the following example:
-
-![geometry4](../images/geometry_4.PNG)
-
-In this model:
-
-1. The `Sourceport` is at the origin `(0, 0, 0)` by default.
-2. The `Lens` has the `Position Strategy` of its `Position` section set to `Absolute`, with explicit coordinates `(0mm, 0mm, 200mm)`.
+Here, you can choose any position and initial rotation you like. Switching a component's `Position Strategy` to `Absolute` in the `Node Editor` starts it where the positioning placed it, so it stays where it stands and its coordinates can be edited from there. A component the positioning did not place starts at the absolute position it last had.
+What one can also see is that the distance input field between the source and the first lens vanished because there is no relative relationship between these two nodes. The subsequently following nodes are, however, still placed relative to the nodes before them, thereby keeping the distance input field.
 
 The rules for such a component are listed under [Absolute Placement](../reference/positioning.md#absolute-placement).
 
-Switching a component's `Position Strategy` to `Absolute` in the `Node Editor` starts it where the positioning placed it, so it stays where it stands and its coordinates can be edited from there. A component the positioning did not place starts at the absolute position it last had.
+### Observing the setup in the 3D View
 
-## Placing While You Edit
+While positioning a small number of nodes is easy, it will be hard to remember the alignment of all nodes and construct a larger optical system in your head. Running a simulation all the time using a ray visualizer to check if everything is placed as intended can also be tedious.
+Therefore, it is advised to use the 3D viewer while constructing. For this, open the *3D View* menu and press *Show 3D view* which will open a new tab displaying the optical system. To place your system you **need** a source port to define the alignment wavelength. Otherwise nothing is displayed in the 3D view. If you also want to display the ray bundles as they are injected by an analyzer, you just have to add an analyzer and press *L* with the 3D view tab in focus. Ideally you split the pane by right-clicking the 3D-view tab or by clicking the small arrows on the top-right. Pressing *ctrl+shift+a* on the graph view and *F* on the 3D view re-arranges the graph and fits the 3D view to show the full setup accordingly.
+
+Our example from before then looks like this:
+
+![geometry4](../images/geometry_4.PNG)
+
+### Placing While You Edit
 
 The GUI places the model again after every change, whether a 3D view is open or not, and the editor works with that placement: it decides which connection distances are offered (see [Connecting Nodes](#connecting-nodes)), and a component switched to an absolute position starts from it (see [Absolute positions](#absolute-positions)).
 
@@ -181,117 +192,7 @@ Where the placement goes wrong, the graph shows it:
 
 Hovering a frame or a dot tells what it means; on a red one it also gives the reason. Why the positioning stops is noted in the log as well, once each time the reason changes, and so are its warnings, such as why a source with an automatic position could not be placed, once each time they change. A group changes none of this: a setup is framed, and the positioning stops, exactly as it would without the group. A model without a source port cannot be placed at all and shows no frames: it is still being built.
 
-# Positioning nodes
-
-OPOSSUM places every node in 3D space by following the optical axis from the source: the distance of each connection says how far along the axis the next node stands. [Model geometry](../concepts/geometry.md) explains the idea, and [Positioning](../reference/positioning.md) lists the exact rules. This section shows how positions look and how they are set in the GUI.
-
-## Along the optical axis
-
-Consider the following diagram:
-
-![geometry1](../images/geometry_1.PNG)
-
-In this example:
-
-* The **Source port** is placed at `(0mm, 0mm, 0mm)`.
-* The **Lens** is placed at `(0mm, 0mm, 100mm)`.
-
-Crucially, the optical axis follows physical laws regarding reflection and refraction. For example, if we place a mirror in the beamline:
-
-![geometry2](../images/geometry_2.PNG)
-
-The situation is as follows:
-
-1. The **Source port** is at `(0mm, 0mm, 0mm)`.
-2. The **Mirror** is placed at `(0mm, 0mm, 100mm)`.
-
-By default, a mirror node has an alignment of 0°. This means the light (and thus the optical axis) is reflected directly back towards the source. If a lens is connected after the mirror with a distance of 100 mm, it is placed along this *reflected* optical axis. Consequently, the lens would land back at `(0mm, 0mm, 0mm)`, facing the opposite direction.
-
-To deflect the reflected beam by 90°, the mirror must be turned by 45°. This is done in the `Node Editor` panel under the `Alignment` section: set **Pitch** (the rotation about the x axis) to **45°**, and the reflected beam runs along +y. **Yaw** (the rotation about the y axis) would send it sideways along x instead; **Roll** turns the mirror about the beam and does not deflect it.
-
-![geometry3](../images/geometry_3.PNG)
-
-With this setting, the components are placed as follows:
-
-| Component | Position            |
-|-----------|---------------------|
-| Source    | (0mm, 0mm, 0mm)     |
-| Mirror    | (0mm, 0mm, 100mm)   |
-| Lens      | (0mm, 100mm, 100mm) |
-
-## Absolute positions
-
-Consider the following example:
-
-![geometry4](../images/geometry_4.PNG)
-
-In this model:
-
-1. The `Sourceport` is at the origin `(0, 0, 0)` by default.
-2. The `Lens` has the `Position Strategy` of its `Position` section set to `Absolute`, with explicit coordinates `(0mm, 0mm, 200mm)`.
-
-The rules for such a component are listed under [Absolute Placement](../reference/positioning.md#absolute-placement).
-
-Switching a component's `Position Strategy` to `Absolute` in the `Node Editor` starts it where the positioning placed it, so it stays where it stands and its coordinates can be edited from there. A component the positioning did not place starts at the absolute position it last had.
-
-## Placing While You Edit
-
-The GUI places the model again after every change, whether a 3D view is open or not, and the editor works with that placement: it decides which connection distances are offered (see [Connecting Nodes](#connecting-nodes)), and a component switched to an absolute position starts from it (see [Absolute positions](#absolute-positions)).
-
-Where the placement goes wrong, the graph shows it:
-
-* A node where the optical axis is lost — it misses the node, say, or a grating cannot pass it on (see [Misaligned Absolute Components](../reference/positioning.md#misaligned-absolute-components)) — gets a red frame. If nodes come after it, the positioning stops there. If nothing does, the axis just ends there and the rest of the model is placed all the same.
-* The nodes it does not place — those after a stop, and any strand no source feeds — get an amber frame.
-* A group holding such a node is framed as well, red if it holds a node where the axis is lost. So is the tab of every graph holding one, with a dot after its name.
-
-Hovering a frame or a dot tells what it means; on a red one it also gives the reason. Why the positioning stops is noted in the log as well, once each time the reason changes, and so are its warnings, such as why a source with an automatic position could not be placed, once each time they change. A group changes none of this: a setup is framed, and the positioning stops, exactly as it would without the group. A model without a source port cannot be placed at all and shows no frames: it is still being built.
-
-### Undo and Redo
-
-Almost every editing action in the GUI can be undone and redone:
-
-- Press `Ctrl + Z` to undo and `Ctrl + Y` to redo, or use the corresponding entries in the `Edit` menu. The menu entries are grayed out while there is nothing to undo or redo.
-- All model edits are covered: adding, deleting, moving, renaming and reconfiguring nodes and analyzers, connecting and disconnecting ports, changing connection distances, cut/copy/paste, group operations (creating groups, converting a selection to a group, dragging nodes into a group) and port mappings.
-- Composite actions count as a single step: pasting several nodes, cutting a selection, or dragging a multi-node selection is reverted by one undo.
-- Camera movements (panning, zooming, centering, zoom-to-fit) are undo steps of their own, so undoing a model edit never moves the camera and undoing a camera move never changes the model. A continuous scroll-zoom burst or consecutive, sperate scroll-zooms are combined into a single step.
-- The history holds the last 100 steps and is cleared when a file is loaded or a new document is created. Undo and redo count as modifications, so the document is marked as unsaved afterwards.
-- The reflective grating's Littrow alignment aids (reference wavelength, incident/diffracted mode) are entry helpers, not stored with the model, so they are not undoable — only the resulting alignment is.
-- The RayTrace analyzer's spectral-distribution laser-line list and the Energy analyzer's laser-line list work the same way: the wavelength/intensity (or wavelength/energy) fields for the line currently being entered are not sent to the backend until "Add laser line" is pressed, so only adding or deleting a line is undoable, not the individual field edits leading up to it.
-- The bore of a bored mirror's `optic shape` is edited like its edge: each field of the bore (shape, offset, rotation, tilt) is sent to the backend as soon as it is applied, on Enter or when it loses focus, and each is its own undo step. Choosing another kind of edge starts a fresh edge of that kind and keeps the bore; one undo brings back the previous edge. An edit of the edge or the bore that OPOSSUM refuses, such as a polygon that crosses itself while its corners are being entered or a bore moved beyond the edge, stays in the editor but is not sent to the backend; it is saved once it is valid again.
-
-### Groups
-
-Groups allow multiple nodes in an optical system to be combined into a single grouped element. The grouped nodes remain accessible individually when the group is opened, while the main system view displays the group as a simplified structure.
-
-Groups can also contain other groups, allowing complex systems to be organized hierarchically.
-
-#### Creating a Group
-
-A group can be created in different ways:
-
-`Group option from nodes`
-: Select the required nodes and use the **Group** option to create a new group.
-
-`Convert selection to group`
-: Select multiple nodes by dragging the cursor over them. After the selection is made, choose **Convert to Group** to create a group from the selected nodes.
-
-`Drag and drop`
-: Additional nodes can be added to an existing group using drag and drop.
-
-#### Connecting a Group
-
-A group can be connected to the main optical system using input and output ports.
-
-`Map Port to Group`
-: Right-click a node inside the group and select Map Port to Group. This maps the selected input or output port to the group, making it available at the group level.
-
-A group can have one input port and one output port. When using a beam splitter, two ports can be mapped and connected to the main optical system.
-
-#### Working with Groups
-
-When a group is opened, the individual nodes inside the group remain accessible and can be edited independently. In the main system view, the group is displayed as a single simplified element.
-
-### Performing a Simulation
+## Performing a Simulation
 
 We are now ready to run the simulation. First, save your model by selecting `File -> Save` (saved as an `.opm` file).
 
@@ -310,6 +211,51 @@ Once the simulation finishes, you can close the simulation window.
 The analysis data has been written to your selected report directory. OPOSSUM generates an HTML report (e.g., `<report dir>/report_0.html`) which you can open in any web browser. It should look similar to this:
 
 ![ninth step](../images/opossum_gui_first_steps_9.png)
+
+## Undo and Redo
+
+Almost every editing action in the GUI can be undone and redone:
+
+- Press `Ctrl + Z` to undo and `Ctrl + Y` to redo, or use the corresponding entries in the `Edit` menu. The menu entries are grayed out while there is nothing to undo or redo.
+- All model edits are covered: adding, deleting, moving, renaming and reconfiguring nodes and analyzers, connecting and disconnecting ports, changing connection distances, cut/copy/paste, group operations (creating groups, converting a selection to a group, dragging nodes into a group) and port mappings.
+- Composite actions count as a single step: pasting several nodes, cutting a selection, or dragging a multi-node selection is reverted by one undo.
+- Camera movements (panning, zooming, centering, zoom-to-fit) are undo steps of their own, so undoing a model edit never moves the camera and undoing a camera move never changes the model. A continuous scroll-zoom burst or consecutive, separate scroll-zooms are combined into a single step.
+- The history holds the last 100 steps and is cleared when a file is loaded or a new document is created. Undo and redo count as modifications, so the document is marked as unsaved afterwards.
+- The reflective grating's Littrow alignment aids (reference wavelength, incident/diffracted mode) are entry helpers, not stored with the model, so they are not undoable — only the resulting alignment is.
+- The RayTrace analyzer's spectral-distribution laser-line list and the Energy analyzer's laser-line list work the same way: the wavelength/intensity (or wavelength/energy) fields for the line currently being entered are not sent to the backend until "Add laser line" is pressed, so only adding or deleting a line is undoable, not the individual field edits leading up to it.
+- The bore of a bored mirror's `optic shape` is edited like its edge: each field of the bore (shape, offset, rotation, tilt) is sent to the backend as soon as it is applied, on Enter or when it loses focus, and each is its own undo step. Choosing another kind of edge starts a fresh edge of that kind and keeps the bore; one undo brings back the previous edge. An edit of the edge or the bore that OPOSSUM refuses, such as a polygon that crosses itself while its corners are being entered or a bore moved beyond the edge, stays in the editor but is not sent to the backend; it is saved once it is valid again.
+
+## Groups
+
+Groups allow multiple nodes in an optical system to be combined into a single grouped element. The grouped nodes remain accessible individually when the group is opened, while the main system view displays the group as a simplified structure.
+
+Groups can also contain other groups, allowing complex systems to be organized hierarchically.
+
+### Creating a Group
+
+A group can be created in different ways:
+
+`Group option from nodes`
+: Select the required nodes and use the **Group** option to create a new group.
+
+`Convert selection to group`
+: Select multiple nodes by dragging the cursor over them. After the selection is made, choose **Convert to Group** to create a group from the selected nodes.
+
+`Drag and drop`
+: Additional nodes can be added to an existing group using drag and drop.
+
+### Connecting a Group
+
+A group can be connected to the main optical system using input and output ports.
+
+`Map Port to Group`
+: Right-click a node inside the group and select Map Port to Group. This maps the selected input or output port to the group, making it available at the group level.
+
+A group can have one input port and one output port. When using a beam splitter, two ports can be mapped and connected to the main optical system.
+
+### Working with Groups
+
+When a group is opened, the individual nodes inside the group remain accessible and can be edited independently. In the main system view, the group is displayed as a single simplified element.
 
 ## Further Reading
 

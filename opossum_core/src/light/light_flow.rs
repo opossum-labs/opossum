@@ -26,7 +26,8 @@ pub struct LightFlow {
     /// the data (payload) "flowing" from a source to a target node.
     data: Option<LightData>,
     #[serde(skip)]
-    /// the (straight) Euclidian distance between the anchor points of source and target node
+    /// the length along the optical axis from where the light leaves the source node to where it
+    /// enters the target node
     distance: Length,
     #[serde(skip)]
     /// whether the last positioning run placed a node by this distance

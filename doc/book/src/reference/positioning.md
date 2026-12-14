@@ -35,23 +35,21 @@ While relative positioning is convenient, it can lead to geometric inconsistenci
 
 ### Beam Combiners and Parallel Paths
 
-Issues often arise when combining parallel beam paths of unequal lengths, such as in a Mach-Zehnder interferometer setup.
+Issues often arise when combining multiple beam paths, for example in a Mach-Zehnder interferometer setup.
 
 ![geometry5](../images/geometry_5.PNG)
 
 **The Scenario:**
 
-* The beam splits into two arms.
-* **Arm 1 (Straight):** Total distance to the combiner is **100 mm**.
-* **Arm 2 (Lower):** Due to the additional component, the total distance is **200 mm**.
+The beam splits into two arms with a 45° beam splitter. Each arm hits a mirror and should then hit a second beam splitter acting as a combiner. In this example, the lower mirror angle is set wrong on purpose to -50° instead of -45°, therefore missing the second beam splitter.
 
 **The Conflict:**
 OPOSSUM must decide where to place the Beam Combiner in 3D space. The logic is as follows:
 
-1. **Placement:** The Beam Combiner is placed from the beam reaching its **first input** (`input_1`) — deterministically, independently of the order in which the two arms happen to be traced. Here that puts it at the end of the 100 mm Arm 1.
-2. **Consistency check:** The axis reaching the **second input** (`input_2`) is then checked against that placement. Since Arm 2 is 200 mm long, its beam does not meet the Combiner where Arm 1 placed it.
+1. **Placement:** The Beam Combiner is placed from the beam reaching its **first input** (`input_1`) — deterministically, independently of the order in which the two arms happen to be traced. Here that puts it at the end of the upper arm.
+2. **Consistency check:** The axis reaching the **second input** (`input_2`) is then checked against that placement. Since the wrong mirror angle sends the lower arm off by 10°, its beam does not meet the Combiner where the upper arm placed it.
 
-**Result:** OPOSSUM keeps the placement from `input_1` and issues a **warning**. The warning does more than flag the problem: it reports how far the second beam is off (in direction, in distance along the axis, and as a sideways miss), the connection length that would remove the along-axis error, and the exact position and direction the second arm would need at its predecessor to be consistent. Use it to correct the offending connection distance or alignment; you must verify warnings in split-path setups. The axes of both arms run on through the combiner all the same, so in the 3D view an inconsistent second arm shows as a second axis leaving the combiner beside the first.
+**Result:** OPOSSUM keeps the placement from `input_1` and issues a **warning**. The warning does more than flag the problem: it reports how far the second beam is off (in direction, in distance along the axis, and as a sideways miss), the connection length that would remove the along-axis error, and the exact position and direction the second arm would need at its predecessor to be consistent. Use it to correct the offending connection distance or alignment; you must verify warnings in split-path setups. As long as the second beam still passes through the combiner's `optic shape`, the axes of both arms run on through it all the same, so in the 3D view an inconsistent second arm shows as a second axis leaving the combiner beside the first. A beam that misses the combiner, as in the picture, has no axis beyond the last component it hit.
 
 ### Two Sources on One Combiner
 
@@ -70,13 +68,14 @@ Care must be taken when mixing absolute positioning with the optical axis logic.
 **The Scenario:**
 
 * The `Sourceport` emits along the Z-axis.
-* An absolute `Lens` is placed at `(0mm, 100mm, 100mm)`—offset by 100mm in the Y-direction.
+* An absolute `Lens` is placed at `(100mm, 0mm, 100mm)`—offset by 100mm in the X-direction.
 
 **The Consequence:**
 The reference ray (optical axis) travels straight from the source. Because the lens is physically located outside this path, the ray misses the lens entirely.
 
 * The optical axis is "lost" at this point.
 * The downstream components (e.g., the `Energy meter`) cannot be placed, so OPOSSUM stops the alignment with an error naming the lens. A component at the end of a path, without successors, stops nothing: the alignment goes on, and the component is framed red all the same (see [Placing While You Edit](../tutorial/usage.md#placing-while-you-edit)).
+* The GUI highlights the problematic nodes: in red the node that caused the stopping of the optical axis, in amber the nodes that could not be placed anymore.
 
 The same happens if the axis reaches a component but passes it outside its `optic shape`, e.g. a lens decentered by more than its radius or a double pass whose return path walks off. Enlarge the optic shape (see [Optic shape](./nodes.md#optic-shape)) or correct the position. If the axis misses the window of a detector, OPOSSUM only warns that the measurement may fail.
 
