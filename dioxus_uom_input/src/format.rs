@@ -2,17 +2,50 @@
 
 use crate::parser::{SimpleUnitInfo, UnitExpr};
 
-/// Controls how units are chosen when displaying or updating a quantity.
+/// Determines which physical unit is used when rendering or updating a [`crate::QuantityInput`]
+/// or [`crate::QuantityDisplay`].
+///
+/// Because `uom` stores every quantity internally in canonical SI base units (such as meters or
+/// joules per square meter), UI components require a strategy for selecting the human-readable
+/// display unit across initial rendering, user edits, and external signal updates.
+///
+/// # Behavior Summary (`default_unit = "mm"`)
+///
+/// | Event | `KeepUnit` | `AutoSiPrefix` | `DefaultUnit` |
+/// | :--- | :--- | :--- | :--- |
+/// | Initial value `0.5 m` | `"500 mm"` | `"500 mm"` | `"500 mm"` |
+/// | User types `"2500 m"` + `Enter` | `"2500 m"` | `"2.5 km"` | `"2500000 mm"` |
+/// | External update to `0.000532 m` | `"0.000532 m"` | `"532 nm"` | `"0.532 mm"` |
+/// | User types bare `"120"` + `Enter` | `"120 mm"` | `"120 mm"` | `"120 mm"` |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UnitDisplayMode {
-    /// Keep the unit entered by the user (or `default_unit` initially).
+    /// Preserves the unit entered by the user across commits and external `value` updates.
+    ///
+    /// - **Initial render:** Uses `default_unit`.
+    /// - **User commits explicit unit (e.g. `"0.75 m"` or `"15 mJ/mm²"`):** Displays that unit and
+    ///   remembers it as the field's active display unit for future external updates.
+    /// - **User commits bare number (e.g. `"250"`):** Interprets the number in `default_unit`
+    ///   and resets the active display unit back to `default_unit`.
+    /// - **In [`crate::QuantityDisplay`]:** Formats directly in `props.unit`.
     #[default]
     KeepUnit,
-    /// Automatically select an engineering SI prefix (`f`..`P`) so the mantissa lies in `[1, 1000)`
-    /// for simple single-factor units (e.g. `2500 m` -> `2.5 km`). Compound/powered units like
-    /// `J/cm²` remain unchanged.
+
+    /// Automatically chooses an engineering SI prefix (`f`, `p`, `n`, `µ`, `m`, `""`, `k`, `M`,
+    /// `G`, `T`, `P`) so that the displayed mantissa lies in `[1, 1000)` for non-zero values.
+    ///
+    /// - **Simple prefixable units** (single factor with exponent `+1`, e.g. `m`, `W`, `J`, `s`,
+    ///   `Hz`, `rad`): Dynamically scales prefixes on initial render, user commits, and external
+    ///   signal updates (e.g. `2500 m` $\rightarrow$ `"2.5 km"`, `532e-9 m` $\rightarrow$ `"532 nm"`).
+    /// - **Zero values:** Keeps the current unit instead of collapsing to `"0 fm"`.
+    /// - **Compound, powered, or non-SI units** (e.g. `"J/cm²"`, `"mJ/mm²"`, `"\""`, `"%"`,
+    ///   `"deg"`): Preserves the unit without prefix rewriting.
     AutoSiPrefix,
-    /// Always convert and display values in `default_unit`.
+
+    /// Always converts and formats every committed or externally updated value in `default_unit`.
+    ///
+    /// Even if the user enters a compatible unit such as `"1.064 µm"` on a field configured with
+    /// `default_unit: "nm"`, the committed value is immediately normalized and displayed as
+    /// `"1064 nm"`.
     DefaultUnit,
 }
 
@@ -32,7 +65,22 @@ const ENGINEERING_PREFIXES: &[(&str, f64)] = &[
 
 /// Computes an auto-scaled [`UnitExpr`] for simple units when `si_value` is non-zero.
 ///
-/// For compound units (such as `"J/cm²"`) or zero values, returns `current_unit` unchanged.
+/// For compound units (such as `"J/cm²"`), non-prefixable units (such as `"\""` or `"%"`), or
+/// zero values, returns `current_unit` unchanged.
+///
+/// # Example
+/// ```rust
+/// use dioxus_uom_input::{UnitExpr, auto_scale_unit, format_quantity_value};
+///
+/// let meter = UnitExpr::parse("m").unwrap();
+/// let scaled = auto_scale_unit(&meter, 2500.0);
+/// assert_eq!(format_quantity_value(2500.0, &scaled, Some(3)), "2.5 km");
+///
+/// // Compound units with exponents are preserved without prefix rewriting:
+/// let fluence = UnitExpr::parse("J/cm²").unwrap();
+/// let unchanged = auto_scale_unit(&fluence, 25_000.0);
+/// assert_eq!(format_quantity_value(25_000.0, &unchanged, Some(3)), "2.5 J/cm²");
+/// ```
 #[must_use]
 pub fn auto_scale_unit(current_unit: &UnitExpr, si_value: f64) -> UnitExpr {
     let Some(simple) = &current_unit.simple_unit else {

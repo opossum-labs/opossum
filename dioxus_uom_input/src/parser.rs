@@ -841,6 +841,20 @@ const UNIT_DEFS: &[UnitDef] = &[
         dimension: SiDimension::DIMENSIONLESS,
         allow_si_prefix: false,
     },
+    UnitDef {
+        symbol: "line",
+        canonical_symbol: "line",
+        to_si: 1.0,
+        dimension: SiDimension::DIMENSIONLESS,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "lines",
+        canonical_symbol: "lines",
+        to_si: 1.0,
+        dimension: SiDimension::DIMENSIONLESS,
+        allow_si_prefix: false,
+    },
 ];
 
 const SI_PREFIXES: &[(&str, f64)] = &[
@@ -915,7 +929,9 @@ fn resolve_prefixed_unit(ident: &str) -> Result<EvalNode, ParseError> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use uom::si::f64::LinearNumberDensity;
+
+use super::*;
     use crate::quantity::{Angle, Energy, Length, Power, RadiantExposure, Ratio};
 
     fn assert_approx(actual: f64, expected: f64, rel_tol: f64) {
@@ -1031,5 +1047,25 @@ mod tests {
         // Unicode double prime (U+2033) from datasheets
         let unicode_prime = parse_quantity::<Length>("2″", &default_inch).expect("parse 2″");
         assert_approx(unicode_prime.si_value, 0.0508, 1e-12);
+    }
+    #[test]
+    fn parse_grating_line_density() {
+        let default_per_mm = UnitExpr::parse("1/mm").expect("valid 1/mm unit");
+
+        // Bare number defaults to 1/mm: 1200 1/mm = 1.2e6 1/m
+        let bare = parse_quantity::<LinearNumberDensity>("1200", &default_per_mm)
+            .expect("parse bare 1200");
+        assert_approx(bare.si_value, 1.2e6, 1e-12);
+        assert_eq!(bare.unit.text, "1/mm");
+
+        // Reciprocal power notation: 600 mm^-1 = 6.0e5 1/m
+        let recip = parse_quantity::<LinearNumberDensity>("600 mm^-1", &default_per_mm)
+            .expect("parse 600 mm^-1");
+        assert_approx(recip.si_value, 6.0e5, 1e-12);
+
+        // Explicit "lines/mm"
+        let lines = parse_quantity::<LinearNumberDensity>("1800 lines/mm", &default_per_mm)
+            .expect("parse 1800 lines/mm");
+        assert_approx(lines.si_value, 1.8e6, 1e-12);
     }
 }

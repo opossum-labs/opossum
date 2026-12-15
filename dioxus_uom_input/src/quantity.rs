@@ -44,6 +44,7 @@ macro_rules! impl_unit_quantity {
     };
 }
 
+use uom::si::f64::LinearNumberDensity;
 // Re-export standard `uom::si::f64` quantities for convenience.
 pub use uom::si::f64::{
     Acceleration, AmountOfSubstance, Angle, Area, Capacitance, ElectricCharge, ElectricCurrent,
@@ -145,6 +146,11 @@ impl_unit_quantity!(
     uom::si::inductance::henry
 );
 impl_unit_quantity!(Ratio, SiDimension::DIMENSIONLESS, uom::si::ratio::ratio);
+impl_unit_quantity!(
+    LinearNumberDensity,
+    SiDimension::LINEAR_NUMBER_DENSITY,
+    uom::si::linear_number_density::per_meter
+);
 
 #[cfg(test)]
 mod tests {

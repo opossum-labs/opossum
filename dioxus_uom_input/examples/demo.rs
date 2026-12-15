@@ -11,8 +11,9 @@ use dioxus_uom_input::{QuantityDisplay, QuantityInput, UnitDisplayMode};
 use uom::si::{
     angle::radian,
     energy::millijoule,
-    f64::{Angle, Energy, Length, RadiantExposure, Ratio},
-    length::{meter, millimeter, nanometer},
+    f64::{Angle, Energy, Length, LinearNumberDensity, RadiantExposure, Ratio},
+    length::{inch, meter, millimeter, nanometer},
+    linear_number_density::per_meter,
     radiant_exposure::joule_per_square_centimeter,
     ratio::percent,
 };
@@ -32,6 +33,7 @@ h1 {
 }
 .toolbar {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.75rem;
     align-items: center;
     margin-bottom: 1.5rem;
@@ -42,7 +44,7 @@ h1 {
 }
 .grid {
     display: grid;
-    grid-template-columns: 220px 220px 1fr;
+    grid-template-columns: 230px 220px 1fr;
     gap: 0.75rem 1rem;
     align-items: center;
     background: #ffffff;
@@ -91,7 +93,7 @@ h1 {
     border-radius: 4px;
     border: 1px solid #e2e8f0;
     display: inline-block;
-    min-width: 6.5rem;
+    min-width: 7rem;
     text-align: right;
     margin-right: 0.4rem;
 }
@@ -123,6 +125,8 @@ fn DemoApp() -> Element {
     let mut pulse_energy = use_signal(|| Energy::new::<millijoule>(150.0));
     let mut divergence = use_signal(|| Angle::new::<radian>(1.2e-3));
     let mut transmission = use_signal(|| Ratio::new::<percent>(98.5));
+    let mut optic_diameter = use_signal(|| Length::new::<inch>(2.0));
+    let mut line_density = use_signal(|| LinearNumberDensity::new::<per_meter>(1.2e6));
     let mut readonly = use_signal(|| false);
 
     rsx! {
@@ -130,7 +134,7 @@ fn DemoApp() -> Element {
 
         h1 { "dioxus_uom_input Interactive Sandbox" }
         p {
-            "Commit values with Enter or blur. Try bare numbers (e.g. \"250\"), comma decimals (\"1,5\"), or compound units (\"15 mJ/mm²\")."
+            "Commit values with Enter or blur, or press Escape to revert. Try bare numbers (e.g. \"250\"), comma decimals (\"1,5\"), inch quotes (\"1.5\\\"\"), or compound units (\"15 mJ/mm²\", \"1800 lines/mm\")."
         }
 
         div { class: "toolbar",
@@ -158,6 +162,14 @@ fn DemoApp() -> Element {
                     beam_path.set(Length::new::<meter>(2500.0));
                 },
                 "Set Beam Path = 2500 m"
+            }
+            button {
+                id: "preset-grating",
+                onclick: move |_| {
+                    optic_diameter.set(Length::new::<inch>(1.0));
+                    line_density.set(LinearNumberDensity::new::<per_meter>(1.74e6));
+                },
+                "Load 1\" / 1740 l/mm Preset"
             }
         }
 
@@ -292,6 +304,7 @@ fn DemoApp() -> Element {
                     decimals: Some(4),
                 }
             }
+
             // 7. Dimensionless Ratio / Transmission (%)
             label { r#for: "input-transmission", "Transmission (KeepUnit, %)" }
             QuantityInput::<Ratio> {
@@ -315,6 +328,58 @@ fn DemoApp() -> Element {
                     value: transmission,
                     unit: "",
                     decimals: Some(5),
+                }
+            }
+
+            // 8. Optic Diameter (inch symbol ")
+            label { r#for: "input-diameter", "Optic Diameter (KeepUnit, \")" }
+            QuantityInput::<Length> {
+                id: "input-diameter".to_string(),
+                value: optic_diameter,
+                onchange: move |v| optic_diameter.set(v),
+                default_unit: "\"",
+                display_mode: UnitDisplayMode::KeepUnit,
+                decimals: Some(3),
+                readonly: *readonly.read(),
+            }
+            div {
+                QuantityDisplay::<Length> {
+                    id: "display-diameter-inch".to_string(),
+                    value: optic_diameter,
+                    unit: "\"",
+                    decimals: Some(3),
+                }
+                QuantityDisplay::<Length> {
+                    id: "display-diameter-mm".to_string(),
+                    value: optic_diameter,
+                    unit: "mm",
+                    decimals: Some(2),
+                }
+            }
+
+            // 9. Grating Line Density (1/mm, 1/cm)
+            label { r#for: "input-line-density", "Grating Density (KeepUnit, 1/mm)" }
+            QuantityInput::<LinearNumberDensity> {
+                id: "input-line-density".to_string(),
+                value: line_density,
+                onchange: move |v| line_density.set(v),
+                default_unit: "1/mm",
+                display_mode: UnitDisplayMode::KeepUnit,
+                decimals: Some(2),
+                readonly: *readonly.read(),
+            }
+            div {
+                QuantityDisplay::<LinearNumberDensity> {
+                    id: "display-density-per-mm".to_string(),
+                    value: line_density,
+                    unit: "1/mm",
+                    decimals: Some(2),
+                }
+                QuantityDisplay::<LinearNumberDensity> {
+                    id: "display-density-per-cm".to_string(),
+                    value: line_density,
+                    unit: "1/cm",
+                    decimals: Some(1),
                 }
             }
         }

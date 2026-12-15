@@ -69,6 +69,8 @@ impl SiDimension {
     pub const MAGNETIC_FLUX_DENSITY: Self = Self([0, 1, -2, -1, 0, 0, 0, 0]);
     /// Inductance (`H` = `Wb/A`).
     pub const INDUCTANCE: Self = Self([2, 1, -2, -2, 0, 0, 0, 0]);
+    /// Linear number density / wavenumber (`m^-1`, e.g., grating line density `1/mm`).
+    pub const LINEAR_NUMBER_DENSITY: Self = Self([-1, 0, 0, 0, 0, 0, 0, 0]);
 
     /// Raises all dimension exponents to the integer power `exp`.
     #[must_use]

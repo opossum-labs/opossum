@@ -2,7 +2,8 @@
 name = "dioxus_uom_input"
 version = "0.1.0"
 edition = "2024"
-description = "Headless Dioxus 0.7 input and display components for uom physical quantities"
+description = "Dioxus input and display components for uom physical quantities"
+readme = "README.md"
 license = "MIT OR Apache-2.0"
 
 [features]

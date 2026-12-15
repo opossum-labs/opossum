@@ -112,4 +112,45 @@ test.describe('dioxus_uom_input component behavior', () => {
     await expect(focalInput).toHaveValue('500 mm');
     await expect(page.locator('#display-focal-mm')).toHaveText('500 mm');
   });
+  test('handles dimensionless transmission ratios in percent and unitless form', async ({ page }) => {
+    const transInput = page.locator('#input-transmission');
+    await expect(transInput).toHaveValue('98.5 %');
+    await expect(page.locator('#display-transmission-ratio')).toHaveText('0.985');
+
+    await transInput.fill('99,25');
+    await transInput.press('Enter');
+
+    await expect(transInput).toHaveValue('99.25 %');
+    await expect(page.locator('#display-transmission-pct')).toHaveText('99.25 %');
+    await expect(page.locator('#display-transmission-ratio')).toHaveText('0.9925');
+  });
+
+  test('supports inch quote notation (2") for optic diameters', async ({ page }) => {
+    const diameterInput = page.locator('#input-diameter');
+    await expect(diameterInput).toHaveValue('2"');
+    await expect(page.locator('#display-diameter-mm')).toHaveText('50.8 mm');
+
+    await diameterInput.fill('1.5"');
+    await diameterInput.press('Enter');
+    await expect(diameterInput).toHaveValue('1.5"');
+    await expect(page.locator('#display-diameter-mm')).toHaveText('38.1 mm');
+
+    await diameterInput.fill('0,5');
+    await diameterInput.press('Enter');
+    await expect(diameterInput).toHaveValue('0.5"');
+    await expect(page.locator('#display-diameter-mm')).toHaveText('12.7 mm');
+  });
+
+  test('parses grating line density in 1/mm and lines/mm', async ({ page }) => {
+    const densityInput = page.locator('#input-line-density');
+    await expect(densityInput).toHaveValue('1200 1/mm');
+    await expect(page.locator('#display-density-per-cm')).toHaveText('12000 1/cm');
+
+    await densityInput.fill('1800 lines/mm');
+    await densityInput.press('Enter');
+
+    await expect(densityInput).toHaveValue('1800 lines/mm');
+    await expect(page.locator('#display-density-per-mm')).toHaveText('1800 1/mm');
+    await expect(page.locator('#display-density-per-cm')).toHaveText('18000 1/cm');
+  });
 });
