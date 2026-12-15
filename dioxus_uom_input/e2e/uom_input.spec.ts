@@ -153,4 +153,16 @@ test.describe('dioxus_uom_input component behavior', () => {
     await expect(page.locator('#display-density-per-mm')).toHaveText('1800 1/mm');
     await expect(page.locator('#display-density-per-cm')).toHaveText('18000 1/cm');
   });
+  test('parses and formats scientific power-of-10 notation (1.4*10^8 W/cm²)', async ({ page }) => {
+    const irradianceInput = page.locator('#input-irradiance');
+    await expect(irradianceInput).toHaveValue('1.4e8 W/cm²');
+    await expect(page.locator('#display-irradiance-gwcm2')).toHaveText('0.14 GW/cm²');
+
+    await irradianceInput.fill('2.5*10^9 W/cm²');
+    await irradianceInput.press('Enter');
+
+    await expect(irradianceInput).toHaveValue('2.5e9 W/cm²');
+    await expect(page.locator('#display-irradiance-wcm2')).toHaveText('2.5e9 W/cm²');
+    await expect(page.locator('#display-irradiance-gwcm2')).toHaveText('2.5 GW/cm²');
+  });
 });

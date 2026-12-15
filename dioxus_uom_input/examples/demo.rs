@@ -7,15 +7,9 @@
 //! `dx serve --example demo --platform desktop --features desktop`
 
 use dioxus::prelude::*;
-use dioxus_uom_input::{QuantityDisplay, QuantityInput, UnitDisplayMode};
+use dioxus_uom_input::{QuantityDisplay, QuantityInput, UnitDisplayMode, quantity::HeatFluxDensity};
 use uom::si::{
-    angle::radian,
-    energy::millijoule,
-    f64::{Angle, Energy, Length, LinearNumberDensity, RadiantExposure, Ratio},
-    length::{inch, meter, millimeter, nanometer},
-    linear_number_density::per_meter,
-    radiant_exposure::joule_per_square_centimeter,
-    ratio::percent,
+    angle::radian, energy::millijoule, f64::{Angle, Energy, Length, LinearNumberDensity, RadiantExposure, Ratio}, heat_flux_density::watt_per_square_meter, length::{inch, meter, millimeter, nanometer}, linear_number_density::per_meter, radiant_exposure::joule_per_square_centimeter, ratio::percent,
 };
 
 const DEMO_CSS: &str = r#"
@@ -127,6 +121,7 @@ fn DemoApp() -> Element {
     let mut transmission = use_signal(|| Ratio::new::<percent>(98.5));
     let mut optic_diameter = use_signal(|| Length::new::<inch>(2.0));
     let mut line_density = use_signal(|| LinearNumberDensity::new::<per_meter>(1.2e6));
+    let mut irradiance = use_signal(|| HeatFluxDensity::new::<watt_per_square_meter>(1.4e12));
     let mut readonly = use_signal(|| false);
 
     rsx! {
@@ -380,6 +375,31 @@ fn DemoApp() -> Element {
                     value: line_density,
                     unit: "1/cm",
                     decimals: Some(1),
+                }
+            }
+            // 10. Irradiance (Scientific notation, W/cm²)
+            label { r#for: "input-irradiance", "Peak Irradiance (KeepUnit, W/cm²)" }
+            QuantityInput::<HeatFluxDensity> {
+                id: "input-irradiance".to_string(),
+                value: irradiance,
+                onchange: move |v| irradiance.set(v),
+                default_unit: "W/cm²",
+                display_mode: UnitDisplayMode::KeepUnit,
+                decimals: Some(3),
+                readonly: *readonly.read(),
+            }
+            div {
+                QuantityDisplay::<HeatFluxDensity> {
+                    id: "display-irradiance-wcm2".to_string(),
+                    value: irradiance,
+                    unit: "W/cm²",
+                    decimals: Some(3),
+                }
+                QuantityDisplay::<HeatFluxDensity> {
+                    id: "display-irradiance-gwcm2".to_string(),
+                    value: irradiance,
+                    unit: "GW/cm²",
+                    decimals: Some(3),
                 }
             }
         }

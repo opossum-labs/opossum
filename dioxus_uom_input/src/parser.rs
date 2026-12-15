@@ -127,15 +127,7 @@ pub fn parse_quantity<Q: UnitQuantity>(
         return Err(ParseError::EmptyInput);
     }
 
-    let (num_str, unit_part) = split_number_and_unit(trimmed)?;
-    let normalized_num = num_str.replace(',', ".");
-    let raw_value: f64 = normalized_num
-        .parse()
-        .map_err(|_| ParseError::InvalidNumber)?;
-
-    if !raw_value.is_finite() {
-        return Err(ParseError::NonFiniteNumber);
-    }
+    let (raw_value, unit_part) = parse_leading_number(trimmed)?;
 
     let unit_expr = if unit_part.is_empty() {
         default_unit.clone()
@@ -162,8 +154,10 @@ pub fn parse_quantity<Q: UnitQuantity>(
     })
 }
 
-/// Splits leading floating-point literal (supporting `,` and scientific notation) from the trailing unit text.
-fn split_number_and_unit(input: &str) -> Result<(&str, &str), ParseError> {
+/// Parses a leading numeric value (supporting `.` and `,` decimal separators, scientific `e`/`E`
+/// notation, and power-of-10 expressions such as `1.4*10^8`, `1.4 × 10⁻⁸`, or `10^8`) and returns
+/// `(value, remaining_unit_str)`.
+fn parse_leading_number(input: &str) -> Result<(f64, &str), ParseError> {
     let bytes = input.as_bytes();
     let mut idx = 0;
 
@@ -171,13 +165,17 @@ fn split_number_and_unit(input: &str) -> Result<(&str, &str), ParseError> {
         idx += 1;
     }
 
+    let int_digits_start = idx;
     let mut has_digits = false;
     while idx < bytes.len() && bytes[idx].is_ascii_digit() {
         has_digits = true;
         idx += 1;
     }
+    let int_digits = &input[int_digits_start..idx];
 
+    let mut has_decimal_sep = false;
     if idx < bytes.len() && (bytes[idx] == b'.' || bytes[idx] == b',') {
+        has_decimal_sep = true;
         idx += 1;
         while idx < bytes.len() && bytes[idx].is_ascii_digit() {
             has_digits = true;
@@ -191,6 +189,7 @@ fn split_number_and_unit(input: &str) -> Result<(&str, &str), ParseError> {
 
     // Parse optional scientific exponent only if followed by optional sign and at least one digit.
     // This keeps expressions like "1 eV" or "1eV" unambiguous.
+    let mut has_e_notation = false;
     if idx < bytes.len() && (bytes[idx] == b'e' || bytes[idx] == b'E') {
         let mut exp_idx = idx + 1;
         if exp_idx < bytes.len() && (bytes[exp_idx] == b'+' || bytes[exp_idx] == b'-') {
@@ -202,12 +201,134 @@ fn split_number_and_unit(input: &str) -> Result<(&str, &str), ParseError> {
         }
         if exp_idx > exp_digits_start {
             idx = exp_idx;
+            has_e_notation = true;
         }
     }
 
     let num_part = &input[..idx];
-    let unit_part = input[idx..].trim();
-    Ok((num_part, unit_part))
+    let normalized_num = num_part.replace(',', ".");
+    let mantissa: f64 = normalized_num
+        .parse()
+        .map_err(|_| ParseError::InvalidNumber)?;
+    if !mantissa.is_finite() {
+        return Err(ParseError::NonFiniteNumber);
+    }
+
+    // Case 1: Standalone power of 10 without explicit mantissa (e.g., "10^8 W/cm²" or "-10⁻³ m").
+    if !has_decimal_sep
+        && !has_e_notation
+        && int_digits == "10"
+        && let Some((exp, after_exp)) = parse_exponent_at(&input[idx..])
+    {
+        let value = mantissa.signum() * 10_f64.powi(exp);
+        if !value.is_finite() {
+            return Err(ParseError::NonFiniteNumber);
+        }
+        return Ok((value, after_exp.trim()));
+    }
+
+    // Case 2: Explicit power-of-10 factor (e.g., "1.4*10^8 W/cm²", "1.4 × 10^-8 m", "1,4·10⁸").
+    if let Some((exp, after_exp)) = parse_times_ten_power(&input[idx..]) {
+        let value = mantissa * 10_f64.powi(exp);
+        if !value.is_finite() {
+            return Err(ParseError::NonFiniteNumber);
+        }
+        return Ok((value, after_exp.trim()));
+    }
+
+    Ok((mantissa, input[idx..].trim()))
+}
+
+/// Attempts to parse `<optional_space> <mul_op> <optional_space> 10 <exponent>` at the start of `rest`.
+fn parse_times_ten_power(rest: &str) -> Option<(i32, &str)> {
+    let after_ws1 = rest.trim_start_matches([' ', '\t']);
+    let mut chars = after_ws1.chars();
+    let mul_char = chars.next()?;
+    if !matches!(mul_char, '*' | '×' | '·' | '⋅' | 'x' | 'X') {
+        return None;
+    }
+
+    let after_ws2 = chars.as_str().trim_start_matches([' ', '\t']);
+    let after_ten = after_ws2.strip_prefix("10")?;
+    parse_exponent_at(after_ten)
+}
+
+/// Parses an integer exponent starting with `^` (ASCII digits) or Unicode superscripts at the start
+/// of `s`, returning `(exponent, remaining_slice)`.
+fn parse_exponent_at(s: &str) -> Option<(i32, &str)> {
+    if let Some(after_caret) = s.strip_prefix('^') {
+        let mut chars = after_caret.char_indices().peekable();
+        let mut sign: i32 = 1;
+        if let Some(&(_, ch)) = chars.peek() {
+            if ch == '-' {
+                sign = -1;
+                chars.next();
+            } else if ch == '+' {
+                chars.next();
+            }
+        }
+
+        let start = chars.peek().map_or(after_caret.len(), |&(i, _)| i);
+        let mut end = start;
+        while let Some(&(i, ch)) = chars.peek() {
+            if ch.is_ascii_digit() {
+                end = i + ch.len_utf8();
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        if start == end {
+            return None;
+        }
+
+        // Clamp absurdly large exponents to +/-10_000 so `10_f64.powi(exp)` overflows cleanly to
+        // `f64::INFINITY` and triggers `ParseError::NonFiniteNumber`.
+        let magnitude: i32 = after_caret[start..end].parse().unwrap_or(10_000);
+        return Some((sign * magnitude, &after_caret[end..]));
+    }
+
+    let mut chars = s.char_indices().peekable();
+    let &(_, first) = chars.peek()?;
+    if !is_unicode_superscript(first) {
+        return None;
+    }
+
+    let mut sign: i32 = 1;
+    if first == '⁻' {
+        sign = -1;
+        chars.next();
+    } else if first == '⁺' {
+        chars.next();
+    }
+
+    let mut value: i32 = 0;
+    let mut has_digit = false;
+    let mut end = 0;
+    while let Some(&(i, ch)) = chars.peek() {
+        let digit = match ch {
+            '⁰' => 0,
+            '¹' => 1,
+            '²' => 2,
+            '³' => 3,
+            '⁴' => 4,
+            '⁵' => 5,
+            '⁶' => 6,
+            '⁷' => 7,
+            '⁸' => 8,
+            '⁹' => 9,
+            _ => break,
+        };
+        has_digit = true;
+        value = value.saturating_mul(10).saturating_add(digit);
+        end = i + ch.len_utf8();
+        chars.next();
+    }
+
+    if !has_digit {
+        return None;
+    }
+    Some((sign * value, &s[end..]))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1067,5 +1188,41 @@ use super::*;
         let lines = parse_quantity::<LinearNumberDensity>("1800 lines/mm", &default_per_mm)
             .expect("parse 1800 lines/mm");
         assert_approx(lines.si_value, 1.8e6, 1e-12);
+    }
+    #[test]
+    fn parse_power_of_ten_scientific_notation() {
+        use crate::quantity::HeatFluxDensity;
+
+        let default_irradiance = UnitExpr::parse("W/cm²").expect("valid W/cm² unit");
+
+        // 1.4*10^8 W/cm² = 1.4e12 W/m²
+        let p1 = parse_quantity::<HeatFluxDensity>("1.4*10^8 W/cm²", &default_irradiance)
+            .expect("parse 1.4*10^8 W/cm²");
+        assert_approx(p1.si_value, 1.4e12, 1e-12);
+        assert_eq!(p1.unit.text, "W/cm²");
+
+        // Spaces, comma decimal, Unicode multiplication sign, and negative superscript
+        let p2 = parse_quantity::<Length>("1,4 × 10⁻⁸ m", &UnitExpr::parse("m").unwrap())
+            .expect("parse 1,4 × 10⁻⁸ m");
+        assert_approx(p2.si_value, 1.4e-8, 1e-12);
+
+        // Bare power-of-10 with fallback to default_unit
+        let p3 = parse_quantity::<HeatFluxDensity>("1.4*10^8", &default_irradiance)
+            .expect("parse bare 1.4*10^8");
+        assert_approx(p3.si_value, 1.4e12, 1e-12);
+        assert_eq!(p3.unit.text, "W/cm²");
+
+        // Standalone 10^8 without explicit mantissa
+        let p4 = parse_quantity::<HeatFluxDensity>("10^8 W/cm²", &default_irradiance)
+            .expect("parse 10^8 W/cm²");
+        assert_approx(p4.si_value, 1.0e12, 1e-12);
+
+        // Incomplete expression while typing must be rejected
+        assert!(parse_quantity::<HeatFluxDensity>("1.4*10^", &default_irradiance).is_err());
+
+        // Overflowing exponent must return NonFiniteNumber
+        let overflow = parse_quantity::<HeatFluxDensity>("1.4*10^500 W/cm²", &default_irradiance)
+            .expect_err("overflow must fail");
+        assert_eq!(overflow, ParseError::NonFiniteNumber);
     }
 }

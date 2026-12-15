@@ -116,22 +116,66 @@ fn select_engineering_unit(simple: &SimpleUnitInfo, si_value: f64) -> UnitExpr {
     }
 }
 
+const SCI_UPPER_THRESHOLD: f64 = 1e6;
+const SCI_LOWER_THRESHOLD: f64 = 1e-4;
+
 /// Formats a floating-point number with an optional maximum number of fractional digits,
 /// always trimming trailing zeroes and any dangling decimal point.
+///
+/// Magnitudes `>= 1e6` (and non-zero magnitudes `< 1e-4` when `decimals` is `None`) are
+/// automatically formatted in compact scientific `e`-notation (e.g. `1.4e8`).
 #[must_use]
 pub fn format_number(value: f64, decimals: Option<usize>) -> String {
     if !value.is_finite() {
         return value.to_string();
     }
+    if value == 0.0 {
+        return "0".to_string();
+    }
+
+    let abs_val = value.abs();
+    let use_scientific = abs_val >= SCI_UPPER_THRESHOLD
+        || (decimals.is_none() && abs_val < SCI_LOWER_THRESHOLD);
+
+    if use_scientific {
+        return format_scientific(value, decimals);
+    }
 
     let raw = decimals.map_or_else(|| format!("{value}"), |prec| format!("{value:.prec$}"));
+    trim_decimal_string(&raw)
+}
 
+fn format_scientific(value: f64, decimals: Option<usize>) -> String {
+    let clamped_log = value.abs().log10().floor().clamp(-400.0, 400.0);
+    #[allow(clippy::cast_possible_truncation)]
+    let mut exp = clamped_log as i32;
+    let mut mantissa = value / 10_f64.powi(exp);
+
+    // Handle mantissa rollover after rounding (e.g. 9.9999e8 with decimals=Some(2) -> 1e9).
+    if let Some(prec) = decimals {
+        let clamped_prec = prec.min(15);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+        let scale = 10_f64.powi(clamped_prec as i32);
+        if (mantissa.abs() * scale).round() >= 10.0 * scale {
+            exp += 1;
+            mantissa /= 10.0;
+        }
+    }
+
+    let raw_mantissa = decimals.map_or_else(
+        || format!("{mantissa}"),
+        |prec| format!("{mantissa:.prec$}"),
+    );
+    let trimmed_mantissa = trim_decimal_string(&raw_mantissa);
+    format!("{trimmed_mantissa}e{exp}")
+}
+
+fn trim_decimal_string(raw: &str) -> String {
     let trimmed = if raw.contains('.') && !raw.contains(['e', 'E']) {
         raw.trim_end_matches('0').trim_end_matches('.')
     } else {
-        raw.as_str()
+        raw
     };
-
     if trimmed == "-0" || trimmed.is_empty() {
         "0".to_string()
     } else {
@@ -199,5 +243,13 @@ mod tests {
         let inch = UnitExpr::parse("\"").expect("valid inch unit");
         assert_eq!(format_quantity_value(0.0508, &inch, Some(3)), "2\"");
         assert_eq!(format_quantity_value(0.0127, &inch, Some(3)), "0.5\"");
+    }
+    #[test]
+    fn format_number_uses_scientific_notation_for_large_values() {
+        assert_eq!(format_number(1.4e8, Some(3)), "1.4e8");
+        assert_eq!(format_number(1.4567e8, Some(3)), "1.457e8");
+        assert_eq!(format_number(9.9999e8, Some(2)), "1e9");
+        assert_eq!(format_number(1.4e8, None), "1.4e8");
+        assert_eq!(format_number(1.4e-6, None), "1.4e-6");
     }
 }
