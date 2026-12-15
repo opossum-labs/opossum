@@ -64,6 +64,7 @@
     - [Interfacing with external code](./reference/interfacing.md)
   - [Mathematical derivations](./reference/derivations.md)
     - [Fluence uncertainty](./reference/derivations/fluence_uncertainty.md)
+    - [Group delay](./reference/derivations/group_delay.md)
   - [For developers](./reference/developers.md)
     - [Component geometry](./reference/developers/component_geometry.md)
     - [3D view data flow](./reference/developers/scene_data_flow.md)

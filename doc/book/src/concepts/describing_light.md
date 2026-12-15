@@ -9,7 +9,7 @@ In OPOSSUM, light is data handed from node to node along the edges, and what tha
 the analysis (see [Modeling optical systems](./optical_graph.md)). An energy analysis carries a
 **spectrum**: how much energy there is at each wavelength, with no notion of where in the beam it is
 or where it is heading. A ray trace carries a **bundle of rays**, each with a position, a direction,
-a wavelength and an energy.
+a wavelength, an energy and a time.
 
 The light is not part of the model but of the analyzer: each analyzer defines the light it sends in
 at every source port (see [Placement belongs to the model](./geometry.md#placement-belongs-to-the-model)).
@@ -52,6 +52,29 @@ pattern itself, and none of these are effects of the optics. More rays make the 
 more reliable, at the cost of computing time. How OPOSSUM turns a finite set of rays back into a
 continuous quantity such as the energy per area is the subject of
 [Fluence calculations](./fluence.md).
+
+## Every ray carries a time
+
+A ray also carries the time its share of the light has been under way: its **group delay**, the
+time a pulse needs, not the time its wave crests need. The rays a source generates start at zero.
+Every stretch of the way adds the optical path length over the speed of light, in glass $n$ times
+the geometric length.
+
+A grating is the exception. It adds a phase to the light that depends on where the grating is hit,
+and that phase is part of the optical path length of the ray but not of its time. What a grating
+does to the time comes from the geometry alone: it sends each wavelength along a path of its own
+length.
+
+![A grating pair sends each wavelength along a path of its own length](../images/group_delay_grating_pair.svg)
+
+*A grating pair: the red light is diffracted more strongly, crosses on a longer path and arrives
+later than the blue light.*
+
+This is how a grating stretcher or compressor works, and OPOSSUM gets its dispersion from the
+layout of the gratings without being told. Inside glass, OPOSSUM still uses the refractive index
+where the group index belongs, which delays all light in the glass by about the same small amount
+too little. No analysis shows the time yet.
+[Group delay](../reference/derivations/group_delay.md) derives all of this.
 
 ## Further reading
 
