@@ -1,7 +1,9 @@
 //! Headless Dioxus 0.7 components for editing and displaying `uom` quantities.
 #![allow(clippy::empty_enums)]
 
-use crate::format::{UnitDisplayMode, auto_scale_unit, format_quantity_value};
+use crate::format::{
+    NumberFormat, UnitDisplayMode, auto_scale_unit, format_quantity_value_with_format,
+};
 use crate::parser::{UnitExpr, parse_quantity};
 use crate::quantity::UnitQuantity;
 use dioxus::prelude::*;
@@ -12,18 +14,24 @@ pub struct QuantityInputProps<Q: UnitQuantity> {
     /// Reactive quantity value supplied by the parent component.
     pub value: ReadSignal<Q>,
     /// Callback invoked on `Enter` or `blur` when the input parses to a valid quantity `Q`
-    /// and differs from the previously committed value.
+    /// and differs from the previously committed SI value.
     pub onchange: EventHandler<Q>,
-    /// Default unit used for initial formatting and when the user enters a bare number
-    /// (e.g. `"mm"`, `"nm"`, `"J/cm²"`).
+    /// Default unit used for initial formatting, [`UnitDisplayMode::DefaultUnit`] normalization,
+    /// and bare numeric inputs without an explicit unit (e.g. `"mm"`, `"nm"`, `"J/cm²"`, `"\""`).
     pub default_unit: &'static str,
-    /// Unit selection strategy after commits or external value updates.
+    /// Controls how the displayed unit behaves across initial render, user commits, and external
+    /// updates to `value`. Defaults to [`UnitDisplayMode::KeepUnit`].
     #[props(default)]
     pub display_mode: UnitDisplayMode,
-    /// Optional maximum number of fractional digits (trailing zeroes are trimmed).
+    /// Controls how numeric mantissas and exponents are formatted (e.g. always scientific for
+    /// vacuum pressures such as `1.3e-3 mbar`). Defaults to [`NumberFormat::Auto`].
+    #[props(default)]
+    pub number_format: NumberFormat,
+    /// Optional maximum number of fractional digits (trailing zeroes and dangling decimal points
+    /// are always trimmed).
     #[props(default)]
     pub decimals: Option<usize>,
-    /// Dynamically locks editing when `true`.
+    /// Dynamically locks editing when `true` and adds the `uom-input--readonly` CSS class.
     #[props(default = false)]
     pub readonly: bool,
     /// Optional HTML `id` attribute forwarded to the `<input>` element.
@@ -32,25 +40,38 @@ pub struct QuantityInputProps<Q: UnitQuantity> {
     /// Optional placeholder attribute for the `<input>` element.
     #[props(default)]
     pub placeholder: Option<String>,
-    /// Optional extra CSS classes appended to the semantic `uom-input` classes.
+    /// Optional extra CSS classes appended after the semantic `uom-input*` classes.
     #[props(default)]
     pub class: Option<String>,
 }
 
-/// Headless numeric input component bound to a typed `uom` physical quantity `Q`.
+/// Headless, right-aligned numeric input component bound to a typed `uom` physical quantity `Q`.
 ///
-/// Keyboard interactions:
-/// * `Enter` — parses, formats, and commits the entered quantity.
-/// * `Escape` — discards uncommitted changes and restores the last valid quantity.
+/// # Unit Handling ([`UnitDisplayMode`])
+/// - [`UnitDisplayMode::KeepUnit`]: Retains the last unit explicitly entered by the user
+///   (starting with `default_unit`). Entering a bare number without a unit resets to `default_unit`.
+/// - [`UnitDisplayMode::AutoSiPrefix`]: Automatically picks an engineering SI prefix (`f`..`P`)
+///   for simple units (e.g. `2500 m` $\rightarrow$ `2.5 km`) while leaving compound/powered units
+///   such as `J/cm²` intact.
+/// - [`UnitDisplayMode::DefaultUnit`]: Always converts and formats values back into `default_unit`.
 ///
-/// Emits semantic CSS classes:
-/// * `uom-input` (always present)
-/// * `uom-input--invalid` (updated live while typing whenever parsing or dimension checks fail)
-/// * `uom-input--readonly` (when `readonly` is `true`)
+/// # Keyboard & Focus Behavior
+/// - **Typing (`oninput`):** Validates live against `Q::DIMENSION` and toggles `uom-input--invalid`
+///   and `aria-invalid="true"` immediately without reformatting mid-keystroke.
+/// - **`Enter` or `blur`:** Parses, formats, updates the active display unit, and emits `onchange`
+///   if the physical SI value changed.
+/// - **`Escape`:** Discards uncommitted text, clears any invalid state, and restores the last valid
+///   value without triggering `onchange`.
+///
+/// # Semantic CSS Classes
+/// - `uom-input` (always present)
+/// - `uom-input--invalid` (present whenever current text fails parsing or dimensional checks)
+/// - `uom-input--readonly` (present when `readonly` is `true`)
 #[component]
 pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
     let default_unit_str = props.default_unit;
     let display_mode = props.display_mode;
+    let number_format = props.number_format;
     let decimals = props.decimals;
     let readonly = props.readonly;
     let value_signal = props.value;
@@ -59,7 +80,8 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
     let default_expr = resolve_default_unit(default_unit_str);
     let initial_si = normalize_zero(value_signal.read().to_si_value());
     let initial_unit = compute_display_unit(&default_expr, &default_expr, display_mode, initial_si);
-    let initial_text = format_quantity_value(initial_si, &initial_unit, decimals);
+    let initial_text =
+        format_quantity_value_with_format(initial_si, &initial_unit, decimals, number_format);
 
     let mut active_unit = use_signal(move || initial_unit);
     let mut text = use_signal(move || initial_text);
@@ -74,7 +96,8 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
         let current_active = active_unit.peek().clone();
         let next_unit =
             compute_display_unit(&current_active, &default_expr, display_mode, external_si);
-        let formatted = format_quantity_value(external_si, &next_unit, decimals);
+        let formatted =
+            format_quantity_value_with_format(external_si, &next_unit, decimals, number_format);
         active_unit.set(next_unit);
         text.set(formatted);
         is_invalid.set(false);
@@ -99,7 +122,12 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
                     UnitDisplayMode::DefaultUnit => default_expr_for_commit.clone(),
                     UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&parsed.unit, normalized_si),
                 };
-                let formatted = format_quantity_value(normalized_si, &next_unit, decimals);
+                let formatted = format_quantity_value_with_format(
+                    normalized_si,
+                    &next_unit,
+                    decimals,
+                    number_format,
+                );
                 active_unit.set(next_unit);
                 text.set(formatted);
                 last_synced_si.set(normalized_si);
@@ -174,7 +202,12 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
                             display_mode,
                             revert_si,
                         );
-                        let formatted = format_quantity_value(revert_si, &revert_unit, decimals);
+                        let formatted = format_quantity_value_with_format(
+                            revert_si,
+                            &revert_unit,
+                            decimals,
+                            number_format,
+                        );
                         active_unit.set(revert_unit);
                         text.set(formatted);
                         last_synced_si.set(revert_si);
@@ -192,23 +225,33 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
 pub struct QuantityDisplayProps<Q: UnitQuantity> {
     /// Reactive quantity value to format and render.
     pub value: ReadSignal<Q>,
-    /// Unit used for formatting (e.g. `"nm"`, `"J/cm²"`).
+    /// Target unit used for formatting (e.g. `"nm"`, `"J/cm²"`, `"mJ/mm²"`, or `""` for plain ratios).
     pub unit: &'static str,
-    /// Unit scaling mode (`KeepUnit` / `DefaultUnit` use `unit` directly; `AutoSiPrefix` scales SI prefixes).
+    /// Controls whether `unit` is used verbatim ([`UnitDisplayMode::KeepUnit`] /
+    /// [`UnitDisplayMode::DefaultUnit`]) or scaled with engineering SI prefixes
+    /// ([`UnitDisplayMode::AutoSiPrefix`]).
     #[props(default)]
     pub display_mode: UnitDisplayMode,
+    /// Controls how numeric mantissas and exponents are formatted. Defaults to [`NumberFormat::Auto`].
+    #[props(default)]
+    pub number_format: NumberFormat,
     /// Optional maximum number of fractional digits (trailing zeroes are trimmed).
     #[props(default)]
     pub decimals: Option<usize>,
     /// Optional HTML `id` attribute forwarded to the `<span>` element.
     #[props(default)]
     pub id: Option<String>,
-    /// Optional extra CSS classes appended to `uom-display`.
+    /// Optional extra CSS classes appended after `uom-display`.
     #[props(default)]
     pub class: Option<String>,
 }
 
-/// Lightweight read-only display component for rendering `uom` quantities in lists and tables.
+/// Lightweight, right-aligned read-only display component for rendering `uom` quantities in lists,
+/// tables, and status bars.
+///
+/// Unlike [`QuantityInput`], `QuantityDisplay` is stateless: [`UnitDisplayMode::KeepUnit`] and
+/// [`UnitDisplayMode::DefaultUnit`] both render directly in `unit`, whereas
+/// [`UnitDisplayMode::AutoSiPrefix`] selects the closest engineering SI prefix for simple units.
 #[component]
 pub fn QuantityDisplay<Q: UnitQuantity>(props: QuantityDisplayProps<Q>) -> Element {
     let base_unit = resolve_default_unit(props.unit);
@@ -217,7 +260,12 @@ pub fn QuantityDisplay<Q: UnitQuantity>(props: QuantityDisplayProps<Q>) -> Eleme
         UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&base_unit, si_value),
         UnitDisplayMode::KeepUnit | UnitDisplayMode::DefaultUnit => base_unit,
     };
-    let formatted = format_quantity_value(si_value, &effective_unit, props.decimals);
+    let formatted = format_quantity_value_with_format(
+        si_value,
+        &effective_unit,
+        props.decimals,
+        props.number_format,
+    );
 
     let mut classes = String::from("uom-display");
     if let Some(extra) = &props.class

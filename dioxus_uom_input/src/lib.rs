@@ -85,6 +85,9 @@ pub mod quantity;
 
 pub use components::{QuantityDisplay, QuantityDisplayProps, QuantityInput, QuantityInputProps};
 pub use dimension::SiDimension;
-pub use format::{UnitDisplayMode, auto_scale_unit, format_number, format_quantity_value};
+pub use format::{
+    NumberFormat, UnitDisplayMode, auto_scale_unit, format_number, format_number_with_format,
+    format_quantity_value, format_quantity_value_with_format,
+};
 pub use parser::{ParseError, ParsedQuantity, SimpleUnitInfo, UnitExpr, parse_quantity};
 pub use quantity::UnitQuantity;

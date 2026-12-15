@@ -67,11 +67,7 @@ fn TestHarness(handles: TestHandles) -> Element {
                 default_unit: "J/cm²",
                 decimals: Some(3),
             }
-            QuantityDisplay::<RadiantExposure> {
-                value: fluence,
-                unit: "mJ/mm²",
-                decimals: Some(2),
-            }
+            QuantityDisplay::<RadiantExposure> { value: fluence, unit: "mJ/mm²", decimals: Some(2) }
         }
     }
 }

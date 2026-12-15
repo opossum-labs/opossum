@@ -976,6 +976,20 @@ const UNIT_DEFS: &[UnitDef] = &[
         dimension: SiDimension::DIMENSIONLESS,
         allow_si_prefix: false,
     },
+    UnitDef {
+        symbol: "bar",
+        canonical_symbol: "bar",
+        to_si: 1e5,
+        dimension: SiDimension::PRESSURE,
+        allow_si_prefix: true,
+    },
+    UnitDef {
+        symbol: "Bar",
+        canonical_symbol: "bar",
+        to_si: 1e5,
+        dimension: SiDimension::PRESSURE,
+        allow_si_prefix: true,
+    },
 ];
 
 const SI_PREFIXES: &[(&str, f64)] = &[

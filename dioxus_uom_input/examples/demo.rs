@@ -7,9 +7,19 @@
 //! `dx serve --example demo --platform desktop --features desktop`
 
 use dioxus::prelude::*;
-use dioxus_uom_input::{QuantityDisplay, QuantityInput, UnitDisplayMode, quantity::HeatFluxDensity};
+use dioxus_uom_input::{
+    NumberFormat, QuantityDisplay, QuantityInput, UnitDisplayMode, quantity::{HeatFluxDensity, Pressure},
+};
 use uom::si::{
-    angle::radian, energy::millijoule, f64::{Angle, Energy, Length, LinearNumberDensity, RadiantExposure, Ratio}, heat_flux_density::watt_per_square_meter, length::{inch, meter, millimeter, nanometer}, linear_number_density::per_meter, radiant_exposure::joule_per_square_centimeter, ratio::percent,
+    angle::radian,
+    energy::millijoule,
+    f64::{Angle, Energy, Length, LinearNumberDensity, RadiantExposure, Ratio},
+    heat_flux_density::watt_per_square_meter,
+    length::{inch, meter, millimeter, nanometer},
+    linear_number_density::per_meter,
+    pressure::millibar,
+    radiant_exposure::joule_per_square_centimeter,
+    ratio::percent,
 };
 
 const DEMO_CSS: &str = r#"
@@ -121,6 +131,7 @@ fn DemoApp() -> Element {
     let mut transmission = use_signal(|| Ratio::new::<percent>(98.5));
     let mut optic_diameter = use_signal(|| Length::new::<inch>(2.0));
     let mut line_density = use_signal(|| LinearNumberDensity::new::<per_meter>(1.2e6));
+    let mut chamber_pressure = use_signal(|| Pressure::new::<millibar>(1.3e-3));
     let mut irradiance = use_signal(|| HeatFluxDensity::new::<watt_per_square_meter>(1.4e12));
     let mut readonly = use_signal(|| false);
 
@@ -231,11 +242,7 @@ fn DemoApp() -> Element {
                 readonly: *readonly.read(),
             }
             div {
-                QuantityDisplay::<Length> {
-                    value: wavelength,
-                    unit: "µm",
-                    decimals: Some(4),
-                }
+                QuantityDisplay::<Length> { value: wavelength, unit: "µm", decimals: Some(4) }
             }
 
             // 4. Compound power unit: Fluence (J/cm², mJ/mm²)
@@ -250,16 +257,8 @@ fn DemoApp() -> Element {
                 readonly: *readonly.read(),
             }
             div {
-                QuantityDisplay::<RadiantExposure> {
-                    value: fluence,
-                    unit: "J/cm²",
-                    decimals: Some(3),
-                }
-                QuantityDisplay::<RadiantExposure> {
-                    value: fluence,
-                    unit: "mJ/mm²",
-                    decimals: Some(3),
-                }
+                QuantityDisplay::<RadiantExposure> { value: fluence, unit: "J/cm²", decimals: Some(3) }
+                QuantityDisplay::<RadiantExposure> { value: fluence, unit: "mJ/mm²", decimals: Some(3) }
             }
 
             // 5. Energy (eV, mJ, J)
@@ -274,11 +273,7 @@ fn DemoApp() -> Element {
                 readonly: *readonly.read(),
             }
             div {
-                QuantityDisplay::<Energy> {
-                    value: pulse_energy,
-                    unit: "J",
-                    decimals: Some(5),
-                }
+                QuantityDisplay::<Energy> { value: pulse_energy, unit: "J", decimals: Some(5) }
             }
 
             // 6. Angle (mrad, deg, °)
@@ -293,11 +288,7 @@ fn DemoApp() -> Element {
                 readonly: *readonly.read(),
             }
             div {
-                QuantityDisplay::<Angle> {
-                    value: divergence,
-                    unit: "deg",
-                    decimals: Some(4),
-                }
+                QuantityDisplay::<Angle> { value: divergence, unit: "deg", decimals: Some(4) }
             }
 
             // 7. Dimensionless Ratio / Transmission (%)
@@ -378,7 +369,7 @@ fn DemoApp() -> Element {
                 }
             }
             // 10. Irradiance (Scientific notation, W/cm²)
-            label { r#for: "input-irradiance", "Peak Irradiance (KeepUnit, W/cm²)" }
+            label { r#for: "input-irradiance", "Irradiance (KeepUnit, W/cm²)" }
             QuantityInput::<HeatFluxDensity> {
                 id: "input-irradiance".to_string(),
                 value: irradiance,
@@ -400,6 +391,26 @@ fn DemoApp() -> Element {
                     value: irradiance,
                     unit: "GW/cm²",
                     decimals: Some(3),
+                }
+            }
+             // 11. Irradiance (Scientific notation, W/cm²)
+            label { r#for: "input-irradiance", "Pressure (KeepUnit, Scentific, mBar)" }
+            QuantityInput::<Pressure> {
+                id: "input-pressure".to_string(),
+                value: chamber_pressure,
+                onchange: move |v| chamber_pressure.set(v),
+                default_unit: "mBar",
+                display_mode: UnitDisplayMode::KeepUnit,
+                number_format: NumberFormat::Scientific,
+                decimals: Some(2),
+            }
+            div {
+                QuantityDisplay::<Pressure> {
+                    id: "display-pressure-pa".to_string(),
+                    value: chamber_pressure,
+                    unit: "mBar",
+                    number_format: NumberFormat::Scientific,
+                    decimals: Some(2),
                 }
             }
         }
