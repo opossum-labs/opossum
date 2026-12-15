@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uom::si::{
     energy::joule,
-    f64::{Energy, Length},
+    f64::{Energy, Length, Time},
     length::{meter, nanometer},
 };
 
@@ -23,7 +23,10 @@ use crate::{
     nodes::FilterType,
     percent,
     types::{SiScalarSchema, Vector3Schema},
-    utils::{geom_transformation::Isometry, math_utils::distance_3d_point},
+    utils::{
+        geom_transformation::Isometry, math_utils::distance_3d_point,
+        physical_constants::speed_of_light_in_vacuum,
+    },
 };
 ///Struct that contains all information about an optical ray
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
@@ -54,6 +57,13 @@ pub struct Ray {
     /// Total optical path length traversed by the ray.
     #[schemars(with = "SiScalarSchema")]
     path_length: Length,
+    /// Group delay since the ray started: the time its share of a pulse arrives. Unlike the
+    /// optical path length it leaves out the phase a grating adds across its lines, which does
+    /// not depend on the frequency at a fixed hit point. For now it uses the refractive index in
+    /// place of the group index.
+    #[serde(default = "Time::zero")]
+    #[schemars(with = "SiScalarSchema")]
+    time: Time,
     /// Refractive index of the medium in which the ray is propagating.
     refractive_index: f64,
     /// Where this ray stands in the ray tubes of its source, if a fluence map follows them (see
@@ -95,6 +105,7 @@ impl Ray {
             e: energy,
             wvl: wave_length,
             path_length: Length::zero(),
+            time: Time::zero(),
             refractive_index: 1.0,
             number_of_bounces: 0,
             valid: true,
@@ -372,12 +383,24 @@ impl Ray {
             length * self.dir.y,
             length * self.dir.z
         ];
-        self.path_length += length * self.refractive_index * self.dir.norm();
+        self.add_optical_path(length * self.refractive_index * self.dir.norm());
         Ok(())
     }
+    /// Adds an optical path to this ray: to its optical path length and, over the speed of light,
+    /// to its time. Both grow alike wherever the medium has no dispersion to tell phase and group
+    /// delay apart; the phase a grating adds across its lines is not such a path.
+    ///
+    /// # Arguments
+    ///
+    /// * `optical_length` - the optical path, the refractive index times the geometric length; it
+    ///   is negative where an ideal lens shortens the path.
+    fn add_optical_path(&mut self, optical_length: Length) {
+        self.path_length += optical_length;
+        self.time += optical_length / speed_of_light_in_vacuum();
+    }
     /// Let this ray start anew at a point, such as on a line parallel to its own: it forgets the
-    /// positions it passed, so its drawn path begins there. Its direction, its up direction and
-    /// its optical path length stay.
+    /// positions it passed, so its drawn path begins there. Its direction, its up direction, its
+    /// optical path length and its time stay.
     ///
     /// # Arguments
     ///
@@ -435,7 +458,7 @@ impl Ray {
             .value
             .mul_add(self.pos.x.value, self.pos.y.value * self.pos.y.value);
         let f_square = (focal_length * focal_length).value;
-        self.path_length -= meter!((r_square + f_square).sqrt()) - focal_length.abs();
+        self.add_optical_path(focal_length.abs() - meter!((r_square + f_square).sqrt()));
         //back to original position
         self.pos = iso.transform_point(&self.pos);
         self.turn_to(iso.transform_vector_f64(&dir).normalize());
@@ -505,8 +528,9 @@ impl Ray {
         let k_perp_norm_out = k0_n.mul_add(k0_n, -k_para_out.norm().powi(2)).sqrt();
 
         //first add gemometrical path length
-        self.path_length += self.refractive_index * distance_3d_point(&self.pos, &hit.point());
-        //then add additional phase shift due to lateral displacement from the grating origin
+        self.add_optical_path(self.refractive_index * distance_3d_point(&self.pos, &hit.point()));
+        //then add additional phase shift due to lateral displacement from the grating origin; it
+        //does not depend on the frequency at this hit, so it adds no group delay
         let dist_from_origin = hit.local_point().x.value;
         self.path_length += diffraction_order.to_f64().unwrap() * grating_vector.norm() / 2. / PI
             * dist_from_origin
@@ -575,7 +599,7 @@ impl Ray {
         let n = hit.normal();
         let dis = (mu * mu).mul_add(-n.cross(&s1).dot(&n.cross(&s1)), 1.0);
         let reflected_dir = s1 - 2.0 * (s1.dot(&n)) * n;
-        self.path_length += self.refractive_index * distance_3d_point(&self.pos, &hit.point());
+        self.add_optical_path(self.refractive_index * distance_3d_point(&self.pos, &hit.point()));
         self.pos_hist.push(self.pos);
         self.pos = hit.point();
         // check, if total reflection
@@ -1740,6 +1764,217 @@ mod test {
         assert_relative_eq!(hist[(2, 0)].value, 3.);
         assert_relative_eq!(hist[(2, 1)].value, 4.);
         assert_relative_eq!(hist[(2, 2)].value, 5.);
+        Ok(())
+    }
+
+    /// The time light takes over an optical path, in seconds.
+    fn seconds_over(optical_path: Length) -> f64 {
+        (optical_path / speed_of_light_in_vacuum()).value
+    }
+    /// The speed of light in vacuum in m/s, for formulas written in plain numbers.
+    fn c() -> f64 {
+        speed_of_light_in_vacuum().value
+    }
+    /// 1 m of vacuum takes 1 m over the speed of light, here written as its defined SI value so the
+    /// test also pins [`speed_of_light_in_vacuum`].
+    #[test]
+    fn a_ray_in_vacuum_arrives_after_its_length_over_c() -> OpmResult<()> {
+        let mut ray = Ray::origin_along_z(nanometer!(800.0), joule!(1.0))?;
+        assert_eq!(ray.time, Time::zero());
+        ray.propagate(meter!(1.0))?;
+        assert_relative_eq!(
+            ray.time.value,
+            1.0 / 299_792_458.0,
+            epsilon = 0.0,
+            max_relative = 1e-15
+        );
+        Ok(())
+    }
+    /// 10 mm of air, 20 mm of glass with n = 1.5, 10 mm of air: the glass counts 1.5 times.
+    #[test]
+    fn a_glass_block_delays_by_its_refractive_index() -> OpmResult<()> {
+        let mut ray = Ray::origin_along_z(nanometer!(800.0), joule!(1.0))?;
+        refract_on_plane(
+            &mut ray,
+            Isometry::new_along_z(millimeter!(10.0))?,
+            &IdealAR,
+            Some(1.5),
+        )?;
+        refract_on_plane(
+            &mut ray,
+            Isometry::new_along_z(millimeter!(30.0))?,
+            &IdealAR,
+            Some(1.0),
+        )?;
+        ray.propagate(millimeter!(10.0))?;
+        assert_relative_eq!(
+            ray.time.value,
+            seconds_over(millimeter!(10.0 + 1.5 * 20.0 + 10.0)),
+            epsilon = 0.0,
+            max_relative = 1e-14
+        );
+        Ok(())
+    }
+    /// A reflected ray leaves the hit with the time the ray had there, after a partial or a total
+    /// reflection alike; a split ray and a restarted ray keep their time too.
+    #[test]
+    fn rays_split_off_or_restarted_keep_the_time() -> OpmResult<()> {
+        let mut ray = Ray::origin_along_z(nanometer!(800.0), joule!(1.0))?;
+        let (reflected, _) = refract_on_plane(
+            &mut ray,
+            Isometry::new_along_z(millimeter!(10.0))?,
+            &CoatingConstantR::new(percent!(50.0))?,
+            Some(1.5),
+        )?;
+        let reflected = reflected.ok_or_else(|| OpossumError::Other("no reflected ray".into()))?;
+        let at_hit = seconds_over(millimeter!(10.0));
+        assert_relative_eq!(
+            reflected.time.value,
+            at_hit,
+            epsilon = 0.0,
+            max_relative = 1e-14
+        );
+        assert_relative_eq!(ray.time.value, at_hit, epsilon = 0.0, max_relative = 1e-14);
+
+        let split = ray.split(&SplittingConfig::Ratio(0.3))?;
+        assert_eq!(split.time, ray.time);
+        ray.restart_at(millimeter!(5.0, 0.0, 0.0));
+        assert_relative_eq!(ray.time.value, at_hit, epsilon = 0.0, max_relative = 1e-14);
+
+        // Totally reflected at a glass-air face tilted by 60°.
+        let mut ray = Ray::origin_along_z(nanometer!(800.0), joule!(1.0))?;
+        ray.set_refractive_index(1.5)?;
+        refract_on_plane(
+            &mut ray,
+            Isometry::new(millimeter!(0.0, 0.0, 10.0), degree!(60.0, 0.0, 0.0))?,
+            &IdealAR,
+            Some(1.0),
+        )?;
+        assert!(
+            ray.number_of_bounces() > 0,
+            "the ray should be totally reflected"
+        );
+        assert_relative_eq!(
+            ray.time.value,
+            seconds_over(millimeter!(1.5 * 10.0)),
+            epsilon = 0.0,
+            max_relative = 1e-14
+        );
+        Ok(())
+    }
+    /// Rays from the focal point of an ideal lens leave it collimated and arrive at a plane behind
+    /// it at the same time, like a real lens without dispersion.
+    #[test]
+    fn an_ideal_lens_is_isochronous() -> OpmResult<()> {
+        let focal_length = millimeter!(100.0);
+        let mut times = Vec::new();
+        for slope in [0.0, 0.05, 0.1, 0.2] {
+            let mut ray = Ray::new(
+                millimeter!(0.0, 0.0, -100.0),
+                vector![slope, 0.0, 1.0],
+                nanometer!(800.0),
+                joule!(1.0),
+            )?;
+            ray.propagate(millimeter!(100.0) / ray.direction().z)?;
+            ray.refract_paraxial(focal_length, &Isometry::identity())?;
+            ray.propagate(millimeter!(50.0) / ray.direction().z)?;
+            times.push(ray.time.value);
+        }
+        for time in &times {
+            assert_relative_eq!(
+                *time,
+                seconds_over(millimeter!(150.0)),
+                epsilon = 0.0,
+                max_relative = 1e-12
+            );
+        }
+        Ok(())
+    }
+    /// Sends a ray at `wavelength` through a parallel grating pair in order -1, then +1, and on
+    /// to a plane normal to the outgoing beam. Gratings in z = 0 and z = -500 mm with 1480 lines/mm,
+    /// incidence 30° on the first. Returns the time and the optical path length at that plane.
+    fn through_a_grating_pair(wavelength: Length) -> OpmResult<(Time, Length)> {
+        let gamma = 30.0_f64.to_radians();
+        let grating_vector = Vector3::x() * 2.0 * PI * 1.48e6;
+        let mirror = CoatingConstantR::new(percent!(100.))?;
+        let incoming = vector![gamma.sin(), 0.0, gamma.cos()];
+        let mut ray = Ray::new(
+            millimeter!(-100.0 * gamma.tan(), 0.0, -100.0),
+            incoming,
+            wavelength,
+            joule!(1.0),
+        )?;
+        let mut order = -1;
+        for frame in [
+            Isometry::identity(),
+            Isometry::new_along_z(millimeter!(-500.0))?,
+        ] {
+            let hit = Geometry::from(Face::new(SurfaceShape::Plane, frame))
+                .intersect(SurfaceGeometry::FACE, &ray)
+                .ok_or_else(|| OpossumError::Other("the ray missed a grating".into()))?;
+            let (diffracted, _) = ray.diffract_at(&hit, 1.0, &mirror, grating_vector, &order)?;
+            ray = diffracted
+                .ok_or_else(|| OpossumError::Other("the order is not supported".into()))?;
+            order = -order;
+        }
+        assert_relative_eq!(ray.direction(), incoming, epsilon = 1e-12);
+        let plane_point = millimeter!(0.0, 0.0, 1000.0);
+        let distance = (plane_point - ray.position())
+            .map(|c| c.value)
+            .dot(&incoming);
+        ray.propagate(meter!(distance))?;
+        Ok((ray.time, ray.path_length))
+    }
+    /// The derivative of a delay over the angular frequency at 800 nm, by central differences.
+    fn derivative_over_omega(delay: impl Fn(Length) -> OpmResult<f64>) -> OpmResult<f64> {
+        let omega = 2.0 * PI * c() / 800e-9;
+        let step = omega * 1e-5;
+        let at = |w: f64| delay(meter!(2.0 * PI * c() / w));
+        Ok((at(omega + step)? - at(omega - step)?) / (2.0 * step))
+    }
+    /// Treacy: a parallel grating pair has GDD = -m² λ³ G / (2π c² d² cos³θ_d) for one pass, with
+    /// G the distance of the gratings, d their period and θ_d the angle of diffraction. The
+    /// formula and its convention are checked independently in `saettigung_orakel/treacy_check.py`.
+    #[test]
+    fn the_time_through_a_grating_pair_has_the_treacy_gdd() -> OpmResult<()> {
+        let gdd = derivative_over_omega(|w| Ok(through_a_grating_pair(w)?.0.value))?;
+        let (lambda, period, distance) = (800e-9, 1.0 / 1.48e6, 0.5);
+        let sin_theta = 30.0_f64.to_radians().sin() - lambda / period;
+        let cos_theta = sin_theta.mul_add(-sin_theta, 1.0).sqrt();
+        let treacy = -lambda.powi(3) * distance
+            / (2.0 * PI * c().powi(2) * period.powi(2) * cos_theta.powi(3));
+        assert_relative_eq!(gdd, treacy, epsilon = 0.0, max_relative = 1e-6);
+        Ok(())
+    }
+    /// The optical path length carries the phase a grating adds across its lines; taken as a
+    /// delay it misses the Treacy GDD, which is why the time leaves that phase out.
+    #[test]
+    fn the_optical_path_over_c_is_no_group_delay() -> OpmResult<()> {
+        let from_time = derivative_over_omega(|w| Ok(through_a_grating_pair(w)?.0.value))?;
+        let from_path = derivative_over_omega(|w| Ok(seconds_over(through_a_grating_pair(w)?.1)))?;
+        assert!(
+            (from_path / from_time - 1.0).abs() > 0.1,
+            "path {from_path:e} s², time {from_time:e} s²"
+        );
+        Ok(())
+    }
+    #[test]
+    fn the_time_is_written_and_may_be_missing_in_a_file() -> OpmResult<()> {
+        let mut ray = Ray::origin_along_z(nanometer!(800.0), joule!(1.0))?;
+        let unmoved = ron::to_string(&ray).map_err(|e| OpossumError::Other(e.to_string()))?;
+        let without_time = unmoved.replace("time:0.0,", "");
+        assert_ne!(
+            without_time, unmoved,
+            "the time should be written: {unmoved}"
+        );
+        let read: Ray =
+            ron::from_str(&without_time).map_err(|e| OpossumError::Other(e.to_string()))?;
+        assert_eq!(read, ray);
+
+        ray.propagate(meter!(1.0))?;
+        let moved = ron::to_string(&ray).map_err(|e| OpossumError::Other(e.to_string()))?;
+        let read: Ray = ron::from_str(&moved).map_err(|e| OpossumError::Other(e.to_string()))?;
+        assert_eq!(read.time, ray.time);
         Ok(())
     }
 }

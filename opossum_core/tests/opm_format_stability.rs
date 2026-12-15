@@ -206,16 +206,20 @@ fn ron_of_version(version: u32) -> String {
     )
 }
 
-/// A file of version 1 is migrated: it loads, and it is written back as the current version.
+/// Files of versions 1 and 2 are migrated: they load, and they are written back as the current
+/// version.
 #[test]
-fn a_version_1_file_is_read_as_the_current_version() -> opossum_core::error::OpmResult<()> {
-    let document = OpmDocument::from_string(&ron_of_version(1))?;
-    assert_eq!(document.opm_file_version(), CURRENT_OPM_FILE_VERSION);
-    assert!(
-        document
-            .to_opm_file_string()?
-            .contains(&format!("opm_file_version: {CURRENT_OPM_FILE_VERSION},"))
-    );
+fn older_files_are_read_as_the_current_version() -> opossum_core::error::OpmResult<()> {
+    for version in [1, 2] {
+        let document = OpmDocument::from_string(&ron_of_version(version))?;
+        assert_eq!(document.opm_file_version(), CURRENT_OPM_FILE_VERSION);
+        assert!(
+            document
+                .to_opm_file_string()?
+                .contains(&format!("opm_file_version: {CURRENT_OPM_FILE_VERSION},")),
+            "version {version} is not written as the current version"
+        );
+    }
     Ok(())
 }
 

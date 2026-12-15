@@ -128,11 +128,11 @@ impl OpmDocument {
 
     /// Migrates raw RON document strings from older supported schema versions to `CURRENT_OPM_FILE_VERSION`.
     ///
-    /// Version 1 reads as version 2 unchanged: version 2 only adds the optional
-    /// `placing_pass_inverted` of a node.
+    /// Versions 1 and 2 read as version 3 unchanged: version 2 only adds the optional
+    /// `placing_pass_inverted` of a node, version 3 the optional `time` of a ray.
     fn migrate_file_string(file_string: &str, found_version: u32) -> OpmResult<String> {
         match found_version {
-            1 | super::CURRENT_OPM_FILE_VERSION => Ok(file_string.to_string()),
+            1 | 2 | super::CURRENT_OPM_FILE_VERSION => Ok(file_string.to_string()),
             v if v > super::CURRENT_OPM_FILE_VERSION => Err(OpossumError::OpmDocument(format!(
                 "Unsupported OPM file version {v}: this version of OPOSSUM supports up to version {}. Please upgrade OPOSSUM.",
                 super::CURRENT_OPM_FILE_VERSION

@@ -7,6 +7,7 @@ pub mod geom_transformation;
 pub mod griddata;
 pub mod math_distribution_functions;
 pub mod math_utils;
+pub mod physical_constants;
 pub mod super_gaussian;
 pub mod test_helper;
 pub mod unit_format;

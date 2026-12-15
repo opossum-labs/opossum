@@ -36,8 +36,9 @@ use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 /// Current version of the `.opm` file format schema.
 ///
-/// Version 2 adds `placing_pass_inverted` to a node; a file of version 1 is read as version 2.
-pub const CURRENT_OPM_FILE_VERSION: u32 = 2;
+/// Version 2 adds `placing_pass_inverted` to a node. Version 3 adds the `time` of a ray. Files of
+/// versions 1 and 2 are read as version 3.
+pub const CURRENT_OPM_FILE_VERSION: u32 = 3;
 /// Key identifying a cached scalar detector metric: `(analyzer_id, node_id, metric_name)`.
 pub type MetricStoreKey = (Uuid, Uuid, String);
 /// Map for storing analyzer-specific scalar detector metrics.
@@ -50,9 +51,9 @@ pub type VectorMetricStore = HashMap<MetricStoreKey, Vec<f64>>;
 /// It contains the [`NodeGroup`] representing the optical model, a list of analyzers,
 /// optional pump scenarios, embedded materials, and an optional optimization configuration.
 #[derive(Debug, Serialize, Deserialize, Clone, JsonSchema)]
-#[schemars(title = "OPOSSUM Model Document v2", deny_unknown_fields)]
+#[schemars(title = "OPOSSUM Model Document v3", deny_unknown_fields)]
 pub struct OpmDocument {
-    /// File format version. MUST be `2` for this specification.
+    /// File format version. MUST be `3` for this specification.
     pub(crate) opm_file_version: u32,
     #[serde(default)]
     pub(crate) scenery: NodeGroup,
