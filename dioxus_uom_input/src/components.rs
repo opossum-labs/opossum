@@ -6,6 +6,7 @@ use crate::format::{
 };
 use crate::parser::{UnitExpr, parse_quantity};
 use crate::quantity::UnitQuantity;
+use crate::step::step_quantity_digit;
 use dioxus::prelude::*;
 
 /// Properties for [`QuantityInput`].
@@ -60,6 +61,9 @@ pub struct QuantityInputProps<Q: UnitQuantity> {
 ///   and `aria-invalid="true"` immediately without reformatting mid-keystroke.
 /// - **`Enter` or `blur`:** Parses, formats, updates the active display unit, and emits `onchange`
 ///   if the physical SI value changed.
+/// - **`ArrowUp` / `ArrowDown`:** Increments or decrements the currently selected (or caret-adjacent)
+///   digit by `1` at its decimal place, immediately formatting and emitting `onchange` when valid,
+///   while preserving the selection on that decimal place.
 /// - **`Escape`:** Discards uncommitted text, clears any invalid state, and restores the last valid
 ///   value without triggering `onchange`.
 ///
@@ -88,6 +92,23 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
     let mut last_synced_si = use_signal(move || initial_si);
     let mut is_invalid = use_signal(|| false);
     let mut is_focused = use_signal(|| false);
+    let mut pending_selection = use_signal(|| None::<(usize, usize)>);
+
+    use_effect(move || {
+        let sel = *pending_selection.read();
+        if let Some((start, end)) = sel {
+            pending_selection.set(None);
+            if !*is_focused.peek() {
+                return;
+            }
+            spawn(async move {
+                let js = format!(
+                    "const el = document.activeElement; if (el && el.tagName === 'INPUT') {{ el.setSelectionRange({start}, {end}); }}"
+                );
+                let _ = dioxus::document::eval(&js).await;
+            });
+        }
+    });
 
     // Subscribe directly to `value_signal` during render so external updates synchronize
     // synchronously within the same render cycle whenever the input is not focused.
@@ -106,6 +127,7 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
 
     let default_expr_for_input = default_expr.clone();
     let default_expr_for_escape = default_expr.clone();
+    let default_expr_for_step = default_expr.clone();
     let default_expr_for_commit = default_expr;
     let commit_input = move || {
         if readonly {
@@ -191,6 +213,46 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
                     Key::Enter => {
                         evt.prevent_default();
                         commit_on_key();
+                    }
+                    Key::ArrowUp | Key::ArrowDown => {
+                        evt.prevent_default();
+                        let direction = if evt.key() == Key::ArrowUp { 1 } else { -1 };
+                        let default_expr_step = default_expr_for_step.clone();
+                        spawn(async move {
+                            let mut eval = dioxus::document::eval(
+                                "const el = document.activeElement; \
+                                 if (el && el.tagName === 'INPUT' && el.selectionStart !== null && el.selectionEnd !== null) { \
+                                     dioxus.send([el.selectionStart, el.selectionEnd]); \
+                                 } else { \
+                                     dioxus.send(null); \
+                                 }",
+                            );
+                            if let Ok(Some([sel_start, sel_end])) =
+                                eval.recv::<Option<[usize; 2]>>().await
+                            {
+                                let raw = text.read().clone();
+                                if let Some(stepped) = step_quantity_digit::<Q>(
+                                    &raw,
+                                    sel_start,
+                                    sel_end,
+                                    direction,
+                                    &default_expr_step,
+                                    display_mode,
+                                    number_format,
+                                    decimals,
+                                ) {
+                                    let previous_si = *last_synced_si.peek();
+                                    active_unit.set(stepped.unit);
+                                    text.set(stepped.formatted);
+                                    last_synced_si.set(stepped.si_value);
+                                    is_invalid.set(false);
+                                    pending_selection.set(Some(stepped.selection_utf16));
+                                    if stepped.si_value.to_bits() != previous_si.to_bits() {
+                                        onchange.call(stepped.quantity);
+                                    }
+                                }
+                            }
+                        });
                     }
                     Key::Escape => {
                         evt.prevent_default();

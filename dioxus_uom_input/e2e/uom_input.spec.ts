@@ -165,4 +165,71 @@ test.describe('dioxus_uom_input component behavior', () => {
     await expect(page.locator('#display-irradiance-wcm2')).toHaveText('2.5e9 W/cm²');
     await expect(page.locator('#display-irradiance-gwcm2')).toHaveText('2.5 GW/cm²');
   });
+
+  test('increments and decrements selected digit with ArrowUp/ArrowDown and publishes immediately', async ({ page }) => {
+    const focalInput = page.locator('#input-focal-length');
+    await expect(focalInput).toHaveValue('500 mm');
+
+    // Select the hundreds digit ('5' at index 0..1) and press ArrowUp twice, then ArrowDown once.
+    await focalInput.focus();
+    await focalInput.evaluate((el: HTMLInputElement) => el.setSelectionRange(0, 1));
+    await focalInput.press('ArrowUp');
+
+    await expect(focalInput).toHaveValue('600 mm');
+    await expect(page.locator('#display-focal-m')).toHaveText('0.6 m');
+
+    // Selection should stay on the hundreds digit so a second ArrowUp steps to 700 mm.
+    await focalInput.press('ArrowUp');
+    await expect(focalInput).toHaveValue('700 mm');
+    await expect(page.locator('#display-focal-m')).toHaveText('0.7 m');
+
+    await focalInput.press('ArrowDown');
+    await expect(focalInput).toHaveValue('600 mm');
+    await expect(page.locator('#display-focal-m')).toHaveText('0.6 m');
+
+    // Carry across digit count boundary: "99 mm" -> "109 mm" -> "119 mm"
+    await focalInput.fill('99 mm');
+    await focalInput.evaluate((el: HTMLInputElement) => el.setSelectionRange(0, 1));
+    await focalInput.press('ArrowUp');
+    await expect(focalInput).toHaveValue('109 mm');
+    await focalInput.press('ArrowUp');
+    await expect(focalInput).toHaveValue('119 mm');
+
+    // Fractional digit stepping on transmission ("98.5 %" -> "98.6 %")
+    const transInput = page.locator('#input-transmission');
+    await expect(transInput).toHaveValue('98.5 %');
+    await transInput.focus();
+    await transInput.evaluate((el: HTMLInputElement) => el.setSelectionRange(3, 4));
+    await transInput.press('ArrowUp');
+    await expect(transInput).toHaveValue('98.6 %');
+    await expect(page.locator('#display-transmission-ratio')).toHaveText('0.986');
+
+    // Caret after digit ("5|00 mm") steps the digit before the cursor ('5' -> '6')
+    await focalInput.fill('500 mm');
+    await focalInput.evaluate((el: HTMLInputElement) => el.setSelectionRange(1, 1));
+    await focalInput.press('ArrowUp');
+    await expect(focalInput).toHaveValue('600 mm');
+
+    // Exponent stepping on scientific notation ("1.4e8 W/cm²" -> "1.4e9 W/cm²")
+    const irradianceInput = page.locator('#input-irradiance');
+    await expect(irradianceInput).toHaveValue('1.4e8 W/cm²');
+    await irradianceInput.focus();
+    await irradianceInput.evaluate((el: HTMLInputElement) => el.setSelectionRange(5, 5));
+    await irradianceInput.press('ArrowUp');
+    await expect(irradianceInput).toHaveValue('1.4e9 W/cm²');
+    await expect(page.locator('#display-irradiance-gwcm2')).toHaveText('1.4 GW/cm²');
+  });
+
+  test('does not step or publish when input is invalid', async ({ page }) => {
+    const focalInput = page.locator('#input-focal-length');
+    await focalInput.fill('999 mW');
+    await expect(focalInput).toHaveClass(/uom-input--invalid/);
+
+    await focalInput.evaluate((el: HTMLInputElement) => el.setSelectionRange(0, 1));
+    await focalInput.press('ArrowUp');
+
+    await expect(focalInput).toHaveValue('999 mW');
+    await expect(focalInput).toHaveClass(/uom-input--invalid/);
+    await expect(page.locator('#display-focal-m')).toHaveText('0.5 m');
+  });
 });

@@ -12,5 +12,5 @@ web = ["dioxus/web", "dioxus/launch"]
 desktop = ["dioxus/desktop", "dioxus/launch"]
 
 [dependencies]
-dioxus = { version = "0.7.10", default-features = false, features = ["html", "hooks", "macro", "signals"] }
+dioxus = { version = "0.7.10", default-features = false, features = ["document", "html", "hooks", "macro", "signals"] }
 uom = { version = "0.38.0", default-features = false, features = ["si", "f64", "std"] }

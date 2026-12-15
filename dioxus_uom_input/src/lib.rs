@@ -82,6 +82,7 @@ pub mod dimension;
 pub mod format;
 pub mod parser;
 pub mod quantity;
+mod step;
 
 pub use components::{QuantityDisplay, QuantityDisplayProps, QuantityInput, QuantityInputProps};
 pub use dimension::SiDimension;
