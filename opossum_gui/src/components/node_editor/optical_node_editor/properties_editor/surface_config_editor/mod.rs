@@ -1,18 +1,11 @@
 mod coating_editor;
-use dioxus::prelude::*;
-use opossum_core::{
-    coatings::CoatingType, core_optics::SurfaceConfig, nodes::fluence_detector::Fluence,
-    properties::validator::Validator,
-};
-use uom::si::radiant_exposure::joule_per_square_centimeter;
-use uuid::Uuid;
 
 use crate::{
     OPOSSUM_UI_LOGS,
     components::node_editor::{
         accordion::AccordionItem,
         hooks::use_synced_signal,
-        inputs::input_components::{NodeConfigUnitInput, UnitHandling},
+        inputs::input_components::LabeledQuantityInput,
         node_config_editor::NodeChangeEvent,
         optical_node_editor::properties_editor::{
             on_save_proptype_handler, surface_config_editor::coating_editor::CoatingEditor,
@@ -20,9 +13,13 @@ use crate::{
     },
     utils::ToSentenceCase,
 };
+use dioxus::prelude::*;
+use opossum_core::{
+    coatings::CoatingType, core_optics::SurfaceConfig, nodes::fluence_detector::Fluence,
+    properties::validator::Validator,
+};
+use uuid::Uuid;
 
-/// Edits the coating and the LIDT of one surface of a component, the property named after its
-/// face. Only the coatings the property's `validator` may accept are offered.
 #[component]
 pub fn SurfaceConfigEditor(
     node_id: ReadSignal<Uuid>,
@@ -50,13 +47,13 @@ pub fn SurfaceConfigEditor(
             },
             readonly,
         }
-        NodeConfigUnitInput {
+        LabeledQuantityInput::<Fluence> {
             id: format!("{}{property_key}Lidt", node_id.read()),
-            label: "LIDT",
-            value: lidt.get::<joule_per_square_centimeter>(),
-            unit_config: UnitHandling::new("J/cm²", true),
-            onchange: move |value: f64| {
-                match SurfaceConfig::new(coating.clone(), Fluence::new::<joule_per_square_centimeter>(value)) {
+            label: "LIDT".to_string(),
+            value: lidt,
+            default_unit: "J/cm²",
+            onchange: move |new_lidt: Fluence| {
+                match SurfaceConfig::new(coating.clone(), new_lidt) {
                     Ok(config) => on_save.call(config),
                     Err(err) => OPOSSUM_UI_LOGS.write().add_log(&format!("Invalid LIDT value: {err}")),
                 }

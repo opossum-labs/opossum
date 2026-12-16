@@ -5,7 +5,9 @@ use opossum_core::{
 use strum::EnumIter;
 use uom::si::linear_number_density::per_meter;
 
-use crate::components::node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings};
+use crate::components::node_editor::inputs::{
+    InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+};
 
 /// Parameter descriptors for the constant Lambert-Beer absorption model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]
@@ -17,10 +19,10 @@ pub enum LambertBeerConstParam {
 impl From<LambertBeerConstParam> for InputParam {
     fn from(param: LambertBeerConstParam) -> Self {
         match param {
-            LambertBeerConstParam::Alpha => {
-                // Configures a numeric field with SI prefix handling for inverse meters (m⁻¹)
-                Self::SIUnit("Absorption coefficient (α)".to_string(), "m⁻¹".to_string())
-            }
+            LambertBeerConstParam::Alpha => Self::SIUnit(
+                "Absorption coefficient (α)".to_string(),
+                SiQuantityKind::LinearDensity,
+            ),
         }
     }
 }

@@ -3,17 +3,16 @@ use crate::{
     components::{
         logger::LogResultExt,
         node_editor::inputs::{
-            InputParam, IntoInputData, IntoInputDataStrings, format_si_with_base_unit,
-            input_components::{RowedInputs, UnitHandling},
-            parse_si_number, parse_unit_input_strict,
+            InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+            input_components::RowedInputs,
         },
     },
 };
-
 use dioxus::prelude::*;
+use dioxus_uom_input::{QuantityDisplay, UnitDisplayMode, UnitExpr, parse_quantity};
 use opossum_core::distributions::spectral::{LaserLines, SpecDistType};
-use opossum_core::meter;
 use strum::EnumIter;
+use uom::si::f64::Length;
 
 #[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
 pub enum LaserLinesParam {
@@ -24,7 +23,9 @@ pub enum LaserLinesParam {
 impl From<LaserLinesParam> for InputParam {
     fn from(value: LaserLinesParam) -> Self {
         match value {
-            LaserLinesParam::Wavelength => Self::SIUnit("Wavelength".into(), "m".into()),
+            LaserLinesParam::Wavelength => {
+                Self::SIUnit("Wavelength".into(), SiQuantityKind::wavelength())
+            }
             LaserLinesParam::RelativeIntensity => Self::F64("Relative intensity".into()),
         }
     }
@@ -38,11 +39,11 @@ impl IntoInputDataStrings<LaserLines> for LaserLinesParam {
         };
         format!("laserLines{id_str}Input")
     }
+
     fn create_value_string(&self, obj: &LaserLines) -> String {
         obj.lines().last().map_or_else(
             || match self {
                 Self::Wavelength => {
-                    // Fall back to default wavelength from global application configuration
                     let default_wvl = crate::APP_CONFIG.read().default_wavelength();
                     format!("{}", default_wvl.value)
                 }
@@ -58,8 +59,7 @@ impl IntoInputDataStrings<LaserLines> for LaserLinesParam {
 
 impl IntoInputData<f64, LaserLines, SpecDistType> for LaserLinesParam {
     fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
+        e.value().parse::<f64>().ok()
     }
 
     fn setter_from_obj(&self) -> impl FnMut(&mut LaserLines, f64) {
@@ -80,51 +80,36 @@ pub fn LaserLineInput(
                 let mut ll = laser_lines;
                 move |e: Event<FormData>| {
                     if !readonly {
-
                         let wvl_opt = e.data().get_first(&inputs[0].id);
                         let rel_int_opt = e.data().get_first(&inputs[1].id);
                         if let (
                             Some(FormValue::Text(wvl_val)),
                             Some(FormValue::Text(rel_int_val)),
                         ) = (wvl_opt.clone(), rel_int_opt.clone()) {
-                            if let Ok((num_str, prefix_str)) = parse_unit_input_strict(
-                                &wvl_val,
-                                "m",
+                            let default_nm = UnitExpr::parse("nm").expect("valid nm unit");
+                            if let (Ok(parsed_wvl), Ok(rel_int)) = (
+                                parse_quantity::<Length>(&wvl_val, &default_nm),
+                                rel_int_val.trim().replace(',', ".").parse::<f64>(),
                             ) {
-                                if let (Some(wvl), Ok(rel_int)) = (
-                                    parse_si_number(&num_str, &prefix_str, false),
-                                    rel_int_val.parse(),
-                                ) {
-                                    match ll.add_lines(vec![(meter!(wvl), rel_int)]) {
-                                        Ok(()) => {
-                                            on_save.call(SpecDistType::LaserLines(ll.clone()));
-                                        }
-                                        Err(e) => {
-                                            OPOSSUM_UI_LOGS
-                                                .write()
-                                                .add_log(format!("Error adding laser line: {e}").as_str());
-                                        }
+                                match ll.add_lines(vec![(parsed_wvl.quantity, rel_int)]) {
+                                    Ok(()) => {
+                                        on_save.call(SpecDistType::LaserLines(ll.clone()));
+                                    }
+                                    Err(err) => {
+                                        OPOSSUM_UI_LOGS
+                                            .write()
+                                            .add_log(&format!("Error adding laser line: {err}"));
                                     }
                                 }
                             } else {
                                 OPOSSUM_UI_LOGS
                                     .write()
                                     .add_log(
-                                        format!(
+                                        &format!(
                                             "Could not parse laser line inputs! Wavelength: {wvl_opt:?}. Relative Intensity: {rel_int_opt:?}",
-                                        )
-                                            .as_str(),
+                                        ),
                                     );
                             }
-                        } else {
-                            OPOSSUM_UI_LOGS
-                                .write()
-                                .add_log(
-                                    format!(
-                                        "Wrong input inputs for adding laser line! Wavelength: {wvl_opt:?}. Relative Intensity: {rel_int_opt:?}",
-                                    )
-                                        .as_str(),
-                                );
                         }
                     }
                 }
@@ -161,11 +146,12 @@ fn LaserLineList(
                     rsx! {
                         li { class,
                             span {
-                                {
-                                    format!(
-                                        "λ: {}",
-                                        format_si_with_base_unit(line.0.value, &UnitHandling::new("m", true), false),
-                                    )
+                                "λ: "
+                                QuantityDisplay::<Length> {
+                                    value: line.0,
+                                    unit: "nm",
+                                    display_mode: UnitDisplayMode::KeepUnit,
+                                    decimals: Some(3),
                                 }
                             }
                             span { {format!("Int: {}", line.1)} }

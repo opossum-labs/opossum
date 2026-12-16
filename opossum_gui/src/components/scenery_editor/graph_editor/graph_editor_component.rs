@@ -470,7 +470,7 @@ pub fn GraphEditor(
                                         }
                                     },
                                     TabList { class: "editor-tab-list",
-                                        for (index , key) in pane_tabs.into_iter().enumerate() {
+                                        for (index, key) in pane_tabs.into_iter().enumerate() {
                                             TabTrigger {
                                                 key: "{key.value()}",
                                                 value: key.value(),

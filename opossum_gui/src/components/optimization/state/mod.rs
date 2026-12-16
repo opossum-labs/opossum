@@ -2,6 +2,7 @@ pub mod operand_row;
 pub mod validation;
 pub mod variable_row;
 
+use dioxus_uom_input::UnitDisplayMode;
 pub use operand_row::UiOperandRow;
 pub use validation::{ValidationIssue, ValidationSeverity};
 pub use variable_row::{UiVariableRow, format_parameter_value};
@@ -21,7 +22,7 @@ use opossum_core::{
 use uuid::Uuid;
 use validation::run_validation;
 
-use crate::components::node_editor::inputs::input_components::{NumericUnitMode, UnitHandling};
+use crate::components::node_editor::inputs::input_components::QuantitySpec;
 
 /// Central reactive state model driving the Optimization UI.
 #[derive(Clone, PartialEq, Debug)]
@@ -721,14 +722,17 @@ impl OptimizationModel {
         }
         self.run_preflight_validation();
     }
-    /// Resolves the [`NumericUnitMode`] for editing an operand's target or limit in SI base units.
+    /// Resolves the [`QuantitySpec`] for editing an operand's target or limit in SI base units.
     #[must_use]
-    pub fn operand_unit_mode(&self, operand: &StandardOperand) -> NumericUnitMode {
+    pub fn operand_unit_spec(&self, operand: &StandardOperand) -> QuantitySpec {
         match operand {
             StandardOperand::MinEdgeThickness(_) | StandardOperand::MaxTotalLength(_) => {
-                NumericUnitMode::Unit(UnitHandling::new("m", true))
+                QuantitySpec::Length {
+                    default_unit: "mm",
+                    display_mode: UnitDisplayMode::AutoSiPrefix,
+                }
             }
-            StandardOperand::TransmissionPenalty(_) => NumericUnitMode::Dimensionless,
+            StandardOperand::TransmissionPenalty(_) => QuantitySpec::Dimensionless,
             StandardOperand::Metric(m) => match &m.source {
                 MetricSource::Observable(obs_addr) => {
                     let dim = self.schema.as_ref().and_then(|s| {
@@ -738,22 +742,23 @@ impl OptimizationModel {
                             .map(|o| o.descriptor.dimension)
                     });
                     match dim {
-                        Some(MetricDimension::Length) => {
-                            NumericUnitMode::Unit(UnitHandling::new("m", true))
-                        }
-                        Some(MetricDimension::Angle) => NumericUnitMode::Unit(
-                            UnitHandling::new("°", false)
-                                .with_display_scale(180.0 / std::f64::consts::PI),
-                        ),
-                        Some(MetricDimension::Energy) => {
-                            NumericUnitMode::Unit(UnitHandling::new("J", true))
-                        }
-                        Some(MetricDimension::Fluence) => {
-                            NumericUnitMode::Unit(UnitHandling::new("J/m²", true))
-                        }
-                        Some(MetricDimension::Dimensionless) | None => {
-                            NumericUnitMode::Dimensionless
-                        }
+                        Some(MetricDimension::Length) => QuantitySpec::Length {
+                            default_unit: "mm",
+                            display_mode: UnitDisplayMode::AutoSiPrefix,
+                        },
+                        Some(MetricDimension::Angle) => QuantitySpec::Angle {
+                            default_unit: "°",
+                            display_mode: UnitDisplayMode::KeepUnit,
+                        },
+                        Some(MetricDimension::Energy) => QuantitySpec::Energy {
+                            default_unit: "mJ",
+                            display_mode: UnitDisplayMode::AutoSiPrefix,
+                        },
+                        Some(MetricDimension::Fluence) => QuantitySpec::Fluence {
+                            default_unit: "J/cm²",
+                            display_mode: UnitDisplayMode::KeepUnit,
+                        },
+                        Some(MetricDimension::Dimensionless) | None => QuantitySpec::Dimensionless,
                     }
                 }
                 MetricSource::Parameter(param_addr) => self
@@ -765,9 +770,7 @@ impl OptimizationModel {
                             .find(|v| v.address == *param_addr)
                             .and_then(|v| v.unit.as_ref())
                     })
-                    .map_or(NumericUnitMode::Dimensionless, |u| {
-                        NumericUnitMode::Unit(UnitHandling::from(u))
-                    }),
+                    .map_or(QuantitySpec::Dimensionless, QuantitySpec::from),
             },
         }
     }

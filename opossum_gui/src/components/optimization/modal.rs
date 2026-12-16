@@ -269,219 +269,219 @@ pub fn OptimizationModal(
     };
 
     rsx! {
-      AlertDialog {
-        open: open(),
-        on_open_change: move |v: bool| {
-            if v {
-                open.set(true);
-            } else {
-                request_close();
-            }
-        },
-        max_width: "90rem".to_string(),
-        AlertDialogDescription {
-          Card {
-            CardHeader {
-              CardTitle {
-                span { class: "d-flex align-items-center gap-2 text-white",
-                  Icon { icon: FaBullseye }
-                  "System Optimization"
+        AlertDialog {
+            open: open(),
+            on_open_change: move |v: bool| {
+                if v {
+                    open.set(true);
+                } else {
+                    request_close();
                 }
-              }
-              CardAction {
-                div { class: "d-flex align-items-center gap-2 flex-wrap",
-                  // Subsystem Scope Selector
-                  div { class: "d-flex align-items-center gap-1",
-                    span { class: "text-muted small",
-                      Icon { icon: FaCube }
-                    }
-                    select {
-                      class: "form-select form-select-sm bg-black text-light border-secondary font-monospace py-0 px-2",
-                      style: "width: 15.5rem; height: 30px; font-size: 11px;",
-                      disabled: is_running(),
-                      value: model.read().scope_group_id.map_or_else(|| "all".to_string(), |id| id.to_string()),
-                      onchange: move |e| {
-                          let val = e.value();
-                          if val == "all" {
-                              model.write().set_scope(None);
-                          } else if let Ok(parsed_id) = uuid::Uuid::parse_str(&val) {
-                              model.write().set_scope(Some(parsed_id));
-                          }
-                      },
-                      option { value: "all", "Entire Optical Setup" }
-                      for (group_id , group_name) in model.read().available_groups() {
-                        option { value: "{group_id}", "{group_name}" }
-                      }
-                    }
-                  }
-                  // Rule Assistants Menu
-                  div { class: "dropdown position-relative",
-                    button {
-                      class: "btn btn-outline-info btn-sm dropdown-toggle d-flex align-items-center gap-1",
-                      style: "height: 30px; font-size: 11px;",
-                      r#type: "button",
-                      disabled: is_running(),
-                      onclick: move |e: MouseEvent| {
-                          e.stop_propagation();
-                          if !is_running() {
-                              show_assistants.set(!show_assistants());
-                          }
-                      },
-                      Icon { icon: FaWandMagicSparkles }
-                      "Rule Assistants"
-                    }
-                    if show_assistants() && !is_running() {
-                      div {
-                        style: "position: fixed; inset: 0; z-index: 999;",
-                        onclick: move |_| show_assistants.set(false),
-                      }
-                      ul {
-                        class: "dropdown-menu dropdown-menu-dark shadow small show position-absolute",
-                        style: "z-index: 1000; top: 100%; left: 0; display: block; min-width: 14rem;",
-                        li {
-                          a {
-                            class: "dropdown-item",
-                            href: "#",
-                            onclick: move |e| {
-                                e.prevent_default();
-                                model.write().apply_default_bounds(0.2);
-                                show_assistants.set(false);
-                            },
-                            "Add Default Box Bounds (±20%)"
-                          }
+            },
+            max_width: "90rem".to_string(),
+            AlertDialogDescription {
+                Card {
+                    CardHeader {
+                        CardTitle {
+                            span { class: "d-flex align-items-center gap-2 text-white",
+                                Icon { icon: FaBullseye }
+                                "System Optimization"
+                            }
                         }
-                        li {
-                          a {
-                            class: "dropdown-item",
-                            href: "#",
-                            onclick: move |e| {
-                                e.prevent_default();
-                                model.write().apply_default_bounds(0.5);
-                                show_assistants.set(false);
-                            },
-                            "Add Wide Box Bounds (±50%)"
-                          }
+                        CardAction {
+                            div { class: "d-flex align-items-center gap-2 flex-wrap",
+                                // Subsystem Scope Selector
+                                div { class: "d-flex align-items-center gap-1",
+                                    span { class: "text-muted small",
+                                        Icon { icon: FaCube }
+                                    }
+                                    select {
+                                        class: "form-select form-select-sm bg-black text-light border-secondary font-monospace py-0 px-2",
+                                        style: "width: 15.5rem; height: 30px; font-size: 11px;",
+                                        disabled: is_running(),
+                                        value: model.read().scope_group_id.map_or_else(|| "all".to_string(), |id| id.to_string()),
+                                        onchange: move |e| {
+                                            let val = e.value();
+                                            if val == "all" {
+                                                model.write().set_scope(None);
+                                            } else if let Ok(parsed_id) = uuid::Uuid::parse_str(&val) {
+                                                model.write().set_scope(Some(parsed_id));
+                                            }
+                                        },
+                                        option { value: "all", "Entire Optical Setup" }
+                                        for (group_id, group_name) in model.read().available_groups() {
+                                            option { value: "{group_id}", "{group_name}" }
+                                        }
+                                    }
+                                }
+                                // Rule Assistants Menu
+                                div { class: "dropdown position-relative",
+                                    button {
+                                        class: "btn btn-outline-info btn-sm dropdown-toggle d-flex align-items-center gap-1",
+                                        style: "height: 30px; font-size: 11px;",
+                                        r#type: "button",
+                                        disabled: is_running(),
+                                        onclick: move |e: MouseEvent| {
+                                            e.stop_propagation();
+                                            if !is_running() {
+                                                show_assistants.set(!show_assistants());
+                                            }
+                                        },
+                                        Icon { icon: FaWandMagicSparkles }
+                                        "Rule Assistants"
+                                    }
+                                    if show_assistants() && !is_running() {
+                                        div {
+                                            style: "position: fixed; inset: 0; z-index: 999;",
+                                            onclick: move |_| show_assistants.set(false),
+                                        }
+                                        ul {
+                                            class: "dropdown-menu dropdown-menu-dark shadow small show position-absolute",
+                                            style: "z-index: 1000; top: 100%; left: 0; display: block; min-width: 14rem;",
+                                            li {
+                                                a {
+                                                    class: "dropdown-item",
+                                                    href: "#",
+                                                    onclick: move |e| {
+                                                        e.prevent_default();
+                                                        model.write().apply_default_bounds(0.2);
+                                                        show_assistants.set(false);
+                                                    },
+                                                    "Add Default Box Bounds (±20%)"
+                                                }
+                                            }
+                                            li {
+                                                a {
+                                                    class: "dropdown-item",
+                                                    href: "#",
+                                                    onclick: move |e| {
+                                                        e.prevent_default();
+                                                        model.write().apply_default_bounds(0.5);
+                                                        show_assistants.set(false);
+                                                    },
+                                                    "Add Wide Box Bounds (±50%)"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                // Run / Abort Control
+                                Button {
+                                    variant: if is_running() { ButtonVariant::Destructive } else { ButtonVariant::Primary },
+                                    size: ButtonSize::Sm,
+                                    disabled: !is_running() && !can_start,
+                                    onclick: move |_| {
+                                        if is_running() {
+                                            abort_optimization();
+                                        } else {
+                                            start_optimization();
+                                        }
+                                    },
+                                    if is_running() {
+                                        Icon { icon: FaStop }
+                                        "Abort"
+                                    } else {
+                                        Icon { icon: FaPlay }
+                                        "Run Optimization"
+                                    }
+                                }
+                                // Undo baseline restoration
+                                Button {
+                                    variant: ButtonVariant::Outline,
+                                    size: ButtonSize::Sm,
+                                    disabled: is_running(),
+                                    onclick: move |_| revert_to_baseline(),
+                                    Icon { icon: FaRotateLeft }
+                                    "Undo Optimization"
+                                }
+                            }
                         }
-                      }
                     }
-                  }
-                  // Run / Abort Control
-                  Button {
-                    variant: if is_running() { ButtonVariant::Destructive } else { ButtonVariant::Primary },
-                    size: ButtonSize::Sm,
-                    disabled: !is_running() && !can_start,
-                    onclick: move |_| {
-                        if is_running() {
-                            abort_optimization();
-                        } else {
-                            start_optimization();
+                    CardContent {
+                        // Pre-Flight Sanity Warning Drawer
+                        if !model.read().validation_issues.is_empty() {
+                            div { class: "mb-3 rounded border border-warning bg-warning bg-opacity-10 p-2",
+                                div { class: "d-flex justify-content-between align-items-center",
+                                    div { class: "d-flex align-items-center gap-2 text-warning fw-bold small",
+                                        Icon { icon: FaTriangleExclamation }
+                                        "Pre-Flight Sanity Check: {model.read().validation_issues.len()} Issue(s)"
+                                    }
+                                    button {
+                                        class: "btn btn-outline-warning btn-sm py-0 px-2 small",
+                                        onclick: move |_| show_issue_drawer.set(!show_issue_drawer()),
+                                        if show_issue_drawer() {
+                                            "Hide Details"
+                                        } else {
+                                            "Review & Fix"
+                                        }
+                                    }
+                                }
+                                if show_issue_drawer() {
+                                    div { class: "mt-2 pt-2 border-top border-warning border-opacity-25 d-flex flex-column gap-1",
+                                        for issue in model.read().validation_issues.iter() {
+                                            div { class: "d-flex justify-content-between align-items-center small py-1 px-2 rounded bg-black bg-opacity-25",
+                                                span { class: if issue.severity == ValidationSeverity::Error { "text-danger fw-bold" } else { "text-warning" },
+                                                    "{issue.message}"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
+                        // 3-Column Layout with Root Signals
+                        div { class: "row g-3",
+                            div { class: "col-lg-5 col-md-12",
+                                VariablesPanel {
+                                    model,
+                                    is_running: is_running(),
+                                    show_add_dialog: show_add_var_dialog,
+                                    show_coupling_dialog,
+                                }
+                            }
+                            div { class: "col-lg-4 col-md-12",
+                                MeritDesignerPanel {
+                                    model,
+                                    is_running: is_running(),
+                                    show_add_dialog: show_add_operand_dialog,
+                                }
+                            }
+                            div { class: "col-lg-3 col-md-12",
+                                LiveMonitorPanel {
+                                    model,
+                                    is_running: is_running(),
+                                    iteration: current_iteration(),
+                                    current_cost: current_cost(),
+                                    initial_cost: initial_cost(),
+                                    steps_without_improvement: steps_without_improvement(),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            AlertDialogActions {
+                AlertDialogCancel {
+                    on_click: move |_| {
+                        request_close();
                     },
                     if is_running() {
-                      Icon { icon: FaStop }
-                      "Abort"
+                        "Running (Abort to Close)"
                     } else {
-                      Icon { icon: FaPlay }
-                      "Run Optimization"
+                        "Close Window"
                     }
-                  }
-                  // Undo baseline restoration
-                  Button {
-                    variant: ButtonVariant::Outline,
-                    size: ButtonSize::Sm,
-                    disabled: is_running(),
-                    onclick: move |_| revert_to_baseline(),
-                    Icon { icon: FaRotateLeft }
-                    "Undo Optimization"
-                  }
                 }
-              }
             }
-            CardContent {
-              // Pre-Flight Sanity Warning Drawer
-              if !model.read().validation_issues.is_empty() {
-                div { class: "mb-3 rounded border border-warning bg-warning bg-opacity-10 p-2",
-                  div { class: "d-flex justify-content-between align-items-center",
-                    div { class: "d-flex align-items-center gap-2 text-warning fw-bold small",
-                      Icon { icon: FaTriangleExclamation }
-                      "Pre-Flight Sanity Check: {model.read().validation_issues.len()} Issue(s)"
-                    }
-                    button {
-                      class: "btn btn-outline-warning btn-sm py-0 px-2 small",
-                      onclick: move |_| show_issue_drawer.set(!show_issue_drawer()),
-                      if show_issue_drawer() {
-                        "Hide Details"
-                      } else {
-                        "Review & Fix"
-                      }
-                    }
-                  }
-                  if show_issue_drawer() {
-                    div { class: "mt-2 pt-2 border-top border-warning border-opacity-25 d-flex flex-column gap-1",
-                      for issue in model.read().validation_issues.iter() {
-                        div { class: "d-flex justify-content-between align-items-center small py-1 px-2 rounded bg-black bg-opacity-25",
-                          span { class: if issue.severity == ValidationSeverity::Error { "text-danger fw-bold" } else { "text-warning" },
-                            "{issue.message}"
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-              // 3-Column Layout with Root Signals
-              div { class: "row g-3",
-                div { class: "col-lg-5 col-md-12",
-                  VariablesPanel {
-                    model,
-                    is_running: is_running(),
-                    show_add_dialog: show_add_var_dialog,
-                    show_coupling_dialog,
-                  }
-                }
-                div { class: "col-lg-4 col-md-12",
-                  MeritDesignerPanel {
-                    model,
-                    is_running: is_running(),
-                    show_add_dialog: show_add_operand_dialog,
-                  }
-                }
-                div { class: "col-lg-3 col-md-12",
-                  LiveMonitorPanel {
-                    model,
-                    is_running: is_running(),
-                    iteration: current_iteration(),
-                    current_cost: current_cost(),
-                    initial_cost: initial_cost(),
-                    steps_without_improvement: steps_without_improvement(),
-                  }
-                }
-              }
-            }
-          }
         }
-        AlertDialogActions {
-          AlertDialogCancel {
-            on_click: move |_| {
-                request_close();
-            },
-            if is_running() {
-              "Running (Abort to Close)"
-            } else {
-              "Close Window"
-            }
-          }
+        // Root-level sub-dialogs
+        if show_add_var_dialog() {
+            AddVariableDialog { model, open: show_add_var_dialog }
         }
-      }
-      // Root-level sub-dialogs
-      if show_add_var_dialog() {
-        AddVariableDialog { model, open: show_add_var_dialog }
-      }
-      if show_coupling_dialog() {
-        CouplingDialog { model, open: show_coupling_dialog }
-      }
-      if show_add_operand_dialog() {
-        AddOperandDialog { model, open: show_add_operand_dialog }
-      }
+        if show_coupling_dialog() {
+            CouplingDialog { model, open: show_coupling_dialog }
+        }
+        if show_add_operand_dialog() {
+            AddOperandDialog { model, open: show_add_operand_dialog }
+        }
     }
 }

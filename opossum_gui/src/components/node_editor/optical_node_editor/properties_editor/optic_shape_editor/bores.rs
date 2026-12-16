@@ -2,7 +2,7 @@ use super::OutlineShapeInput;
 use crate::components::node_editor::{
     accordion::AccordionItem,
     inputs::{
-        InputParam, IntoInputData, IntoInputDataStrings,
+        InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
         input_components::{LabeledSelect, RowedInputs},
         select_options_from_enum_iterator,
     },
@@ -30,11 +30,13 @@ enum BoreParam {
 impl From<BoreParam> for InputParam {
     fn from(value: BoreParam) -> Self {
         match value {
-            BoreParam::X => Self::SIUnit("Offset x".into(), "m".into()),
-            BoreParam::Y => Self::SIUnit("Offset y".into(), "m".into()),
-            BoreParam::Rotation => Self::SIUnit("Rotation".into(), "°".into()),
-            BoreParam::TiltDirection => Self::SIUnit("Tilt direction".into(), "°".into()),
-            BoreParam::TiltAngle => Self::SIUnit("Tilt angle".into(), "°".into()),
+            BoreParam::X => Self::SIUnit("Offset x".into(), SiQuantityKind::length()),
+            BoreParam::Y => Self::SIUnit("Offset y".into(), SiQuantityKind::length()),
+            BoreParam::Rotation => Self::SIUnit("Rotation".into(), SiQuantityKind::Angle),
+            BoreParam::TiltDirection => {
+                Self::SIUnit("Tilt direction".into(), SiQuantityKind::Angle)
+            }
+            BoreParam::TiltAngle => Self::SIUnit("Tilt angle".into(), SiQuantityKind::Angle),
         }
     }
 }
@@ -139,7 +141,11 @@ pub fn BoreEditor(bore: Bore, on_bore_change: EventHandler<Bore>, readonly: bool
             },
         }
         div { class: "accordion-content-wrapper-div border-start",
-            OutlineShapeInput { shape: bore.shape().clone(), on_shape_change, readonly }
+            OutlineShapeInput {
+                shape: bore.shape().clone(),
+                on_shape_change,
+                readonly,
+            }
             RowedInputs { inputs: BoreParam::to_input_data_vec(&bore, on_bore_change, readonly) }
         }
     };

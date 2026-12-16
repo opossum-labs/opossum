@@ -1,6 +1,6 @@
 use crate::components::{
     logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind},
 };
 use dioxus::prelude::*;
 use opossum_core::distributions::energy::{EnergyDistType, EnergyDistribution, UniformDist};
@@ -14,7 +14,7 @@ pub enum UniformParam {
 
 impl From<UniformParam> for InputParam {
     fn from(_: UniformParam) -> Self {
-        Self::SIUnit("Energy".into(), "J".into())
+        Self::SIUnit("Energy".into(), SiQuantityKind::Energy)
     }
 }
 

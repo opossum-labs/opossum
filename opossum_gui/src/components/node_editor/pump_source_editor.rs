@@ -15,33 +15,27 @@ use crate::{
         hooks::use_synced_signal,
         inputs::{
             input_components::{
-                FormContext, LabeledCheckboxInput, LabeledSelect, NodeConfigPlainF64Input,
-                NodeConfigUnitInput, NodeConfigUsizeInput, UnitHandling,
+                FormContext, LabeledCheckboxInput, LabeledQuantityInput, LabeledSelect,
+                NodeConfigPlainF64Input, NodeConfigUsizeInput,
             },
             select_options_from_enum_iterator,
         },
     },
 };
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
+use nalgebra::Point2;
 use opossum_core::{
-    degree,
     gain::{
         AnalyticPump, LambertBeerProfile, LongitudinalProfile, PumpDirection, PumpSource,
         TransversalProfile,
     },
-    meter, reciprocal_meter,
     utils::{default_from_name::DefaultFromName, super_gaussian::SuperGaussianShape},
 };
-use uom::si::angle::degree;
+use uom::si::f64::{Angle, Length, ReciprocalLength};
 
 /// The pump source of one node in one scenario: a variant dropdown plus, per variant, its
 /// parameters.
-///
-/// # Props
-///
-/// * `id_prefix` - distinguishes this editor's inputs from those of the other rows in the same list.
-/// * `source` - the pump source as the document currently holds it.
-/// * `on_change` - handed the complete new pump source whenever the user changes anything.
 #[component]
 pub fn PumpSourceEditor(
     id_prefix: String,
@@ -62,17 +56,12 @@ pub fn PumpSourceEditor(
                 label: "Pump".to_string(),
                 options: select_options_from_enum_iterator(&source, None),
                 onchange: move |e: Event<FormData>| {
-                    // A freshly picked variant starts at its own default, which pumps nothing until
-                    // its parameters are filled in - the same discipline the gain switch follows.
                     if let Some(picked) = PumpSource::default_from_name(&e.value()) {
                         on_change.call(picked);
                     }
                 },
             }
             match source {
-                // A uniform pump carries no parameters of its own now - how hard it pumps is the
-                // gain coefficient on the model, edited next to this. So it shows nothing here, like
-                // an absent pump does.
                 PumpSource::Analytic(analytic) => rsx! {
                     AnalyticPumpFields { id_prefix, analytic, on_change }
                 },
@@ -83,13 +72,7 @@ pub fn PumpSourceEditor(
 }
 
 /// The parameters of an [`AnalyticPump`]: one dropdown per profile it composes, plus the grid the
-/// shape is resolved on. Its magnitude is not here — that is the gain coefficient on the model.
-///
-/// # Props
-///
-/// * `id_prefix` - distinguishes this editor's inputs from those of the other rows in the same list.
-/// * `analytic` - the pump as the document currently holds it.
-/// * `on_change` - handed the complete new pump source whenever the user changes anything.
+/// shape is resolved on.
 #[allow(clippy::cast_possible_truncation)]
 #[component]
 fn AnalyticPumpFields(
@@ -97,8 +80,6 @@ fn AnalyticPumpFields(
     analytic: AnalyticPump,
     on_change: EventHandler<PumpSource>,
 ) -> Element {
-    // Rebuilding the whole pump from its parts is what every edit below does, so it is spelled out
-    // once here. Only a zero-cell grid can make it fail.
     let rebuilt = move |transversal, longitudinal, grid| {
         save(
             AnalyticPump::new(transversal, longitudinal, grid).map(PumpSource::Analytic),
@@ -173,20 +154,12 @@ fn AnalyticPumpFields(
 
 /// The parameters of a [`SuperGaussianShape`]: where the pump spot sits, how wide it is, how steep
 /// its flanks are and how it is turned.
-///
-/// # Props
-///
-/// * `id_prefix` - distinguishes this editor's inputs from those of the other rows in the same list.
-/// * `shape` - the spot as the document currently holds it.
-/// * `on_change` - handed the complete new shape whenever the user changes anything.
 #[component]
 fn SuperGaussianFields(
     id_prefix: String,
     shape: SuperGaussianShape,
     on_change: EventHandler<SuperGaussianShape>,
 ) -> Element {
-    // Every field below rebuilds the whole shape, so a value the core refuses - a width of zero,
-    // say - leaves the previous one standing rather than being half applied.
     let rebuilt = move |center, sigma, power, theta, rectangular| {
         save(
             SuperGaussianShape::new(center, sigma, power, theta, rectangular),
@@ -196,8 +169,6 @@ fn SuperGaussianFields(
     let (center, sigma) = (shape.center(), shape.sigma());
     let (power, theta, rectangular) = (shape.power(), shape.theta(), shape.rectangular());
 
-    // Synced signals drive NodeConfigUnitInput's reactive re-sync when the shape is changed
-    // externally (a save completing, an undo) without losing a mid-edit value.
     let sig_sigma_x = use_synced_signal(sigma.x);
     let sig_sigma_y = use_synced_signal(sigma.y);
     let sig_center_x = use_synced_signal(center.x);
@@ -205,71 +176,49 @@ fn SuperGaussianFields(
     let sig_theta = use_synced_signal(theta);
     let sig_power = use_synced_signal(power);
 
-    let unit_m = UnitHandling::new("m", true);
-
     rsx! {
         div { class: "amp-pump-nested",
             div { class: "field-pair",
-                NodeConfigUnitInput {
+                LabeledQuantityInput::<Length> {
                     id: format!("{id_prefix}-spot-sigma-x"),
-                    label: "σx",
-                    value: sig_sigma_x.read().value,
-                    unit_config: unit_m.clone(),
-                    onchange: move |x_m: f64| {
-                        rebuilt(
-                            center,
-                            meter!(x_m, sigma.y.get::< uom::si::length::meter > ()),
-                            power,
-                            theta,
-                            rectangular,
-                        );
+                    label: "σx".to_string(),
+                    value: sig_sigma_x,
+                    default_unit: "mm",
+                    display_mode: UnitDisplayMode::AutoSiPrefix,
+                    onchange: move |x_len: Length| {
+                        rebuilt(center, Point2::new(x_len, sigma.y), power, theta, rectangular);
                     },
                 }
-                NodeConfigUnitInput {
+                LabeledQuantityInput::<Length> {
                     id: format!("{id_prefix}-spot-sigma-y"),
-                    label: "σy",
-                    value: sig_sigma_y.read().value,
-                    unit_config: unit_m.clone(),
-                    onchange: move |y_m: f64| {
-                        rebuilt(
-                            center,
-                            meter!(sigma.x.get::< uom::si::length::meter > (), y_m),
-                            power,
-                            theta,
-                            rectangular,
-                        );
+                    label: "σy".to_string(),
+                    value: sig_sigma_y,
+                    default_unit: "mm",
+                    display_mode: UnitDisplayMode::AutoSiPrefix,
+                    onchange: move |y_len: Length| {
+                        rebuilt(center, Point2::new(sigma.x, y_len), power, theta, rectangular);
                     },
                 }
             }
             div { class: "field-pair",
-                NodeConfigUnitInput {
+                LabeledQuantityInput::<Length> {
                     id: format!("{id_prefix}-spot-mu-x"),
-                    label: "Center x",
-                    value: sig_center_x.read().value,
-                    unit_config: unit_m.clone(),
-                    onchange: move |x_m: f64| {
-                        rebuilt(
-                            meter!(x_m, center.y.get::< uom::si::length::meter > ()),
-                            sigma,
-                            power,
-                            theta,
-                            rectangular,
-                        );
+                    label: "Center x".to_string(),
+                    value: sig_center_x,
+                    default_unit: "mm",
+                    display_mode: UnitDisplayMode::AutoSiPrefix,
+                    onchange: move |x_len: Length| {
+                        rebuilt(Point2::new(x_len, center.y), sigma, power, theta, rectangular);
                     },
                 }
-                NodeConfigUnitInput {
+                LabeledQuantityInput::<Length> {
                     id: format!("{id_prefix}-spot-mu-y"),
-                    label: "Center y",
-                    value: sig_center_y.read().value,
-                    unit_config: unit_m,
-                    onchange: move |y_m: f64| {
-                        rebuilt(
-                            meter!(center.x.get::< uom::si::length::meter > (), y_m),
-                            sigma,
-                            power,
-                            theta,
-                            rectangular,
-                        );
+                    label: "Center y".to_string(),
+                    value: sig_center_y,
+                    default_unit: "mm",
+                    display_mode: UnitDisplayMode::AutoSiPrefix,
+                    onchange: move |y_len: Length| {
+                        rebuilt(Point2::new(center.x, y_len), sigma, power, theta, rectangular);
                     },
                 }
             }
@@ -281,13 +230,13 @@ fn SuperGaussianFields(
                     rebuilt(center, sigma, value, theta, rectangular);
                 },
             }
-            NodeConfigUnitInput {
+            LabeledQuantityInput::<Angle> {
                 id: format!("{id_prefix}-spot-theta"),
-                label: "Rotation",
-                value: sig_theta.read().get::<degree>(),
-                unit_config: UnitHandling::new("°", true),
-                onchange: move |d: f64| {
-                    rebuilt(center, sigma, power, degree!(d), rectangular);
+                label: "Rotation".to_string(),
+                value: sig_theta,
+                default_unit: "°",
+                onchange: move |new_theta: Angle| {
+                    rebuilt(center, sigma, power, new_theta, rectangular);
                 },
             }
             LabeledCheckboxInput {
@@ -304,12 +253,6 @@ fn SuperGaussianFields(
 
 /// The parameters of a [`LambertBeerProfile`]: how strongly the pump is absorbed, and which face it
 /// enters through.
-///
-/// # Props
-///
-/// * `id_prefix` - distinguishes this editor's inputs from those of the other rows in the same list.
-/// * `profile` - the absorption as the document currently holds it.
-/// * `on_change` - handed the complete new profile whenever the user changes anything.
 #[component]
 fn LambertBeerFields(
     id_prefix: String,
@@ -320,14 +263,13 @@ fn LambertBeerFields(
     let sig_absorption = use_synced_signal(absorption);
     rsx! {
         div { class: "amp-pump-nested",
-            NodeConfigUnitInput {
+            LabeledQuantityInput::<ReciprocalLength> {
                 id: format!("{id_prefix}-beer-alpha"),
-                label: "Absorption α",
-                value: sig_absorption.read().value,
-                unit_config: UnitHandling::new("m⁻¹", true),
-                reciprocal: true,
-                onchange: move |v: f64| {
-                    save(LambertBeerProfile::new(reciprocal_meter!(v), direction), on_change);
+                label: "Absorption α".to_string(),
+                value: sig_absorption,
+                default_unit: "1/m",
+                onchange: move |v: ReciprocalLength| {
+                    save(LambertBeerProfile::new(v, direction), on_change);
                 },
             }
             LabeledSelect {
@@ -344,15 +286,6 @@ fn LambertBeerFields(
     }
 }
 
-/// Push a rebuilt value upward, or report why the core refused it.
-///
-/// Every widget in this module rebuilds its whole value rather than patching one field of it, so
-/// this is the single place a rejected edit is turned into a log line instead of a broken value.
-///
-/// # Arguments
-///
-/// * `rebuilt` - what the core made of the user's edit.
-/// * `on_change` - the parent to hand the result to, if there is one to hand over.
 fn save<T: 'static>(rebuilt: opossum_core::error::OpmResult<T>, on_change: EventHandler<T>) {
     match rebuilt {
         Ok(value) => on_change.call(value),

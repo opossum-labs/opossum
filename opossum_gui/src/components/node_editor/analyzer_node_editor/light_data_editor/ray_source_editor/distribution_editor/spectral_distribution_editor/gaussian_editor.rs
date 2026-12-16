@@ -1,6 +1,6 @@
 use crate::components::{
     logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind},
 };
 use dioxus::prelude::*;
 use opossum_core::{
@@ -23,12 +23,20 @@ pub enum GaussianSpectrumParam {
 impl From<GaussianSpectrumParam> for InputParam {
     fn from(value: GaussianSpectrumParam) -> Self {
         match value {
-            GaussianSpectrumParam::CenterWavelength => Self::SIUnit("Center λ".into(), "m".into()),
-            GaussianSpectrumParam::Fwhm => Self::SIUnit("FWHM".into(), "m".into()),
             GaussianSpectrumParam::Power => Self::F64("Power".into()),
-            GaussianSpectrumParam::WavelengthStart => Self::SIUnit("Start λ".into(), "m".into()),
-            GaussianSpectrumParam::WavelengthEnd => Self::SIUnit("End λ".into(), "m".into()),
             GaussianSpectrumParam::NumPoints => Self::Usize("#Points".into()),
+            GaussianSpectrumParam::CenterWavelength => {
+                Self::SIUnit("Center λ".into(), SiQuantityKind::wavelength())
+            }
+            GaussianSpectrumParam::Fwhm => {
+                Self::SIUnit("FWHM".into(), SiQuantityKind::wavelength())
+            }
+            GaussianSpectrumParam::WavelengthStart => {
+                Self::SIUnit("Start λ".into(), SiQuantityKind::wavelength())
+            }
+            GaussianSpectrumParam::WavelengthEnd => {
+                Self::SIUnit("End λ".into(), SiQuantityKind::wavelength())
+            }
         }
     }
 }

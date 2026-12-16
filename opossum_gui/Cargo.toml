@@ -21,6 +21,7 @@ path = "src/main.rs"
 opossum_core = { workspace = true }
 opm_macros_lib = { workspace = true }
 opossum_registry = { workspace = true }
+dioxus_uom_input = { workspace = true }
 
 # Common workspace dependencies
 approx.workspace = true
@@ -46,7 +47,6 @@ dioxus_glb_viewer = { path = "../dioxus_glb_viewer" }
 # Utility libraries shared across platforms
 futures-util = "0.3"
 heck = "0.5"
-regex = "1"
 reqwest = { version = "0.13", default-features = false, features = [
     "json",
     "stream",

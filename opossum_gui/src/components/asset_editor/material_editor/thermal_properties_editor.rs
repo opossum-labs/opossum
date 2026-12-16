@@ -1,11 +1,10 @@
+use crate::components::{
+    node_editor::inputs::input_components::LabeledOptionalQuantityInput,
+    primitives::card::{Card, CardContent, CardHeader, CardTitle},
+};
 use dioxus::prelude::*;
 use opossum_core::material::ThermalProperties;
 use uom::si::f64::{TemperatureCoefficient, ThermalConductivity};
-use uom::si::temperature_coefficient::per_kelvin;
-use uom::si::thermal_conductivity::watt_per_meter_kelvin;
-
-use super::OptionalPropertyInput;
-use crate::components::primitives::card::{Card, CardContent, CardHeader, CardTitle};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ThermalPropertiesChangeAction {
@@ -20,7 +19,6 @@ impl ThermalPropertiesChangeAction {
             Self::Conductivity(c) => props.thermal_conductivity = c,
             Self::Expansion(e) => props.expansion_coefficient = e,
         }
-        // If both values are erased, remove the entire struct to keep the RON clean
         if props.thermal_conductivity.is_none() && props.expansion_coefficient.is_none() {
             *thermal = None;
         } else {
@@ -42,19 +40,13 @@ pub fn ThermalPropertiesEditor(
     #[props(default = false)] readonly: bool,
 ) -> Element {
     debug!("🔄 Render: ThermalPropertiesEditor");
-
-    // Convert from base units to display units
-    let t_cond = thermal
-        .read()
-        .as_ref()
-        .and_then(|t| t.thermal_conductivity)
-        .map(|c| c.get::<watt_per_meter_kelvin>());
-
-    let t_exp = thermal
-        .read()
-        .as_ref()
-        .and_then(|t| t.expansion_coefficient)
-        .map(|e| e.get::<per_kelvin>() * 1e6);
+    let cond_memo = use_memo(move || thermal.read().as_ref().and_then(|t| t.thermal_conductivity));
+    let exp_memo = use_memo(move || {
+        thermal
+            .read()
+            .as_ref()
+            .and_then(|t| t.expansion_coefficient)
+    });
 
     rsx! {
         Card {
@@ -64,33 +56,31 @@ pub fn ThermalPropertiesEditor(
             CardContent {
                 div { class: "row gy-3",
                     div { class: "col-md-6",
-                        OptionalPropertyInput {
-                            id: format!("{}_conductivity", base_id),
-                            label: "Heat Conductivity [W/(m K)]".to_string(),
-                            value: t_cond,
+                        LabeledOptionalQuantityInput::<ThermalConductivity> {
+                            id: format!("{base_id}_conductivity"),
+                            label: "Heat Conductivity".to_string(),
+                            value: cond_memo,
+                            default_unit: "W/(m K)",
                             readonly,
-                            on_change: move |v: Option<f64>| {
+                            onchange: move |v: Option<ThermalConductivity>| {
                                 on_change
                                     .call(ThermalPropertiesChangeEvent {
-                                        action: ThermalPropertiesChangeAction::Conductivity(
-                                            v.map(ThermalConductivity::new::<watt_per_meter_kelvin>),
-                                        ),
+                                        action: ThermalPropertiesChangeAction::Conductivity(v),
                                     });
                             },
                         }
                     }
                     div { class: "col-md-6",
-                        OptionalPropertyInput {
-                            id: format!("{}_expansion", base_id),
-                            label: "Thermal Expansion [1E-6 / K]".to_string(),
-                            value: t_exp,
+                        LabeledOptionalQuantityInput::<TemperatureCoefficient> {
+                            id: format!("{base_id}_expansion"),
+                            label: "Thermal Expansion".to_string(),
+                            value: exp_memo,
+                            default_unit: "ppm/K",
                             readonly,
-                            on_change: move |v: Option<f64>| {
+                            onchange: move |v: Option<TemperatureCoefficient>| {
                                 on_change
                                     .call(ThermalPropertiesChangeEvent {
-                                        action: ThermalPropertiesChangeAction::Expansion(
-                                            v.map(|val| TemperatureCoefficient::new::<per_kelvin>(val * 1e-6)),
-                                        ),
+                                        action: ThermalPropertiesChangeAction::Expansion(v),
                                     });
                             },
                         }

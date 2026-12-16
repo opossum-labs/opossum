@@ -1,4 +1,6 @@
-use crate::components::node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings};
+use crate::components::node_editor::inputs::{
+    InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+};
 use dioxus::prelude::*;
 use opossum_core::meter;
 use opossum_core::refractive_index::{RefrIndexConrady, RefractiveIndexType};
@@ -16,8 +18,12 @@ pub enum ConradyParam {
 impl From<ConradyParam> for InputParam {
     fn from(value: ConradyParam) -> Self {
         match value {
-            ConradyParam::WaveLengthStart => Self::SIUnit("Start λ".into(), "m".into()),
-            ConradyParam::WavelengthEnd => Self::SIUnit("End λ".into(), "m".into()),
+            ConradyParam::WaveLengthStart => {
+                Self::SIUnit("Start λ".into(), SiQuantityKind::wavelength())
+            }
+            ConradyParam::WavelengthEnd => {
+                Self::SIUnit("End λ".into(), SiQuantityKind::wavelength())
+            }
             ConradyParam::A => Self::F64("A".into()),
             ConradyParam::B => Self::F64("B".into()),
             ConradyParam::C => Self::F64("C".into()),

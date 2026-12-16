@@ -3,7 +3,7 @@ use crate::{
     components::{
         node_editor::{
             inputs::{
-                input_components::{FormContext, LabeledSelect, NodeConfigUnitInput, UnitHandling},
+                input_components::{FormContext, LabeledQuantityInput, LabeledSelect},
                 select_options_from_enum_iterator,
             },
             pump_source_editor::PumpSourceEditor,
@@ -381,7 +381,7 @@ fn ScenarioAmplifiers(scenario_id: Uuid) -> Element {
                 }
             } else {
                 div { class: "amp-filter",
-                    for (label , shows_one_group) in [("All", false), ("By group", true)] {
+                    for (label, shows_one_group) in [("All", false), ("By group", true)] {
                         button {
                             key: "{label}",
                             r#type: "button",
@@ -398,7 +398,7 @@ fn ScenarioAmplifiers(scenario_id: Uuid) -> Element {
                         onchange: move |e| {
                             selected_group.set(Uuid::parse_str(&e.value()).ok());
                         },
-                        for (group_id , group_name) in groups {
+                        for (group_id, group_name) in groups {
                             option { key: "{group_id}", value: "{group_id}", "{group_name}" }
                         }
                     }
@@ -582,13 +582,16 @@ fn ScenarioAmplifierRow(
                         }
                     }
                     if let GainModel::MonochromaticSmallSignalGain(_) = gain_model {
-                        NodeConfigUnitInput {
+                        LabeledQuantityInput::<uom::si::f64::LinearNumberDensity> {
                             id: format!("ssg-g0-{uuid}"),
                             label: "Peak gain g₀".to_string(),
-                            value: *ssg_g0_val.read(),
-                            unit_config: UnitHandling::new("m⁻¹", true),
-                            reciprocal: true,
-                            onchange: move |v: f64| save_ssg(v),
+                            value: uom::si::f64::LinearNumberDensity::new::<
+                                uom::si::linear_number_density::per_meter,
+                            >(*ssg_g0_val.read()),
+                            default_unit: "1/m",
+                            onchange: move |v: uom::si::f64::LinearNumberDensity| {
+                                save_ssg(v.get::<uom::si::linear_number_density::per_meter>());
+                            },
                         }
                     }
                 }

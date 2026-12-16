@@ -464,6 +464,9 @@ pub fn SceneView() -> Element {
                     for object in objects.write().iter_mut() {
                         object.selected =
                             !is_ray_object(&object.id) && Some(&object.id) == picked.id.as_ref()
+                            && Some(&object.id) == picked.id.as_ref()
+                            && Some(&object.id) == picked.id.as_ref()
+                            && Some(&object.id) == picked.id.as_ref()
                             && Some(&object.id) == picked.id.as_ref();
                     }
                     if let Some(Ok((fetched, _))) = &*manifest.read()

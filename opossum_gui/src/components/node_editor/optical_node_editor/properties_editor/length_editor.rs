@@ -1,7 +1,6 @@
 use crate::{
     components::node_editor::{
-        hooks::use_synced_signal,
-        inputs::input_components::{NodeConfigUnitInput, UnitHandling},
+        hooks::use_synced_signal, inputs::input_components::LabeledQuantityInput,
         node_config_editor::NodeChangeEvent,
         optical_node_editor::properties_editor::on_save_proptype_handler,
     },
@@ -9,9 +8,8 @@ use crate::{
 };
 use approx::relative_ne;
 use dioxus::prelude::*;
-
+use dioxus_uom_input::UnitDisplayMode;
 use heck::ToLowerCamelCase;
-use opossum_core::meter;
 use uom::si::f64::Length;
 use uuid::Uuid;
 
@@ -25,17 +23,17 @@ pub fn LengthEditor(
 ) -> Element {
     let length_sig = use_synced_signal(length);
     let on_save = on_save_proptype_handler(length_sig, property_key.clone(), on_change, node_id);
-
     rsx! {
-        NodeConfigUnitInput {
-            id: format!("lengthProperty{property_key}").to_lower_camel_case().as_str(),
+        LabeledQuantityInput::<Length> {
+            id: format!("lengthProperty{property_key}").to_lower_camel_case(),
             label: property_key.to_sentence_case(),
-            value: length_sig.read().value,
-            unit_config: UnitHandling::new("m", true),
+            value: length_sig,
+            default_unit: "mm",
+            display_mode: UnitDisplayMode::AutoSiPrefix,
             readonly,
-            onchange: move |new_length: f64| {
-                if relative_ne!(length_sig.read().value, new_length, epsilon = 0.0) {
-                    on_save.call(meter!(new_length));
+            onchange: move |new_length: Length| {
+                if relative_ne!(length_sig.read().value, new_length.value, epsilon = 0.0) {
+                    on_save.call(new_length);
                 }
             },
         }

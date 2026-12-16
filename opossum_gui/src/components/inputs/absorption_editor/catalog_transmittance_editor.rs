@@ -14,7 +14,9 @@ use uom::si::{
 
 use crate::{
     OPOSSUM_UI_LOGS,
-    components::node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+    components::node_editor::inputs::{
+        InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+    },
 };
 
 /// Parameter descriptors for the glass catalog internal transmittance model.
@@ -30,7 +32,7 @@ impl From<CatalogTransmittanceParam> for InputParam {
     fn from(param: CatalogTransmittanceParam) -> Self {
         match param {
             CatalogTransmittanceParam::ReferenceThickness => {
-                Self::SIUnit("Reference thickness".to_string(), "m".to_string())
+                Self::SIUnit("Reference thickness".to_string(), SiQuantityKind::length())
             }
             CatalogTransmittanceParam::CsvFile => {
                 Self::FilePath("Catalog Transmittance (CSV)".to_string(), "csv".to_string())

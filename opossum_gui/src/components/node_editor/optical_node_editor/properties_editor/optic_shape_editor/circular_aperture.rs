@@ -1,6 +1,6 @@
 use crate::components::{
     logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind},
 };
 use dioxus::prelude::*;
 use opossum_core::{
@@ -17,7 +17,9 @@ pub enum CircularApertureParam {
 impl From<CircularApertureParam> for InputParam {
     fn from(value: CircularApertureParam) -> Self {
         match value {
-            CircularApertureParam::Radius => Self::SIUnit("Radius".into(), "m".into()),
+            CircularApertureParam::Radius => {
+                Self::SIUnit("Radius".into(), SiQuantityKind::length())
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
 use crate::components::{
     logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind},
 };
 use dioxus::prelude::*;
 use opossum_core::{
@@ -18,8 +18,8 @@ pub enum RectApertureParam {
 impl From<RectApertureParam> for InputParam {
     fn from(value: RectApertureParam) -> Self {
         match value {
-            RectApertureParam::Width => Self::SIUnit("Width".into(), "m".into()),
-            RectApertureParam::Height => Self::SIUnit("Height".into(), "m".into()),
+            RectApertureParam::Width => Self::SIUnit("Width".into(), SiQuantityKind::length()),
+            RectApertureParam::Height => Self::SIUnit("Height".into(), SiQuantityKind::length()),
         }
     }
 }

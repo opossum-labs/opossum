@@ -1,6 +1,6 @@
 use crate::components::{
     logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind},
 };
 use dioxus::prelude::*;
 use opossum_core::{
@@ -20,8 +20,8 @@ pub enum SobolParam {
 impl From<SobolParam> for InputParam {
     fn from(value: SobolParam) -> Self {
         match value {
-            SobolParam::SideLengthX => Self::SIUnit("Length X ".into(), "m".into()),
-            SobolParam::SideLengthY => Self::SIUnit("Length Y ".into(), "m".into()),
+            SobolParam::SideLengthX => Self::SIUnit("Length X ".into(), SiQuantityKind::length()),
+            SobolParam::SideLengthY => Self::SIUnit("Length Y ".into(), SiQuantityKind::length()),
             SobolParam::Points => Self::Usize("#Points".into()),
         }
     }
@@ -48,8 +48,7 @@ impl IntoInputDataStrings<SobolDist> for SobolParam {
 
 impl IntoInputData<f64, SobolDist, PosDistType> for SobolParam {
     fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
+        e.value().parse::<f64>().ok()
     }
 
     fn setter_from_obj(&self) -> impl FnMut(&mut SobolDist, f64) {

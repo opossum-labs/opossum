@@ -6,12 +6,10 @@ use dioxus::prelude::*;
 use opossum_core::{
     coatings::{CoatingConstantR, CoatingType, SplittingConfigBuilder},
     core_optics::SurfaceConfig,
-    percent,
     properties::validator::Validator,
     utils::default_from_name::DefaultFromName,
 };
 use strum::IntoEnumIterator;
-use uom::si::ratio::percent;
 
 use crate::{
     OPOSSUM_UI_LOGS,
@@ -19,7 +17,7 @@ use crate::{
         accordion::ElementList,
         hooks::use_synced_signal,
         inputs::{
-            input_components::{LabeledSelect, NodeConfigUnitInput, UnitHandling},
+            input_components::{LabeledQuantityInput, LabeledSelect},
             select_options_from_enum_iterator,
         },
     },
@@ -42,13 +40,13 @@ pub fn CoatingEditor(
     }];
     match &*coating_type_sig.read() {
         CoatingType::ConstantR(conf) => element_list.push(rsx! {
-            NodeConfigUnitInput {
-                id: "coatingReflectivityInput",
-                label: "Reflectivity",
-                value: conf.reflectivity().get::<percent>(),
-                unit_config: UnitHandling::new("%", false),
-                onchange: move |val: f64| {
-                    if let Ok(new_conf) = CoatingConstantR::new(percent!(val)) {
+            LabeledQuantityInput::<uom::si::f64::Ratio> {
+                id: "coatingReflectivityInput".to_string(),
+                label: "Reflectivity".to_string(),
+                value: conf.reflectivity(),
+                default_unit: "%",
+                onchange: move |val: uom::si::f64::Ratio| {
+                    if let Ok(new_conf) = CoatingConstantR::new(val) {
                         on_change.call(new_conf.into());
                     } else {
                         OPOSSUM_UI_LOGS.write().add_log("Invalid reflectivity value");
@@ -98,7 +96,7 @@ pub fn CoatingTypeSelector(
                     on_change.call(ftb);
                 }
             },
-            readonly
+            readonly,
         }
     }
 }

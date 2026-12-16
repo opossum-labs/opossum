@@ -100,7 +100,8 @@ pub fn EdgesComponent() -> Element {
                     .read()
                     .as_ref()
                     .is_none_or(|placing| {
-                        placing.contains(&(edge.read().src_uuid(), edge.read().src_port().to_owned()))
+                        placing
+                            .contains(&(edge.read().src_uuid(), edge.read().src_port().to_owned()))
                             || !NODE_PLACEMENTS.read().contains_key(&edge.read().target_uuid())
                     }),
                 edge,

@@ -1,18 +1,3 @@
-# [package]
-# name = "opossum"
-# readme = "README.md"
-# edition = "2024"
-
-# [dependencies] # of the opossum meta pacakge
-# opossum_core = { workspace = true }
-# opm_macros_lib = { workspace = true }
-# opossum_backend = { workspace = true }
-# opossum_cli = { workspace = true }
-# opossum_gui = { workspace = true }
-# opossum_reporter = { workspace = true }
-# opossum_scene = { workspace = true }
-# opossum_optimization = { workspace = true }
-
 [workspace]
 members = [
     "opossum_core",
@@ -24,6 +9,7 @@ members = [
     # A standalone Dioxus/three.js viewer component (no opossum dependency). It inherits
     # `edition` and `serde` from this workspace, so it must be a member to resolve at all.
     "dioxus_glb_viewer",
+    "dioxus_uom_input",
     "opossum_core/opm_macros_lib",
     "xtask",
     "opossum_registry",
@@ -58,6 +44,7 @@ opossum_scene = { version = "0.9.0", path = "opossum_scene" }
 opm_macros_lib = { version = "0.9.0", path = "opossum_core/opm_macros_lib" }
 opossum_registry = { version = "0.9.0", path = "opossum_registry" }
 opossum_optimization = { version = "0.9.0", path = "opossum_optimization" }
+dioxus_uom_input = { version = "0.1.0", path = "dioxus_uom_input" }
 
 approx = "0.5.1"
 chrono = { version = "0.4.45", features = ["serde"] }

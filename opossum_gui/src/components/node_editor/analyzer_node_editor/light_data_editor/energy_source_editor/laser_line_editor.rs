@@ -3,15 +3,16 @@ use crate::{
     components::{
         logger::LogResultExt,
         node_editor::inputs::{
-            InputData, InputParam, IntoInputData, IntoInputDataStrings, format_si_with_base_unit,
-            input_components::{InputParamLabeledInput, RowedInputs, UnitHandling},
-            parse_si_number, parse_unit_input_strict,
+            InputData, InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+            input_components::{InputParamLabeledInput, RowedInputs},
         },
     },
 };
 use dioxus::prelude::*;
-use opossum_core::prelude::{EnergyDataBuilder, EnergyLaserLines, joule, meter};
+use dioxus_uom_input::{QuantityDisplay, UnitDisplayMode, UnitExpr, parse_quantity};
+use opossum_core::prelude::{EnergyDataBuilder, EnergyLaserLines, meter};
 use strum::{EnumIter, IntoEnumIterator};
+use uom::si::f64::{Energy, Length};
 
 #[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
 pub enum EnergyLaserLinesParam {
@@ -23,10 +24,12 @@ pub enum EnergyLaserLinesParam {
 impl From<EnergyLaserLinesParam> for InputParam {
     fn from(value: EnergyLaserLinesParam) -> Self {
         match value {
-            EnergyLaserLinesParam::Wavelength => Self::SIUnit("Wavelength".into(), "m".into()),
-            EnergyLaserLinesParam::Energy => Self::SIUnit("Energy".into(), "J".into()),
+            EnergyLaserLinesParam::Wavelength => {
+                Self::SIUnit("Wavelength".into(), SiQuantityKind::wavelength())
+            }
+            EnergyLaserLinesParam::Energy => Self::SIUnit("Energy".into(), SiQuantityKind::Energy),
             EnergyLaserLinesParam::SpectralResolution => {
-                Self::SIUnit("Resolution".into(), "m".into())
+                Self::SIUnit("Resolution".into(), SiQuantityKind::wavelength())
             }
         }
     }
@@ -41,11 +44,11 @@ impl IntoInputDataStrings<EnergyLaserLines> for EnergyLaserLinesParam {
         };
         format!("energyLaserLines{id_str}Input")
     }
+
     fn create_value_string(&self, obj: &EnergyLaserLines) -> String {
         match self {
             Self::Wavelength => obj.lines().last().map_or_else(
                 || {
-                    // Fall back to default wavelength from global application configuration
                     let default_wvl = crate::APP_CONFIG.read().default_wavelength();
                     format!("{}", default_wvl.value)
                 },
@@ -54,7 +57,7 @@ impl IntoInputDataStrings<EnergyLaserLines> for EnergyLaserLinesParam {
             Self::Energy => obj
                 .lines()
                 .last()
-                .map_or_else(|| "1.000".to_string(), |ll| format!("{}", ll.1.value)),
+                .map_or_else(|| "1.0".to_string(), |ll| format!("{}", ll.1.value)),
             Self::SpectralResolution => {
                 format!("{}", obj.spectral_resolution().value)
             }
@@ -64,26 +67,7 @@ impl IntoInputDataStrings<EnergyLaserLines> for EnergyLaserLinesParam {
 
 impl IntoInputData<f64, EnergyLaserLines, EnergyDataBuilder> for EnergyLaserLinesParam {
     fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
-    }
-
-    fn setter_from_obj(&self) -> impl FnMut(&mut EnergyLaserLines, f64) {
-        if self == &Self::SpectralResolution {
-            move |obj: &mut EnergyLaserLines, val: f64| {
-                obj.set_spectral_resolution(meter!(val))
-                    .log_err_with_context("Validation failed in `set_spectral_resolution`");
-            }
-        } else {
-            move |_: &mut EnergyLaserLines, _: f64| {}
-        }
-    }
-}
-
-impl IntoInputData<f64, EnergyLaserLines, EnergyLaserLines> for EnergyLaserLinesParam {
-    fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
+        e.value().parse::<f64>().ok()
     }
 
     fn setter_from_obj(&self) -> impl FnMut(&mut EnergyLaserLines, f64) {
@@ -135,47 +119,35 @@ pub fn EnergyLaserLineEditor(
                             Some(FormValue::Text(wvl_val)),
                             Some(FormValue::Text(energy_val)),
                         ) = (wvl_opt.clone(), energy_opt.clone()) {
-                            if let (
-                                Ok((num_str_wvl, prefix_str_wvl)),
-                                Ok((num_str_energy, prefix_str_energy)),
-                            ) = (
-                                parse_unit_input_strict(&wvl_val, "m"),
-                                parse_unit_input_strict(&energy_val, "J"),
+                            let default_nm = UnitExpr::parse("nm").expect("valid nm unit");
+                            let default_mj = UnitExpr::parse("mJ").expect("valid mJ unit");
+                            if let (Ok(parsed_wvl), Ok(parsed_energy)) = (
+                                parse_quantity::<Length>(&wvl_val, &default_nm),
+                                parse_quantity::<Energy>(&energy_val, &default_mj),
                             ) {
-                                if let (Some(wvl), Some(energy)) = (
-                                    parse_si_number(&num_str_wvl, &prefix_str_wvl, false),
-                                    parse_si_number(&num_str_energy, &prefix_str_energy, false),
-                                ) {
-                                    match ll.add_lines(vec![(meter!(wvl), joule!(energy))]) {
-                                        Ok(()) => {
-                                            on_save.call(EnergyDataBuilder::LaserLines(ll.clone()));
-                                        }
-                                        Err(e) => {
-                                            OPOSSUM_UI_LOGS
-                                                .write()
-                                                .add_log(format!("Error adding laser line: {e}").as_str());
-                                        }
-                                    }
-                                } else {
-                                    OPOSSUM_UI_LOGS
-                                        .write()
-                                        .add_log(
-                                            format!(
-                                                "Could not parse laser line inputs! Wavelength: {wvl_opt:?}. Energy: {energy_opt:?}",
-                                            )
-                                                .as_str(),
-                                        );
-                                }
-                            }
-                        } else {
-                            OPOSSUM_UI_LOGS
-                                .write()
-                                .add_log(
-                                    format!(
-                                        "Wrong input inputs for adding laser line! Wavelength: {wvl_opt:?}. Energy: {energy_opt:?}",
+                                match ll
+                                    .add_lines(
+                                        vec![(parsed_wvl.quantity, parsed_energy.quantity)],
                                     )
-                                        .as_str(),
-                                );
+                                {
+                                    Ok(()) => {
+                                        on_save.call(EnergyDataBuilder::LaserLines(ll.clone()));
+                                    }
+                                    Err(err) => {
+                                        OPOSSUM_UI_LOGS
+                                            .write()
+                                            .add_log(&format!("Error adding laser line: {err}"));
+                                    }
+                                }
+                            } else {
+                                OPOSSUM_UI_LOGS
+                                    .write()
+                                    .add_log(
+                                        &format!(
+                                            "Could not parse laser line inputs! Wavelength: {wvl_opt:?}. Energy: {energy_opt:?}",
+                                        ),
+                                    );
+                            }
                         }
                     }
                 }
@@ -188,7 +160,6 @@ pub fn EnergyLaserLineEditor(
                 value: "Add laser line",
                 readonly,
                 disabled: readonly,
-
             }
             LaserLineList {
                 laser_lines: energy_laser_lines.clone(),
@@ -218,19 +189,21 @@ fn LaserLineList(
                     rsx! {
                         li { class,
                             span {
-                                {
-                                    format!(
-                                        "λ: {}",
-                                        format_si_with_base_unit(line.0.value, &UnitHandling::new("m", true), false),
-                                    )
+                                "λ: "
+                                QuantityDisplay::<Length> {
+                                    value: line.0,
+                                    unit: "nm",
+                                    display_mode: UnitDisplayMode::KeepUnit,
+                                    decimals: Some(3),
                                 }
                             }
                             span {
-                                {
-                                    format!(
-                                        "E: {}",
-                                        format_si_with_base_unit(line.1.value, &UnitHandling::new("J", true), false),
-                                    )
+                                "E: "
+                                QuantityDisplay::<Energy> {
+                                    value: line.1,
+                                    unit: "mJ",
+                                    display_mode: UnitDisplayMode::AutoSiPrefix,
+                                    decimals: Some(3),
                                 }
                             }
                             a {

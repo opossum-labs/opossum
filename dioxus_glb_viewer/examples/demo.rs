@@ -76,19 +76,16 @@ fn App() -> Element {
 
     rsx! {
         // Basic layout: side panel on the left, viewer on the right
-        div {
-            style: "display:flex; height:100vh; background:#111; color:#eee; font-family:sans-serif;",
+        div { style: "display:flex; height:100vh; background:#111; color:#eee; font-family:sans-serif;",
 
             // ── Side panel ───────────────────────────────────────────────────
-            aside {
-                style: "width:260px; padding:12px; background:#1a1a1a; overflow-y:auto; flex-shrink:0; border-right:1px solid #333;",
+            aside { style: "width:260px; padding:12px; background:#1a1a1a; overflow-y:auto; flex-shrink:0; border-right:1px solid #333;",
 
                 h3 { style: "margin:0 0 8px;", "dioxus_glb_viewer Demo" }
 
                 // Sample model notice
                 if SAMPLE.is_none() {
-                    p {
-                        style: "font-size:12px; color:#fa0; background:#2a2000; padding:8px; border-radius:4px;",
+                    p { style: "font-size:12px; color:#fa0; background:#2a2000; padding:8px; border-radius:4px;",
                         "No sample model. Place a .glb as "
                         code { "examples/assets/sample.glb" }
                         " and restart."
@@ -110,7 +107,9 @@ fn App() -> Element {
                     }
                     button {
                         style: button_style(true),
-                        onclick: move |_| { objects.write().pop(); },
+                        onclick: move |_| {
+                            objects.write().pop();
+                        },
                         "Remove last"
                     }
                     button {
@@ -142,17 +141,24 @@ fn App() -> Element {
                     }
                     button {
                         style: button_style(true),
-                        onclick: move |_| { viewer_handle.fit_view(); },
+                        onclick: move |_| {
+                            viewer_handle.fit_view();
+                        },
                         "Fit view"
                     }
                     button {
                         style: button_style(true),
-                        onclick: move |_| { viewer_handle.reset_camera(); },
+                        onclick: move |_| {
+                            viewer_handle.reset_camera();
+                        },
                         "Reset camera"
                     }
                     button {
                         style: button_style(true),
-                        onclick: move |_| { viewer_handle.clear_scene(); objects.write().clear(); },
+                        onclick: move |_| {
+                            viewer_handle.clear_scene();
+                            objects.write().clear();
+                        },
                         "Clear all"
                     }
                     button {
@@ -176,30 +182,36 @@ fn App() -> Element {
                 // and sent as GlbSource::Bytes. This example requires
                 // `required-features = ["desktop"]`, so it is never wasm32 — no #[cfg] needed.
                 div { style: "margin-top:8px;",
-                    p { style: "font-size:11px; color:#888; margin:0 0 4px;", "Path to .glb (desktop bytes test):" }
+                    p { style: "font-size:11px; color:#888; margin:0 0 4px;",
+                        "Path to .glb (desktop bytes test):"
+                    }
                     input {
                         r#type: "text",
                         placeholder: r"C:\path\to\file.glb",
                         style: "width:100%; box-sizing:border-box; background:#222; color:#eee; border:1px solid #444; padding:4px; font-size:11px;",
                         onchange: move |e| {
                             let path = e.value();
-                            if path.is_empty() { return; }
+                            if path.is_empty() {
+                                return;
+                            }
                             match std::fs::read(&path) {
                                 Ok(bytes) => {
                                     let arc: std::sync::Arc<[u8]> = std::sync::Arc::from(bytes.as_slice());
                                     let n = *counter.read();
-                                    objects.write().push(GlbObject {
-                                        id: format!("file-{n}"),
-                                        source: GlbSource::Bytes(arc),
-                                        transform: Transform {
-                                            position: [(n as f32) * 2.0, 0.0, 0.0],
-                                            ..Transform::default()
-                                        },
-                                        visible: true,
-                                        selected: false,
-                                        opacity: 1.0,
-                                        overlay: false,
-                                    });
+                                    objects
+                                        .write()
+                                        .push(GlbObject {
+                                            id: format!("file-{n}"),
+                                            source: GlbSource::Bytes(arc),
+                                            transform: Transform {
+                                                position: [(n as f32) * 2.0, 0.0, 0.0],
+                                                ..Transform::default()
+                                            },
+                                            visible: true,
+                                            selected: false,
+                                            opacity: 1.0,
+                                            overlay: false,
+                                        });
                                     *counter.write() += 1;
                                 }
                                 Err(e) => {
@@ -214,8 +226,7 @@ fn App() -> Element {
                 h4 { style: "margin:12px 0 4px; font-size:12px;", "Objects:" }
                 ul { style: "list-style:none; padding:0; margin:0; font-size:11px;",
                     for obj in objects.read().iter() {
-                        li {
-                            style: "padding:2px 0; color:#aaa;",
+                        li { style: "padding:2px 0; color:#aaa;",
                             "{obj.id}  vis={obj.visible}  sel={obj.selected}"
                         }
                     }
@@ -226,13 +237,15 @@ fn App() -> Element {
 
                 // ── Last pick ─────────────────────────────────────────────────
                 h4 { style: "margin:12px 0 4px; font-size:12px;", "Last pick:" }
-                p {
-                    style: "font-size:11px; color:#aaa; margin:0;",
+                p { style: "font-size:11px; color:#aaa; margin:0;",
                     {
-                        last_pick.read().as_ref().map_or_else(
-                            || "—".to_string(),
-                            |p| p.id.clone().unwrap_or_else(|| "(miss)".into()),
-                        )
+                        last_pick
+                            .read()
+                            .as_ref()
+                            .map_or_else(
+                                || "—".to_string(),
+                                |p| p.id.clone().unwrap_or_else(|| "(miss)".into()),
+                            )
                     }
                 }
 
@@ -240,7 +253,9 @@ fn App() -> Element {
                 h4 { style: "margin:12px 0 4px; font-size:12px;", "Events:" }
                 ul { style: "list-style:none; padding:0; margin:0; font-size:10px; max-height:200px; overflow-y:auto;",
                     for line in event_log.read().iter().rev().take(20) {
-                        li { style: "padding:1px 0; color:#888; word-break:break-all;", "{line}" }
+                        li { style: "padding:1px 0; color:#888; word-break:break-all;",
+                            "{line}"
+                        }
                     }
                 }
             }

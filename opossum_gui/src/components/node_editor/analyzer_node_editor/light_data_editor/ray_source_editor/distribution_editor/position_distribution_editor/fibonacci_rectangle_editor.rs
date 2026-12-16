@@ -1,6 +1,6 @@
 use crate::components::{
     logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind},
 };
 use dioxus::prelude::*;
 use opossum_core::{
@@ -20,8 +20,12 @@ pub enum FibonacciRectParam {
 impl From<FibonacciRectParam> for InputParam {
     fn from(value: FibonacciRectParam) -> Self {
         match value {
-            FibonacciRectParam::SideLengthX => Self::SIUnit("Length X".into(), "m".into()),
-            FibonacciRectParam::SideLengthY => Self::SIUnit("Length Y".into(), "m".into()),
+            FibonacciRectParam::SideLengthX => {
+                Self::SIUnit("Length X".into(), SiQuantityKind::length())
+            }
+            FibonacciRectParam::SideLengthY => {
+                Self::SIUnit("Length Y".into(), SiQuantityKind::length())
+            }
             FibonacciRectParam::Points => Self::Usize("#Points".into()),
         }
     }
@@ -48,8 +52,7 @@ impl IntoInputDataStrings<FibonacciRectangle> for FibonacciRectParam {
 
 impl IntoInputData<f64, FibonacciRectangle, PosDistType> for FibonacciRectParam {
     fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
+        e.value().parse::<f64>().ok()
     }
 
     fn setter_from_obj(&self) -> impl FnMut(&mut FibonacciRectangle, f64) {
