@@ -232,4 +232,16 @@ test.describe('dioxus_uom_input component behavior', () => {
     await expect(focalInput).toHaveClass(/uom-input--invalid/);
     await expect(page.locator('#display-focal-m')).toHaveText('0.5 m');
   });
+  test('preserves scientific notation for small vacuum pressures (1.3e-3 mBar)', async ({ page }) => {
+    const pressureInput = page.locator('#input-pressure');
+    await expect(pressureInput).toHaveValue('1.3e-3 mBar');
+    await expect(page.locator('#display-pressure-pa')).toHaveText('1.3e-1 Pa');
+
+    await pressureInput.fill('1E-5 mBar');
+    await pressureInput.press('Enter');
+
+    await expect(pressureInput).toHaveValue('1e-5 mBar');
+    await expect(page.locator('#display-pressure-mbar')).toHaveText('1e-5 mBar');
+    await expect(page.locator('#display-pressure-pa')).toHaveText('1e-3 Pa');
+  });
 });

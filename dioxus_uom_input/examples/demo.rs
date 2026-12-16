@@ -8,7 +8,8 @@
 
 use dioxus::prelude::*;
 use dioxus_uom_input::{
-    NumberFormat, QuantityDisplay, QuantityInput, UnitDisplayMode, quantity::{HeatFluxDensity, Pressure},
+    NumberFormat, QuantityDisplay, QuantityInput, UnitDisplayMode,
+    quantity::{HeatFluxDensity, Pressure},
 };
 use uom::si::{
     angle::radian,
@@ -393,8 +394,8 @@ fn DemoApp() -> Element {
                     decimals: Some(3),
                 }
             }
-             // 11. Irradiance (Scientific notation, W/cm²)
-            label { r#for: "input-irradiance", "Pressure (KeepUnit, Scentific, mBar)" }
+            // 11. Vacuum Pressure (Always scientific notation, mBar / Pa)
+            label { r#for: "input-pressure", "Pressure (KeepUnit, Scientific, mBar)" }
             QuantityInput::<Pressure> {
                 id: "input-pressure".to_string(),
                 value: chamber_pressure,
@@ -407,9 +408,16 @@ fn DemoApp() -> Element {
             }
             div {
                 QuantityDisplay::<Pressure> {
-                    id: "display-pressure-pa".to_string(),
+                    id: "display-pressure-mbar".to_string(),
                     value: chamber_pressure,
                     unit: "mBar",
+                    number_format: NumberFormat::Scientific,
+                    decimals: Some(2),
+                }
+                QuantityDisplay::<Pressure> {
+                    id: "display-pressure-pa".to_string(),
+                    value: chamber_pressure,
+                    unit: "Pa",
                     number_format: NumberFormat::Scientific,
                     decimals: Some(2),
                 }

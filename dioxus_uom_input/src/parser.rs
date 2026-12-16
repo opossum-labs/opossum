@@ -857,6 +857,13 @@ const UNIT_DEFS: &[UnitDef] = &[
         allow_si_prefix: true,
     },
     UnitDef {
+        symbol: "Bar",
+        canonical_symbol: "bar",
+        to_si: 1e5,
+        dimension: SiDimension::PRESSURE,
+        allow_si_prefix: true,
+    },
+    UnitDef {
         symbol: "J",
         canonical_symbol: "J",
         to_si: 1.0,
@@ -906,13 +913,6 @@ const UNIT_DEFS: &[UnitDef] = &[
         allow_si_prefix: true,
     },
     UnitDef {
-        symbol: "Ω",
-        canonical_symbol: "Ω",
-        to_si: 1.0,
-        dimension: SiDimension::ELECTRICAL_RESISTANCE,
-        allow_si_prefix: true,
-    },
-    UnitDef {
         symbol: "F",
         canonical_symbol: "F",
         to_si: 1.0,
@@ -940,11 +940,32 @@ const UNIT_DEFS: &[UnitDef] = &[
         dimension: SiDimension::INDUCTANCE,
         allow_si_prefix: true,
     },
-    // Dimensionless ratios
+    // Dimensionless ratios and counting units
     UnitDef {
         symbol: "%",
         canonical_symbol: "%",
         to_si: 1e-2,
+        dimension: SiDimension::DIMENSIONLESS,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "percent",
+        canonical_symbol: "%",
+        to_si: 1e-2,
+        dimension: SiDimension::DIMENSIONLESS,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "pct",
+        canonical_symbol: "%",
+        to_si: 1e-2,
+        dimension: SiDimension::DIMENSIONLESS,
+        allow_si_prefix: false,
+    },
+    UnitDef {
+        symbol: "‰",
+        canonical_symbol: "‰",
+        to_si: 1e-3,
         dimension: SiDimension::DIMENSIONLESS,
         allow_si_prefix: false,
     },
@@ -975,20 +996,6 @@ const UNIT_DEFS: &[UnitDef] = &[
         to_si: 1.0,
         dimension: SiDimension::DIMENSIONLESS,
         allow_si_prefix: false,
-    },
-    UnitDef {
-        symbol: "bar",
-        canonical_symbol: "bar",
-        to_si: 1e5,
-        dimension: SiDimension::PRESSURE,
-        allow_si_prefix: true,
-    },
-    UnitDef {
-        symbol: "Bar",
-        canonical_symbol: "bar",
-        to_si: 1e5,
-        dimension: SiDimension::PRESSURE,
-        allow_si_prefix: true,
     },
 ];
 
@@ -1066,7 +1073,7 @@ fn resolve_prefixed_unit(ident: &str) -> Result<EvalNode, ParseError> {
 mod tests {
     use uom::si::f64::LinearNumberDensity;
 
-use super::*;
+    use super::*;
     use crate::quantity::{Angle, Energy, Length, Power, RadiantExposure, Ratio};
 
     fn assert_approx(actual: f64, expected: f64, rel_tol: f64) {
@@ -1238,5 +1245,20 @@ use super::*;
         let overflow = parse_quantity::<HeatFluxDensity>("1.4*10^500 W/cm²", &default_irradiance)
             .expect_err("overflow must fail");
         assert_eq!(overflow, ParseError::NonFiniteNumber);
+    }
+    #[test]
+    fn parse_percent_aliases_and_vacuum_mbar() {
+        use crate::quantity::Pressure;
+
+        let default_pct = UnitExpr::parse("%").expect("valid %");
+        let p1 = parse_quantity::<Ratio>("98.5 percent", &default_pct).expect("parse percent");
+        assert_approx(p1.si_value, 0.985, 1e-12);
+
+        let p2 = parse_quantity::<Ratio>("5 ‰", &default_pct).expect("parse permille");
+        assert_approx(p2.si_value, 0.005, 1e-12);
+
+        let default_mbar = UnitExpr::parse("mBar").expect("valid mBar");
+        let vac = parse_quantity::<Pressure>("1.3E-3 mBar", &default_mbar).expect("parse mBar");
+        assert_approx(vac.si_value, 0.13, 1e-12);
     }
 }

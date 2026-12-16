@@ -297,12 +297,7 @@ mod tests {
             "1.3e-3 mbar"
         );
         assert_eq!(
-            format_quantity_value_with_format(
-                si_pa,
-                &mbar,
-                Some(2),
-                NumberFormat::ScientificUpper
-            ),
+            format_quantity_value_with_format(si_pa, &mbar, Some(2), NumberFormat::ScientificUpper),
             "1.3E-3 mbar"
         );
         // 1e-5 mbar == 1e-3 Pa
@@ -311,12 +306,7 @@ mod tests {
             "1e-5 mbar"
         );
         assert_eq!(
-            format_quantity_value_with_format(
-                100_000.0,
-                &mbar,
-                Some(2),
-                NumberFormat::Scientific
-            ),
+            format_quantity_value_with_format(100_000.0, &mbar, Some(2), NumberFormat::Scientific),
             "1e3 mbar"
         );
     }

@@ -73,7 +73,6 @@ pub struct QuantityInputProps<Q: UnitQuantity> {
 /// - `uom-input--readonly` (present when `readonly` is `true`)
 #[component]
 pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
-    let default_unit_str = props.default_unit;
     let display_mode = props.display_mode;
     let number_format = props.number_format;
     let decimals = props.decimals;
@@ -81,7 +80,7 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
     let value_signal = props.value;
     let onchange = props.onchange;
 
-    let default_expr = resolve_default_unit(default_unit_str);
+    let default_expr = resolve_default_unit(props.default_unit);
     let initial_si = normalize_zero(value_signal.read().to_si_value());
     let initial_unit = compute_display_unit(&default_expr, &default_expr, display_mode, initial_si);
     let initial_text =
@@ -94,91 +93,49 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
     let mut is_focused = use_signal(|| false);
     let mut pending_selection = use_signal(|| None::<(usize, usize)>);
 
+    // Apply selection range after Dioxus has flushed the updated `value` attribute to the DOM.
     use_effect(move || {
         let sel = *pending_selection.read();
         if let Some((start, end)) = sel {
             pending_selection.set(None);
-            if !*is_focused.peek() {
-                return;
+            if *is_focused.peek() {
+                spawn(async move {
+                    let js = format!(
+                        "const el = document.activeElement; \
+                         if (el && el.tagName === 'INPUT') {{ el.setSelectionRange({start}, {end}); }}"
+                    );
+                    let _ = dioxus::document::eval(&js).await;
+                });
             }
-            spawn(async move {
-                let js = format!(
-                    "const el = document.activeElement; if (el && el.tagName === 'INPUT') {{ el.setSelectionRange({start}, {end}); }}"
-                );
-                let _ = dioxus::document::eval(&js).await;
-            });
         }
     });
 
-    // Subscribe directly to `value_signal` during render so external updates synchronize
-    // synchronously within the same render cycle whenever the input is not focused.
+    // Synchronize external `value` updates within the same render cycle whenever unfocused.
     let external_si = normalize_zero(value_signal.read().to_si_value());
     if !*is_focused.peek() && last_synced_si.peek().to_bits() != external_si.to_bits() {
-        let current_active = active_unit.peek().clone();
-        let next_unit =
-            compute_display_unit(&current_active, &default_expr, display_mode, external_si);
-        let formatted =
-            format_quantity_value_with_format(external_si, &next_unit, decimals, number_format);
+        let next_unit = compute_display_unit(
+            &active_unit.peek().clone(),
+            &default_expr,
+            display_mode,
+            external_si,
+        );
+        text.set(format_quantity_value_with_format(
+            external_si,
+            &next_unit,
+            decimals,
+            number_format,
+        ));
         active_unit.set(next_unit);
-        text.set(formatted);
         is_invalid.set(false);
         last_synced_si.set(external_si);
     }
 
-    let default_expr_for_input = default_expr.clone();
-    let default_expr_for_escape = default_expr.clone();
-    let default_expr_for_step = default_expr.clone();
-    let default_expr_for_commit = default_expr;
-    let commit_input = move || {
-        if readonly {
-            return;
-        }
-        let raw = text.read().clone();
-        match parse_quantity::<Q>(&raw, &default_expr_for_commit) {
-            Ok(parsed) => {
-                is_invalid.set(false);
-                let normalized_si = normalize_zero(parsed.si_value);
-                let previous_si = *last_synced_si.peek();
-                let next_unit = match display_mode {
-                    UnitDisplayMode::KeepUnit => parsed.unit,
-                    UnitDisplayMode::DefaultUnit => default_expr_for_commit.clone(),
-                    UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&parsed.unit, normalized_si),
-                };
-                let formatted = format_quantity_value_with_format(
-                    normalized_si,
-                    &next_unit,
-                    decimals,
-                    number_format,
-                );
-                active_unit.set(next_unit);
-                text.set(formatted);
-                last_synced_si.set(normalized_si);
-                if normalized_si.to_bits() != previous_si.to_bits() {
-                    onchange.call(parsed.quantity);
-                }
-            }
-            Err(_) => {
-                is_invalid.set(true);
-            }
-        }
-    };
-
-    let mut commit_on_blur = commit_input.clone();
-    let mut commit_on_key = commit_input;
-
-    let mut classes = String::from("uom-input");
-    if *is_invalid.read() {
-        classes.push_str(" uom-input--invalid");
-    }
-    if readonly {
-        classes.push_str(" uom-input--readonly");
-    }
-    if let Some(extra) = &props.class
-        && !extra.trim().is_empty()
-    {
-        classes.push(' ');
-        classes.push_str(extra.trim());
-    }
+    let default_expr_input = default_expr.clone();
+    let default_expr_blur = default_expr.clone();
+    let default_expr_enter = default_expr.clone();
+    let default_expr_escape = default_expr.clone();
+    let default_expr_step = default_expr;
+    let classes = build_input_classes(*is_invalid.read(), readonly, props.class.as_deref());
 
     rsx! {
         input {
@@ -193,17 +150,26 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
             oninput: move |evt| {
                 if !readonly {
                     let current = evt.value();
-                    let invalid = parse_quantity::<Q>(&current, &default_expr_for_input).is_err();
-                    is_invalid.set(invalid);
+                    is_invalid.set(parse_quantity::<Q>(&current, &default_expr_input).is_err());
                     text.set(current);
                 }
             },
-            onfocus: move |_| {
-                is_focused.set(true);
-            },
+            onfocus: move |_| is_focused.set(true),
             onblur: move |_| {
                 is_focused.set(false);
-                commit_on_blur();
+                if !readonly {
+                    commit_quantity_input(
+                        &default_expr_blur,
+                        display_mode,
+                        number_format,
+                        decimals,
+                        active_unit,
+                        text,
+                        last_synced_si,
+                        is_invalid,
+                        onchange,
+                    );
+                }
             },
             onkeydown: move |evt| {
                 if readonly {
@@ -212,74 +178,189 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
                 match evt.key() {
                     Key::Enter => {
                         evt.prevent_default();
-                        commit_on_key();
+                        commit_quantity_input(
+                            &default_expr_enter,
+                            display_mode,
+                            number_format,
+                            decimals,
+                            active_unit,
+                            text,
+                            last_synced_si,
+                            is_invalid,
+                            onchange,
+                        );
                     }
                     Key::ArrowUp | Key::ArrowDown => {
                         evt.prevent_default();
                         let direction = if evt.key() == Key::ArrowUp { 1 } else { -1 };
-                        let default_expr_step = default_expr_for_step.clone();
-                        spawn(async move {
-                            let mut eval = dioxus::document::eval(
-                                "const el = document.activeElement; \
-                                 if (el && el.tagName === 'INPUT' && el.selectionStart !== null && el.selectionEnd !== null) { \
-                                     dioxus.send([el.selectionStart, el.selectionEnd]); \
-                                 } else { \
-                                     dioxus.send(null); \
-                                 }",
-                            );
-                            if let Ok(Some([sel_start, sel_end])) =
-                                eval.recv::<Option<[usize; 2]>>().await
-                            {
-                                let raw = text.read().clone();
-                                if let Some(stepped) = step_quantity_digit::<Q>(
-                                    &raw,
-                                    sel_start,
-                                    sel_end,
-                                    direction,
-                                    &default_expr_step,
-                                    display_mode,
-                                    number_format,
-                                    decimals,
-                                ) {
-                                    let previous_si = *last_synced_si.peek();
-                                    active_unit.set(stepped.unit);
-                                    text.set(stepped.formatted);
-                                    last_synced_si.set(stepped.si_value);
-                                    is_invalid.set(false);
-                                    pending_selection.set(Some(stepped.selection_utf16));
-                                    if stepped.si_value.to_bits() != previous_si.to_bits() {
-                                        onchange.call(stepped.quantity);
-                                    }
-                                }
-                            }
-                        });
+                        spawn_arrow_step(
+                            direction,
+                            default_expr_step.clone(),
+                            display_mode,
+                            number_format,
+                            decimals,
+                            active_unit,
+                            text,
+                            last_synced_si,
+                            is_invalid,
+                            pending_selection,
+                            onchange,
+                        );
                     }
                     Key::Escape => {
                         evt.prevent_default();
-                        let revert_si = normalize_zero(value_signal.peek().to_si_value());
-                        let current_active = active_unit.peek().clone();
-                        let revert_unit = compute_display_unit(
-                            &current_active,
-                            &default_expr_for_escape,
+                        revert_quantity_input(
+                            value_signal,
+                            &default_expr_escape,
                             display_mode,
-                            revert_si,
-                        );
-                        let formatted = format_quantity_value_with_format(
-                            revert_si,
-                            &revert_unit,
-                            decimals,
                             number_format,
+                            decimals,
+                            active_unit,
+                            text,
+                            last_synced_si,
+                            is_invalid,
                         );
-                        active_unit.set(revert_unit);
-                        text.set(formatted);
-                        last_synced_si.set(revert_si);
-                        is_invalid.set(false);
                     }
                     _ => {}
                 }
             },
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit_quantity_input<Q: UnitQuantity>(
+    default_expr: &UnitExpr,
+    display_mode: UnitDisplayMode,
+    number_format: NumberFormat,
+    decimals: Option<usize>,
+    mut active_unit: Signal<UnitExpr>,
+    mut text: Signal<String>,
+    mut last_synced_si: Signal<f64>,
+    mut is_invalid: Signal<bool>,
+    onchange: EventHandler<Q>,
+) {
+    let raw = text.read().clone();
+    match parse_quantity::<Q>(&raw, default_expr) {
+        Ok(parsed) => {
+            is_invalid.set(false);
+            let normalized_si = normalize_zero(parsed.si_value);
+            let previous_si = *last_synced_si.peek();
+            let next_unit = match display_mode {
+                UnitDisplayMode::KeepUnit => parsed.unit,
+                UnitDisplayMode::DefaultUnit => default_expr.clone(),
+                UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&parsed.unit, normalized_si),
+            };
+            text.set(format_quantity_value_with_format(
+                normalized_si,
+                &next_unit,
+                decimals,
+                number_format,
+            ));
+            active_unit.set(next_unit);
+            last_synced_si.set(normalized_si);
+            if normalized_si.to_bits() != previous_si.to_bits() {
+                onchange.call(parsed.quantity);
+            }
+        }
+        Err(_) => is_invalid.set(true),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn revert_quantity_input<Q: UnitQuantity>(
+    value_signal: ReadSignal<Q>,
+    default_expr: &UnitExpr,
+    display_mode: UnitDisplayMode,
+    number_format: NumberFormat,
+    decimals: Option<usize>,
+    mut active_unit: Signal<UnitExpr>,
+    mut text: Signal<String>,
+    mut last_synced_si: Signal<f64>,
+    mut is_invalid: Signal<bool>,
+) {
+    let revert_si = normalize_zero(value_signal.peek().to_si_value());
+    let revert_unit = compute_display_unit(
+        &active_unit.peek().clone(),
+        default_expr,
+        display_mode,
+        revert_si,
+    );
+    text.set(format_quantity_value_with_format(
+        revert_si,
+        &revert_unit,
+        decimals,
+        number_format,
+    ));
+    active_unit.set(revert_unit);
+    last_synced_si.set(revert_si);
+    is_invalid.set(false);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_arrow_step<Q: UnitQuantity>(
+    direction: i32,
+    default_expr: UnitExpr,
+    display_mode: UnitDisplayMode,
+    number_format: NumberFormat,
+    decimals: Option<usize>,
+    mut active_unit: Signal<UnitExpr>,
+    mut text: Signal<String>,
+    mut last_synced_si: Signal<f64>,
+    mut is_invalid: Signal<bool>,
+    mut pending_selection: Signal<Option<(usize, usize)>>,
+    onchange: EventHandler<Q>,
+) {
+    spawn(async move {
+        let mut eval = dioxus::document::eval(
+            "const el = document.activeElement; \
+             if (el && el.tagName === 'INPUT' && el.selectionStart !== null && el.selectionEnd !== null) { \
+                 dioxus.send([el.selectionStart, el.selectionEnd]); \
+             } else { \
+                 dioxus.send(null); \
+             }",
+        );
+        if let Ok(Some([sel_start, sel_end])) = eval.recv::<Option<[usize; 2]>>().await {
+            let raw = text.read().clone();
+            if let Some(stepped) = step_quantity_digit::<Q>(
+                &raw,
+                sel_start,
+                sel_end,
+                direction,
+                &default_expr,
+                display_mode,
+                number_format,
+                decimals,
+            ) {
+                let previous_si = *last_synced_si.peek();
+                active_unit.set(stepped.unit);
+                text.set(stepped.formatted);
+                last_synced_si.set(stepped.si_value);
+                is_invalid.set(false);
+                pending_selection.set(Some(stepped.selection_utf16));
+                if stepped.si_value.to_bits() != previous_si.to_bits() {
+                    onchange.call(stepped.quantity);
+                }
+            }
+        }
+    });
+}
+
+fn build_input_classes(is_invalid: bool, readonly: bool, extra_class: Option<&str>) -> String {
+    let mut classes = String::from("uom-input");
+    if is_invalid {
+        classes.push_str(" uom-input--invalid");
+    }
+    if readonly {
+        classes.push_str(" uom-input--readonly");
+    }
+    if let Some(extra) = extra_class
+        && !extra.trim().is_empty()
+    {
+        classes.push(' ');
+        classes.push_str(extra.trim());
+    }
+    classes
 }
 
 /// Properties for [`QuantityDisplay`].

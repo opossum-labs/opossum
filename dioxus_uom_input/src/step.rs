@@ -33,7 +33,7 @@ struct NumberLayout {
 
 /// Result of stepping a single digit of a quantity string.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StepResult<Q> {
+pub struct StepResult<Q> {
     pub quantity: Q,
     pub si_value: f64,
     pub unit: UnitExpr,
@@ -52,7 +52,7 @@ pub(crate) struct StepResult<Q> {
 /// Returns `None` if `raw` does not parse as a valid `Q`, if no numeric digit is targeted by
 /// the current cursor/selection, or if the resulting value is non-finite.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn step_quantity_digit<Q: UnitQuantity>(
+pub fn step_quantity_digit<Q: UnitQuantity>(
     raw: &str,
     sel_start_utf16: usize,
     sel_end_utf16: usize,
@@ -145,10 +145,7 @@ fn select_target_digit(
         // Collapsed caret: always prefer the digit immediately BEFORE the cursor,
         // falling back to the digit immediately AT/AFTER the cursor (e.g. `|500` or `12.|34`).
         if sel_start > 0
-            && let Some(left) = digits
-                .iter()
-                .copied()
-                .find(|d| d.byte_idx + 1 == sel_start)
+            && let Some(left) = digits.iter().copied().find(|d| d.byte_idx + 1 == sel_start)
         {
             return Some(left);
         }
@@ -258,8 +255,7 @@ fn analyze_leading_number(input: &str) -> Option<NumberLayout> {
         }
     }
 
-    let mut digits =
-        Vec::with_capacity(int_indices.len() + frac_indices.len() + exp_indices.len());
+    let mut digits = Vec::with_capacity(int_indices.len() + frac_indices.len() + exp_indices.len());
     let int_len = int_indices.len();
     for (pos, byte_idx) in int_indices.into_iter().enumerate() {
         #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]

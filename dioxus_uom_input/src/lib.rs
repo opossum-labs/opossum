@@ -92,3 +92,8 @@ pub use format::{
 };
 pub use parser::{ParseError, ParsedQuantity, SimpleUnitInfo, UnitExpr, parse_quantity};
 pub use quantity::UnitQuantity;
+
+#[cfg(feature = "web")]
+use dioxus_web as _;
+#[cfg(target_arch = "wasm32")]
+use web_sys as _;

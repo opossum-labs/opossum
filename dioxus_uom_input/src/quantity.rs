@@ -1,5 +1,4 @@
 //! Bridge trait connecting runtime unit parsing to compile-time `uom` quantity types.
-
 use crate::dimension::SiDimension;
 
 /// Trait implemented by `uom` quantity types that can be edited or displayed via `dioxus_uom_input`.
@@ -44,13 +43,12 @@ macro_rules! impl_unit_quantity {
     };
 }
 
-use uom::si::f64::LinearNumberDensity;
 // Re-export standard `uom::si::f64` quantities for convenience.
 pub use uom::si::f64::{
     Acceleration, AmountOfSubstance, Angle, Area, Capacitance, ElectricCharge, ElectricCurrent,
     ElectricPotential, ElectricalResistance, Energy, Force, Frequency, HeatFluxDensity, Inductance,
-    Length, LuminousIntensity, MagneticFlux, MagneticFluxDensity, Mass, Power, Pressure,
-    RadiantExposure, Ratio, SolidAngle, ThermodynamicTemperature, Time, Velocity, Volume,
+    Length, LinearNumberDensity, LuminousIntensity, MagneticFlux, MagneticFluxDensity, Mass, Power,
+    Pressure, RadiantExposure, Ratio, SolidAngle, ThermodynamicTemperature, Time, Velocity, Volume,
 };
 
 impl_unit_quantity!(Length, SiDimension::LENGTH, uom::si::length::meter);
@@ -82,7 +80,6 @@ impl_unit_quantity!(
     SiDimension::SOLID_ANGLE,
     uom::si::solid_angle::steradian
 );
-
 impl_unit_quantity!(Area, SiDimension::AREA, uom::si::area::square_meter);
 impl_unit_quantity!(Volume, SiDimension::VOLUME, uom::si::volume::cubic_meter);
 impl_unit_quantity!(
