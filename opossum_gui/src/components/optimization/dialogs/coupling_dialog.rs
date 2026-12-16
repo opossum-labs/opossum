@@ -1,8 +1,6 @@
 use super::super::state::OptimizationModel;
 use crate::components::{
-    node_editor::inputs::input_components::{NumericUnitMode, OptionalNumericInput},
-    optimization::state::UiVariableRow,
-    primitives::{
+    node_editor::inputs::input_components::{OptionalNumericInput, QuantitySpec}, optimization::state::UiVariableRow, primitives::{
         alert_dialog::{
             AlertDialog, AlertDialogActions, AlertDialogCancel, AlertDialogDescription,
             AlertDialogTitle,
@@ -62,10 +60,11 @@ pub fn CouplingDialog(mut model: Signal<OptimizationModel>, mut open: Signal<boo
             open.set(false);
         }
     };
-    let target_offset_mode = model.read().variable_rows.get(target_idx()).map_or(
-        NumericUnitMode::Dimensionless,
-        UiVariableRow::bound_input_mode,
-    );
+    let target_offset_spec = model
+        .read()
+        .variable_rows
+        .get(target_idx())
+        .map_or(QuantitySpec::Dimensionless, UiVariableRow::bound_input_spec);
     rsx! {
       AlertDialog {
         open: open(),
@@ -133,7 +132,7 @@ pub fn CouplingDialog(mut model: Signal<OptimizationModel>, mut open: Signal<boo
                       }
                       OptionalNumericInput {
                         value: Some(affine_factor()),
-                        mode: NumericUnitMode::Dimensionless,
+                        spec: QuantitySpec::Dimensionless,
                         allow_empty: false,
                         class: "form-control form-control-sm bg-black text-light border-secondary font-monospace text-end"
                             .to_string(),
@@ -151,7 +150,7 @@ pub fn CouplingDialog(mut model: Signal<OptimizationModel>, mut open: Signal<boo
                       }
                       OptionalNumericInput {
                         value: Some(affine_offset()),
-                        mode: target_offset_mode,
+                        spec: target_offset_spec,
                         allow_empty: false,
                         class: "form-control form-control-sm bg-black text-light border-secondary font-monospace text-end"
                             .to_string(),

@@ -43,6 +43,7 @@ macro_rules! impl_unit_quantity {
     };
 }
 
+use uom::si::f64::ReciprocalLength;
 // Re-export standard `uom::si::f64` quantities for convenience.
 pub use uom::si::f64::{
     Acceleration, AmountOfSubstance, Angle, Area, Capacitance, ElectricCharge, ElectricCurrent,
@@ -163,6 +164,11 @@ impl_unit_quantity!(
     TemperatureCoefficient,
     SiDimension::TEMPERATURE_COEFFICIENT,
     uom::si::temperature_coefficient::per_kelvin
+);
+impl_unit_quantity!(
+    ReciprocalLength,
+    SiDimension::LINEAR_NUMBER_DENSITY,
+    uom::si::reciprocal_length::reciprocal_meter
 );
 #[cfg(test)]
 mod tests {

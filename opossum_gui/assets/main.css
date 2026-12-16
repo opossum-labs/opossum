@@ -1479,3 +1479,11 @@ canvas {
     opacity: 0.7;
     cursor: not-allowed;
 }
+.uom-input-compact {
+    height: 22px;
+    font-size: 11px;
+}
+
+.uom-input-dialog {
+    font-size: 12px;
+}

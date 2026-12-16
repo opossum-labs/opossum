@@ -1,5 +1,5 @@
 use crate::components::node_editor::inputs::input_components::{
-    NumericUnitMode, OptionalNumericInput,
+   OptionalNumericInput, QuantitySpec,
 };
 
 use super::state::OptimizationModel;
@@ -87,7 +87,7 @@ pub fn LiveMonitorPanel(mut props: LiveMonitorProps) -> Element {
                 }
                 OptionalNumericInput {
                   value: Some(props.model.read().sa_initial_temperature()),
-                  mode: NumericUnitMode::Dimensionless,
+                  spec: QuantitySpec::Dimensionless,
                   disabled: props.is_running,
                   allow_empty: false,
                   on_commit: move |opt: Option<f64>| {
@@ -105,7 +105,7 @@ pub fn LiveMonitorPanel(mut props: LiveMonitorProps) -> Element {
                 }
                 OptionalNumericInput {
                   value: Some(props.model.read().sa_cooling_rate()),
-                  mode: NumericUnitMode::Dimensionless,
+                  spec: QuantitySpec::Dimensionless,
                   disabled: props.is_running,
                   allow_empty: false,
                   on_commit: move |opt: Option<f64>| {

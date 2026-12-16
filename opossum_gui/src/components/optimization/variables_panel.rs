@@ -108,7 +108,7 @@ pub fn VariablesPanel(mut props: VariablesPanelProps) -> Element {
                   for row in group_rows.iter() {
                     {
                         let (main_val, sub_val) = row.display_current();
-                        let bound_mode = row.bound_input_mode();
+                        let bound_spec = row.bound_input_spec();
                         rsx! {
                           tr {
                             key: "{row.address:?}",
@@ -148,7 +148,7 @@ pub fn VariablesPanel(mut props: VariablesPanelProps) -> Element {
                               if row.coupling.is_none() {
                                 OptionalNumericInput {
                                   value: row.min_bound,
-                                  mode: bound_mode.clone(),
+                                  spec: bound_spec.clone(),
                                   disabled: props.is_running,
                                   allow_empty: true,
                                   on_commit: {
@@ -165,7 +165,7 @@ pub fn VariablesPanel(mut props: VariablesPanelProps) -> Element {
                               if row.coupling.is_none() {
                                 OptionalNumericInput {
                                   value: row.max_bound,
-                                  mode: bound_mode,
+                                  spec: bound_spec,
                                   disabled: props.is_running,
                                   allow_empty: true,
                                   on_commit: {

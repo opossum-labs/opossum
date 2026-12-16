@@ -1,7 +1,6 @@
 use super::state::OptimizationModel;
 use crate::components::{
-    node_editor::inputs::input_components::{NumericUnitMode, OptionalNumericInput},
-    primitives::{
+    node_editor::inputs::input_components::{OptionalNumericInput, QuantitySpec}, primitives::{
         button::{Button, ButtonSize, ButtonVariant},
         scroll_area::ScrollArea,
     },
@@ -107,7 +106,7 @@ fn OperandRow(mut props: OperandRowProps) -> Element {
     let op = &op_row.operand;
     let is_enabled = op_row.is_enabled;
     let (badge_text, detail_text, op_symbol) = model_read.describe_operand_full(op);
-    let target_mode = model_read.operand_unit_mode(op);
+    let target_spec = model_read.operand_unit_spec(op);
     let (target_val, weight_val) = match op {
         StandardOperand::Metric(m) => (m.target, m.weight),
         StandardOperand::MinEdgeThickness(t) => (t.min_thickness, t.weight),
@@ -169,7 +168,7 @@ fn OperandRow(mut props: OperandRowProps) -> Element {
         td { class: "px-1",
           OptionalNumericInput {
             value: Some(target_val),
-            mode: target_mode,
+            spec: target_spec,
             disabled: props.is_running,
             allow_empty: false,
             on_commit: move |opt: Option<f64>| {
@@ -183,7 +182,7 @@ fn OperandRow(mut props: OperandRowProps) -> Element {
         td { class: "px-1",
           OptionalNumericInput {
             value: Some(weight_val),
-            mode: NumericUnitMode::Dimensionless,
+            spec: QuantitySpec::Dimensionless,
             disabled: props.is_running,
             allow_empty: false,
             on_commit: move |opt: Option<f64>| {
