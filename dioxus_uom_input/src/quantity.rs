@@ -47,8 +47,9 @@ macro_rules! impl_unit_quantity {
 pub use uom::si::f64::{
     Acceleration, AmountOfSubstance, Angle, Area, Capacitance, ElectricCharge, ElectricCurrent,
     ElectricPotential, ElectricalResistance, Energy, Force, Frequency, HeatFluxDensity, Inductance,
-    Length, LinearNumberDensity, LuminousIntensity, MagneticFlux, MagneticFluxDensity, Mass, Power,
-    Pressure, RadiantExposure, Ratio, SolidAngle, ThermodynamicTemperature, Time, Velocity, Volume,
+    Length, LinearNumberDensity, LuminousIntensity, Mass, MassDensity, MagneticFlux,
+    MagneticFluxDensity, Power, Pressure, RadiantExposure, Ratio, SolidAngle,
+    TemperatureCoefficient, ThermalConductivity, ThermodynamicTemperature, Time, Velocity, Volume,
 };
 
 impl_unit_quantity!(Length, SiDimension::LENGTH, uom::si::length::meter);
@@ -148,7 +149,21 @@ impl_unit_quantity!(
     SiDimension::LINEAR_NUMBER_DENSITY,
     uom::si::linear_number_density::per_meter
 );
-
+impl_unit_quantity!(
+    MassDensity,
+    SiDimension::MASS_DENSITY,
+    uom::si::mass_density::kilogram_per_cubic_meter
+);
+impl_unit_quantity!(
+    ThermalConductivity,
+    SiDimension::THERMAL_CONDUCTIVITY,
+    uom::si::thermal_conductivity::watt_per_meter_kelvin
+);
+impl_unit_quantity!(
+    TemperatureCoefficient,
+    SiDimension::TEMPERATURE_COEFFICIENT,
+    uom::si::temperature_coefficient::per_kelvin
+);
 #[cfg(test)]
 mod tests {
     use super::*;

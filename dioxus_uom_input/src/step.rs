@@ -75,7 +75,7 @@ pub fn step_quantity_digit<Q: UnitQuantity>(
     let sel_end = utf16_to_byte_index(raw, sel_end_utf16);
     let target = select_target_digit(&layout.digits, sel_start, sel_end)?;
 
-    let display_value = parsed.si_value / parsed.unit.to_si_factor;
+    let display_value = (parsed.si_value - parsed.unit.si_offset) / parsed.unit.to_si_factor;
     let exp_scale = 10_f64.powi(layout.exponent);
     let mantissa_value = display_value / exp_scale;
 
@@ -99,7 +99,7 @@ pub fn step_quantity_digit<Q: UnitQuantity>(
         }
     };
 
-    let new_si_raw = new_display_value * parsed.unit.to_si_factor;
+    let new_si_raw = new_display_value * parsed.unit.to_si_factor + parsed.unit.si_offset;
     if !new_si_raw.is_finite() {
         return None;
     }

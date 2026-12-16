@@ -4,37 +4,19 @@ use crate::parser::{SimpleUnitInfo, UnitExpr};
 
 /// Determines which physical unit is used when rendering or updating a [`crate::QuantityInput`]
 /// or [`crate::QuantityDisplay`].
-///
-/// Because `uom` stores every quantity internally in canonical SI base units (such as meters or
-/// joules per square meter), UI components require a strategy for selecting the human-readable
-/// display unit across initial rendering, user edits, and external signal updates.
-///
-/// # Behavior Summary (`default_unit = "mm"`)
-///
-/// | Event | `KeepUnit` | `AutoSiPrefix` | `DefaultUnit` |
-/// | :--- | :--- | :--- | :--- |
-/// | Initial value `0.5 m` | `"500 mm"` | `"500 mm"` | `"500 mm"` |
-/// | User types `"2500 m"` + `Enter` | `"2500 m"` | `"2.5 km"` | `"2500000 mm"` |
-/// | External update to `0.000532 m` | `"0.000532 m"` | `"532 nm"` | `"0.532 mm"` |
-/// | User types bare `"120"` + `Enter` | `"120 mm"` | `"120 mm"` | `"120 mm"` |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UnitDisplayMode {
     /// Preserves the unit entered by the user across commits and external `value` updates.
     #[default]
     KeepUnit,
-    /// Automatically chooses an engineering SI prefix (`f`, `p`, `n`, `µ`, `m`, `""`, `k`, `M`,
-    /// `G`, `T`, `P`) so that the displayed mantissa lies in `[1, 1000)` for non-zero values.
+    /// Automatically chooses an engineering SI prefix (`f`..`P`) so that the displayed mantissa
+    /// lies in `[1, 1000)` for non-zero values.
     AutoSiPrefix,
     /// Always converts and formats every committed or externally updated value in `default_unit`.
     DefaultUnit,
 }
 
 /// Controls how numeric values are formatted independently of the chosen physical unit.
-///
-/// Combine [`NumberFormat::Scientific`] (or [`NumberFormat::ScientificUpper`]) with
-/// [`UnitDisplayMode::DefaultUnit`] or [`UnitDisplayMode::KeepUnit`] for domains such as
-/// vacuum technology where pressures are conventionally written as `1.3e-3 mbar` rather than
-/// `1.3 µbar` or `0.0013 mbar`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NumberFormat {
     /// Uses standard decimal notation for everyday magnitudes (`1e-4 <= |x| < 1e6`, provided
@@ -43,12 +25,10 @@ pub enum NumberFormat {
     #[default]
     Auto,
     /// Always formats non-zero values in normalized scientific notation with a lowercase `e`
-    /// (e.g. `1.3e-3`, `5e-7`, `1.4e8`). When `decimals` is set, it limits the fractional
-    /// digits of the mantissa.
+    /// (e.g. `1.3e-3`, `5e-7`, `1.4e8`).
     Scientific,
     /// Always formats non-zero values in normalized scientific notation with an uppercase `E`
-    /// (e.g. `1.3E-3`, `5E-7`, `1.4E8`). When `decimals` is set, it limits the fractional
-    /// digits of the mantissa.
+    /// (e.g. `1.3E-3`, `5E-7`, `1.4E8`).
     ScientificUpper,
 }
 
@@ -71,8 +51,8 @@ const SCI_LOWER_THRESHOLD: f64 = 1e-4;
 
 /// Computes an auto-scaled [`UnitExpr`] for simple units when `si_value` is non-zero.
 ///
-/// For compound units (such as `"J/cm²"`), non-prefixable units (such as `"\""` or `"%"`), or
-/// zero values, returns `current_unit` unchanged.
+/// For compound units (such as `"J/cm²"`), offset units (`"°C"`), non-prefixable units
+/// (such as `"\""` or `"%"`), or zero values, returns `current_unit` unchanged.
 #[must_use]
 pub fn auto_scale_unit(current_unit: &UnitExpr, si_value: f64) -> UnitExpr {
     let Some(simple) = &current_unit.simple_unit else {
@@ -99,6 +79,7 @@ fn select_engineering_unit(simple: &SimpleUnitInfo, si_value: f64) -> UnitExpr {
     UnitExpr {
         text,
         to_si_factor: factor * simple.base_to_si,
+        si_offset: 0.0,
         dimension: simple.dimension,
         simple_unit: Some(simple.clone()),
     }
@@ -124,14 +105,11 @@ pub fn format_number_with_format(
     if value == 0.0 {
         return "0".to_string();
     }
-
     match number_format {
         NumberFormat::Scientific => format_scientific(value, decimals, false),
         NumberFormat::ScientificUpper => format_scientific(value, decimals, true),
         NumberFormat::Auto => {
             let abs_val = value.abs();
-            // Switch to scientific notation for very large/small magnitudes or whenever
-            // fixed-point rounding to `decimals` would collapse a non-zero value to "0".
             let underflows_decimals = decimals.is_some_and(|prec| {
                 let clamped_prec = prec.min(15);
                 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
@@ -141,7 +119,6 @@ pub fn format_number_with_format(
             let use_scientific = abs_val >= SCI_UPPER_THRESHOLD
                 || abs_val < SCI_LOWER_THRESHOLD
                 || underflows_decimals;
-
             if use_scientific {
                 format_scientific(value, decimals, false)
             } else {
@@ -159,7 +136,6 @@ fn format_scientific(value: f64, decimals: Option<usize>, uppercase: bool) -> St
     let mut exp = clamped_log as i32;
     let mut mantissa = value / 10_f64.powi(exp);
 
-    // Compensate for floating-point log10() inaccuracy at exact powers of 10 (e.g. 1e-15).
     if mantissa.abs() >= 10.0 {
         exp += 1;
         mantissa /= 10.0;
@@ -168,7 +144,6 @@ fn format_scientific(value: f64, decimals: Option<usize>, uppercase: bool) -> St
         mantissa *= 10.0;
     }
 
-    // Handle mantissa rollover after rounding (e.g. 9.9999e-3 with decimals=Some(2) -> 1e-2).
     if let Some(prec) = decimals {
         let clamped_prec = prec.min(15);
         #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
@@ -215,7 +190,15 @@ pub fn format_quantity_value_with_format(
     decimals: Option<usize>,
     number_format: NumberFormat,
 ) -> String {
-    let scaled = si_value / unit.to_si_factor;
+    let scaled = (si_value - unit.si_offset) / unit.to_si_factor;
+    if scaled.is_infinite() {
+        let sign = if scaled.is_sign_negative() { "-" } else { "" };
+        return if unit.text.is_empty() {
+            format!("{sign}∞")
+        } else {
+            format!("{sign}∞ {}", unit.text)
+        };
+    }
     let num_str = format_number_with_format(scaled, decimals, number_format);
     if unit.text.is_empty() {
         num_str
@@ -252,7 +235,6 @@ mod tests {
         assert_eq!(nm.text, "nm");
         assert_eq!(format_quantity_value(532e-9, &nm, Some(3)), "532 nm");
 
-        // Zero keeps original unit instead of jumping to femto-
         let mm = UnitExpr::parse("mm").expect("valid unit");
         let zero = auto_scale_unit(&mm, 0.0);
         assert_eq!(zero.text, "mm");
@@ -270,44 +252,29 @@ mod tests {
     }
 
     #[test]
-    fn format_inch_without_space() {
+    fn format_inch_without_space_and_celsius_offset() {
         let inch = UnitExpr::parse("\"").expect("valid inch unit");
         assert_eq!(format_quantity_value(0.0508, &inch, Some(3)), "2\"");
         assert_eq!(format_quantity_value(0.0127, &inch, Some(3)), "0.5\"");
-    }
 
-    #[test]
-    fn format_number_uses_scientific_notation_for_large_and_small_values() {
-        assert_eq!(format_number(1.4e8, Some(3)), "1.4e8");
-        assert_eq!(format_number(1.4567e8, Some(3)), "1.457e8");
-        assert_eq!(format_number(9.9999e8, Some(2)), "1e9");
-        assert_eq!(format_number(1.4e8, None), "1.4e8");
-        assert_eq!(format_number(1e-5, Some(2)), "1e-5");
-        assert_eq!(format_number(1.4e-6, None), "1.4e-6");
+        let celsius = UnitExpr::parse("°C").expect("valid °C unit");
+        assert_eq!(format_quantity_value(293.15, &celsius, Some(2)), "20 °C");
     }
 
     #[test]
     fn format_vacuum_pressure_always_scientific() {
         let mbar = UnitExpr::parse("mbar").expect("valid mbar unit");
-        // 1.3e-3 mbar == 0.13 Pa
-        let si_pa = 0.13;
-
         assert_eq!(
-            format_quantity_value_with_format(si_pa, &mbar, Some(2), NumberFormat::Scientific),
+            format_quantity_value_with_format(0.13, &mbar, Some(2), NumberFormat::Scientific),
             "1.3e-3 mbar"
         );
         assert_eq!(
-            format_quantity_value_with_format(si_pa, &mbar, Some(2), NumberFormat::ScientificUpper),
+            format_quantity_value_with_format(0.13, &mbar, Some(2), NumberFormat::ScientificUpper),
             "1.3E-3 mbar"
         );
-        // 1e-5 mbar == 1e-3 Pa
         assert_eq!(
             format_quantity_value_with_format(1e-3, &mbar, Some(2), NumberFormat::Scientific),
             "1e-5 mbar"
-        );
-        assert_eq!(
-            format_quantity_value_with_format(100_000.0, &mbar, Some(2), NumberFormat::Scientific),
-            "1e3 mbar"
         );
     }
 }

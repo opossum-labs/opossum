@@ -71,6 +71,12 @@ impl SiDimension {
     pub const INDUCTANCE: Self = Self([2, 1, -2, -2, 0, 0, 0, 0]);
     /// Linear number density / wavenumber (`m^-1`, e.g., grating line density `1/mm`).
     pub const LINEAR_NUMBER_DENSITY: Self = Self([-1, 0, 0, 0, 0, 0, 0, 0]);
+    /// Mass density (`kg/m^3`, e.g., `g/cm³` for optical glasses).
+    pub const MASS_DENSITY: Self = Self([-3, 1, 0, 0, 0, 0, 0, 0]);
+    /// Thermal conductivity (`W/(m*K)`).
+    pub const THERMAL_CONDUCTIVITY: Self = Self([1, 1, -3, 0, -1, 0, 0, 0]);
+    /// Linear thermal expansion / temperature coefficient (`K^-1`, e.g., `ppm/K`).
+    pub const TEMPERATURE_COEFFICIENT: Self = Self([0, 0, 0, 0, -1, 0, 0, 0]);
 
     /// Raises all dimension exponents to the integer power `exp`.
     #[must_use]
