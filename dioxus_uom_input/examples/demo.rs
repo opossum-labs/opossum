@@ -403,6 +403,7 @@ fn DemoApp() -> Element {
                 display_mode: UnitDisplayMode::KeepUnit,
                 number_format: NumberFormat::Scientific,
                 decimals: Some(2),
+                readonly: *readonly.read(),
             }
             div {
                 QuantityDisplay::<Pressure> {
