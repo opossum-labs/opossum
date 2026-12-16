@@ -108,17 +108,15 @@ pub fn step_quantity_digit<Q: UnitQuantity>(
         return None;
     }
     let new_si_value = if new_si_raw == 0.0 { 0.0 } else { new_si_raw };
-
     let next_unit = match display_mode {
-        UnitDisplayMode::KeepUnit => parsed.unit,
+        UnitDisplayMode::KeepUnit => parsed.unit.clone(),
         UnitDisplayMode::DefaultUnit => default_unit.clone(),
         UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&parsed.unit, new_si_value),
     };
+    let unit_power_shift = compute_unit_power_shift(&parsed.unit, &next_unit);
     let formatted =
         format_quantity_value_with_format(new_si_value, &next_unit, decimals, number_format);
-
-    let selection_utf16 = find_selection_for_target(&formatted, target.kind);
-
+    let selection_utf16 = find_selection_for_target(&formatted, target.kind, unit_power_shift);
     Some(StepResult {
         quantity: Q::from_si_value(new_si_value),
         si_value: new_si_value,
@@ -126,6 +124,24 @@ pub fn step_quantity_digit<Q: UnitQuantity>(
         formatted,
         selection_utf16,
     })
+}
+
+/// Computes the base-10 exponent shift when converting from `from_unit` to `to_unit`
+/// (e.g., `+3` when reformatting `"µm"` into `"nm"`).
+fn compute_unit_power_shift(from_unit: &UnitExpr, to_unit: &UnitExpr) -> i32 {
+    if from_unit.to_si_factor > 0.0
+        && to_unit.to_si_factor > 0.0
+        && from_unit.to_si_factor.is_finite()
+        && to_unit.to_si_factor.is_finite()
+    {
+        #[allow(clippy::cast_possible_truncation)]
+        let shift = (from_unit.to_si_factor / to_unit.to_si_factor)
+            .log10()
+            .round() as i32;
+        shift
+    } else {
+        0
+    }
 }
 
 fn round_to_decimals(value: f64, decimals: usize) -> f64 {
@@ -157,25 +173,31 @@ fn select_target_digit(
     }
 }
 
-fn find_selection_for_target(formatted: &str, target_kind: DigitKind) -> (usize, usize) {
+fn find_selection_for_target(
+    formatted: &str,
+    target_kind: DigitKind,
+    unit_power_shift: i32,
+) -> (usize, usize) {
     let Some(layout) = analyze_leading_number(formatted) else {
         return (0, 0);
     };
-
     let best = match target_kind {
         DigitKind::Mantissa {
             effective_power, ..
-        } => layout
-            .digits
-            .iter()
-            .filter_map(|d| match d.kind {
-                DigitKind::Mantissa {
-                    effective_power: p, ..
-                } => Some((d, (p - effective_power).abs())),
-                DigitKind::Exponent { .. } => None,
-            })
-            .min_by_key(|&(_, dist)| dist)
-            .map(|(d, _)| *d),
+        } => {
+            let adjusted_power = effective_power.saturating_add(unit_power_shift);
+            layout
+                .digits
+                .iter()
+                .filter_map(|d| match d.kind {
+                    DigitKind::Mantissa {
+                        effective_power: p, ..
+                    } => Some((d, (p - adjusted_power).abs())),
+                    DigitKind::Exponent { .. } => None,
+                })
+                .min_by_key(|&(_, dist)| dist)
+                .map(|(d, _)| *d)
+        }
         DigitKind::Exponent { exp_power } => layout
             .digits
             .iter()
@@ -187,7 +209,6 @@ fn find_selection_for_target(formatted: &str, target_kind: DigitKind) -> (usize,
             .map(|(d, _)| *d)
             .or_else(|| layout.digits.last().copied()),
     };
-
     if let Some(digit) = best {
         let start = byte_to_utf16_index(formatted, digit.byte_idx);
         return (start, start + 1);
@@ -585,5 +606,24 @@ mod tests {
             )
             .is_none()
         );
+    }
+    #[test]
+    fn preserves_selected_digit_across_unit_scale_shift() {
+        let nm = UnitExpr::parse("nm").expect("valid nm unit");
+        // User entered "1.064 µm" in DefaultUnit ("nm") mode and selected '6' (index 3..4, 10 nm place).
+        // Stepping up produces "1074 nm", and the selection must follow '7' (index 2..3).
+        let res = step_quantity_digit::<Length>(
+            "1.064 µm",
+            3,
+            4,
+            1,
+            &nm,
+            UnitDisplayMode::DefaultUnit,
+            NumberFormat::Auto,
+            Some(2),
+        )
+        .expect("valid step across unit conversion");
+        assert_eq!(res.formatted, "1074 nm");
+        assert_eq!(res.selection_utf16, (2, 3));
     }
 }

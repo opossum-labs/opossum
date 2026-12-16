@@ -388,13 +388,16 @@ fn tokenize_unit(input: &str) -> Result<Vec<UnitToken>, ParseError> {
                 {
                     tokens.push(UnitToken::One);
                 } else {
-                    let magnitude: i8 = raw_digits.parse().map_err(|_| {
+                    let magnitude: i16 = raw_digits.parse().map_err(|_| {
                         ParseError::InvalidUnitSyntax(format!(
                             "exponent out of range: {raw_digits}"
                         ))
                     })?;
-                    let value = sign.checked_mul(magnitude).ok_or_else(|| {
-                        ParseError::InvalidUnitSyntax("exponent overflow".to_string())
+                    let signed_val = i16::from(sign) * magnitude;
+                    let value = i8::try_from(signed_val).map_err(|_| {
+                        ParseError::InvalidUnitSyntax(format!(
+                            "exponent out of range: {signed_val}"
+                        ))
                     })?;
                     tokens.push(UnitToken::Int(value));
                 }
@@ -730,6 +733,16 @@ const UNIT_DEFS: &[UnitDef] = &[
     linear_unit("Pa", "Pa", 1.0, SiDimension::PRESSURE, true),
     linear_unit("bar", "bar", 1e5, SiDimension::PRESSURE, true),
     linear_unit("Bar", "bar", 1e5, SiDimension::PRESSURE, true),
+    linear_unit("Pa", "Pa", 1.0, SiDimension::PRESSURE, true),
+    linear_unit("bar", "bar", 1e5, SiDimension::PRESSURE, true),
+    linear_unit("Bar", "bar", 1e5, SiDimension::PRESSURE, true),
+    linear_unit(
+        "Torr",
+        "Torr",
+        101_325.0 / 760.0,
+        SiDimension::PRESSURE,
+        true,
+    ),
     linear_unit("J", "J", 1.0, SiDimension::ENERGY, true),
     linear_unit("eV", "eV", 1.602_176_634e-19, SiDimension::ENERGY, true),
     linear_unit("W", "W", 1.0, SiDimension::POWER, true),

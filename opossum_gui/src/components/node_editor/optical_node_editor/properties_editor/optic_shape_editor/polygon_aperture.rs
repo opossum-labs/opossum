@@ -68,61 +68,60 @@ pub fn PolygonApertureInput(
 ) -> Element {
     let inputs = PolygonConfigParam::to_input_data_vec(&polygon_config, on_shape_change, readonly);
     rsx! {
-        form {
-            onsubmit: {
-                let mut pp = polygon_config;
-                move |e: Event<FormData>| {
-                    if !readonly {
-                        let x_pos_opt = e.data().get_first(&inputs[0].id);
-                        let y_pos_opt = e.data().get_first(&inputs[1].id);
-                        if let (
-                            Some(FormValue::Text(x_pos_val)),
-                            Some(FormValue::Text(y_pos_val)),
-                        ) = (x_pos_opt.clone(), y_pos_opt.clone()) {
-                            let default_mm = UnitExpr::parse("mm").expect("valid mm unit");
-                            if let (Ok(parsed_x), Ok(parsed_y)) = (
-                                parse_quantity::<Length>(&x_pos_val, &default_mm),
-                                parse_quantity::<Length>(&y_pos_val, &default_mm),
-                            ) {
-                                match pp
-                                    .add_points(&[meter!(parsed_x.si_value, parsed_y.si_value)])
-                                {
-                                    Ok(()) => {
-                                        on_shape_change.call(OutlineShape::Polygon(pp.clone()));
-                                    }
-                                    Err(err) => {
-                                        OPOSSUM_UI_LOGS
-                                            .write()
-                                            .add_log(&format!("Error adding polygon points: {err}"));
-                                    }
+    form {
+        onsubmit: {
+            let mut pp = polygon_config;
+            move |e: Event<FormData>| {
+                if !readonly {
+                    let x_pos_opt = e.data().get_first(&inputs[0].id);
+                    let y_pos_opt = e.data().get_first(&inputs[1].id);
+                    if let (
+                        Some(FormValue::Text(x_pos_val)),
+                        Some(FormValue::Text(y_pos_val)),
+                    ) = (x_pos_opt.clone(), y_pos_opt.clone()) {
+                        let default_mm = UnitExpr::parse("mm").expect("valid mm unit");
+                        if let (Ok(parsed_x), Ok(parsed_y)) = (
+                            parse_quantity::<Length>(&x_pos_val, &default_mm),
+                            parse_quantity::<Length>(&y_pos_val, &default_mm),
+                        ) {
+                            match pp
+                                .add_points(&[meter!(parsed_x.si_value, parsed_y.si_value)])
+                            {
+                                Ok(()) => {
+                                    on_shape_change.call(OutlineShape::Polygon(pp.clone()));
+                                }
+                                Err(err) => {
+                                    OPOSSUM_UI_LOGS
+                                        .write()
+                                        .add_log(&format!("Error adding polygon points: {err}"));
                                 }
                             }
-                                OPOSSUM_UI_LOGS
-                                    .write()
-                                    .add_log(
-                                        &format!(
-                                            "Could not parse polygon point coordinates! X: {x_pos_opt:?}, Y: {y_pos_opt:?}",
-                                        ),
-                                    );
-                            }
+                        }
+                            OPOSSUM_UI_LOGS
+                                .write()
+                                .add_log(
+                                    &format!(
+                                        "Could not parse polygon point coordinates! X: {x_pos_opt:?}, Y: {y_pos_opt:?}",
+                                    ),
+                                );
                         }
                     }
                 }
-            },
-            RowedInputs { inputs: inputs.clone() }
-            input {
-                class: " border-start btn",
-                r#type: "submit",
-                id: "polygonPointSubmit",
-                value: "Add point",
-                readonly,
-                disabled: readonly,
             }
-            PolygonPointList {
-                polygon_config: polygon_config.clone(),
-                on_shape_change,
-                readonly,
-            }
+        },
+        RowedInputs { inputs: inputs.clone() }
+        input {
+            class: " border-start btn",
+            r#type: "submit",
+            id: "polygonPointSubmit",
+            value: "Add point",
+            readonly,
+            disabled: readonly,
+        }
+        PolygonPointList {
+            polygon_config: polygon_config.clone(),
+            on_shape_change,
+            readonly,
         }
     }
 }

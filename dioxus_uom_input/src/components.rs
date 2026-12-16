@@ -10,24 +10,39 @@ use crate::quantity::UnitQuantity;
 use crate::step::step_quantity_digit;
 use dioxus::prelude::*;
 
-/// Snapshot of all external inputs that affect how [`QuantityInput`] formats its text.
+/// Snapshot of all external inputs that affect how an input field formats its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SyncSnapshot {
-    si_bits: u64,
+    si_bits: Option<u64>,
     display_mode: UnitDisplayMode,
     number_format: NumberFormat,
     decimals: Option<usize>,
     default_unit: &'static str,
 }
 
-/// Snapshot of all external inputs that affect how [`OptionalQuantityInput`] formats its text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct OptionalSyncSnapshot {
-    si_bits: Option<u64>,
+/// Shared reactive state bundle for both [`QuantityInput`] and [`OptionalQuantityInput`].
+#[derive(Clone, Copy)]
+struct QuantityFieldState {
+    active_unit: Signal<UnitExpr>,
+    text: Signal<String>,
+    last_synced: Signal<SyncSnapshot>,
+    is_invalid: Signal<bool>,
+    is_focused: Signal<bool>,
+    is_dirty: Signal<bool>,
+    edit_seq: Signal<u64>,
+    pending_selection: Signal<Option<(usize, usize)>>,
+}
+
+/// Formatting and behavior configuration extracted from component props.
+#[derive(Clone, Copy)]
+struct FieldConfig {
+    default_unit: &'static str,
     display_mode: UnitDisplayMode,
     number_format: NumberFormat,
     decimals: Option<usize>,
-    default_unit: &'static str,
+    readonly: bool,
+    allow_empty: bool,
+    on_dirty_change: Option<EventHandler<bool>>,
 }
 
 /// Properties for [`QuantityInput`].
@@ -71,178 +86,42 @@ pub struct QuantityInputProps<Q: UnitQuantity> {
 /// Headless, right-aligned numeric input component bound to a typed `uom` physical quantity `Q`.
 #[component]
 pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
-    let display_mode = props.display_mode;
-    let number_format = props.number_format;
-    let decimals = props.decimals;
-    let readonly = props.readonly;
+    let config = FieldConfig {
+        default_unit: props.default_unit,
+        display_mode: props.display_mode,
+        number_format: props.number_format,
+        decimals: props.decimals,
+        readonly: props.readonly,
+        allow_empty: false,
+        on_dirty_change: props.on_dirty_change,
+    };
     let value_signal = props.value;
     let onchange = props.onchange;
-    let on_dirty_change = props.on_dirty_change;
-
     let default_expr = resolve_default_unit(props.default_unit);
-    let initial_si = normalize_zero(value_signal.read().to_si_value());
-    let initial_unit = compute_display_unit(&default_expr, &default_expr, display_mode, initial_si);
-    let initial_text =
-        format_quantity_value_with_format(initial_si, &initial_unit, decimals, number_format);
-    let initial_snapshot = SyncSnapshot {
-        si_bits: initial_si.to_bits(),
-        display_mode,
-        number_format,
-        decimals,
-        default_unit: props.default_unit,
-    };
 
-    let mut active_unit = use_signal(move || initial_unit);
-    let mut text = use_signal(move || initial_text);
-    let mut last_synced = use_signal(move || initial_snapshot);
-    let mut is_invalid = use_signal(|| false);
-    let mut is_focused = use_signal(|| false);
-    let is_dirty = use_signal(|| false);
-    let edit_seq = use_signal(|| 0_u64);
-    let pending_selection = use_signal(|| None::<(usize, usize)>);
-    use_selection_effect(pending_selection, is_focused);
+    let initial_si = Some(normalize_zero(value_signal.read().to_si_value()));
+    let state = use_quantity_field_state(initial_si, &default_expr, config);
 
-    let external_si = normalize_zero(value_signal.read().to_si_value());
-    let current_snapshot = SyncSnapshot {
-        si_bits: external_si.to_bits(),
-        display_mode,
-        number_format,
-        decimals,
-        default_unit: props.default_unit,
-    };
+    let external_si = Some(normalize_zero(value_signal.read().to_si_value()));
+    sync_external_state(state, external_si, &default_expr, config);
 
-    if !*is_focused.peek() && !external_si.is_nan() && *last_synced.peek() != current_snapshot {
-        let base_unit = if last_synced.peek().default_unit == props.default_unit {
-            active_unit.peek().clone()
-        } else {
-            default_expr.clone()
-        };
-        let next_unit = compute_display_unit(&base_unit, &default_expr, display_mode, external_si);
-        text.set(format_quantity_value_with_format(
-            external_si,
-            &next_unit,
-            decimals,
-            number_format,
-        ));
-        active_unit.set(next_unit);
-        is_invalid.set(false);
-        set_dirty_state(is_dirty, false, on_dirty_change);
-        last_synced.set(current_snapshot);
-    }
-
-    let default_expr_input = default_expr.clone();
-    let default_expr_blur = default_expr.clone();
-    let default_expr_enter = default_expr.clone();
-    let default_expr_escape = default_expr.clone();
-    let default_expr_step = default_expr;
-    let classes = build_input_classes(*is_invalid.read(), readonly, props.class.as_deref());
-
-    rsx! {
-        input {
-            r#type: "text",
-            id: props.id,
-            class: "{classes}",
-            style: "text-align: right;",
-            value: "{text}",
-            placeholder: props.placeholder,
-            readonly: readonly,
-            aria_invalid: *is_invalid.read(),
-            oninput: move |evt| {
-                if !readonly {
-                    bump_sequence(edit_seq);
-                    let current = evt.value();
-                    is_invalid.set(parse_quantity::<Q>(&current, &default_expr_input).is_err());
-                    text.set(current);
-                    set_dirty_state(is_dirty, true, on_dirty_change);
-                }
-            },
-            onfocus: move |_| is_focused.set(true),
-            onblur: move |_| {
-                is_focused.set(false);
-                bump_sequence(edit_seq);
-                if !readonly && *is_dirty.peek() {
-                    commit_quantity_input(
-                        &default_expr_blur,
-                        display_mode,
-                        number_format,
-                        decimals,
-                        active_unit,
-                        text,
-                        last_synced,
-                        is_invalid,
-                        is_dirty,
-                        on_dirty_change,
-                        onchange,
-                        true,
-                    );
-                }
-            },
-            onkeydown: move |evt| {
-                if readonly {
-                    return;
-                }
-                match evt.key() {
-                    Key::Enter => {
-                        evt.prevent_default();
-                        bump_sequence(edit_seq);
-                        commit_quantity_input(
-                            &default_expr_enter,
-                            display_mode,
-                            number_format,
-                            decimals,
-                            active_unit,
-                            text,
-                            last_synced,
-                            is_invalid,
-                            is_dirty,
-                            on_dirty_change,
-                            onchange,
-                            false,
-                        );
-                    }
-                    Key::ArrowUp | Key::ArrowDown => {
-                        evt.prevent_default();
-                        let direction = if evt.key() == Key::ArrowUp { 1 } else { -1 };
-                        spawn_arrow_step(
-                            direction,
-                            default_expr_step.clone(),
-                            display_mode,
-                            number_format,
-                            decimals,
-                            active_unit,
-                            text,
-                            last_synced,
-                            is_invalid,
-                            is_dirty,
-                            is_focused,
-                            edit_seq,
-                            on_dirty_change,
-                            pending_selection,
-                            onchange,
-                        );
-                    }
-                    Key::Escape => {
-                        evt.prevent_default();
-                        bump_sequence(edit_seq);
-                        revert_quantity_input(
-                            value_signal,
-                            &default_expr_escape,
-                            display_mode,
-                            number_format,
-                            decimals,
-                            active_unit,
-                            text,
-                            last_synced,
-                            is_invalid,
-                            is_dirty,
-                            on_dirty_change,
-                        );
-                    }
-                    _ => {}
-                }
-            },
+    let on_commit = move |opt: Option<Q>| {
+        if let Some(quantity) = opt {
+            onchange.call(quantity);
         }
-    }
+    };
+    let read_external_si = move || Some(normalize_zero(value_signal.peek().to_si_value()));
+
+    render_quantity_input(
+        state,
+        config,
+        default_expr,
+        props.id,
+        props.placeholder,
+        props.class.as_ref(),
+        read_external_si,
+        on_commit,
+    )
 }
 
 /// Properties for [`OptionalQuantityInput`].
@@ -250,7 +129,7 @@ pub fn QuantityInput<Q: UnitQuantity>(props: QuantityInputProps<Q>) -> Element {
 pub struct OptionalQuantityInputProps<Q: UnitQuantity> {
     /// Reactive optional quantity value supplied by the parent component (`None` renders empty).
     pub value: ReadSignal<Option<Q>>,
-    /// Callback invoked on `Enter` or `blur` with `None` (when cleared) or `Some(Q)`.
+    /// Callback invoked on `Enter`, `blur`, or `ArrowUp`/`ArrowDown` with `None` (when cleared) or `Some(Q)`.
     pub onchange: EventHandler<Option<Q>>,
     /// Default unit used when the user enters a bare number without an explicit unit.
     pub default_unit: &'static str,
@@ -283,166 +162,204 @@ pub struct OptionalQuantityInputProps<Q: UnitQuantity> {
 /// Headless numeric input component bound to `Option<Q>`, treating an empty string as `None`.
 #[component]
 pub fn OptionalQuantityInput<Q: UnitQuantity>(props: OptionalQuantityInputProps<Q>) -> Element {
-    let display_mode = props.display_mode;
-    let number_format = props.number_format;
-    let decimals = props.decimals;
-    let readonly = props.readonly;
+    let config = FieldConfig {
+        default_unit: props.default_unit,
+        display_mode: props.display_mode,
+        number_format: props.number_format,
+        decimals: props.decimals,
+        readonly: props.readonly,
+        allow_empty: true,
+        on_dirty_change: props.on_dirty_change,
+    };
     let value_signal = props.value;
     let onchange = props.onchange;
-    let on_dirty_change = props.on_dirty_change;
-
     let default_expr = resolve_default_unit(props.default_unit);
-    let initial_si_opt = value_signal
+
+    let initial_si = value_signal
         .read()
         .as_ref()
         .map(|q| normalize_zero(q.to_si_value()));
+    let state = use_quantity_field_state(initial_si, &default_expr, config);
+
+    let external_si = value_signal
+        .read()
+        .as_ref()
+        .map(|q| normalize_zero(q.to_si_value()));
+    sync_external_state(state, external_si, &default_expr, config);
+
+    let on_commit = move |opt: Option<Q>| onchange.call(opt);
+    let read_external_si = move || {
+        value_signal
+            .peek()
+            .as_ref()
+            .map(|q| normalize_zero(q.to_si_value()))
+    };
+
+    render_quantity_input(
+        state,
+        config,
+        default_expr,
+        props.id,
+        props.placeholder,
+        props.class.as_ref(),
+        read_external_si,
+        on_commit,
+    )
+}
+
+fn use_quantity_field_state(
+    initial_si: Option<f64>,
+    default_expr: &UnitExpr,
+    config: FieldConfig,
+) -> QuantityFieldState {
     let (initial_unit, initial_text) = format_optional_si(
-        initial_si_opt,
-        &default_expr,
-        &default_expr,
-        display_mode,
-        decimals,
-        number_format,
+        initial_si,
+        default_expr,
+        default_expr,
+        config.display_mode,
+        config.decimals,
+        config.number_format,
     );
-    let initial_snapshot = OptionalSyncSnapshot {
-        si_bits: initial_si_opt.map(f64::to_bits),
-        display_mode,
-        number_format,
-        decimals,
-        default_unit: props.default_unit,
+    let initial_snapshot = SyncSnapshot {
+        si_bits: initial_si.map(f64::to_bits),
+        display_mode: config.display_mode,
+        number_format: config.number_format,
+        decimals: config.decimals,
+        default_unit: config.default_unit,
     };
 
-    let mut active_unit = use_signal(move || initial_unit);
-    let mut text = use_signal(move || initial_text);
-    let mut last_synced = use_signal(move || initial_snapshot);
-    let mut is_invalid = use_signal(|| false);
-    let mut is_focused = use_signal(|| false);
-    let is_dirty = use_signal(|| false);
+    let state = QuantityFieldState {
+        active_unit: use_signal(move || initial_unit),
+        text: use_signal(move || initial_text),
+        last_synced: use_signal(move || initial_snapshot),
+        is_invalid: use_signal(|| false),
+        is_focused: use_signal(|| false),
+        is_dirty: use_signal(|| false),
+        edit_seq: use_signal(|| 0_u64),
+        pending_selection: use_signal(|| None::<(usize, usize)>),
+    };
+    use_selection_effect(state.pending_selection, state.is_focused);
+    state
+}
 
-    let external_si_opt = value_signal
-        .read()
-        .as_ref()
-        .map(|q| normalize_zero(q.to_si_value()));
-    let has_nan = external_si_opt.is_some_and(f64::is_nan);
-    let current_snapshot = OptionalSyncSnapshot {
-        si_bits: external_si_opt.map(f64::to_bits),
-        display_mode,
-        number_format,
-        decimals,
-        default_unit: props.default_unit,
+fn sync_external_state(
+    mut state: QuantityFieldState,
+    external_si: Option<f64>,
+    default_expr: &UnitExpr,
+    config: FieldConfig,
+) {
+    let has_nan = external_si.is_some_and(f64::is_nan);
+    let current_snapshot = SyncSnapshot {
+        si_bits: external_si.map(f64::to_bits),
+        display_mode: config.display_mode,
+        number_format: config.number_format,
+        decimals: config.decimals,
+        default_unit: config.default_unit,
     };
 
-    if !*is_focused.peek() && !has_nan && *last_synced.peek() != current_snapshot {
-        let base_unit = if last_synced.peek().default_unit == props.default_unit {
-            active_unit.peek().clone()
+    if !*state.is_focused.peek() && !has_nan && *state.last_synced.peek() != current_snapshot {
+        let base_unit = if state.last_synced.peek().default_unit == config.default_unit {
+            state.active_unit.peek().clone()
         } else {
             default_expr.clone()
         };
         let (next_unit, formatted) = format_optional_si(
-            external_si_opt,
+            external_si,
             &base_unit,
-            &default_expr,
-            display_mode,
-            decimals,
-            number_format,
+            default_expr,
+            config.display_mode,
+            config.decimals,
+            config.number_format,
         );
-        active_unit.set(next_unit);
-        text.set(formatted);
-        is_invalid.set(false);
-        set_dirty_state(is_dirty, false, on_dirty_change);
-        last_synced.set(current_snapshot);
+        state.active_unit.set(next_unit);
+        state.text.set(formatted);
+        state.is_invalid.set(false);
+        set_dirty_state(state.is_dirty, false, config.on_dirty_change);
+        state.last_synced.set(current_snapshot);
     }
+}
 
+#[allow(clippy::too_many_arguments)]
+fn render_quantity_input<Q, FRead, FCommit>(
+    mut state: QuantityFieldState,
+    config: FieldConfig,
+    default_expr: UnitExpr,
+    id: Option<String>,
+    placeholder: Option<String>,
+    class: Option<&String>,
+    read_external_si: FRead,
+    on_commit: FCommit,
+) -> Element
+where
+    Q: UnitQuantity,
+    FRead: Fn() -> Option<f64> + Copy + 'static,
+    FCommit: Fn(Option<Q>) + Copy + 'static,
+{
     let default_expr_input = default_expr.clone();
     let default_expr_blur = default_expr.clone();
     let default_expr_enter = default_expr.clone();
-    let default_expr_escape = default_expr;
-    let classes = build_input_classes(*is_invalid.read(), readonly, props.class.as_deref());
+    let default_expr_escape = default_expr.clone();
+    let default_expr_step = default_expr;
+    let classes = build_input_classes(
+        *state.is_invalid.read(),
+        config.readonly,
+        class.map(String::as_str),
+    );
 
     rsx! {
         input {
             r#type: "text",
-            id: props.id,
+            id: id,
             class: "{classes}",
             style: "text-align: right;",
-            value: "{text}",
-            placeholder: props.placeholder,
-            readonly: readonly,
-            aria_invalid: *is_invalid.read(),
+            value: "{state.text}",
+            placeholder: placeholder,
+            readonly: config.readonly,
+            aria_invalid: *state.is_invalid.read(),
             oninput: move |evt| {
-                if !readonly {
+                if !config.readonly {
+                    bump_sequence(state.edit_seq);
                     let current = evt.value();
-                    let invalid = !current.trim().is_empty()
+                    let invalid = !(config.allow_empty && current.trim().is_empty())
                         && parse_quantity::<Q>(&current, &default_expr_input).is_err();
-                    is_invalid.set(invalid);
-                    text.set(current);
-                    set_dirty_state(is_dirty, true, on_dirty_change);
+                    state.is_invalid.set(invalid);
+                    state.text.set(current);
+                    set_dirty_state(state.is_dirty, true, config.on_dirty_change);
                 }
             },
-            onfocus: move |_| is_focused.set(true),
+            onfocus: move |_| state.is_focused.set(true),
             onblur: move |_| {
-                is_focused.set(false);
-                if !readonly && *is_dirty.peek() {
-                    commit_optional_input(
-                        &default_expr_blur,
-                        display_mode,
-                        number_format,
-                        decimals,
-                        active_unit,
-                        text,
-                        last_synced,
-                        is_invalid,
-                        is_dirty,
-                        on_dirty_change,
-                        onchange,
-                        true,
-                    );
+                state.is_focused.set(false);
+                bump_sequence(state.edit_seq);
+                if !config.readonly && *state.is_dirty.peek() {
+                    commit_field::<Q, _>(state, &default_expr_blur, config, true, on_commit);
                 }
             },
             onkeydown: move |evt| {
-                if readonly {
+                if config.readonly {
                     return;
                 }
                 match evt.key() {
                     Key::Enter => {
                         evt.prevent_default();
-                        commit_optional_input(
-                            &default_expr_enter,
-                            display_mode,
-                            number_format,
-                            decimals,
-                            active_unit,
-                            text,
-                            last_synced,
-                            is_invalid,
-                            is_dirty,
-                            on_dirty_change,
-                            onchange,
-                            false,
+                        bump_sequence(state.edit_seq);
+                        commit_field::<Q, _>(state, &default_expr_enter, config, false, on_commit);
+                    }
+                    Key::ArrowUp | Key::ArrowDown => {
+                        evt.prevent_default();
+                        let direction = if evt.key() == Key::ArrowUp { 1 } else { -1 };
+                        spawn_field_arrow_step::<Q, _>(
+                            state,
+                            direction,
+                            default_expr_step.clone(),
+                            config,
+                            on_commit,
                         );
                     }
                     Key::Escape => {
                         evt.prevent_default();
-                        let revert_opt = value_signal
-                            .peek()
-                            .as_ref()
-                            .map(|q| normalize_zero(q.to_si_value()));
-                        let current_active = active_unit.peek().clone();
-                        let (revert_unit, formatted) = format_optional_si(
-                            revert_opt,
-                            &current_active,
-                            &default_expr_escape,
-                            display_mode,
-                            decimals,
-                            number_format,
-                        );
-                        active_unit.set(revert_unit);
-                        text.set(formatted);
-                        last_synced.with_mut(|snap| {
-                            snap.si_bits = revert_opt.map(f64::to_bits);
-                        });
-                        is_invalid.set(false);
-                        set_dirty_state(is_dirty, false, on_dirty_change);
+                        bump_sequence(state.edit_seq);
+                        revert_field(state, read_external_si(), &default_expr_escape, config);
                     }
                     _ => {}
                 }
@@ -511,168 +428,98 @@ fn format_optional_si(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn commit_quantity_input<Q: UnitQuantity>(
+fn commit_field<Q, FCommit>(
+    mut state: QuantityFieldState,
     default_expr: &UnitExpr,
-    display_mode: UnitDisplayMode,
-    number_format: NumberFormat,
-    decimals: Option<usize>,
-    mut active_unit: Signal<UnitExpr>,
-    mut text: Signal<String>,
-    mut last_synced: Signal<SyncSnapshot>,
-    mut is_invalid: Signal<bool>,
-    is_dirty: Signal<bool>,
-    on_dirty_change: Option<EventHandler<bool>>,
-    onchange: EventHandler<Q>,
+    config: FieldConfig,
     clear_dirty_on_err: bool,
-) {
-    let raw = text.read().clone();
-    if let Ok(parsed) = parse_quantity::<Q>(&raw, default_expr) {
-        is_invalid.set(false);
-        let normalized_si = normalize_zero(parsed.si_value);
-        let previous_bits = last_synced.peek().si_bits;
-        let next_unit = match display_mode {
-            UnitDisplayMode::KeepUnit => parsed.unit,
-            UnitDisplayMode::DefaultUnit => default_expr.clone(),
-            UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&parsed.unit, normalized_si),
-        };
-        text.set(format_quantity_value_with_format(
-            normalized_si,
-            &next_unit,
-            decimals,
-            number_format,
-        ));
-        active_unit.set(next_unit);
-        last_synced.with_mut(|snap| {
-            snap.si_bits = normalized_si.to_bits();
-        });
-        set_dirty_state(is_dirty, false, on_dirty_change);
-        if normalized_si.to_bits() != previous_bits {
-            onchange.call(parsed.quantity);
-        }
-    } else {
-        is_invalid.set(true);
-        if clear_dirty_on_err {
-            set_dirty_state(is_dirty, false, on_dirty_change);
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn commit_optional_input<Q: UnitQuantity>(
-    default_expr: &UnitExpr,
-    display_mode: UnitDisplayMode,
-    number_format: NumberFormat,
-    decimals: Option<usize>,
-    mut active_unit: Signal<UnitExpr>,
-    mut text: Signal<String>,
-    mut last_synced: Signal<OptionalSyncSnapshot>,
-    mut is_invalid: Signal<bool>,
-    is_dirty: Signal<bool>,
-    on_dirty_change: Option<EventHandler<bool>>,
-    onchange: EventHandler<Option<Q>>,
-    clear_dirty_on_err: bool,
-) {
-    let raw = text.read().clone();
-    if raw.trim().is_empty() {
-        is_invalid.set(false);
-        text.set(String::new());
-        active_unit.set(default_expr.clone());
-        let was_some = last_synced.peek().si_bits.is_some();
-        last_synced.with_mut(|snap| {
+    on_commit: FCommit,
+) where
+    Q: UnitQuantity,
+    FCommit: Fn(Option<Q>),
+{
+    let raw = state.text.read().clone();
+    if config.allow_empty && raw.trim().is_empty() {
+        state.is_invalid.set(false);
+        state.text.set(String::new());
+        state.active_unit.set(default_expr.clone());
+        let was_some = state.last_synced.peek().si_bits.is_some();
+        state.last_synced.with_mut(|snap| {
             snap.si_bits = None;
         });
-        set_dirty_state(is_dirty, false, on_dirty_change);
+        set_dirty_state(state.is_dirty, false, config.on_dirty_change);
         if was_some {
-            onchange.call(None);
+            on_commit(None);
         }
         return;
     }
+
     if let Ok(parsed) = parse_quantity::<Q>(&raw, default_expr) {
-        is_invalid.set(false);
+        state.is_invalid.set(false);
         let normalized_si = normalize_zero(parsed.si_value);
-        let previous_bits = last_synced.peek().si_bits;
-        let next_unit = match display_mode {
+        let previous_bits = state.last_synced.peek().si_bits;
+        let next_unit = match config.display_mode {
             UnitDisplayMode::KeepUnit => parsed.unit,
             UnitDisplayMode::DefaultUnit => default_expr.clone(),
             UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&parsed.unit, normalized_si),
         };
-        text.set(format_quantity_value_with_format(
+        state.text.set(format_quantity_value_with_format(
             normalized_si,
             &next_unit,
-            decimals,
-            number_format,
+            config.decimals,
+            config.number_format,
         ));
-        active_unit.set(next_unit);
-        last_synced.with_mut(|snap| {
+        state.active_unit.set(next_unit);
+        state.last_synced.with_mut(|snap| {
             snap.si_bits = Some(normalized_si.to_bits());
         });
-        set_dirty_state(is_dirty, false, on_dirty_change);
+        set_dirty_state(state.is_dirty, false, config.on_dirty_change);
         if previous_bits != Some(normalized_si.to_bits()) {
-            onchange.call(Some(parsed.quantity));
+            on_commit(Some(parsed.quantity));
         }
     } else {
-        is_invalid.set(true);
+        state.is_invalid.set(true);
         if clear_dirty_on_err {
-            set_dirty_state(is_dirty, false, on_dirty_change);
+            set_dirty_state(state.is_dirty, false, config.on_dirty_change);
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn revert_quantity_input<Q: UnitQuantity>(
-    value_signal: ReadSignal<Q>,
+fn revert_field(
+    mut state: QuantityFieldState,
+    revert_si: Option<f64>,
     default_expr: &UnitExpr,
-    display_mode: UnitDisplayMode,
-    number_format: NumberFormat,
-    decimals: Option<usize>,
-    mut active_unit: Signal<UnitExpr>,
-    mut text: Signal<String>,
-    mut last_synced: Signal<SyncSnapshot>,
-    mut is_invalid: Signal<bool>,
-    is_dirty: Signal<bool>,
-    on_dirty_change: Option<EventHandler<bool>>,
+    config: FieldConfig,
 ) {
-    let revert_si = normalize_zero(value_signal.peek().to_si_value());
-    let revert_unit = compute_display_unit(
-        &active_unit.peek().clone(),
+    let current_active = state.active_unit.peek().clone();
+    let (revert_unit, formatted) = format_optional_si(
+        revert_si,
+        &current_active,
         default_expr,
-        display_mode,
-        revert_si,
+        config.display_mode,
+        config.decimals,
+        config.number_format,
     );
-    text.set(format_quantity_value_with_format(
-        revert_si,
-        &revert_unit,
-        decimals,
-        number_format,
-    ));
-    active_unit.set(revert_unit);
-    last_synced.with_mut(|snap| {
-        snap.si_bits = revert_si.to_bits();
+    state.active_unit.set(revert_unit);
+    state.text.set(formatted);
+    state.last_synced.with_mut(|snap| {
+        snap.si_bits = revert_si.map(f64::to_bits);
     });
-    is_invalid.set(false);
-    set_dirty_state(is_dirty, false, on_dirty_change);
+    state.is_invalid.set(false);
+    set_dirty_state(state.is_dirty, false, config.on_dirty_change);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_arrow_step<Q: UnitQuantity>(
+fn spawn_field_arrow_step<Q, FCommit>(
+    mut state: QuantityFieldState,
     direction: i32,
     default_expr: UnitExpr,
-    display_mode: UnitDisplayMode,
-    number_format: NumberFormat,
-    decimals: Option<usize>,
-    mut active_unit: Signal<UnitExpr>,
-    mut text: Signal<String>,
-    mut last_synced: Signal<SyncSnapshot>,
-    mut is_invalid: Signal<bool>,
-    is_dirty: Signal<bool>,
-    is_focused: Signal<bool>,
-    edit_seq: Signal<u64>,
-    on_dirty_change: Option<EventHandler<bool>>,
-    mut pending_selection: Signal<Option<(usize, usize)>>,
-    onchange: EventHandler<Q>,
-) {
-    let my_seq = bump_sequence(edit_seq);
+    config: FieldConfig,
+    on_commit: FCommit,
+) where
+    Q: UnitQuantity,
+    FCommit: Fn(Option<Q>) + 'static,
+{
+    let my_seq = bump_sequence(state.edit_seq);
     spawn(async move {
         let mut eval = dioxus::document::eval(
             "const el = document.activeElement; \
@@ -683,32 +530,31 @@ fn spawn_arrow_step<Q: UnitQuantity>(
              }",
         );
         if let Ok(Some([sel_start, sel_end])) = eval.recv::<Option<[usize; 2]>>().await {
-            // Ignore stale JS responses if focus was lost or a newer edit occurred while awaiting.
-            if !*is_focused.peek() || *edit_seq.peek() != my_seq {
+            if !*state.is_focused.peek() || *state.edit_seq.peek() != my_seq {
                 return;
             }
-            let raw = text.read().clone();
+            let raw = state.text.read().clone();
             if let Some(stepped) = step_quantity_digit::<Q>(
                 &raw,
                 sel_start,
                 sel_end,
                 direction,
                 &default_expr,
-                display_mode,
-                number_format,
-                decimals,
+                config.display_mode,
+                config.number_format,
+                config.decimals,
             ) {
-                let previous_bits = last_synced.peek().si_bits;
-                active_unit.set(stepped.unit);
-                text.set(stepped.formatted);
-                last_synced.with_mut(|snap| {
-                    snap.si_bits = stepped.si_value.to_bits();
+                let previous_bits = state.last_synced.peek().si_bits;
+                state.active_unit.set(stepped.unit);
+                state.text.set(stepped.formatted);
+                state.last_synced.with_mut(|snap| {
+                    snap.si_bits = Some(stepped.si_value.to_bits());
                 });
-                is_invalid.set(false);
-                set_dirty_state(is_dirty, false, on_dirty_change);
-                pending_selection.set(Some(stepped.selection_utf16));
-                if stepped.si_value.to_bits() != previous_bits {
-                    onchange.call(stepped.quantity);
+                state.is_invalid.set(false);
+                set_dirty_state(state.is_dirty, false, config.on_dirty_change);
+                state.pending_selection.set(Some(stepped.selection_utf16));
+                if previous_bits != Some(stepped.si_value.to_bits()) {
+                    on_commit(Some(stepped.quantity));
                 }
             }
         }
