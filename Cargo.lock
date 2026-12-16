@@ -6253,7 +6253,6 @@ dependencies = [
  "opm_macros_lib",
  "opossum_core",
  "opossum_registry",
- "regex",
  "reqwest 0.13.5",
  "rfd 0.18.0",
  "ron",
