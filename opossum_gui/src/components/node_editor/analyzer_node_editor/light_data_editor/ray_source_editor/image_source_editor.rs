@@ -1,12 +1,12 @@
 use std::path::Path;
 
 use crate::components::{
-    logger::LogResultExt,
-    node_editor::inputs::{
-        InputData, InputParam, IntoInputData, IntoInputDataStrings, input_components::RowedInputs,
+    logger::LogResultExt, node_editor::inputs::{
+        InputData, InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind, input_components::RowedInputs,
     },
 };
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::{degree, joule};
 use opossum_core::{
     meter,
@@ -78,10 +78,18 @@ impl From<ImageSrcParam> for InputParam {
     fn from(value: ImageSrcParam) -> Self {
         match value {
             ImageSrcParam::FPath => Self::FilePath("File:".into(), ".png".into()),
-            ImageSrcParam::PxlSize => Self::SIUnit("Pixel size".into(), "m".into()),
-            ImageSrcParam::Energy => Self::SIUnit("Energy".into(), "J".into()),
-            ImageSrcParam::Wavelength => Self::SIUnit("Wavelength".into(), "m".into()),
-            ImageSrcParam::ConeAngle => Self::SIUnit("Cone Angle".into(), "°".into()),
+            ImageSrcParam::PxlSize => Self::SIUnit(
+                "Pixel size".into(),
+                SiQuantityKind::Length {
+                    default_unit: "µm",
+                    display_mode: UnitDisplayMode::AutoSiPrefix,
+                },
+            ),
+            ImageSrcParam::Energy => Self::SIUnit("Energy".into(), SiQuantityKind::Energy),
+            ImageSrcParam::Wavelength => {
+                Self::SIUnit("Wavelength".into(), SiQuantityKind::wavelength())
+            }
+            ImageSrcParam::ConeAngle => Self::SIUnit("Cone Angle".into(), SiQuantityKind::Angle),
         }
     }
 }

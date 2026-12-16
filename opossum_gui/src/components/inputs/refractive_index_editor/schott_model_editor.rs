@@ -1,4 +1,4 @@
-use crate::components::node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings};
+use crate::components::node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind};
 use opossum_core::{meter, prelude::RefrIndexSchott, refractive_index::RefractiveIndexType};
 use strum::EnumIter;
 
@@ -17,8 +17,12 @@ pub enum SchottParam {
 impl From<SchottParam> for InputParam {
     fn from(value: SchottParam) -> Self {
         match value {
-            SchottParam::WaveLengthStart => Self::SIUnit("Start λ".into(), "m".into()),
-            SchottParam::WavelengthEnd => Self::SIUnit("End λ".into(), "m".into()),
+            SchottParam::WaveLengthStart => {
+                Self::SIUnit("Start λ".into(), SiQuantityKind::wavelength())
+            }
+            SchottParam::WavelengthEnd => {
+                Self::SIUnit("End λ".into(), SiQuantityKind::wavelength())
+            }
             SchottParam::A => Self::F64("A".into()),
             SchottParam::B => Self::F64("B".into()),
             SchottParam::C => Self::F64("C".into()),

@@ -6241,6 +6241,7 @@ dependencies = [
  "dioxus-free-icons",
  "dioxus-primitives",
  "dioxus_glb_viewer",
+ "dioxus_uom_input",
  "directories",
  "futures-util",
  "gloo-timers 0.4.1",

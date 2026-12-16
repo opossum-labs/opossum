@@ -1468,3 +1468,14 @@ canvas {
 .navbar-nav .nav-link {
     white-space: nowrap;
 }
+.uom-input--invalid,
+.uom-input--invalid:focus {
+    border-color: var(--mdb-danger, #dc4c64) !important;
+    background-color: rgba(220, 76, 100, 0.14) !important;
+    box-shadow: 0 0 0 0.2rem rgba(220, 76, 100, 0.25) !important;
+}
+
+.uom-input--readonly {
+    opacity: 0.7;
+    cursor: not-allowed;
+}

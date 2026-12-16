@@ -1,10 +1,13 @@
 use crate::{
-    OPOSSUM_UI_LOGS,
-    components::node_editor::inputs::{
-        InputData, InputParam, format_exp_number_notation, format_si_with_base_unit,
-        parse_exp_input_strict, parse_si_number, parse_unit_input_permissive,
-        parse_unit_input_strict,
+    OPOSSUM_UI_LOGS, components::node_editor::inputs::{
+        InputData, InputParam, SiQuantityKind, format_exp_number_notation, format_si_with_base_unit, parse_exp_input_strict, parse_si_number, parse_unit_input_permissive, parse_unit_input_strict,
     },
+};
+use dioxus_uom_input::{
+    NumberFormat, OptionalQuantityInput, QuantityInput, UnitDisplayMode, UnitQuantity,
+};
+use uom::si::f64::{
+    Angle, Energy, Length, LinearNumberDensity, Pressure, ThermodynamicTemperature,
 };
 use dioxus::prelude::*;
 use itertools::Itertools;
@@ -133,6 +136,94 @@ pub fn FlushableTextInput(
     }
 }
 
+/// Bootstrap MDB floating-label wrapper around [`QuantityInput`] with automatic [`FormContext`]
+/// dirty-tracking so clicking another canvas node commits the active edit before unmounting.
+#[component]
+pub fn LabeledQuantityInput<Q: UnitQuantity>(
+    id: String,
+    label: String,
+    value: ReadSignal<Q>,
+    onchange: EventHandler<Q>,
+    default_unit: &'static str,
+    #[props(default)] display_mode: UnitDisplayMode,
+    #[props(default)] number_format: NumberFormat,
+    #[props(default = Some(4))] decimals: Option<usize>,
+    #[props(default = false)] readonly: bool,
+) -> Element {
+    let form_ctx = try_use_context::<FormContext>();
+    let on_dirty_change = EventHandler::new(move |dirty: bool| {
+        if let Some(mut ctx) = form_ctx {
+            if dirty {
+                ctx.mark_dirty();
+            } else {
+                ctx.mark_clean();
+            }
+        }
+    });
+
+    rsx! {
+        div { class: "form-floating border-start", "data-mdb-input-init": "",
+            QuantityInput::<Q> {
+                id: Some(id.clone()),
+                value,
+                onchange,
+                default_unit,
+                display_mode,
+                number_format,
+                decimals,
+                readonly,
+                placeholder: Some(label.clone()),
+                class: Some("form-control bg-dark text-light form-control-sm noselect".to_string()),
+                on_dirty_change: Some(on_dirty_change),
+            }
+            label { class: "form-label text-secondary", r#for: "{id}", "{label}" }
+        }
+    }
+}
+
+/// Bootstrap MDB floating-label wrapper around [`OptionalQuantityInput`] (`Option<Q>`).
+#[component]
+pub fn LabeledOptionalQuantityInput<Q: UnitQuantity>(
+    id: String,
+    label: String,
+    value: ReadSignal<Option<Q>>,
+    onchange: EventHandler<Option<Q>>,
+    default_unit: &'static str,
+    #[props(default)] display_mode: UnitDisplayMode,
+    #[props(default)] number_format: NumberFormat,
+    #[props(default = Some(4))] decimals: Option<usize>,
+    #[props(default = false)] readonly: bool,
+) -> Element {
+    let form_ctx = try_use_context::<FormContext>();
+    let on_dirty_change = EventHandler::new(move |dirty: bool| {
+        if let Some(mut ctx) = form_ctx {
+            if dirty {
+                ctx.mark_dirty();
+            } else {
+                ctx.mark_clean();
+            }
+        }
+    });
+
+    rsx! {
+        div { class: "form-floating border-start", "data-mdb-input-init": "",
+            OptionalQuantityInput::<Q> {
+                id: Some(id.clone()),
+                value,
+                onchange,
+                default_unit,
+                display_mode,
+                number_format,
+                decimals,
+                readonly,
+                placeholder: Some(label.clone()),
+                class: Some("form-control bg-dark text-light form-control-sm noselect".to_string()),
+                on_dirty_change: Some(on_dirty_change),
+            }
+            label { class: "form-label text-secondary", r#for: "{id}", "{label}" }
+        }
+    }
+}
 #[component]
 pub fn LabeledCheckboxInput(
     id: String,
@@ -263,18 +354,81 @@ pub fn InputParamLabeledInput(input_data: InputData) -> Element {
                 onchange: move |e| input_data.callback.call(e),
             }
         }
-    } else if let InputParam::SIUnit(label, base_unit) = input_data.input_param {
-        rsx! {
-            NodeConfigUnitInput {
-                id: input_data.id,
-                label,
-                value: input_data.value.parse::<f64>().unwrap_or_default(),
-                unit_config: UnitHandling::new(&base_unit, true),
-                onchange: move |new_value: f64| {
-                    input_data.callback_str.call(new_value.to_string());
-                },
-                readonly: input_data.readonly,
-            }
+    } else if let InputParam::SIUnit(label, kind) = input_data.input_param {
+        let si_val = input_data.value.parse::<f64>().unwrap_or_default();
+        let callback_str = input_data.callback_str;
+        let readonly = input_data.readonly;
+        let id = input_data.id;
+        match kind {
+            SiQuantityKind::Length {
+                default_unit,
+                display_mode,
+            } => rsx! {
+                LabeledQuantityInput::<Length> {
+                    id,
+                    label,
+                    value: Length::from_si_value(si_val),
+                    default_unit,
+                    display_mode,
+                    readonly,
+                    onchange: move |q: Length| callback_str.call(q.to_si_value().to_string()),
+                }
+            },
+            SiQuantityKind::Angle => rsx! {
+                LabeledQuantityInput::<Angle> {
+                    id,
+                    label,
+                    value: Angle::from_si_value(si_val),
+                    default_unit: "°",
+                    readonly,
+                    onchange: move |q: Angle| callback_str.call(q.to_si_value().to_string()),
+                }
+            },
+            SiQuantityKind::Energy => rsx! {
+                LabeledQuantityInput::<Energy> {
+                    id,
+                    label,
+                    value: Energy::from_si_value(si_val),
+                    default_unit: "mJ",
+                    display_mode: UnitDisplayMode::AutoSiPrefix,
+                    readonly,
+                    onchange: move |q: Energy| callback_str.call(q.to_si_value().to_string()),
+                }
+            },
+            SiQuantityKind::Pressure => rsx! {
+                LabeledQuantityInput::<Pressure> {
+                    id,
+                    label,
+                    value: Pressure::from_si_value(si_val),
+                    default_unit: "bar",
+                    readonly,
+                    onchange: move |q: Pressure| callback_str.call(q.to_si_value().to_string()),
+                }
+            },
+            SiQuantityKind::Temperature => rsx! {
+                LabeledQuantityInput::<ThermodynamicTemperature> {
+                    id,
+                    label,
+                    value: ThermodynamicTemperature::from_si_value(si_val),
+                    default_unit: "°C",
+                    readonly,
+                    onchange: move |q: ThermodynamicTemperature| {
+                        callback_str.call(q.to_si_value().to_string());
+                    },
+                }
+            },
+            SiQuantityKind::LinearDensity => rsx! {
+                LabeledQuantityInput::<LinearNumberDensity> {
+                    id,
+                    label,
+                    value: LinearNumberDensity::from_si_value(si_val),
+                    default_unit: "1/m",
+                    readonly,
+                    onchange: move |q: LinearNumberDensity| {
+                        callback_str.call(q.to_si_value().to_string());
+                    },
+                }
+            },
         }
     } else if let InputParam::F64(label) = input_data.input_param {
         rsx! {

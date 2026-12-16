@@ -1,6 +1,8 @@
 use crate::components::{
     logger::LogResultExt,
-    node_editor::inputs::{InputData, InputParam, IntoInputData, IntoInputDataStrings},
+    node_editor::inputs::{
+        InputData, InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+    },
 };
 use dioxus::prelude::*;
 use opossum_core::distributions::position::{Hexapolar, PosDistType};
@@ -17,7 +19,7 @@ impl From<HexapolarParam> for InputParam {
     fn from(value: HexapolarParam) -> Self {
         match value {
             HexapolarParam::NrOfRings => Self::U8("#Rings".into()),
-            HexapolarParam::Radius => Self::SIUnit("Radius".into(), "m".into()),
+            HexapolarParam::Radius => Self::SIUnit("Radius".into(), SiQuantityKind::length()),
         }
     }
 }
@@ -41,8 +43,7 @@ impl IntoInputDataStrings<Hexapolar> for HexapolarParam {
 
 impl IntoInputData<f64, Hexapolar, PosDistType> for HexapolarParam {
     fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
+        e.value().parse::<f64>().ok()
     }
 
     fn setter_from_obj(&self) -> impl FnMut(&mut Hexapolar, f64) {

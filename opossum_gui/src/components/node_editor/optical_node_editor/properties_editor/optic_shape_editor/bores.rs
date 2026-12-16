@@ -1,10 +1,7 @@
 use super::OutlineShapeInput;
 use crate::components::node_editor::{
-    accordion::AccordionItem,
-    inputs::{
-        InputParam, IntoInputData, IntoInputDataStrings,
-        input_components::{LabeledSelect, RowedInputs},
-        select_options_from_enum_iterator,
+    accordion::AccordionItem, inputs::{
+        InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind, input_components::{LabeledSelect, RowedInputs}, select_options_from_enum_iterator,
     },
 };
 use dioxus::prelude::*;
@@ -30,11 +27,13 @@ enum BoreParam {
 impl From<BoreParam> for InputParam {
     fn from(value: BoreParam) -> Self {
         match value {
-            BoreParam::X => Self::SIUnit("Offset x".into(), "m".into()),
-            BoreParam::Y => Self::SIUnit("Offset y".into(), "m".into()),
-            BoreParam::Rotation => Self::SIUnit("Rotation".into(), "°".into()),
-            BoreParam::TiltDirection => Self::SIUnit("Tilt direction".into(), "°".into()),
-            BoreParam::TiltAngle => Self::SIUnit("Tilt angle".into(), "°".into()),
+            BoreParam::X => Self::SIUnit("Offset x".into(), SiQuantityKind::length()),
+            BoreParam::Y => Self::SIUnit("Offset y".into(), SiQuantityKind::length()),
+            BoreParam::Rotation => Self::SIUnit("Rotation".into(), SiQuantityKind::Angle),
+            BoreParam::TiltDirection => {
+                Self::SIUnit("Tilt direction".into(), SiQuantityKind::Angle)
+            }
+            BoreParam::TiltAngle => Self::SIUnit("Tilt angle".into(), SiQuantityKind::Angle),
         }
     }
 }

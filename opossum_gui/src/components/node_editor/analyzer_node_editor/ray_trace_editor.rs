@@ -6,17 +6,19 @@ use crate::components::{
         accordion::StaticSection,
         analyzer_node_editor::source_port_card::SourcePortCard,
         inputs::{
-            input_components::{LabeledSelect, NodeConfigUnitInput, UnitHandling},
+            input_components::{LabeledQuantityInput, LabeledSelect},
             select_options_from_enum_iterator,
         },
         node_config_editor::{NodeChangeAction, NodeChangeEvent},
     },
 };
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::{
-    analyzers::propagation_strategy::MissedSurfaceStrategy, joule, material::Material, prelude::*,
+    analyzers::propagation_strategy::MissedSurfaceStrategy, material::Material, prelude::*,
     types::api_types::SourcePortDto, utils::default_from_name::DefaultFromName,
 };
+use uom::si::f64::Energy;
 use uuid::Uuid;
 
 #[component]
@@ -27,12 +29,10 @@ pub fn RayTraceEditor(
     available_sources: Vec<SourcePortDto>,
 ) -> Element {
     debug!("🔄 Render: RayTraceEditor");
-
-    // Stable callback for updating minimum ray energy via reactive signal handle
-    let on_change_min_energy = use_callback(move |val: f64| {
-        if val >= 0.0 {
+    let on_change_min_energy = use_callback(move |val: Energy| {
+        if val.value >= 0.0 {
             let mut local_config = ray_trace_config.peek().clone();
-            if local_config.set_min_energy_per_ray(joule!(val)).is_ok() {
+            if local_config.set_min_energy_per_ray(val).is_ok() {
                 on_change.call(NodeChangeEvent {
                     node_id,
                     action: NodeChangeAction::AnalyzerType(AnalyzerType::RayTrace(local_config)),
@@ -45,7 +45,6 @@ pub fn RayTraceEditor(
         }
     });
 
-    // Stable callback for updating missed-surface strategy via reactive signal handle
     let on_change_missed_strategy = use_callback(move |e: Event<FormData>| {
         let val = e.value();
         if let Some(surface_strategy) = MissedSurfaceStrategy::default_from_name(val.as_str()) {
@@ -58,7 +57,6 @@ pub fn RayTraceEditor(
         }
     });
 
-    // Callback for updating the ambient medium material
     let on_change_ambient_material = use_callback(move |updated_material: Material| {
         let mut local_config = ray_trace_config.peek().clone();
         local_config.set_ambient_material(updated_material);
@@ -69,25 +67,22 @@ pub fn RayTraceEditor(
     });
 
     let current_config = ray_trace_config.read();
-
     rsx! {
         StaticSection { header: "Ray Tracing",
-            NodeConfigUnitInput {
+            LabeledQuantityInput::<Energy> {
                 id: "rayTraceMinEnergy".to_string(),
                 label: "Minimum ray energy".to_string(),
-                value: current_config.min_energy_per_ray().value,
-                unit_config: UnitHandling::new("J", true),
+                value: current_config.min_energy_per_ray(),
+                default_unit: "mJ",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
                 onchange: on_change_min_energy,
             }
-
             LabeledSelect {
                 id: "rayTraceMissedSurf".to_string(),
                 label: "Missed-Surface Strategy".to_string(),
                 options: select_options_from_enum_iterator(current_config.missed_surface_strategy(), None),
                 onchange: on_change_missed_strategy,
             }
-
-            // Material selector for the ambient medium
             MaterialSelector {
                 label: "Ambient Material".to_string(),
                 material: current_config.ambient_material().clone(),
@@ -95,7 +90,6 @@ pub fn RayTraceEditor(
                 on_change: on_change_ambient_material,
             }
         }
-
         StaticSection { header: "Sources Definitions",
             if available_sources.is_empty() {
                 div { class: "text-muted small italic", "No Source Ports found." }

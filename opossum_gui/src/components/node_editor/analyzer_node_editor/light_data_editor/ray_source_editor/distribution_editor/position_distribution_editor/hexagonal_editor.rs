@@ -1,6 +1,8 @@
 use crate::components::{
     logger::LogResultExt,
-    node_editor::inputs::{InputData, InputParam, IntoInputData, IntoInputDataStrings},
+    node_editor::inputs::{
+        InputData, InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+    },
 };
 use dioxus::prelude::*;
 use opossum_core::distributions::position::{HexagonalTiling, PosDistType};
@@ -17,7 +19,7 @@ impl From<HexagonalTilingParam> for InputParam {
     fn from(value: HexagonalTilingParam) -> Self {
         match value {
             HexagonalTilingParam::NrOfHex => Self::U8("#Hexagons".into()),
-            HexagonalTilingParam::Radius => Self::SIUnit("Radius".into(), "m".into()),
+            HexagonalTilingParam::Radius => Self::SIUnit("Radius".into(), SiQuantityKind::length()),
         }
     }
 }
@@ -41,8 +43,7 @@ impl IntoInputDataStrings<HexagonalTiling> for HexagonalTilingParam {
 
 impl IntoInputData<f64, HexagonalTiling, PosDistType> for HexagonalTilingParam {
     fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
+        e.value().parse::<f64>().ok()
     }
 
     fn setter_from_obj(&self) -> impl FnMut(&mut HexagonalTiling, f64) {

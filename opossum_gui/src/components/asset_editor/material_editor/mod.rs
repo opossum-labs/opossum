@@ -52,40 +52,6 @@ pub struct MaterialChangeEvent {
     pub action: MaterialChangeAction,
 }
 
-/// Helper component to handle `Option<f64>` inputs. Translates empty strings to `None`.
-#[component]
-pub fn OptionalPropertyInput(
-    id: String,
-    label: String,
-    value: Option<f64>,
-    on_change: EventHandler<Option<f64>>,
-    #[props(default = false)] readonly: bool,
-) -> Element {
-    let val_str = value.map_or_default(|v| v.to_string());
-    let on_save = move |s: String| {
-        let trimmed = s.trim();
-        if trimmed.is_empty() {
-            on_change.call(None);
-        } else if let Ok(parsed) = trimmed.parse::<f64>() {
-            on_change.call(Some(parsed));
-        }
-    };
-    rsx! {
-        crate::components::node_editor::inputs::input_components::FlushableTextInput {
-            id,
-            label,
-            value: val_str,
-            on_save,
-            readonly,
-            container_class: "form-floating border-start".to_string(),
-            input_class: "form-control bg-dark text-light form-control-sm noselect".to_string(),
-            label_class: "form-label text-secondary".to_string(),
-            r#type: "number",
-            step: "any",
-        }
-    }
-}
-
 #[component]
 pub fn MaterialEditor(
     open: Signal<bool>,

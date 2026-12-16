@@ -1,6 +1,6 @@
 use crate::components::{
     logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind},
 };
 use dioxus::prelude::*;
 use opossum_core::{
@@ -23,8 +23,8 @@ impl From<GridParam> for InputParam {
         match value {
             GridParam::NrOfPointsX => Self::Usize("#Points X".into()),
             GridParam::NrOfPointsY => Self::Usize("#Points Y".into()),
-            GridParam::LengthX => Self::SIUnit("Length X".into(), "m".into()),
-            GridParam::LengthY => Self::SIUnit("Length Y".into(), "m".into()),
+            GridParam::LengthX => Self::SIUnit("Length X".into(), SiQuantityKind::length()),
+            GridParam::LengthY => Self::SIUnit("Length Y".into(), SiQuantityKind::length()),
         }
     }
 }
@@ -52,8 +52,7 @@ impl IntoInputDataStrings<Grid> for GridParam {
 
 impl IntoInputData<f64, Grid, PosDistType> for GridParam {
     fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
+        e.value().parse::<f64>().ok()
     }
 
     fn setter_from_obj(&self) -> impl FnMut(&mut Grid, f64) {

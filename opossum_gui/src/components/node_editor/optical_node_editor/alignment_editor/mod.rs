@@ -1,18 +1,14 @@
 mod grating_alignment;
 use crate::{
-    NODE_PLACEMENTS, OPOSSUM_UI_LOGS,
-    components::node_editor::{
-        accordion::{AccordionItem, ElementList, content_id_for_panel},
-        hooks::use_synced_signal,
-        inputs::input_components::{
-            LabeledSelect, NodeConfigUnitInput, RowedElements, UnitHandling,
-        },
-        node_config_editor::{NodeChangeAction, NodeChangeEvent},
-        optical_node_editor::alignment_editor::grating_alignment::GratingAlignmentInputs,
+    NODE_PLACEMENTS, OPOSSUM_UI_LOGS, components::node_editor::{
+        accordion::{AccordionItem, ElementList, content_id_for_panel}, hooks::use_synced_signal, inputs::input_components::{
+            LabeledQuantityInput, LabeledSelect, RowedElements,
+        }, node_config_editor::{NodeChangeAction, NodeChangeEvent}, optical_node_editor::alignment_editor::grating_alignment::GratingAlignmentInputs,
     },
 };
 use approx::relative_ne;
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::{
     core_optics::node_attr::NodePositioning,
     degree, meter,
@@ -398,20 +394,21 @@ pub fn TranslationInput(
     let value_memo = use_memo(move || {
         let translation = alignment.read().translation_of_axis(axis);
         if translation.value.abs() < f64::EPSILON {
-            0.
+            meter!(0.0)
         } else {
-            translation.value
+            translation
         }
     });
-    let on_change_callback = use_callback(move |new_trans: f64| {
-        on_new_translation.call((meter!(new_trans), axis));
+    let on_change_callback = use_callback(move |new_trans: Length| {
+        on_new_translation.call((new_trans, axis));
     });
     rsx! {
-        NodeConfigUnitInput {
+        LabeledQuantityInput::<Length> {
             id,
             label: format!("{} translation", axis),
             value: value_memo,
-            unit_config: UnitHandling::new("m", true),
+            default_unit: "mm",
+            display_mode: UnitDisplayMode::AutoSiPrefix,
             readonly,
             onchange: on_change_callback,
         }
@@ -464,21 +461,20 @@ pub fn RotationInput(
     let value_memo = use_memo(move || {
         let angle = alignment.read().rotation_of_axis(axis);
         if angle.value.abs() < f64::EPSILON {
-            0.
+            degree!(0.0)
         } else {
-            angle.get::<degree>()
+            angle
         }
     });
-    let on_change_callback = use_callback(move |new_rot: f64| {
-        on_new_rotation.call((degree!(new_rot), axis));
+    let on_change_callback = use_callback(move |new_rot: Angle| {
+        on_new_rotation.call((new_rot, axis));
     });
-
     rsx! {
-        NodeConfigUnitInput {
+        LabeledQuantityInput::<Angle> {
             id,
             label: format!("{} rotation", axis),
             value: value_memo,
-            unit_config: UnitHandling::new("°", true),
+            default_unit: "°",
             readonly,
             onchange: on_change_callback,
         }

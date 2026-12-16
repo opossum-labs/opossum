@@ -3,7 +3,7 @@ use std::vec;
 use crate::{
     OPOSSUM_UI_LOGS,
     components::node_editor::{
-        inputs::input_components::{LabeledSelect, NodeConfigUnitInput, UnitHandling},
+        inputs::input_components::{LabeledQuantityInput, LabeledSelect},
         optical_node_editor::alignment_editor::{
             RotationAlignmentInputs, TranslationAlignmentInputs, on_new_rotation,
             on_new_translation,
@@ -13,13 +13,12 @@ use crate::{
 use approx::relative_ne;
 use dioxus::prelude::*;
 use opossum_core::{
-    degree, meter, nanometer, num_per_mm,
+    nanometer, num_per_mm,
     prelude::{Isometry, Properties, Proptype},
     radian,
     utils::{geom_transformation::RotationAxis, to_f64},
 };
 use uom::si::{
-    angle::degree,
     f64::{Angle, Length, LinearNumberDensity},
     length::meter,
     linear_number_density::per_meter,
@@ -142,17 +141,19 @@ pub fn LittrowConfigEditor(
                 incident_angle_sig.set(new_state);
             },
         }
-        NodeConfigUnitInput {
-            id: "alignmentWavelengthGrating",
-            label: "Reference wavelength",
-            value: reference_wavelength_sig.read().value,
-            unit_config: UnitHandling::new("m", true),
+        LabeledQuantityInput::<Length> {
+            id: "alignmentWavelengthGrating".to_string(),
+            label: "Reference wavelength".to_string(),
+            value: reference_wavelength_sig,
+            default_unit: "nm",
             readonly,
-            onchange: move |new_length: f64| {
+            onchange: move |new_length: Length| {
                 if relative_ne!(
-                    reference_wavelength_sig.read().value, new_length, epsilon = 0.0
+                    reference_wavelength_sig.read().value,
+                    new_length.value,
+                    epsilon = 0.0
                 ) {
-                    reference_wavelength_sig.set(meter!(new_length));
+                    reference_wavelength_sig.set(new_length);
                 }
             },
         }
@@ -204,27 +205,25 @@ fn AngleToLittrowComponent(
             *reference_wavelength_sig.read(),
             *incident_angle_sig.read(),
         )
-        .get::<degree>()
     });
     rsx! {
-        NodeConfigUnitInput {
-            id: "angleToLittrowGrating",
-            label: "Angle",
+        LabeledQuantityInput::<Angle> {
+            id: "angleToLittrowGrating".to_string(),
+            label: "Angle".to_string(),
             value: angle_from_littrow,
-            unit_config: UnitHandling::new("°", true),
+            default_unit: "°",
             readonly,
-            onchange: move |angle: f64| {
+            onchange: move |angle: Angle| {
                 let m_g_lambda = reference_wavelength_sig.read().get::<meter>()
                     * line_density_memo.read().get::<per_meter>()
                     * to_f64(*diffraction_order_memo.read());
                 let littrow_angle = (m_g_lambda / 2.).asin();
-                let mut new_angle = radian!(littrow_angle) + degree!(angle);
+                let mut new_angle = radian!(littrow_angle) + angle;
                 if !*incident_angle_sig.read() {
-                    new_angle = radian!((- new_angle.sin().value + m_g_lambda).asin());
+                    new_angle = radian!((-new_angle.sin().value + m_g_lambda).asin());
                 }
                 let mut iso = *alignment_memo.read();
-                let update_res = iso.set_rotation_of_axis(RotationAxis::Yaw, new_angle);
-                match update_res {
+                match iso.set_rotation_of_axis(RotationAxis::Yaw, new_angle) {
                     Ok(()) => {
                         on_alignment_change.call(iso);
                     }

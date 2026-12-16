@@ -3,12 +3,9 @@ use opossum_core::prelude::{EdgeFilter, EdgeFilterType, SpectralFilterBuilder, m
 use strum::{EnumIter, IntoEnumIterator};
 
 use crate::{
-    OPOSSUM_UI_LOGS,
-    components::node_editor::{
-        hooks::use_synced_signal,
-        inputs::{
-            InputData, InputParam, IntoInputData, IntoInputDataStrings,
-            input_components::RowedInputs, select_options_from_enum_iterator,
+    OPOSSUM_UI_LOGS, components::node_editor::{
+        hooks::use_synced_signal, inputs::{
+            InputData, InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind, input_components::RowedInputs, select_options_from_enum_iterator,
         },
     },
 };
@@ -76,11 +73,21 @@ impl From<EdgeFilterParam> for InputParam {
             ),
             EdgeFilterParam::TransmissionStart => Self::F64("Min. transmission".to_string()),
             EdgeFilterParam::TransmissionEnd => Self::F64("Max. transmission".to_string()),
-            EdgeFilterParam::EdgeWavelength => Self::SIUnit("Edge λ".to_string(), "m".into()),
-            EdgeFilterParam::SmoothStepWidth => Self::SIUnit("Smoothing".to_string(), "m".into()),
-            EdgeFilterParam::RangeStart => Self::SIUnit("Start λ".to_string(), "m".into()),
-            EdgeFilterParam::RangeEnd => Self::SIUnit("End λ".to_string(), "m".into()),
-            EdgeFilterParam::Resolution => Self::SIUnit("Resolution".to_string(), "m".into()),
+            EdgeFilterParam::EdgeWavelength => {
+                Self::SIUnit("Edge λ".to_string(), SiQuantityKind::wavelength())
+            }
+            EdgeFilterParam::SmoothStepWidth => {
+                Self::SIUnit("Smoothing".to_string(), SiQuantityKind::wavelength())
+            }
+            EdgeFilterParam::RangeStart => {
+                Self::SIUnit("Start λ".to_string(), SiQuantityKind::wavelength())
+            }
+            EdgeFilterParam::RangeEnd => {
+                Self::SIUnit("End λ".to_string(), SiQuantityKind::wavelength())
+            }
+            EdgeFilterParam::Resolution => {
+                Self::SIUnit("Resolution".to_string(), SiQuantityKind::wavelength())
+            }
         }
     }
 }

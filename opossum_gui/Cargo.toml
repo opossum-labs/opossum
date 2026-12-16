@@ -21,6 +21,7 @@ path = "src/main.rs"
 opossum_core = { workspace = true }
 opm_macros_lib = { workspace = true }
 opossum_registry = { workspace = true }
+dioxus_uom_input = { workspace = true }
 
 # Common workspace dependencies
 approx.workspace = true

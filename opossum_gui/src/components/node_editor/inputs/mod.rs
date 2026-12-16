@@ -1,6 +1,7 @@
 pub mod input_components;
 use approx::relative_eq;
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::{
     error::{OpmResult, OpossumError},
     utils::geom_transformation::{RotationAxis, TranslationAxis},
@@ -14,6 +15,39 @@ use crate::components::node_editor::inputs::input_components::UnitHandling;
 const EXP_NOTATION_MIN: i32 = -30;
 const EXP_NOTATION_MAX: i32 = 30;
 
+/// Identifies the physical quantity type and default display behavior for [`InputParam::SIUnit`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SiQuantityKind {
+    Length {
+        default_unit: &'static str,
+        display_mode: UnitDisplayMode,
+    },
+    Angle,
+    Energy,
+    Pressure,
+    Temperature,
+    LinearDensity,
+}
+
+impl SiQuantityKind {
+    /// Spatial length defaulting to `"mm"` with automatic engineering SI prefixes.
+    #[must_use]
+    pub const fn length() -> Self {
+        Self::Length {
+            default_unit: "mm",
+            display_mode: UnitDisplayMode::AutoSiPrefix,
+        }
+    }
+
+    /// Optical wavelength defaulting to `"nm"` while preserving user-chosen units.
+    #[must_use]
+    pub const fn wavelength() -> Self {
+        Self::Length {
+            default_unit: "nm",
+            display_mode: UnitDisplayMode::KeepUnit,
+        }
+    }
+}
 pub trait IntoInputData<T, D, B: 'static>: Into<InputParam>
 where
     D: Into<B> + Clone + 'static,
@@ -93,7 +127,7 @@ pub enum InputParam {
     F64(String),
     Selection(String, Vec<(bool, String)>),
     Bool(String),
-    SIUnit(String, String), // (Label, BaseUnit)
+    SIUnit(String, SiQuantityKind),
     FilePath(String, String),
 }
 
@@ -131,9 +165,9 @@ impl InputParam {
 impl From<TranslationAxis> for InputParam {
     fn from(axis: TranslationAxis) -> Self {
         match axis {
-            TranslationAxis::X => Self::SIUnit("X translation".into(), "m".into()),
-            TranslationAxis::Y => Self::SIUnit("Y translation".into(), "m".into()),
-            TranslationAxis::Z => Self::SIUnit("Z translation".into(), "m".into()),
+            TranslationAxis::X => Self::SIUnit("X translation".into(), SiQuantityKind::length()),
+            TranslationAxis::Y => Self::SIUnit("Y translation".into(), SiQuantityKind::length()),
+            TranslationAxis::Z => Self::SIUnit("Z translation".into(), SiQuantityKind::length()),
         }
     }
 }
@@ -141,9 +175,9 @@ impl From<TranslationAxis> for InputParam {
 impl From<RotationAxis> for InputParam {
     fn from(axis: RotationAxis) -> Self {
         match axis {
-            RotationAxis::Roll => Self::SIUnit("Roll".into(), "°".into()),
-            RotationAxis::Pitch => Self::SIUnit("Pitch".into(), "°".into()),
-            RotationAxis::Yaw => Self::SIUnit("Yaw".into(), "°".into()),
+            RotationAxis::Roll => Self::SIUnit("Roll".into(), SiQuantityKind::Angle),
+            RotationAxis::Pitch => Self::SIUnit("Pitch".into(), SiQuantityKind::Angle),
+            RotationAxis::Yaw => Self::SIUnit("Yaw".into(), SiQuantityKind::Angle),
         }
     }
 }

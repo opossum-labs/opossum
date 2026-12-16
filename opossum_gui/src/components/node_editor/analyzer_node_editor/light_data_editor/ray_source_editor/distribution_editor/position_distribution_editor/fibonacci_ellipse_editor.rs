@@ -1,6 +1,6 @@
 use crate::components::{
     logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind},
 };
 use dioxus::prelude::*;
 use opossum_core::{
@@ -20,8 +20,12 @@ pub enum FibonacciEllipseParam {
 impl From<FibonacciEllipseParam> for InputParam {
     fn from(value: FibonacciEllipseParam) -> Self {
         match value {
-            FibonacciEllipseParam::MajorAxis => Self::SIUnit("Major axis".into(), "m".into()),
-            FibonacciEllipseParam::MinorAxis => Self::SIUnit("Minor axis".into(), "m".into()),
+            FibonacciEllipseParam::MajorAxis => {
+                Self::SIUnit("Major axis".into(), SiQuantityKind::length())
+            }
+            FibonacciEllipseParam::MinorAxis => {
+                Self::SIUnit("Minor axis".into(), SiQuantityKind::length())
+            }
             FibonacciEllipseParam::Points => Self::Usize("#Points".into()),
         }
     }
@@ -36,6 +40,7 @@ impl IntoInputDataStrings<FibonacciEllipse> for FibonacciEllipseParam {
         };
         format!("fibonacciEllipse{id_str}Input")
     }
+
     fn create_value_string(&self, obj: &FibonacciEllipse) -> String {
         match self {
             Self::MajorAxis => format!("{}", obj.radius_x().value),
@@ -47,8 +52,7 @@ impl IntoInputDataStrings<FibonacciEllipse> for FibonacciEllipseParam {
 
 impl IntoInputData<f64, FibonacciEllipse, PosDistType> for FibonacciEllipseParam {
     fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
+        e.value().parse::<f64>().ok()
     }
 
     fn setter_from_obj(&self) -> impl FnMut(&mut FibonacciEllipse, f64) {

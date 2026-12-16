@@ -3,12 +3,9 @@ use opossum_core::prelude::{BandFilter, BandFilterType, SpectralFilterBuilder, m
 use strum::{EnumIter, IntoEnumIterator};
 
 use crate::{
-    OPOSSUM_UI_LOGS,
-    components::node_editor::{
-        hooks::use_synced_signal,
-        inputs::{
-            InputData, InputParam, IntoInputData, IntoInputDataStrings,
-            input_components::RowedInputs, select_options_from_enum_iterator,
+    OPOSSUM_UI_LOGS, components::node_editor::{
+        hooks::use_synced_signal, inputs::{
+            InputData, InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind, input_components::RowedInputs, select_options_from_enum_iterator,
         },
     },
 };
@@ -75,14 +72,26 @@ impl From<BandFilterParam> for InputParam {
                 "Band filter type".to_string(),
                 select_options_from_enum_iterator(&bft, None),
             ),
-            BandFilterParam::CenterWavelength => Self::SIUnit("Center λ".to_string(), "m".into()),
-            BandFilterParam::Width => Self::SIUnit("FWHM".to_string(), "m".into()),
+            BandFilterParam::CenterWavelength => {
+                Self::SIUnit("Center λ".to_string(), SiQuantityKind::wavelength())
+            }
+            BandFilterParam::Width => {
+                Self::SIUnit("FWHM".to_string(), SiQuantityKind::wavelength())
+            }
+            BandFilterParam::SmoothStepWidth => {
+                Self::SIUnit("Smoothing".to_string(), SiQuantityKind::wavelength())
+            }
+            BandFilterParam::RangeStart => {
+                Self::SIUnit("Start λ".to_string(), SiQuantityKind::wavelength())
+            }
+            BandFilterParam::RangeEnd => {
+                Self::SIUnit("End λ".to_string(), SiQuantityKind::wavelength())
+            }
+            BandFilterParam::Resolution => {
+                Self::SIUnit("Resolution".to_string(), SiQuantityKind::wavelength())
+            }
             BandFilterParam::TransmissionStart => Self::F64("Min. transmission".to_string()),
             BandFilterParam::TransmissionEnd => Self::F64("Max. transmission".to_string()),
-            BandFilterParam::SmoothStepWidth => Self::SIUnit("Smoothing".to_string(), "m".into()),
-            BandFilterParam::RangeStart => Self::SIUnit("Start λ".to_string(), "m".into()),
-            BandFilterParam::RangeEnd => Self::SIUnit("End λ".to_string(), "m".into()),
-            BandFilterParam::Resolution => Self::SIUnit("Resolution".to_string(), "m".into()),
         }
     }
 }

@@ -1,15 +1,14 @@
-use crate::components::{
-    node_editor::inputs::input_components::{UnitHandling, UnitInput},
-    scenery_editor::{
-        GraphState, GraphsWorkspaceAction,
-        constants::{EDGE_DISTANCE_FIELD_HEIGHT, EDGE_DISTANCE_FIELD_WIDTH},
-        edges::{edge_element::EdgeElement, edge_path},
-        graph_workspace::{GraphStateStoreExt, GraphStoreStoreExt},
-    },
+use crate::components::scenery_editor::{
+    GraphState, GraphsWorkspaceAction,
+    constants::{EDGE_DISTANCE_FIELD_HEIGHT, EDGE_DISTANCE_FIELD_WIDTH},
+    edges::{edge_element::EdgeElement, edge_path},
+    graph_workspace::{GraphStateStoreExt, GraphStoreStoreExt},
 };
 use core::f64;
 use dioxus::{html::geometry::euclid::default::Point2D, prelude::*};
+use dioxus_uom_input::{QuantityInput, UnitDisplayMode};
 use opossum_core::{prelude::*, types::api_types::ConnectInfo};
+use uom::si::{f64::Length, length::meter};
 
 /// Draw one connection with the field for its distance.
 ///
@@ -17,12 +16,12 @@ use opossum_core::{prelude::*, types::api_types::ConnectInfo};
 /// `EdgesComponent`); elsewhere it is hidden and read-only.
 #[component]
 pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_offered: bool) -> Element {
+    let edge_store = edge;
     let edge = edge();
     let graph_state = use_context::<ReadStore<GraphState>>();
     let graph_store = graph_state.graph_store();
     let workspace_processor = use_coroutine_handle::<GraphsWorkspaceAction>();
     let graph_id = graph_state.graph_info().read().id;
-
     let start_position = use_memo({
         let edge = edge.clone();
         move || {
@@ -35,7 +34,6 @@ pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_offered: bool) -> El
                 })
         }
     });
-
     let end_position = use_memo({
         let edge = edge.clone();
         move || {
@@ -48,21 +46,29 @@ pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_offered: bool) -> El
                 })
         }
     });
-
     let new_path = edge_path(start_position(), end_position());
     let distance_field_position = Point2D::new(
         f64::midpoint(start_position().x, end_position().x) - EDGE_DISTANCE_FIELD_WIDTH / 2.0,
         f64::midpoint(start_position().y, end_position().y) - EDGE_DISTANCE_FIELD_HEIGHT / 2.0,
     );
-
-    // Construct persistent, deterministic test IDs for path and input field separately
     let edge_test_id = format!("edge-{}", edge.edge_index());
     let edge_input_test_id = format!("edge-input-{}", edge.edge_index());
+    let edge_input_id = format!(
+        "distance-{}{}",
+        edge.src_uuid().as_simple(),
+        edge.target_uuid().as_simple(),
+    );
     let reset_trigger = use_signal(|| 0usize);
+    let reset_gen = *reset_trigger.read();
+    let distance_memo = use_memo(move || Length::new::<meter>(edge_store.read().distance()));
+    let input_class = if distance_offered {
+        "edge_distance_input".to_string()
+    } else {
+        "edge_distance_input ref-connection-input".to_string()
+    };
 
     rsx! {
         path {
-            // Test ID for targeting the SVG connection line specifically
             "data-testid": "{edge_test_id}",
             d: new_path,
             tabindex: 0,
@@ -90,7 +96,6 @@ pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_offered: bool) -> El
             width: EDGE_DISTANCE_FIELD_WIDTH,
             height: EDGE_DISTANCE_FIELD_HEIGHT,
             div {
-                // Test ID for targeting the distance input field box specifically
                 "data-testid": "{edge_input_test_id}",
                 hidden: !distance_offered,
                 pointer_events: "auto",
@@ -103,22 +108,22 @@ pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_offered: bool) -> El
                             graph_id,
                         });
                 },
-                UnitInput {
-                    id: format!(
-                        "distance-{}{}",
-                        edge.src_uuid().as_simple(),
-                        edge.target_uuid().as_simple(),
-                    ),
-                    label: "distance".to_string(),
-                    value: edge.distance(),
+                onkeydown: move |e: KeyboardEvent| {
+                    e.stop_propagation();
+                },
+                QuantityInput::<Length> {
+                    key: "{edge_input_id}-{reset_gen}",
+                    id: Some(edge_input_id),
+                    value: distance_memo,
+                    default_unit: "mm",
+                    display_mode: UnitDisplayMode::AutoSiPrefix,
                     readonly: !distance_offered,
-                    unit_config: UnitHandling::new("m", true),
-                    reset_trigger: ReadSignal::from(reset_trigger),
+                    class: Some(input_class),
                     onchange: {
                         let connect_info: ConnectInfo = edge.info().clone();
-                        move |new_distance: f64| {
+                        move |new_length: Length| {
                             let mut updated_info = connect_info.clone();
-                            updated_info.set_distance(new_distance);
+                            updated_info.set_distance(new_length.get::<meter>());
                             workspace_processor
                                 .send(GraphsWorkspaceAction::UpdateEdge {
                                     connection: updated_info,
@@ -127,8 +132,6 @@ pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_offered: bool) -> El
                                 });
                         }
                     },
-                    flushable_input: false,
-                    input_class: "edge_distance_input".to_string(),
                 }
             }
         }

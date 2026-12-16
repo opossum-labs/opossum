@@ -1,4 +1,4 @@
-use crate::components::node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings};
+use crate::components::node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind};
 use dioxus::prelude::*;
 use opossum_core::meter;
 use opossum_core::{prelude::RefrIndexSellmeier1, refractive_index::RefractiveIndexType};
@@ -19,8 +19,12 @@ pub enum Sellmeier1Param {
 impl From<Sellmeier1Param> for InputParam {
     fn from(value: Sellmeier1Param) -> Self {
         match value {
-            Sellmeier1Param::WaveLengthStart => Self::SIUnit("Start λ".into(), "m".into()),
-            Sellmeier1Param::WavelengthEnd => Self::SIUnit("End λ".into(), "m".into()),
+            Sellmeier1Param::WaveLengthStart => {
+                Self::SIUnit("Start λ".into(), SiQuantityKind::wavelength())
+            }
+            Sellmeier1Param::WavelengthEnd => {
+                Self::SIUnit("End λ".into(), SiQuantityKind::wavelength())
+            }
             Sellmeier1Param::K1 => Self::F64("K1".into()),
             Sellmeier1Param::K2 => Self::F64("K2".into()),
             Sellmeier1Param::K3 => Self::F64("K3".into()),
