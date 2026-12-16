@@ -1,8 +1,10 @@
 use std::path::Path;
 
 use crate::components::{
-    logger::LogResultExt, node_editor::inputs::{
-        InputData, InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind, input_components::RowedInputs,
+    logger::LogResultExt,
+    node_editor::inputs::{
+        InputData, InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+        input_components::RowedInputs,
     },
 };
 use dioxus::prelude::*;

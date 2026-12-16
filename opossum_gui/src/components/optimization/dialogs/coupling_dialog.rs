@@ -1,6 +1,8 @@
 use super::super::state::OptimizationModel;
 use crate::components::{
-    node_editor::inputs::input_components::{OptionalNumericInput, QuantitySpec}, optimization::state::UiVariableRow, primitives::{
+    node_editor::inputs::input_components::{OptionalNumericInput, QuantitySpec},
+    optimization::state::UiVariableRow,
+    primitives::{
         alert_dialog::{
             AlertDialog, AlertDialogActions, AlertDialogCancel, AlertDialogDescription,
             AlertDialogTitle,

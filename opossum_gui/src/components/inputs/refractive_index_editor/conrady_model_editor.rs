@@ -1,4 +1,6 @@
-use crate::components::node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind};
+use crate::components::node_editor::inputs::{
+    InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+};
 use dioxus::prelude::*;
 use opossum_core::meter;
 use opossum_core::refractive_index::{RefrIndexConrady, RefractiveIndexType};

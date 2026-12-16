@@ -43,11 +43,8 @@ pub fn format_parameter_value(
                 } else {
                     base_expr
                 };
-                let formatted = format_quantity_value(
-                    value,
-                    &effective_unit,
-                    Some(VARIABLE_DISPLAY_DECIMALS),
-                );
+                let formatted =
+                    format_quantity_value(value, &effective_unit, Some(VARIABLE_DISPLAY_DECIMALS));
                 (formatted, None)
             },
         ),

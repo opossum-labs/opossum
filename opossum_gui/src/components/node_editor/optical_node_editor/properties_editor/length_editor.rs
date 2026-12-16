@@ -1,7 +1,6 @@
 use crate::{
     components::node_editor::{
-        hooks::use_synced_signal,
-        inputs::input_components::LabeledQuantityInput,
+        hooks::use_synced_signal, inputs::input_components::LabeledQuantityInput,
         node_config_editor::NodeChangeEvent,
         optical_node_editor::properties_editor::on_save_proptype_handler,
     },

@@ -99,7 +99,11 @@ pub fn step_quantity_digit<Q: UnitQuantity>(
         }
     };
 
-    let new_si_raw = new_display_value * parsed.unit.to_si_factor + parsed.unit.si_offset;
+    let new_si_raw = f64::mul_add(
+        new_display_value,
+        parsed.unit.to_si_factor,
+        parsed.unit.si_offset,
+    );
     if !new_si_raw.is_finite() {
         return None;
     }

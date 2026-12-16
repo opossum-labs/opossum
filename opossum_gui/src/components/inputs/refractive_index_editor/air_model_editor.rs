@@ -21,7 +21,9 @@ pub enum AirParam {
 impl From<AirParam> for InputParam {
     fn from(value: AirParam) -> Self {
         match value {
-            AirParam::Temperature => Self::SIUnit("Temperature".into(), SiQuantityKind::Temperature),
+            AirParam::Temperature => {
+                Self::SIUnit("Temperature".into(), SiQuantityKind::Temperature)
+            }
             AirParam::Pressure => Self::SIUnit("Pressure".into(), SiQuantityKind::Pressure),
             AirParam::Humidity => Self::F64("rel. Humidity in %".into()),
         }

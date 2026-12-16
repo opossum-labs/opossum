@@ -758,9 +758,7 @@ impl OptimizationModel {
                             default_unit: "J/cm²",
                             display_mode: UnitDisplayMode::KeepUnit,
                         },
-                        Some(MetricDimension::Dimensionless) | None => {
-                            QuantitySpec::Dimensionless
-                        }
+                        Some(MetricDimension::Dimensionless) | None => QuantitySpec::Dimensionless,
                     }
                 }
                 MetricSource::Parameter(param_addr) => self

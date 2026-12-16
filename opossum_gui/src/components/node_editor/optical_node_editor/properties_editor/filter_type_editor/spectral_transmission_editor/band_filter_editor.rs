@@ -3,9 +3,12 @@ use opossum_core::prelude::{BandFilter, BandFilterType, SpectralFilterBuilder, m
 use strum::{EnumIter, IntoEnumIterator};
 
 use crate::{
-    OPOSSUM_UI_LOGS, components::node_editor::{
-        hooks::use_synced_signal, inputs::{
-            InputData, InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind, input_components::RowedInputs, select_options_from_enum_iterator,
+    OPOSSUM_UI_LOGS,
+    components::node_editor::{
+        hooks::use_synced_signal,
+        inputs::{
+            InputData, InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+            input_components::RowedInputs, select_options_from_enum_iterator,
         },
     },
 };

@@ -253,8 +253,14 @@ pub fn OptionalQuantityInput<Q: UnitQuantity>(props: OptionalQuantityInputProps<
         .read()
         .as_ref()
         .map(|q| normalize_zero(q.to_si_value()));
-    let (initial_unit, initial_text) =
-        format_optional_si(initial_si_opt, &default_expr, &default_expr, display_mode, decimals, number_format);
+    let (initial_unit, initial_text) = format_optional_si(
+        initial_si_opt,
+        &default_expr,
+        &default_expr,
+        display_mode,
+        decimals,
+        number_format,
+    );
 
     let mut active_unit = use_signal(move || initial_unit);
     let mut text = use_signal(move || initial_text);
@@ -423,15 +429,15 @@ fn format_optional_si(
     decimals: Option<usize>,
     number_format: NumberFormat,
 ) -> (UnitExpr, String) {
-    match si_opt {
-        Some(si) => {
+    si_opt.map_or_else(
+        || (default_unit.clone(), String::new()),
+        |si| {
             let next_unit = compute_display_unit(current_unit, default_unit, display_mode, si);
             let formatted =
                 format_quantity_value_with_format(si, &next_unit, decimals, number_format);
             (next_unit, formatted)
-        }
-        None => (default_unit.clone(), String::new()),
-    }
+        },
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -450,34 +456,31 @@ fn commit_quantity_input<Q: UnitQuantity>(
     clear_dirty_on_err: bool,
 ) {
     let raw = text.read().clone();
-    match parse_quantity::<Q>(&raw, default_expr) {
-        Ok(parsed) => {
-            is_invalid.set(false);
-            let normalized_si = normalize_zero(parsed.si_value);
-            let previous_si = *last_synced_si.peek();
-            let next_unit = match display_mode {
-                UnitDisplayMode::KeepUnit => parsed.unit,
-                UnitDisplayMode::DefaultUnit => default_expr.clone(),
-                UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&parsed.unit, normalized_si),
-            };
-            text.set(format_quantity_value_with_format(
-                normalized_si,
-                &next_unit,
-                decimals,
-                number_format,
-            ));
-            active_unit.set(next_unit);
-            last_synced_si.set(normalized_si);
-            set_dirty_state(is_dirty, false, on_dirty_change);
-            if normalized_si.to_bits() != previous_si.to_bits() {
-                onchange.call(parsed.quantity);
-            }
+    if let Ok(parsed) = parse_quantity::<Q>(&raw, default_expr) {
+        is_invalid.set(false);
+        let normalized_si = normalize_zero(parsed.si_value);
+        let previous_si = *last_synced_si.peek();
+        let next_unit = match display_mode {
+            UnitDisplayMode::KeepUnit => parsed.unit,
+            UnitDisplayMode::DefaultUnit => default_expr.clone(),
+            UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&parsed.unit, normalized_si),
+        };
+        text.set(format_quantity_value_with_format(
+            normalized_si,
+            &next_unit,
+            decimals,
+            number_format,
+        ));
+        active_unit.set(next_unit);
+        last_synced_si.set(normalized_si);
+        set_dirty_state(is_dirty, false, on_dirty_change);
+        if normalized_si.to_bits() != previous_si.to_bits() {
+            onchange.call(parsed.quantity);
         }
-        Err(_) => {
-            is_invalid.set(true);
-            if clear_dirty_on_err {
-                set_dirty_state(is_dirty, false, on_dirty_change);
-            }
+    } else {
+        is_invalid.set(true);
+        if clear_dirty_on_err {
+            set_dirty_state(is_dirty, false, on_dirty_change);
         }
     }
 }
@@ -511,34 +514,31 @@ fn commit_optional_input<Q: UnitQuantity>(
         return;
     }
 
-    match parse_quantity::<Q>(&raw, default_expr) {
-        Ok(parsed) => {
-            is_invalid.set(false);
-            let normalized_si = normalize_zero(parsed.si_value);
-            let previous_bits = (*last_synced_si.peek()).map(f64::to_bits);
-            let next_unit = match display_mode {
-                UnitDisplayMode::KeepUnit => parsed.unit,
-                UnitDisplayMode::DefaultUnit => default_expr.clone(),
-                UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&parsed.unit, normalized_si),
-            };
-            text.set(format_quantity_value_with_format(
-                normalized_si,
-                &next_unit,
-                decimals,
-                number_format,
-            ));
-            active_unit.set(next_unit);
-            last_synced_si.set(Some(normalized_si));
-            set_dirty_state(is_dirty, false, on_dirty_change);
-            if previous_bits != Some(normalized_si.to_bits()) {
-                onchange.call(Some(parsed.quantity));
-            }
+    if let Ok(parsed) = parse_quantity::<Q>(&raw, default_expr) {
+        is_invalid.set(false);
+        let normalized_si = normalize_zero(parsed.si_value);
+        let previous_bits = (*last_synced_si.peek()).map(f64::to_bits);
+        let next_unit = match display_mode {
+            UnitDisplayMode::KeepUnit => parsed.unit,
+            UnitDisplayMode::DefaultUnit => default_expr.clone(),
+            UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&parsed.unit, normalized_si),
+        };
+        text.set(format_quantity_value_with_format(
+            normalized_si,
+            &next_unit,
+            decimals,
+            number_format,
+        ));
+        active_unit.set(next_unit);
+        last_synced_si.set(Some(normalized_si));
+        set_dirty_state(is_dirty, false, on_dirty_change);
+        if previous_bits != Some(normalized_si.to_bits()) {
+            onchange.call(Some(parsed.quantity));
         }
-        Err(_) => {
-            is_invalid.set(true);
-            if clear_dirty_on_err {
-                set_dirty_state(is_dirty, false, on_dirty_change);
-            }
+    } else {
+        is_invalid.set(true);
+        if clear_dirty_on_err {
+            set_dirty_state(is_dirty, false, on_dirty_change);
         }
     }
 }

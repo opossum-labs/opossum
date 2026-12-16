@@ -141,7 +141,7 @@ pub fn parse_quantity<Q: UnitQuantity>(
             actual: unit_expr.dimension,
         });
     }
-    let si_value = raw_value * unit_expr.to_si_factor + unit_expr.si_offset;
+    let si_value = f64::mul_add(raw_value, unit_expr.to_si_factor, unit_expr.si_offset);
     if !si_value.is_finite() {
         return Err(ParseError::NonFiniteNumber);
     }
@@ -428,11 +428,7 @@ fn tokenize_unit(input: &str) -> Result<Vec<UnitToken>, ParseError> {
 }
 
 fn is_unit_ident_char(c: char) -> bool {
-    c.is_alphabetic()
-        || matches!(
-            c,
-            'µ' | 'μ' | '°' | '℃' | 'Ω' | 'Ω' | '%' | '‰' | '"' | '″'
-        )
+    c.is_alphabetic() || matches!(c, 'µ' | 'μ' | '°' | '℃' | 'Ω' | 'Ω' | '%' | '‰' | '"' | '″')
 }
 
 const fn is_unicode_superscript(c: char) -> bool {
@@ -720,7 +716,13 @@ const UNIT_DEFS: &[UnitDef] = &[
     linear_unit("deg", "deg", PI / 180.0, SiDimension::ANGLE, false),
     linear_unit("°", "°", PI / 180.0, SiDimension::ANGLE, false),
     linear_unit("arcmin", "arcmin", PI / 10_800.0, SiDimension::ANGLE, false),
-    linear_unit("arcsec", "arcsec", PI / 648_000.0, SiDimension::ANGLE, false),
+    linear_unit(
+        "arcsec",
+        "arcsec",
+        PI / 648_000.0,
+        SiDimension::ANGLE,
+        false,
+    ),
     linear_unit("sr", "sr", 1.0, SiDimension::SOLID_ANGLE, true),
     // Derived SI units
     linear_unit("Hz", "Hz", 1.0, SiDimension::FREQUENCY, true),
@@ -1010,8 +1012,7 @@ mod tests {
 
         // Celsius temperature offset: 20 °C == 293.15 K
         let celsius = UnitExpr::parse("°C").expect("valid °C");
-        let temp =
-            parse_quantity::<ThermodynamicTemperature>("20", &celsius).expect("parse 20 °C");
+        let temp = parse_quantity::<ThermodynamicTemperature>("20", &celsius).expect("parse 20 °C");
         assert_approx(temp.si_value, 293.15, 1e-12);
         assert!(UnitExpr::parse("1/°C").is_err());
     }

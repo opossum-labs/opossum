@@ -1,6 +1,7 @@
 use super::state::OptimizationModel;
 use crate::components::{
-    node_editor::inputs::input_components::{OptionalNumericInput, QuantitySpec}, primitives::{
+    node_editor::inputs::input_components::{OptionalNumericInput, QuantitySpec},
+    primitives::{
         button::{Button, ButtonSize, ButtonVariant},
         scroll_area::ScrollArea,
     },

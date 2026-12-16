@@ -5,7 +5,9 @@ use opossum_core::{
 use strum::EnumIter;
 use uom::si::linear_number_density::per_meter;
 
-use crate::components::node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind};
+use crate::components::node_editor::inputs::{
+    InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+};
 
 /// Parameter descriptors for the constant Lambert-Beer absorption model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]

@@ -40,10 +40,13 @@ pub fn ThermalPropertiesEditor(
     #[props(default = false)] readonly: bool,
 ) -> Element {
     debug!("🔄 Render: ThermalPropertiesEditor");
-    let cond_memo =
-        use_memo(move || thermal.read().as_ref().and_then(|t| t.thermal_conductivity));
-    let exp_memo =
-        use_memo(move || thermal.read().as_ref().and_then(|t| t.expansion_coefficient));
+    let cond_memo = use_memo(move || thermal.read().as_ref().and_then(|t| t.thermal_conductivity));
+    let exp_memo = use_memo(move || {
+        thermal
+            .read()
+            .as_ref()
+            .and_then(|t| t.expansion_coefficient)
+    });
 
     rsx! {
         Card {

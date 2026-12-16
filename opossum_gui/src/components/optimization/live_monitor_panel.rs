@@ -1,5 +1,5 @@
 use crate::components::node_editor::inputs::input_components::{
-   OptionalNumericInput, QuantitySpec,
+    OptionalNumericInput, QuantitySpec,
 };
 
 use super::state::OptimizationModel;

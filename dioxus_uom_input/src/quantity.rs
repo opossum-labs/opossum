@@ -48,9 +48,9 @@ use uom::si::f64::ReciprocalLength;
 pub use uom::si::f64::{
     Acceleration, AmountOfSubstance, Angle, Area, Capacitance, ElectricCharge, ElectricCurrent,
     ElectricPotential, ElectricalResistance, Energy, Force, Frequency, HeatFluxDensity, Inductance,
-    Length, LinearNumberDensity, LuminousIntensity, Mass, MassDensity, MagneticFlux,
-    MagneticFluxDensity, Power, Pressure, RadiantExposure, Ratio, SolidAngle,
-    TemperatureCoefficient, ThermalConductivity, ThermodynamicTemperature, Time, Velocity, Volume,
+    Length, LinearNumberDensity, LuminousIntensity, MagneticFlux, MagneticFluxDensity, Mass,
+    MassDensity, Power, Pressure, RadiantExposure, Ratio, SolidAngle, TemperatureCoefficient,
+    ThermalConductivity, ThermodynamicTemperature, Time, Velocity, Volume,
 };
 
 impl_unit_quantity!(Length, SiDimension::LENGTH, uom::si::length::meter);

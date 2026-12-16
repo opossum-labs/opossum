@@ -1,7 +1,10 @@
 use super::OutlineShapeInput;
 use crate::components::node_editor::{
-    accordion::AccordionItem, inputs::{
-        InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind, input_components::{LabeledSelect, RowedInputs}, select_options_from_enum_iterator,
+    accordion::AccordionItem,
+    inputs::{
+        InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+        input_components::{LabeledSelect, RowedInputs},
+        select_options_from_enum_iterator,
     },
 };
 use dioxus::prelude::*;

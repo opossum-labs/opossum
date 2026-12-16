@@ -1,9 +1,12 @@
 mod grating_alignment;
 use crate::{
-    NODE_PLACEMENTS, OPOSSUM_UI_LOGS, components::node_editor::{
-        accordion::{AccordionItem, ElementList, content_id_for_panel}, hooks::use_synced_signal, inputs::input_components::{
-            LabeledQuantityInput, LabeledSelect, RowedElements,
-        }, node_config_editor::{NodeChangeAction, NodeChangeEvent}, optical_node_editor::alignment_editor::grating_alignment::GratingAlignmentInputs,
+    NODE_PLACEMENTS, OPOSSUM_UI_LOGS,
+    components::node_editor::{
+        accordion::{AccordionItem, ElementList, content_id_for_panel},
+        hooks::use_synced_signal,
+        inputs::input_components::{LabeledQuantityInput, LabeledSelect, RowedElements},
+        node_config_editor::{NodeChangeAction, NodeChangeEvent},
+        optical_node_editor::alignment_editor::grating_alignment::GratingAlignmentInputs,
     },
 };
 use approx::relative_ne;

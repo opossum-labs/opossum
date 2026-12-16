@@ -1,6 +1,5 @@
 use crate::components::{
-    logger::LogResultExt,
-    node_editor::inputs::input_components::LabeledQuantityInput,
+    logger::LogResultExt, node_editor::inputs::input_components::LabeledQuantityInput,
 };
 use dioxus::prelude::*;
 use dioxus_uom_input::UnitDisplayMode;

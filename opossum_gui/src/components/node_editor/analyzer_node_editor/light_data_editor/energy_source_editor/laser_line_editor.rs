@@ -27,9 +27,7 @@ impl From<EnergyLaserLinesParam> for InputParam {
             EnergyLaserLinesParam::Wavelength => {
                 Self::SIUnit("Wavelength".into(), SiQuantityKind::wavelength())
             }
-            EnergyLaserLinesParam::Energy => {
-                Self::SIUnit("Energy".into(), SiQuantityKind::Energy)
-            }
+            EnergyLaserLinesParam::Energy => Self::SIUnit("Energy".into(), SiQuantityKind::Energy),
             EnergyLaserLinesParam::SpectralResolution => {
                 Self::SIUnit("Resolution".into(), SiQuantityKind::wavelength())
             }

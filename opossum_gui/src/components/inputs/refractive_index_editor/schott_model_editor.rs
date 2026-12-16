@@ -1,4 +1,6 @@
-use crate::components::node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind};
+use crate::components::node_editor::inputs::{
+    InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+};
 use opossum_core::{meter, prelude::RefrIndexSchott, refractive_index::RefractiveIndexType};
 use strum::EnumIter;
 

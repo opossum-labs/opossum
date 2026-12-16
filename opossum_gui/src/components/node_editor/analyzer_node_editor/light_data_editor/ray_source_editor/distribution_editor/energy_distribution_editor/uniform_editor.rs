@@ -1,5 +1,6 @@
 use crate::components::{
-    logger::LogResultExt, node_editor::inputs::{InputParam::self, IntoInputData, IntoInputDataStrings, SiQuantityKind},
+    logger::LogResultExt,
+    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind},
 };
 use dioxus::prelude::*;
 use opossum_core::distributions::energy::{EnergyDistType, EnergyDistribution, UniformDist};

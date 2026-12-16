@@ -1,11 +1,17 @@
 mod coating_editor;
 
 use crate::{
-    OPOSSUM_UI_LOGS, components::node_editor::{
-        accordion::AccordionItem, hooks::use_synced_signal, inputs::input_components::LabeledQuantityInput, node_config_editor::NodeChangeEvent, optical_node_editor::properties_editor::{
+    OPOSSUM_UI_LOGS,
+    components::node_editor::{
+        accordion::AccordionItem,
+        hooks::use_synced_signal,
+        inputs::input_components::LabeledQuantityInput,
+        node_config_editor::NodeChangeEvent,
+        optical_node_editor::properties_editor::{
             on_save_proptype_handler, surface_config_editor::coating_editor::CoatingEditor,
         },
-    }, utils::ToSentenceCase,
+    },
+    utils::ToSentenceCase,
 };
 use dioxus::prelude::*;
 use opossum_core::{

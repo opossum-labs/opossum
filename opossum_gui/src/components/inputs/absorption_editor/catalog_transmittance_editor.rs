@@ -13,7 +13,10 @@ use uom::si::{
 };
 
 use crate::{
-    OPOSSUM_UI_LOGS, components::node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind},
+    OPOSSUM_UI_LOGS,
+    components::node_editor::inputs::{
+        InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+    },
 };
 
 /// Parameter descriptors for the glass catalog internal transmittance model.
