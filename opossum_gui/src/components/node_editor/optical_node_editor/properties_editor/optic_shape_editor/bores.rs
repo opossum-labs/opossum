@@ -141,7 +141,11 @@ pub fn BoreEditor(bore: Bore, on_bore_change: EventHandler<Bore>, readonly: bool
             },
         }
         div { class: "accordion-content-wrapper-div border-start",
-            OutlineShapeInput { shape: bore.shape().clone(), on_shape_change, readonly }
+            OutlineShapeInput {
+                shape: bore.shape().clone(),
+                on_shape_change,
+                readonly,
+            }
             RowedInputs { inputs: BoreParam::to_input_data_vec(&bore, on_bore_change, readonly) }
         }
     };

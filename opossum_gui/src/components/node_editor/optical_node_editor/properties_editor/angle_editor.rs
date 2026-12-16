@@ -31,9 +31,8 @@ pub fn AngleEditor(
             readonly,
             onchange: move |new_angle: Angle| {
                 if relative_ne!(
-                    angle_sig.read().get::<degree>(),
-                    new_angle.get::<degree>(),
-                    epsilon = 0.0
+                    angle_sig.read().get::< degree > (), new_angle.get::< degree > (), epsilon =
+                    0.0
                 ) {
                     on_save.call(new_angle);
                 }

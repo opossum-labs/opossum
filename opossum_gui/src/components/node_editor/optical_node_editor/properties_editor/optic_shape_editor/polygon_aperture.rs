@@ -84,7 +84,9 @@ pub fn PolygonApertureInput(
                                 parse_quantity::<Length>(&x_pos_val, &default_mm),
                                 parse_quantity::<Length>(&y_pos_val, &default_mm),
                             ) {
-                                match pp.add_points(&[meter!(parsed_x.si_value, parsed_y.si_value)]) {
+                                match pp
+                                    .add_points(&[meter!(parsed_x.si_value, parsed_y.si_value)])
+                                {
                                     Ok(()) => {
                                         on_shape_change.call(OutlineShape::Polygon(pp.clone()));
                                     }
@@ -94,12 +96,14 @@ pub fn PolygonApertureInput(
                                             .add_log(&format!("Error adding polygon points: {err}"));
                                     }
                                 }
-                            } else {
+                            }
                                 OPOSSUM_UI_LOGS
                                     .write()
-                                    .add_log(&format!(
-                                        "Could not parse polygon point coordinates! X: {x_pos_opt:?}, Y: {y_pos_opt:?}"
-                                    ));
+                                    .add_log(
+                                        &format!(
+                                            "Could not parse polygon point coordinates! X: {x_pos_opt:?}, Y: {y_pos_opt:?}",
+                                        ),
+                                    );
                             }
                         }
                     }

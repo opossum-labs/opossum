@@ -104,9 +104,11 @@ pub fn LaserLineInput(
                             } else {
                                 OPOSSUM_UI_LOGS
                                     .write()
-                                    .add_log(&format!(
-                                        "Could not parse laser line inputs! Wavelength: {wvl_opt:?}. Relative Intensity: {rel_int_opt:?}"
-                                    ));
+                                    .add_log(
+                                        &format!(
+                                            "Could not parse laser line inputs! Wavelength: {wvl_opt:?}. Relative Intensity: {rel_int_opt:?}",
+                                        ),
+                                    );
                             }
                         }
                     }

@@ -249,10 +249,7 @@ pub fn OptionalNumericInput(
                         placeholder: placeholder_opt,
                     }
                 },
-                QuantitySpec::Length {
-                    default_unit,
-                    display_mode,
-                } => rsx! {
+                QuantitySpec::Length { default_unit, display_mode } => rsx! {
                     TypedOptionalField::<Length> {
                         value,
                         on_commit,
@@ -264,10 +261,7 @@ pub fn OptionalNumericInput(
                         placeholder: placeholder_opt,
                     }
                 },
-                QuantitySpec::Angle {
-                    default_unit,
-                    display_mode,
-                } => rsx! {
+                QuantitySpec::Angle { default_unit, display_mode } => rsx! {
                     TypedOptionalField::<Angle> {
                         value,
                         on_commit,
@@ -279,10 +273,7 @@ pub fn OptionalNumericInput(
                         placeholder: placeholder_opt,
                     }
                 },
-                QuantitySpec::Energy {
-                    default_unit,
-                    display_mode,
-                } => rsx! {
+                QuantitySpec::Energy { default_unit, display_mode } => rsx! {
                     TypedOptionalField::<Energy> {
                         value,
                         on_commit,
@@ -294,10 +285,7 @@ pub fn OptionalNumericInput(
                         placeholder: placeholder_opt,
                     }
                 },
-                QuantitySpec::Fluence {
-                    default_unit,
-                    display_mode,
-                } => rsx! {
+                QuantitySpec::Fluence { default_unit, display_mode } => rsx! {
                     TypedOptionalField::<RadiantExposure> {
                         value,
                         on_commit,
@@ -309,10 +297,7 @@ pub fn OptionalNumericInput(
                         placeholder: placeholder_opt,
                     }
                 },
-                QuantitySpec::LinearDensity {
-                    default_unit,
-                    display_mode,
-                } => rsx! {
+                QuantitySpec::LinearDensity { default_unit, display_mode } => rsx! {
                     TypedOptionalField::<LinearNumberDensity> {
                         value,
                         on_commit,
@@ -324,10 +309,7 @@ pub fn OptionalNumericInput(
                         placeholder: placeholder_opt,
                     }
                 },
-                QuantitySpec::Ratio {
-                    default_unit,
-                    display_mode,
-                } => rsx! {
+                QuantitySpec::Ratio { default_unit, display_mode } => rsx! {
                     TypedOptionalField::<Ratio> {
                         value,
                         on_commit,
@@ -735,10 +717,8 @@ pub fn InputParamLabeledInput(input_data: InputData) -> Element {
 pub fn RowedInputs(inputs: Vec<InputData>) -> Element {
     debug!("🔄 Render: RowedInputs");
     rsx! {
-        for (row_idx , chunk) in inputs.chunks(2).enumerate() {
-            div {
-                key: "input_row_{row_idx}",
-                class: "row gy-1 gx-2 mb-1",
+        for (row_idx, chunk) in inputs.chunks(2).enumerate() {
+            div { key: "input_row_{row_idx}", class: "row gy-1 gx-2 mb-1",
                 match chunk {
                     [first, second] => rsx! {
                         div { class: "col-sm-6", title: first.tooltip.clone().unwrap_or_default(),
@@ -873,7 +853,7 @@ pub fn LabeledSelect(
                 onchange: move |e: Event<FormData>| {
                     onchange.call(e);
                 },
-                for (is_selected , option) in &options {
+                for (is_selected, option) in &options {
                     option {
                         key: "{option}",
                         selected: *is_selected,

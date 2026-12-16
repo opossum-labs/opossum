@@ -96,7 +96,7 @@ pub fn CoatingTypeSelector(
                     on_change.call(ftb);
                 }
             },
-            readonly
+            readonly,
         }
     }
 }

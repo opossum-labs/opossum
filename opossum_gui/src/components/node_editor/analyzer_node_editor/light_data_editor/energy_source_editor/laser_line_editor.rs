@@ -125,7 +125,11 @@ pub fn EnergyLaserLineEditor(
                                 parse_quantity::<Length>(&wvl_val, &default_nm),
                                 parse_quantity::<Energy>(&energy_val, &default_mj),
                             ) {
-                                match ll.add_lines(vec![(parsed_wvl.quantity, parsed_energy.quantity)]) {
+                                match ll
+                                    .add_lines(
+                                        vec![(parsed_wvl.quantity, parsed_energy.quantity)],
+                                    )
+                                {
                                     Ok(()) => {
                                         on_save.call(EnergyDataBuilder::LaserLines(ll.clone()));
                                     }
@@ -138,9 +142,11 @@ pub fn EnergyLaserLineEditor(
                             } else {
                                 OPOSSUM_UI_LOGS
                                     .write()
-                                    .add_log(&format!(
-                                        "Could not parse laser line inputs! Wavelength: {wvl_opt:?}. Energy: {energy_opt:?}"
-                                    ));
+                                    .add_log(
+                                        &format!(
+                                            "Could not parse laser line inputs! Wavelength: {wvl_opt:?}. Energy: {energy_opt:?}",
+                                        ),
+                                    );
                             }
                         }
                     }

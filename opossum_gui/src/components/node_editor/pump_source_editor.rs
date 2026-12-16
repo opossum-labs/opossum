@@ -186,13 +186,7 @@ fn SuperGaussianFields(
                     default_unit: "mm",
                     display_mode: UnitDisplayMode::AutoSiPrefix,
                     onchange: move |x_len: Length| {
-                        rebuilt(
-                            center,
-                            Point2::new(x_len, sigma.y),
-                            power,
-                            theta,
-                            rectangular,
-                        );
+                        rebuilt(center, Point2::new(x_len, sigma.y), power, theta, rectangular);
                     },
                 }
                 LabeledQuantityInput::<Length> {
@@ -202,13 +196,7 @@ fn SuperGaussianFields(
                     default_unit: "mm",
                     display_mode: UnitDisplayMode::AutoSiPrefix,
                     onchange: move |y_len: Length| {
-                        rebuilt(
-                            center,
-                            Point2::new(sigma.x, y_len),
-                            power,
-                            theta,
-                            rectangular,
-                        );
+                        rebuilt(center, Point2::new(sigma.x, y_len), power, theta, rectangular);
                     },
                 }
             }
@@ -220,13 +208,7 @@ fn SuperGaussianFields(
                     default_unit: "mm",
                     display_mode: UnitDisplayMode::AutoSiPrefix,
                     onchange: move |x_len: Length| {
-                        rebuilt(
-                            Point2::new(x_len, center.y),
-                            sigma,
-                            power,
-                            theta,
-                            rectangular,
-                        );
+                        rebuilt(Point2::new(x_len, center.y), sigma, power, theta, rectangular);
                     },
                 }
                 LabeledQuantityInput::<Length> {
@@ -236,13 +218,7 @@ fn SuperGaussianFields(
                     default_unit: "mm",
                     display_mode: UnitDisplayMode::AutoSiPrefix,
                     onchange: move |y_len: Length| {
-                        rebuilt(
-                            Point2::new(center.x, y_len),
-                            sigma,
-                            power,
-                            theta,
-                            rectangular,
-                        );
+                        rebuilt(Point2::new(center.x, y_len), sigma, power, theta, rectangular);
                     },
                 }
             }

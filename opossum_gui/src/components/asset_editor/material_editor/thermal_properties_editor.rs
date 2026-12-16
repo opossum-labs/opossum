@@ -63,9 +63,10 @@ pub fn ThermalPropertiesEditor(
                             default_unit: "W/(m K)",
                             readonly,
                             onchange: move |v: Option<ThermalConductivity>| {
-                                on_change.call(ThermalPropertiesChangeEvent {
-                                    action: ThermalPropertiesChangeAction::Conductivity(v),
-                                });
+                                on_change
+                                    .call(ThermalPropertiesChangeEvent {
+                                        action: ThermalPropertiesChangeAction::Conductivity(v),
+                                    });
                             },
                         }
                     }
@@ -77,9 +78,10 @@ pub fn ThermalPropertiesEditor(
                             default_unit: "ppm/K",
                             readonly,
                             onchange: move |v: Option<TemperatureCoefficient>| {
-                                on_change.call(ThermalPropertiesChangeEvent {
-                                    action: ThermalPropertiesChangeAction::Expansion(v),
-                                });
+                                on_change
+                                    .call(ThermalPropertiesChangeEvent {
+                                        action: ThermalPropertiesChangeAction::Expansion(v),
+                                    });
                             },
                         }
                     }

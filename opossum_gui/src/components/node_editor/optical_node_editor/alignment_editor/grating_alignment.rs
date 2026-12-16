@@ -149,9 +149,7 @@ pub fn LittrowConfigEditor(
             readonly,
             onchange: move |new_length: Length| {
                 if relative_ne!(
-                    reference_wavelength_sig.read().value,
-                    new_length.value,
-                    epsilon = 0.0
+                    reference_wavelength_sig.read().value, new_length.value, epsilon = 0.0
                 ) {
                     reference_wavelength_sig.set(new_length);
                 }
@@ -220,7 +218,7 @@ fn AngleToLittrowComponent(
                 let littrow_angle = (m_g_lambda / 2.).asin();
                 let mut new_angle = radian!(littrow_angle) + angle;
                 if !*incident_angle_sig.read() {
-                    new_angle = radian!((-new_angle.sin().value + m_g_lambda).asin());
+                    new_angle = radian!((- new_angle.sin().value + m_g_lambda).asin());
                 }
                 let mut iso = *alignment_memo.read();
                 match iso.set_rotation_of_axis(RotationAxis::Yaw, new_angle) {

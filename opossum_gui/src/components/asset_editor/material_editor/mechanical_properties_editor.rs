@@ -58,9 +58,10 @@ pub fn MechanicalPropertiesEditor(
                             default_unit: "g/cm³",
                             readonly,
                             onchange: move |v: Option<MassDensity>| {
-                                on_change.call(MechanicalPropertiesChangeEvent {
-                                    action: MechanicalPropertiesChangeAction::Density(v),
-                                });
+                                on_change
+                                    .call(MechanicalPropertiesChangeEvent {
+                                        action: MechanicalPropertiesChangeAction::Density(v),
+                                    });
                             },
                         }
                     }
@@ -72,9 +73,10 @@ pub fn MechanicalPropertiesEditor(
                             default_unit: "GPa",
                             readonly,
                             onchange: move |v: Option<Pressure>| {
-                                on_change.call(MechanicalPropertiesChangeEvent {
-                                    action: MechanicalPropertiesChangeAction::YoungsModulus(v),
-                                });
+                                on_change
+                                    .call(MechanicalPropertiesChangeEvent {
+                                        action: MechanicalPropertiesChangeAction::YoungsModulus(v),
+                                    });
                             },
                         }
                     }

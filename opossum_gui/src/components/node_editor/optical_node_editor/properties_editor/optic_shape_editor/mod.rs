@@ -83,7 +83,11 @@ fn OutlineShapeInput(
         }
         OutlineShape::Polygon(polygon) => {
             return rsx! {
-                PolygonApertureInput { polygon_config: polygon.clone(), on_shape_change, readonly }
+                PolygonApertureInput {
+                    polygon_config: polygon.clone(),
+                    on_shape_change,
+                    readonly,
+                }
             };
         }
     };
@@ -154,7 +158,11 @@ pub fn OpticShapeEditor(
                 move |bore: Bore| on_draft.call((edge.clone(), Some(bore)))
             });
             rsx! {
-                OutlineShapeInput { shape: edge, on_shape_change: on_edge_change, readonly }
+                OutlineShapeInput {
+                    shape: edge,
+                    on_shape_change: on_edge_change,
+                    readonly,
+                }
                 if let Some(refusal) = refusal {
                     div { class: "alert alert-warning py-2 px-3 small mb-2", "{refusal}" }
                 }

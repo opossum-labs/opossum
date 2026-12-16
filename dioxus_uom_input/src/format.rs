@@ -55,25 +55,48 @@ const SCI_LOWER_THRESHOLD: f64 = 1e-4;
 /// (such as `"\""` or `"%"`), or zero values, returns `current_unit` unchanged.
 #[must_use]
 pub fn auto_scale_unit(current_unit: &UnitExpr, si_value: f64) -> UnitExpr {
+    auto_scale_unit_with_decimals(current_unit, si_value, None)
+}
+
+/// Computes an auto-scaled [`UnitExpr`], accounting for rounding carry-over at `1000.0`
+/// when `decimals` is specified (preventing outputs like `"1000 mm"` instead of `"1 m"`).
+#[must_use]
+pub fn auto_scale_unit_with_decimals(
+    current_unit: &UnitExpr,
+    si_value: f64,
+    decimals: Option<usize>,
+) -> UnitExpr {
     let Some(simple) = &current_unit.simple_unit else {
         return current_unit.clone();
     };
     if !si_value.is_finite() || si_value == 0.0 {
         return current_unit.clone();
     }
-    select_engineering_unit(simple, si_value)
+    select_engineering_unit(simple, si_value, decimals)
 }
 
-fn select_engineering_unit(simple: &SimpleUnitInfo, si_value: f64) -> UnitExpr {
+fn select_engineering_unit(
+    simple: &SimpleUnitInfo,
+    si_value: f64,
+    decimals: Option<usize>,
+) -> UnitExpr {
     let unprefixed_value = (si_value / simple.base_to_si).abs();
+    let upper_bound = decimals.map_or(1000.0, |prec| {
+        let clamped_prec = prec.min(15);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+        let half_ulp = 0.5 * 10_f64.powi(-(clamped_prec as i32));
+        1000.0 - half_ulp
+    });
+
     let mut chosen = ("", 1.0);
     for &(prefix, factor) in ENGINEERING_PREFIXES {
         chosen = (prefix, factor);
         let scaled = unprefixed_value / factor;
-        if scaled < 1000.0 {
+        if scaled < upper_bound {
             break;
         }
     }
+
     let (prefix, factor) = chosen;
     let text = format!("{prefix}{}", simple.base_symbol);
     UnitExpr {
@@ -110,15 +133,16 @@ pub fn format_number_with_format(
         NumberFormat::ScientificUpper => format_scientific(value, decimals, true),
         NumberFormat::Auto => {
             let abs_val = value.abs();
-            let underflows_decimals = decimals.is_some_and(|prec| {
+            let half_ulp = decimals.map(|prec| {
                 let clamped_prec = prec.min(15);
                 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-                let half_ulp = 0.5 * 10_f64.powi(-(clamped_prec as i32));
-                abs_val < half_ulp
+                let step = 0.5 * 10_f64.powi(-(clamped_prec as i32));
+                step
             });
-            let use_scientific = abs_val >= SCI_UPPER_THRESHOLD
-                || abs_val < SCI_LOWER_THRESHOLD
-                || underflows_decimals;
+            let upper_threshold = half_ulp.map_or(SCI_UPPER_THRESHOLD, |h| SCI_UPPER_THRESHOLD - h);
+            let underflows_decimals = half_ulp.is_some_and(|h| abs_val < h);
+            let use_scientific =
+                abs_val >= upper_threshold || abs_val < SCI_LOWER_THRESHOLD || underflows_decimals;
             if use_scientific {
                 format_scientific(value, decimals, false)
             } else {
@@ -131,11 +155,19 @@ pub fn format_number_with_format(
 }
 
 fn format_scientific(value: f64, decimals: Option<usize>, uppercase: bool) -> String {
+    let Some(prec) = decimals else {
+        // Use Rust's shortest round-trip exponential formatting to avoid division noise.
+        return if uppercase {
+            format!("{value:E}")
+        } else {
+            format!("{value:e}")
+        };
+    };
+
     let clamped_log = value.abs().log10().floor().clamp(-400.0, 400.0);
     #[allow(clippy::cast_possible_truncation)]
     let mut exp = clamped_log as i32;
     let mut mantissa = value / 10_f64.powi(exp);
-
     if mantissa.abs() >= 10.0 {
         exp += 1;
         mantissa /= 10.0;
@@ -144,20 +176,15 @@ fn format_scientific(value: f64, decimals: Option<usize>, uppercase: bool) -> St
         mantissa *= 10.0;
     }
 
-    if let Some(prec) = decimals {
-        let clamped_prec = prec.min(15);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-        let scale = 10_f64.powi(clamped_prec as i32);
-        if (mantissa.abs() * scale).round() >= 10.0 * scale {
-            exp += 1;
-            mantissa /= 10.0;
-        }
+    let clamped_prec = prec.min(15);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    let scale = 10_f64.powi(clamped_prec as i32);
+    if (mantissa.abs() * scale).round() >= 10.0 * scale {
+        exp += 1;
+        mantissa /= 10.0;
     }
 
-    let raw_mantissa = decimals.map_or_else(
-        || format!("{mantissa}"),
-        |prec| format!("{mantissa:.prec$}"),
-    );
+    let raw_mantissa = format!("{mantissa:.clamped_prec$}");
     let trimmed_mantissa = trim_decimal_string(&raw_mantissa);
     let marker = if uppercase { 'E' } else { 'e' };
     format!("{trimmed_mantissa}{marker}{exp}")

@@ -68,132 +68,128 @@ pub fn CouplingDialog(mut model: Signal<OptimizationModel>, mut open: Signal<boo
         .get(target_idx())
         .map_or(QuantitySpec::Dimensionless, UiVariableRow::bound_input_spec);
     rsx! {
-      AlertDialog {
-        open: open(),
-        on_open_change: move |v| open.set(v),
-        max_width: "42rem".to_string(),
-        AlertDialogContent {
-          div {
-            class: "bg-dark text-light p-3 rounded border border-secondary shadow-lg",
-            style: "position: relative; z-index: 1060;",
-            AlertDialogTitle { "Create Parameter Coupling" }
-            AlertDialogDescription {
-              div { class: "d-flex flex-column gap-3 text-light mt-2",
+        AlertDialog {
+            open: open(),
+            on_open_change: move |v| open.set(v),
+            max_width: "42rem".to_string(),
+            AlertDialogContent {
                 div {
-                  label { class: "form-label small text-warning mb-1",
-                    "Dependent Target Parameter"
-                  }
-                  select {
-                    class: "form-select form-select-sm bg-black text-light border-secondary",
-                    value: "{target_idx}",
-                    onchange: move |e| {
-                        let next_target = e.value().parse().unwrap_or(0);
-                        target_idx.set(next_target);
-                        if next_target == source_idx() && var_count > 1 {
-                            source_idx.set(usize::from(next_target == 0));
+                    class: "bg-dark text-light p-3 rounded border border-secondary shadow-lg",
+                    style: "position: relative; z-index: 1060;",
+                    AlertDialogTitle { "Create Parameter Coupling" }
+                    AlertDialogDescription {
+                        div { class: "d-flex flex-column gap-3 text-light mt-2",
+                            div {
+                                label { class: "form-label small text-warning mb-1",
+                                    "Dependent Target Parameter"
+                                }
+                                select {
+                                    class: "form-select form-select-sm bg-black text-light border-secondary",
+                                    value: "{target_idx}",
+                                    onchange: move |e| {
+                                        let next_target = e.value().parse().unwrap_or(0);
+                                        target_idx.set(next_target);
+                                        if next_target == source_idx() && var_count > 1 {
+                                            source_idx.set(usize::from(next_target == 0));
+                                        }
+                                    },
+                                    for (i, (node_name, prop_name)) in vars_labels.iter().enumerate() {
+                                        option { value: "{i}", "{node_name} — {prop_name}" }
+                                    }
+                                }
+                            }
+                            div {
+                                label { class: "form-label small text-info mb-1", "Coupling Rule" }
+                                select {
+                                    class: "form-select form-select-sm bg-black text-light border-secondary",
+                                    value: "{rule_kind}",
+                                    onchange: move |e| {
+                                        rule_kind
+                                            .set(
+                                                match e.value().as_str() {
+                                                    "Identical" => "Identical",
+                                                    "Affine" => "Affine",
+                                                    _ => "Opposite",
+                                                },
+                                            );
+                                    },
+                                    option { value: "Opposite",
+                                        "Opposite: Target = -1.0 × Source (e.g. Symmetrical Lens R2 = -R1)"
+                                    }
+                                    option { value: "Identical",
+                                        "Identical: Target = Source (e.g. Equidistant Spacings)"
+                                    }
+                                    option { value: "Affine", "Affine: Target = factor × Source + offset" }
+                                }
+                            }
+                            if *rule_kind.read() == "Affine" {
+                                div { class: "row g-2 p-2 rounded bg-black bg-opacity-50 border border-secondary",
+                                    div { class: "col-6",
+                                        label { class: "form-label small text-info mb-1",
+                                            "Scale Factor"
+                                        }
+                                        OptionalNumericInput {
+                                            value: Some(affine_factor()),
+                                            spec: QuantitySpec::Dimensionless,
+                                            allow_empty: false,
+                                            class: "form-control form-control-sm bg-black text-light border-secondary font-monospace text-end"
+                                                .to_string(),
+                                            style: "font-size: 12px;".to_string(),
+                                            on_commit: move |opt: Option<f64>| {
+                                                if let Some(v) = opt {
+                                                    affine_factor.set(v);
+                                                }
+                                            },
+                                        }
+                                    }
+                                    div { class: "col-6",
+                                        label { class: "form-label small text-info mb-1",
+                                            "Offset"
+                                        }
+                                        OptionalNumericInput {
+                                            value: Some(affine_offset()),
+                                            spec: target_offset_spec,
+                                            allow_empty: false,
+                                            class: "form-control form-control-sm bg-black text-light border-secondary font-monospace text-end"
+                                                .to_string(),
+                                            style: "font-size: 12px;".to_string(),
+                                            on_commit: move |opt: Option<f64>| {
+                                                if let Some(v) = opt {
+                                                    affine_offset.set(v);
+                                                }
+                                            },
+                                        }
+                                    }
+                                }
+                            }
+                            div {
+                                label { class: "form-label small text-info mb-1",
+                                    "Driving Source Variable"
+                                }
+                                select {
+                                    class: "form-select form-select-sm bg-black text-light border-secondary",
+                                    value: "{source_idx}",
+                                    onchange: move |e| source_idx.set(e.value().parse().unwrap_or(0)),
+                                    for (i, (node_name, prop_name)) in vars_labels.iter().enumerate() {
+                                        if i != target_idx() {
+                                            option { value: "{i}", "{node_name} — {prop_name}" }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    },
-                    for (i , (node_name , prop_name)) in vars_labels.iter().enumerate() {
-                      option { value: "{i}", "{node_name} — {prop_name}" }
                     }
-                  }
+                    AlertDialogActions {
+                        AlertDialogCancel { on_click: move |_| open.set(false), "Cancel" }
+                        Button {
+                            variant: ButtonVariant::Primary,
+                            size: ButtonSize::Sm,
+                            onclick: create_coupling,
+                            "Add Coupling"
+                        }
+                    }
                 }
-                div {
-                  label { class: "form-label small text-info mb-1",
-                    "Coupling Rule"
-                  }
-                  select {
-                    class: "form-select form-select-sm bg-black text-light border-secondary",
-                    value: "{rule_kind}",
-                    onchange: move |e| {
-                        rule_kind
-                            .set(
-                                match e.value().as_str() {
-                                    "Identical" => "Identical",
-                                    "Affine" => "Affine",
-                                    _ => "Opposite",
-                                },
-                            );
-                    },
-                    option { value: "Opposite",
-                      "Opposite: Target = -1.0 × Source (e.g. Symmetrical Lens R2 = -R1)"
-                    }
-                    option { value: "Identical",
-                      "Identical: Target = Source (e.g. Equidistant Spacings)"
-                    }
-                    option { value: "Affine",
-                      "Affine: Target = factor × Source + offset"
-                    }
-                  }
-                }
-                if *rule_kind.read() == "Affine" {
-                  div { class: "row g-2 p-2 rounded bg-black bg-opacity-50 border border-secondary",
-                    div { class: "col-6",
-                      label { class: "form-label small text-info mb-1",
-                        "Scale Factor"
-                      }
-                      OptionalNumericInput {
-                        value: Some(affine_factor()),
-                        spec: QuantitySpec::Dimensionless,
-                        allow_empty: false,
-                        class: "form-control form-control-sm bg-black text-light border-secondary font-monospace text-end"
-                            .to_string(),
-                        style: "font-size: 12px;".to_string(),
-                        on_commit: move |opt: Option<f64>| {
-                            if let Some(v) = opt {
-                                affine_factor.set(v);
-                            }
-                        },
-                      }
-                    }
-                    div { class: "col-6",
-                      label { class: "form-label small text-info mb-1",
-                        "Offset"
-                      }
-                      OptionalNumericInput {
-                        value: Some(affine_offset()),
-                        spec: target_offset_spec,
-                        allow_empty: false,
-                        class: "form-control form-control-sm bg-black text-light border-secondary font-monospace text-end"
-                            .to_string(),
-                        style: "font-size: 12px;".to_string(),
-                        on_commit: move |opt: Option<f64>| {
-                            if let Some(v) = opt {
-                                affine_offset.set(v);
-                            }
-                        },
-                      }
-                    }
-                  }
-                }
-                div {
-                  label { class: "form-label small text-info mb-1",
-                    "Driving Source Variable"
-                  }
-                  select {
-                    class: "form-select form-select-sm bg-black text-light border-secondary",
-                    value: "{source_idx}",
-                    onchange: move |e| source_idx.set(e.value().parse().unwrap_or(0)),
-                    for (i , (node_name , prop_name)) in vars_labels.iter().enumerate() {
-                      if i != target_idx() {
-                        option { value: "{i}", "{node_name} — {prop_name}" }
-                      }
-                    }
-                  }
-                }
-              }
             }
-            AlertDialogActions {
-              AlertDialogCancel { on_click: move |_| open.set(false), "Cancel" }
-              Button {
-                variant: ButtonVariant::Primary,
-                size: ButtonSize::Sm,
-                onclick: create_coupling,
-                "Add Coupling"
-              }
-            }
-          }
         }
-      }
     }
 }
