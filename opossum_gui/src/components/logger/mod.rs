@@ -22,10 +22,12 @@ impl Logs {
             logs: Signal::new(Vec::<String>::new()),
         }
     }
+
     #[must_use]
     pub const fn logs(&self) -> Signal<Vec<String>> {
         self.logs
     }
+
     pub fn add_log(&self, log_msg: &str) {
         let dt = chrono::offset::Local::now();
         self.logs().write().push(format!(
@@ -35,6 +37,13 @@ impl Logs {
             dt.second(),
             log_msg
         ));
+    }
+
+    /// Remove all stored log entries and notify subscribers watching the log vector.
+    pub fn clear(&self) {
+        // Call `write()` on the inner signal handle rather than writing through
+        // the outer `GlobalSignal`, so only log-list readers re-render.
+        self.logs().write().clear();
     }
 }
 
