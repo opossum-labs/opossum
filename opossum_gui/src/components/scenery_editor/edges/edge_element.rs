@@ -36,12 +36,6 @@ impl EdgeElement {
     pub fn set_info(&mut self, info: ConnectInfo) {
         self.info = info;
     }
-
-    /// Returns the current input reset generation counter.
-    pub const fn reset_gen(&self) -> usize {
-        self.reset_gen
-    }
-
     /// Increments the reset generation counter to trigger a remount of the edge's input field.
     pub const fn bump_reset_gen(&mut self) {
         self.reset_gen = self.reset_gen.wrapping_add(1);

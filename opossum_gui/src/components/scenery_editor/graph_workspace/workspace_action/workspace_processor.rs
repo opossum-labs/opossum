@@ -227,13 +227,13 @@ pub fn use_workspace_processor(
                     //     graph_id,
                     // } => workspace_handlers.edges.update_edges(connections, graph_id),
                     GraphsWorkspaceAction::ApplyDocumentChanges { changes, jump } => {
-                        apply_document_changes(
+                        Box::pin(apply_document_changes(
                             changes,
                             jump,
                             root_graph_id,
                             workspace,
                             workspace_handlers,
-                        )
+                        ))
                         .await;
                     }
                     GraphsWorkspaceAction::SetNodeName {
@@ -996,8 +996,14 @@ async fn apply_history_entry(
                 Ok(r) => {
                     ws_handler.workspace.set_needs_saving(true);
                     *crate::SCENE_REVISION.write() += 1;
-                    apply_document_changes(r.changes, r.jump, root_graph_id, workspace, ws_handler)
-                        .await;
+                    Box::pin(apply_document_changes(
+                        r.changes,
+                        r.jump,
+                        root_graph_id,
+                        workspace,
+                        ws_handler,
+                    ))
+                    .await;
                     Ok(HistoryEntry::Document(r.updated_delta))
                 }
                 Err(err) => Err((HistoryEntry::Document(delta), err)),
