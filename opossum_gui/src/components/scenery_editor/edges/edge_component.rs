@@ -128,7 +128,6 @@ pub fn EdgeComponent(edge: ReadStore<EdgeElement>, distance_offered: bool) -> El
                                 .send(GraphsWorkspaceAction::UpdateEdge {
                                     connection: updated_info,
                                     graph_id,
-                                    reset_trigger,
                                 });
                         }
                     },

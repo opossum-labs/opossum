@@ -250,15 +250,8 @@ pub fn use_workspace_processor(
                     GraphsWorkspaceAction::UpdateEdge {
                         connection,
                         graph_id,
-                        reset_trigger,
                     } => {
-                        process_update_edge(
-                            connection,
-                            workspace_handlers,
-                            graph_id,
-                            reset_trigger,
-                        )
-                        .await;
+                        process_update_edge(connection, workspace_handlers, graph_id).await;
                     }
                     GraphsWorkspaceAction::DeleteEdge {
                         connection,
@@ -1777,7 +1770,6 @@ async fn process_update_edge(
     connect_info: ConnectInfo,
     ws_handler: WorkSpaceSignalHandlers,
     graph_id: Uuid,
-    mut reset_trigger: Signal<usize>,
 ) {
     let update_connection_request = UpdateConnectionRequest {
         src_uuid: connect_info.src_uuid(),
@@ -1792,7 +1784,8 @@ async fn process_update_edge(
         }
         Err(err_str) => {
             OPOSSUM_UI_LOGS.write().add_log(&err_str);
-            *reset_trigger.write() += 1;
+            // Bump the parent-owned reset counter instead of mutating a child-owned Signal.
+            ws_handler.edges.reset_edge_input(connect_info, graph_id);
         }
     }
 }

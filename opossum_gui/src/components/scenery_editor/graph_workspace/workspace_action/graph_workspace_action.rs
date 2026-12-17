@@ -1,8 +1,5 @@
 use crate::components::scenery_editor::{DragStatus, edges::edges_component::EdgeCreation};
-use dioxus::{
-    html::geometry::euclid::default::{Point2D, Rect},
-    signals::Signal,
-};
+use dioxus::html::geometry::euclid::default::{Point2D, Rect};
 use opossum_core::{
     gain::{GainModel, PumpSource},
     material::Material,
@@ -262,12 +259,12 @@ pub enum GraphsWorkspaceAction {
     // },
 
     /// Updates a single edge in the graph.
+    /// Updates a single edge in the graph.
     UpdateEdge {
         /// The connection data representing the updated edge.
         connection: ConnectInfo,
         /// The ID of the graph containing the edge.
         graph_id: Uuid,
-        reset_trigger: Signal<usize>,
     },
 
     /// Deletes a specific edge from the graph.
