@@ -336,7 +336,7 @@ fn TypedOptionalField<Q: UnitQuantity>(
     disabled: bool,
     class: String,
     placeholder: Option<String>,
-    #[props(default)] _phantom: std::marker::PhantomData<Q>,
+    #[props(default)] phantom: std::marker::PhantomData<Q>,
 ) -> Element {
     if allow_empty {
         let opt_memo = use_memo(move || (*value.read()).map(Q::from_si_value));

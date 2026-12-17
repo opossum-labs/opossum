@@ -148,7 +148,7 @@ pub fn VariablesPanel(mut props: VariablesPanelProps) -> Element {
                                                     if row.coupling.is_none() {
                                                         OptionalNumericInput {
                                                             value: row.min_bound,
-                                                            spec: bound_spec.clone(),
+                                                            spec: bound_spec,
                                                             disabled: props.is_running,
                                                             allow_empty: true,
                                                             on_commit: {
