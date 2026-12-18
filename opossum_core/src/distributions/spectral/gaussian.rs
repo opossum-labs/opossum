@@ -211,24 +211,35 @@ impl Default for Gaussian {
 }
 
 impl SpectralDistribution for Gaussian {
+    /// Samples the spectrum at equal steps of angular frequency, in ascending wavelength from the
+    /// start to the end of the range.
+    ///
+    /// Equal steps of ω let a pulse be rebuilt from its samples as a field, which needs one
+    /// frequency grid. The Gaussian is a density over λ, so each sample carries the energy of its
+    /// ω cell: the density times |dλ/dω| ∝ λ².
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the wavenumbers of the range are not finite.
     fn generate(&self) -> OpmResult<Vec<(Length, f64)>> {
-        let wvls = linspace(
-            self.wvl_start().value,
-            self.wvl_end().value,
+        let wavenumbers = linspace(
+            1.0 / self.wvl_start().value,
+            1.0 / self.wvl_end().value,
             self.num_points(),
         )?;
-        let spectral_distribution = gaussian(
-            wvls.data.as_slice(),
-            self.mu().value,
-            self.fwhm().value,
-            self.power(),
-        );
-        let sum: f64 = spectral_distribution.iter().kahan_sum().sum();
-        Ok(spectral_distribution
+        let wvls: Vec<f64> = wavenumbers.iter().map(|k| 1.0 / k).collect();
+        let density = gaussian(&wvls, self.mu().value, self.fwhm().value, self.power());
+        let cell_energies: Vec<f64> = density
             .iter()
-            .zip(wvls.iter())
-            .map(|v| (meter!(*v.1), *v.0 / sum))
-            .collect::<Vec<(Length, f64)>>())
+            .zip(&wvls)
+            .map(|(density, wvl)| density * wvl * wvl)
+            .collect();
+        let sum: f64 = cell_energies.iter().kahan_sum().sum();
+        Ok(cell_energies
+            .iter()
+            .zip(&wvls)
+            .map(|(energy, wvl)| (meter!(*wvl), energy / sum))
+            .collect())
     }
     /// Returns one sample at time zero: the duration follows from the spectral phase alone.
     fn envelope_samples(&self) -> Vec<(Time, f64)> {
@@ -245,7 +256,7 @@ impl From<Gaussian> for super::SpecDistType {
 mod test {
     use super::*;
     use crate::{distributions::spectral::SpecDistType, nanometer};
-    use approx::assert_abs_diff_eq;
+    use approx::{assert_abs_diff_eq, assert_relative_eq};
     use uom::si::{f64::Length, length::nanometer};
 
     #[test]
@@ -348,8 +359,10 @@ mod test {
             .is_err()
         );
     }
+    /// The samples span the range in ascending wavelength, at equal steps of 1/λ and so of ω, and
+    /// their shares add up to 1.
     #[test]
-    fn generate() -> OpmResult<()> {
+    fn the_samples_are_equidistant_in_frequency() -> OpmResult<()> {
         let gauss = Gaussian::new(
             (nanometer!(1000.0), nanometer!(2000.0)),
             11,
@@ -359,9 +372,54 @@ mod test {
         )?;
         let values = gauss.generate()?;
         assert_eq!(values.len(), 11);
-        assert_abs_diff_eq!(values[5].0.value, nanometer!(1500.0).value);
+        assert_abs_diff_eq!(values[0].0.get::<nanometer>(), 1000.0, epsilon = 1e-9);
+        assert_abs_diff_eq!(values[10].0.get::<nanometer>(), 2000.0, epsilon = 1e-9);
+        // 1/λ falls from 1/1000 nm to 1/2000 nm in 10 equal steps of 1/20000 nm.
+        for pair in values.windows(2) {
+            let step = 1.0 / pair[0].0.get::<nanometer>() - 1.0 / pair[1].0.get::<nanometer>();
+            assert_relative_eq!(step, 1.0 / 20000.0, max_relative = 1e-9);
+        }
         let v_sum: f64 = values.iter().map(|v| v.1).sum();
-        assert_abs_diff_eq!(v_sum, 1.0);
+        assert_abs_diff_eq!(v_sum, 1.0, epsilon = 1e-12);
+        Ok(())
+    }
+    /// The Gaussian is a density over λ. The energy of an equal ω cell is that density times
+    /// |dλ/dω| ∝ λ², so each share over λ² follows exp(−4·ln2·((λ−μ)/FWHM)²), written out here.
+    #[test]
+    fn each_share_is_the_energy_of_an_equal_frequency_cell() -> OpmResult<()> {
+        let g = Gaussian::new(
+            (nanometer!(1000.0), nanometer!(2000.0)),
+            21,
+            nanometer!(1500.0),
+            nanometer!(300.0),
+            1.0,
+        )?;
+        let values = g.generate()?;
+        let ratio = |(wavelength, share): &(Length, f64)| {
+            let nm = wavelength.get::<nanometer>();
+            let density = f64::exp(-4.0 * f64::ln(2.0) * ((nm - 1500.0) / 300.0).powi(2));
+            share / (nm * nm * density)
+        };
+        let first = ratio(&values[0]);
+        for value in &values {
+            assert_relative_eq!(ratio(value), first, max_relative = 1e-9);
+        }
+        Ok(())
+    }
+    /// A single sample sits at the start of the range and carries the whole spectrum.
+    #[test]
+    fn a_single_sample_is_the_start_of_the_range() -> OpmResult<()> {
+        let g = Gaussian::new(
+            (nanometer!(1000.0), nanometer!(2000.0)),
+            1,
+            nanometer!(1500.0),
+            nanometer!(300.0),
+            1.0,
+        )?;
+        let values = g.generate()?;
+        assert_eq!(values.len(), 1);
+        assert_abs_diff_eq!(values[0].0.get::<nanometer>(), 1000.0, epsilon = 1e-9);
+        assert_abs_diff_eq!(values[0].1, 1.0);
         Ok(())
     }
     #[test]
@@ -419,25 +477,5 @@ mod test {
         } else {
             panic!("Conversion to SpecDistType::Gaussian failed");
         }
-    }
-
-    #[test]
-    fn test_generate_symmetry() -> OpmResult<()> {
-        // A Gaussian centered in the range should be symmetric
-        let mu = nanometer!(1500.0);
-        let g = Gaussian::new(
-            (nanometer!(1000.0), nanometer!(2000.0)),
-            21, // odd number to have a center point
-            mu,
-            nanometer!(100.0),
-            1.0,
-        )?;
-        let values = g.generate()?;
-
-        // Check symmetry around index 10 (the 11th point at 1500nm)
-        for i in 0..10 {
-            assert_abs_diff_eq!(values[i].1, values[20 - i].1, epsilon = 1e-12);
-        }
-        Ok(())
     }
 }
