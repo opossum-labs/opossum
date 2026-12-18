@@ -32,7 +32,7 @@ pub fn RaySpectralDistributionEditor(
                 on_save,
                 readonly,
             }
-        }
+        },
         SpecDistType::LaserLines(laser_lines) => {
             rsx! {
                 LaserLineInput {

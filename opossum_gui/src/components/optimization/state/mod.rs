@@ -758,9 +758,10 @@ impl OptimizationModel {
                             default_unit: "J/cm²",
                             display_mode: UnitDisplayMode::KeepUnit,
                         },
-                        Some(MetricDimension::Time) => {
-                            NumericUnitMode::Unit(UnitHandling::new("s", true))
-                        }
+                        Some(MetricDimension::Time) => QuantitySpec::Time {
+                            default_unit: "ps",
+                            display_mode: UnitDisplayMode::AutoSiPrefix,
+                        },
                         Some(MetricDimension::Dimensionless) | None => QuantitySpec::Dimensionless,
                     }
                 }

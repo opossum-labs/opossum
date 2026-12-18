@@ -6,7 +6,7 @@ use dioxus_uom_input::{
 };
 use opossum_core::opm_document::optimization::ParameterUnit;
 use std::ops::{AddAssign, SubAssign};
-use uom::si::f64::{Angle, Energy, Length, LinearNumberDensity, RadiantExposure, Ratio};
+use uom::si::f64::{Angle, Energy, Length, LinearNumberDensity, RadiantExposure, Ratio, Time};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct FormContext {
@@ -55,6 +55,11 @@ pub enum QuantitySpec {
     },
     /// Linear number density (`LinearNumberDensity`), stored in `1/m`.
     LinearDensity {
+        default_unit: &'static str,
+        display_mode: UnitDisplayMode,
+    },
+    /// Time or duration (`Time`), stored in seconds (`s`).
+    Time {
         default_unit: &'static str,
         display_mode: UnitDisplayMode,
     },
@@ -292,6 +297,18 @@ pub fn OptionalNumericInput(
                 },
                 QuantitySpec::LinearDensity { default_unit, display_mode } => rsx! {
                     TypedOptionalField::<LinearNumberDensity> {
+                        value,
+                        on_commit,
+                        default_unit,
+                        display_mode,
+                        allow_empty,
+                        disabled,
+                        class: effective_class,
+                        placeholder: placeholder_opt,
+                    }
+                },
+                QuantitySpec::Time { default_unit, display_mode } => rsx! {
+                    TypedOptionalField::<Time> {
                         value,
                         on_commit,
                         default_unit,

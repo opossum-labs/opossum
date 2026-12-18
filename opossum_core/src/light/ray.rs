@@ -1845,7 +1845,7 @@ mod test {
         );
         assert_relative_eq!(ray.time.value, at_hit, epsilon = 0.0, max_relative = 1e-14);
 
-        let split = ray.split(&SplittingConfig::Ratio(0.3))?;
+        let split = ray.split(&SplittingConfig::Ratio(percent!(30.0)))?;
         assert_eq!(split.time, ray.time);
         ray.restart_at(millimeter!(5.0, 0.0, 0.0));
         assert_relative_eq!(ray.time.value, at_hit, epsilon = 0.0, max_relative = 1e-14);

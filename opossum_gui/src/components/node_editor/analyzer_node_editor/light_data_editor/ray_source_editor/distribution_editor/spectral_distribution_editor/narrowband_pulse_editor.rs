@@ -1,170 +1,176 @@
 //! Editor of a narrowband pulse: its wavelength and its envelope in time.
-use crate::components::{
-    logger::LogResultExt,
-    node_editor::inputs::{
-        InputParam, IntoInputData, IntoInputDataStrings,
-        input_components::{LabeledSelect, RowedInputs},
+use crate::{
+    OPOSSUM_UI_LOGS,
+    components::node_editor::inputs::{
+        input_components::{
+            LabeledQuantityInput, LabeledSelect, NodeConfigPlainF64Input, NodeConfigUsizeInput,
+            RowedElements,
+        },
         select_options_from_enum_iterator,
     },
 };
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::{
     distributions::spectral::{
         NarrowbandPulse, SpecDistType,
         temporal_envelope::{TempFlatTop, TempGaussian, TemporalEnvelope},
     },
-    meter,
-    utils::{default_from_name::DefaultFromName, try_f64_to_usize},
+    error::OpmResult,
+    utils::default_from_name::DefaultFromName,
 };
-use strum::EnumIter;
-use uom::si::{f64::Time, time::second};
+use uom::si::f64::{Length, Time};
 
-/// The parameters of a narrowband pulse besides its envelope.
-#[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
-pub enum NarrowbandPulseParam {
-    Wavelength,
-}
-
-impl From<NarrowbandPulseParam> for InputParam {
-    fn from(value: NarrowbandPulseParam) -> Self {
-        match value {
-            NarrowbandPulseParam::Wavelength => Self::SIUnit("λ".into(), "m".into()),
-        }
+/// Applies a fallible mutation to a copy of `pulse` and emits it on success, logging validation
+/// errors without dispatching a spurious save event.
+fn update_pulse(
+    mut pulse: NarrowbandPulse,
+    context: &str,
+    on_save: EventHandler<SpecDistType>,
+    mutate: impl FnOnce(&mut NarrowbandPulse) -> OpmResult<()>,
+) {
+    match mutate(&mut pulse) {
+        Ok(()) => on_save.call(pulse.into()),
+        Err(err) => OPOSSUM_UI_LOGS
+            .write()
+            .add_log(&format!("Validation failed in {context}: {err}")),
     }
 }
 
-impl IntoInputDataStrings<NarrowbandPulse> for NarrowbandPulseParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::Wavelength => "Wavelength",
-        };
-        format!("spectralNarrowbandPulse{id_str}Input")
-    }
-
-    fn create_value_string(&self, obj: &NarrowbandPulse) -> String {
-        match self {
-            Self::Wavelength => format!("{}", obj.wavelength().value),
-        }
-    }
+/// Inputs of a Gaussian envelope in time: FWHM, power and number of samples.
+fn temp_gaussian_inputs(
+    pulse: &NarrowbandPulse,
+    gaussian: &TempGaussian,
+    on_save: EventHandler<SpecDistType>,
+    readonly: bool,
+) -> Vec<Element> {
+    let (p_fwhm, g_fwhm) = (pulse.clone(), gaussian.clone());
+    let (p_power, g_power) = (pulse.clone(), gaussian.clone());
+    let (p_points, g_points) = (pulse.clone(), gaussian.clone());
+    vec![
+        rsx! {
+            LabeledQuantityInput::<Time> {
+                id: "temporalGaussianFwhm".to_string(),
+                label: "FWHM".to_string(),
+                value: gaussian.fwhm(),
+                default_unit: "ps",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                readonly,
+                onchange: move |val: Time| {
+                    let mut envelope = g_fwhm.clone();
+                    update_pulse(
+                        p_fwhm.clone(),
+                        "`set_fwhm` of temporal gaussian envelope",
+                        on_save,
+                        |p| {
+                            envelope.set_fwhm(val)?;
+                            p.set_envelope(envelope.into());
+                            Ok(())
+                        },
+                    );
+                },
+            }
+        },
+        rsx! {
+            NodeConfigPlainF64Input {
+                id: "temporalGaussianPower".to_string(),
+                label: "Power".to_string(),
+                value: gaussian.power(),
+                readonly,
+                onchange: move |val: f64| {
+                    let mut envelope = g_power.clone();
+                    update_pulse(
+                        p_power.clone(),
+                        "`set_power` of temporal gaussian envelope",
+                        on_save,
+                        |p| {
+                            envelope.set_power(val)?;
+                            p.set_envelope(envelope.into());
+                            Ok(())
+                        },
+                    );
+                },
+            }
+        },
+        rsx! {
+            NodeConfigUsizeInput {
+                id: "temporalGaussianNumPoints".to_string(),
+                label: "#Points in time".to_string(),
+                value: gaussian.num_points(),
+                readonly,
+                onchange: move |val: usize| {
+                    let mut envelope = g_points.clone();
+                    update_pulse(
+                        p_points.clone(),
+                        "`set_num_points` of temporal gaussian envelope",
+                        on_save,
+                        |p| {
+                            envelope.set_num_points(val)?;
+                            p.set_envelope(envelope.into());
+                            Ok(())
+                        },
+                    );
+                },
+            }
+        },
+    ]
 }
 
-impl IntoInputData<f64, NarrowbandPulse, SpecDistType> for NarrowbandPulseParam {
-    fn setter_from_obj(&self) -> impl FnMut(&mut NarrowbandPulse, f64) {
-        match self {
-            Self::Wavelength => move |obj: &mut NarrowbandPulse, val: f64| {
-                obj.set_wavelength(meter!(val))
-                    .log_err_with_context("`set_wavelength` of narrowband pulse");
-            },
-        }
-    }
-}
-
-/// The parameters of a Gaussian envelope in time.
-#[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
-pub enum TempGaussianParam {
-    Fwhm,
-    Power,
-    NumPoints,
-}
-
-impl From<TempGaussianParam> for InputParam {
-    fn from(value: TempGaussianParam) -> Self {
-        match value {
-            TempGaussianParam::Fwhm => Self::SIUnit("FWHM".into(), "s".into()),
-            TempGaussianParam::Power => Self::F64("Power".into()),
-            TempGaussianParam::NumPoints => Self::Usize("#Points in time".into()),
-        }
-    }
-}
-
-impl IntoInputDataStrings<TempGaussian> for TempGaussianParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::Fwhm => "FWHM",
-            Self::Power => "Power",
-            Self::NumPoints => "NumPoints",
-        };
-        format!("temporalGaussian{id_str}Input")
-    }
-
-    fn create_value_string(&self, obj: &TempGaussian) -> String {
-        match self {
-            Self::Fwhm => format!("{}", obj.fwhm().value),
-            Self::Power => format!("{}", obj.power()),
-            Self::NumPoints => format!("{}", obj.num_points()),
-        }
-    }
-}
-
-impl IntoInputData<f64, TempGaussian, TemporalEnvelope> for TempGaussianParam {
-    fn setter_from_obj(&self) -> impl FnMut(&mut TempGaussian, f64) {
-        match self {
-            Self::Fwhm => move |obj: &mut TempGaussian, val: f64| {
-                obj.set_fwhm(Time::new::<second>(val))
-                    .log_err_with_context("`set_fwhm` of temporal gaussian envelope");
-            },
-            Self::Power => move |obj: &mut TempGaussian, val: f64| {
-                obj.set_power(val)
-                    .log_err_with_context("`set_power` of temporal gaussian envelope");
-            },
-            Self::NumPoints => move |obj: &mut TempGaussian, val: f64| {
-                if let Some(val) = try_f64_to_usize(val) {
-                    obj.set_num_points(val)
-                        .log_err_with_context("`set_num_points` of temporal gaussian envelope");
-                }
-            },
-        }
-    }
-}
-
-/// The parameters of a flat envelope in time.
-#[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
-pub enum TempFlatTopParam {
-    Duration,
-    NumPoints,
-}
-
-impl From<TempFlatTopParam> for InputParam {
-    fn from(value: TempFlatTopParam) -> Self {
-        match value {
-            TempFlatTopParam::Duration => Self::SIUnit("Duration".into(), "s".into()),
-            TempFlatTopParam::NumPoints => Self::Usize("#Points in time".into()),
-        }
-    }
-}
-
-impl IntoInputDataStrings<TempFlatTop> for TempFlatTopParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::Duration => "Duration",
-            Self::NumPoints => "NumPoints",
-        };
-        format!("temporalFlatTop{id_str}Input")
-    }
-
-    fn create_value_string(&self, obj: &TempFlatTop) -> String {
-        match self {
-            Self::Duration => format!("{}", obj.duration().value),
-            Self::NumPoints => format!("{}", obj.num_points()),
-        }
-    }
-}
-
-impl IntoInputData<f64, TempFlatTop, TemporalEnvelope> for TempFlatTopParam {
-    fn setter_from_obj(&self) -> impl FnMut(&mut TempFlatTop, f64) {
-        match self {
-            Self::Duration => move |obj: &mut TempFlatTop, val: f64| {
-                obj.set_duration(Time::new::<second>(val))
-                    .log_err_with_context("`set_duration` of temporal flat-top envelope");
-            },
-            Self::NumPoints => move |obj: &mut TempFlatTop, val: f64| {
-                if let Some(val) = try_f64_to_usize(val) {
-                    obj.set_num_points(val)
-                        .log_err_with_context("`set_num_points` of temporal flat-top envelope");
-                }
-            },
-        }
-    }
+/// Inputs of a flat envelope in time: duration and number of samples.
+fn temp_flat_top_inputs(
+    pulse: &NarrowbandPulse,
+    flat_top: &TempFlatTop,
+    on_save: EventHandler<SpecDistType>,
+    readonly: bool,
+) -> Vec<Element> {
+    let (p_duration, f_duration) = (pulse.clone(), flat_top.clone());
+    let (p_points, f_points) = (pulse.clone(), flat_top.clone());
+    vec![
+        rsx! {
+            LabeledQuantityInput::<Time> {
+                id: "temporalFlatTopDuration".to_string(),
+                label: "Duration".to_string(),
+                value: flat_top.duration(),
+                default_unit: "ps",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                readonly,
+                onchange: move |val: Time| {
+                    let mut envelope = f_duration.clone();
+                    update_pulse(
+                        p_duration.clone(),
+                        "`set_duration` of temporal flat-top envelope",
+                        on_save,
+                        |p| {
+                            envelope.set_duration(val)?;
+                            p.set_envelope(envelope.into());
+                            Ok(())
+                        },
+                    );
+                },
+            }
+        },
+        rsx! {
+            NodeConfigUsizeInput {
+                id: "temporalFlatTopNumPoints".to_string(),
+                label: "#Points in time".to_string(),
+                value: flat_top.num_points(),
+                readonly,
+                onchange: move |val: usize| {
+                    let mut envelope = f_points.clone();
+                    update_pulse(
+                        p_points.clone(),
+                        "`set_num_points` of temporal flat-top envelope",
+                        on_save,
+                        |p| {
+                            envelope.set_num_points(val)?;
+                            p.set_envelope(envelope.into());
+                            Ok(())
+                        },
+                    );
+                },
+            }
+        },
+    ]
 }
 
 /// Edits a narrowband pulse: its wavelength, the kind of its envelope in time, and the
@@ -175,22 +181,36 @@ pub fn NarrowbandPulseEditor(
     on_save: EventHandler<SpecDistType>,
     readonly: bool,
 ) -> Element {
-    let pulse_with_envelope = pulse.clone();
-    let on_envelope_save = EventHandler::new(move |envelope: TemporalEnvelope| {
-        let mut pulse = pulse_with_envelope.clone();
-        pulse.set_envelope(envelope);
-        on_save.call(pulse.into());
-    });
+    let p_wavelength = pulse.clone();
+    let p_envelope = pulse.clone();
     let envelope_inputs = match pulse.envelope() {
         TemporalEnvelope::Gaussian(gaussian) => {
-            TempGaussianParam::to_input_data_vec(gaussian, on_envelope_save, readonly)
+            temp_gaussian_inputs(&pulse, gaussian, on_save, readonly)
         }
         TemporalEnvelope::FlatTop(flat_top) => {
-            TempFlatTopParam::to_input_data_vec(flat_top, on_envelope_save, readonly)
+            temp_flat_top_inputs(&pulse, flat_top, on_save, readonly)
         }
     };
+    let wavelength_input = vec![rsx! {
+        LabeledQuantityInput::<Length> {
+            id: "spectralNarrowbandPulseWavelength".to_string(),
+            label: "λ".to_string(),
+            value: pulse.wavelength(),
+            default_unit: "nm",
+            display_mode: UnitDisplayMode::KeepUnit,
+            readonly,
+            onchange: move |val: Length| {
+                update_pulse(
+                    p_wavelength.clone(),
+                    "`set_wavelength` of narrowband pulse",
+                    on_save,
+                    |p| p.set_wavelength(val),
+                );
+            },
+        }
+    }];
     rsx! {
-        RowedInputs { inputs: NarrowbandPulseParam::to_input_data_vec(&pulse, on_save, readonly) }
+        RowedElements { elements: wavelength_input, num_per_row: 2, fixed_cols: true }
         LabeledSelect {
             id: "selectNarrowbandPulseEnvelope",
             label: "Temporal envelope",
@@ -198,10 +218,12 @@ pub fn NarrowbandPulseEditor(
             readonly,
             onchange: move |e: Event<FormData>| {
                 if let Some(envelope) = TemporalEnvelope::default_from_name(e.value().as_str()) {
-                    on_envelope_save.call(envelope);
+                    let mut pulse = p_envelope.clone();
+                    pulse.set_envelope(envelope);
+                    on_save.call(pulse.into());
                 }
             },
         }
-        RowedInputs { inputs: envelope_inputs }
+        RowedElements { elements: envelope_inputs, num_per_row: 2, fixed_cols: true }
     }
 }
