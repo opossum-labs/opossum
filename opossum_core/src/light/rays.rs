@@ -18,7 +18,7 @@ use crate::{
     error::{OpmResult, OpossumError},
     geometry::Rim,
     joule,
-    light::{LightAmount, Ray, RayMesh, RaySource, Spectrum},
+    light::{LightAmount, Ray, RayMesh, RaySource, SourceSample, Spectrum},
     meter, millimeter, nanometer,
     nodes::{
         fluence_detector::fluence_data::FluenceData,
@@ -365,14 +365,15 @@ impl Rays {
         //create rays
         let nr_of_rays = ray_pos.len();
         let mut rays: Vec<Ray> = Vec::<Ray>::with_capacity(nr_of_rays);
-        for (pos, energy) in izip!(ray_pos.iter(), ray_energies.iter()) {
-            for (wavelength, share) in &dist {
+        for (beamlet, (pos, energy)) in izip!(ray_pos.iter(), ray_energies.iter()).enumerate() {
+            for (line, (wavelength, share)) in dist.iter().enumerate() {
                 let start = spectral_phase.group_delay(*wavelength, reference);
                 let optical_path = spectral_phase.optical_path(*wavelength, reference);
-                for (time, time_share) in &envelope {
+                for (moment, (time, time_share)) in envelope.iter().enumerate() {
                     let mut ray =
                         Ray::new_collimated(*pos, *wavelength, *energy * *share * *time_share)?;
-                    ray.set_start(start + *time, optical_path);
+                    let sample = SourceSample::new(beamlet, line * envelope.len() + moment)?;
+                    ray.set_start(start + *time, optical_path, sample);
                     rays.push(ray);
                 }
             }
@@ -528,23 +529,24 @@ impl Rays {
         let nr_of_rays = ray_pos.len();
 
         let mut rays: Vec<Ray> = Vec::<Ray>::with_capacity(nr_of_rays);
-        for (pos, energy) in izip!(ray_pos.iter(), ray_energies.iter()) {
+        for (beamlet, (pos, energy)) in izip!(ray_pos.iter(), ray_energies.iter()).enumerate() {
             let direction = Vector3::new(
                 pos.x.get::<millimeter>(),
                 pos.y.get::<millimeter>(),
                 reference_length.get::<millimeter>(),
             );
-            for (wavelength, share) in &dist {
+            for (line, (wavelength, share)) in dist.iter().enumerate() {
                 let start = spectral_phase.group_delay(*wavelength, reference);
                 let optical_path = spectral_phase.optical_path(*wavelength, reference);
-                for (time, time_share) in &envelope {
+                for (moment, (time, time_share)) in envelope.iter().enumerate() {
                     let mut ray = Ray::new(
                         millimeter!(0.0, 0.0, 0.0),
                         direction,
                         *wavelength,
                         *energy * *share * *time_share,
                     )?;
-                    ray.set_start(start + *time, optical_path);
+                    let sample = SourceSample::new(beamlet, line * envelope.len() + moment)?;
+                    ray.set_start(start + *time, optical_path, sample);
                     rays.push(ray);
                 }
             }

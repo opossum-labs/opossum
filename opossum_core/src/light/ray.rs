@@ -70,6 +70,41 @@ pub struct Ray {
     /// [`RayMesh`](crate::light::RayMesh)). Not written to file.
     #[serde(skip)]
     source: Option<RaySource>,
+    /// Where this ray stands among the samples of its source, if a source built it. Not written
+    /// to file.
+    #[serde(skip)]
+    source_sample: Option<SourceSample>,
+}
+
+/// Where a ray stands among the samples of its source: the beamlet, the rays that start at one
+/// position, and the sample in that beamlet.
+///
+/// A sample is a wavelength of the spectrum or, for a narrowband pulse, a moment of its envelope.
+/// Neighboring samples of a beamlet are neighbors in frequency or in time, so a pulse monitor
+/// can rebuild the pulse of each beamlet from its rays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceSample {
+    /// The index of the position the ray starts at.
+    pub beamlet: u32,
+    /// The index of the sample in its beamlet: of its wavelength, or of its moment in the
+    /// envelope of a narrowband pulse.
+    pub sample: u32,
+}
+impl SourceSample {
+    /// Creates a new [`SourceSample`].
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if an index does not fit into 32 bits.
+    pub fn new(beamlet: usize, sample: usize) -> OpmResult<Self> {
+        let index = |i: usize| {
+            u32::try_from(i).map_err(|_| OpossumError::Other("too many source samples".into()))
+        };
+        Ok(Self {
+            beamlet: index(beamlet)?,
+            sample: index(sample)?,
+        })
+    }
 }
 impl Ray {
     /// Creates a new [`Ray`] with the specified position, direction, wavelength, and energy.
@@ -110,9 +145,15 @@ impl Ray {
             number_of_bounces: 0,
             valid: true,
             source: None,
+            source_sample: None,
         })
     }
 
+    /// Returns where this [`Ray`] stands among the samples of its source, if a source built it.
+    #[must_use]
+    pub const fn source_sample(&self) -> Option<SourceSample> {
+        self.source_sample
+    }
     /// Returns where this [`Ray`] stands in the ray tubes of its source, if its source spans them.
     #[must_use]
     pub const fn source(&self) -> Option<&RaySource> {
@@ -416,9 +457,16 @@ impl Ray {
     /// * `time` - the moment the ray starts at.
     /// * `optical_path` - the optical path that carries its phase at the source (see
     ///   [`SpectralPhase::optical_path`](crate::distributions::spectral::SpectralPhase::optical_path)).
-    pub(crate) const fn set_start(&mut self, time: Time, optical_path: Length) {
+    /// * `source_sample` - where the ray stands among the samples of its source.
+    pub(crate) const fn set_start(
+        &mut self,
+        time: Time,
+        optical_path: Length,
+        source_sample: SourceSample,
+    ) {
         self.time = time;
         self.path_length = optical_path;
+        self.source_sample = Some(source_sample);
     }
     /// Returns the time of this ray: its start time at the source plus its group delay since.
     #[must_use]
@@ -1414,6 +1462,20 @@ mod test {
         assert_eq!(ray.position(), split_ray.position());
         assert_eq!(ray.dir, split_ray.dir);
         assert_eq!(ray.wavelength(), split_ray.wavelength());
+        Ok(())
+    }
+    /// A ray built by hand has no source sample; a ray split off keeps the one of its ray, so a
+    /// pulse monitor behind a splitter still knows where each ray stands in its source.
+    #[test]
+    fn a_split_ray_keeps_its_source_sample() -> OpmResult<()> {
+        let mut ray =
+            Ray::new_collimated(millimeter!(0., 0., 0.), nanometer!(1054.0), joule!(1.0))?;
+        assert!(ray.source_sample().is_none());
+        let tag = SourceSample::new(2, 3)?;
+        ray.set_start(Time::zero(), Length::zero(), tag);
+        let split_ray = ray.split(&SplittingConfig::Ratio(percent!(10.0)))?;
+        assert_eq!(ray.source_sample(), Some(tag));
+        assert_eq!(split_ray.source_sample(), Some(tag));
         Ok(())
     }
     #[test]

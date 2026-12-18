@@ -113,9 +113,10 @@ fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
     assert_eq!(empty.properties().iter().count(), 0);
 
     let mut rays = Rays::default();
-    for (ps, energy) in [(0.0, 1.0), (3.0, 2.0), (6.0, 1.0)] {
+    for (sample, (ps, energy)) in [(0.0, 1.0), (3.0, 2.0), (6.0, 1.0)].into_iter().enumerate() {
         let mut ray = crate::light::Ray::origin_along_z(nanometer!(800.0), joule!(energy))?;
-        ray.set_start(Time::new::<picosecond>(ps), Length::zero());
+        let tag = crate::light::SourceSample::new(0, sample)?;
+        ray.set_start(Time::new::<picosecond>(ps), Length::zero(), tag);
         rays.add_ray(ray);
     }
     node.set_light_data(Some(LightData::Geometric(rays)));
