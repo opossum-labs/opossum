@@ -255,7 +255,10 @@ impl From<Gaussian> for super::SpecDistType {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{distributions::spectral::SpecDistType, nanometer};
+    use crate::{
+        distributions::spectral::{SpecDistType, central_wavelength},
+        nanometer,
+    };
     use approx::{assert_abs_diff_eq, assert_relative_eq};
     use uom::si::{f64::Length, length::nanometer};
 
@@ -403,6 +406,28 @@ mod test {
         let first = ratio(&values[0]);
         for value in &values {
             assert_relative_eq!(ratio(value), first, max_relative = 1e-9);
+        }
+        Ok(())
+    }
+    /// The central wavelength, the energy-weighted mean of the samples, is the center μ of the
+    /// Gaussian over λ, although the samples sit at equal steps of ω and no sample needs to lie at
+    /// μ. Without the factor λ² it would lie about 2σ²/μ too short: 1.1 nm for the broad spectrum.
+    #[test]
+    fn the_central_wavelength_is_the_center_of_the_gaussian() -> OpmResult<()> {
+        let cases = [
+            ((1000.0, 1100.0), 50, 1054.0, 10.0),
+            ((700.0, 900.0), 41, 800.0, 50.0),
+        ];
+        for ((start, end), points, mu, fwhm) in cases {
+            let g = Gaussian::new(
+                (nanometer!(start), nanometer!(end)),
+                points,
+                nanometer!(mu),
+                nanometer!(fwhm),
+                1.0,
+            )?;
+            let center = central_wavelength(&g.generate()?);
+            assert_abs_diff_eq!(center.get::<nanometer>(), mu, epsilon = 1e-3);
         }
         Ok(())
     }
