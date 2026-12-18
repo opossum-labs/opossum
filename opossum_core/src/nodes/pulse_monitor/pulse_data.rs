@@ -1,13 +1,7 @@
 #![warn(missing_docs)]
-//! The pulse a [`PulseMonitor`](super::PulseMonitor) records: one sample per ray, and the
-//! temporal profile binned from them.
+//! The pulse a [`PulseMonitor`](super::PulseMonitor) records: one sample per ray.
 
-use crate::{
-    light::Rays,
-    properties::Proptype,
-    types::SiScalarSchema,
-    utils::{math_utils::full_width_at_half_maximum, to_f64},
-};
+use crate::{light::Rays, properties::Proptype, types::SiScalarSchema};
 use num_traits::Zero;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -71,47 +65,6 @@ impl PulseData {
             .sum();
         Some(Time::new::<uom::si::time::second>(variance.sqrt()))
     }
-    /// Returns the temporal profile: the energy arriving in each of `bins` equal time bins between
-    /// the earliest and the latest sample.
-    ///
-    /// # Arguments
-    ///
-    /// * `bins` - the number of time bins.
-    ///
-    /// # Returns
-    ///
-    /// `None` if there are no samples or `bins` is zero. If all samples arrive at once, the profile
-    /// is a single bin at that time.
-    #[must_use]
-    pub fn time_profile(&self, bins: usize) -> Option<TimeProfile> {
-        let first = self.samples.iter().map(|s| s.time).reduce(Time::min)?;
-        let last = self.samples.iter().map(|s| s.time).reduce(Time::max)?;
-        if bins == 0 {
-            return None;
-        }
-        if last <= first {
-            return Some(TimeProfile {
-                bins: vec![(first, self.total_energy())],
-            });
-        }
-        let width = (last - first) / to_f64(bins);
-        let mut energies = vec![Energy::zero(); bins];
-        for sample in &self.samples {
-            let position = ((sample.time - first) / width).value;
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let index = (position.floor() as usize).min(bins - 1);
-            if let Some(energy) = energies.get_mut(index) {
-                *energy += sample.energy;
-            }
-        }
-        Some(TimeProfile {
-            bins: energies
-                .into_iter()
-                .enumerate()
-                .map(|(i, energy)| (first + width * (to_f64(i) + 0.5), energy))
-                .collect(),
-        })
-    }
 }
 
 impl From<&Rays> for PulseData {
@@ -134,40 +87,6 @@ impl From<&Rays> for PulseData {
 impl From<PulseData> for Proptype {
     fn from(value: PulseData) -> Self {
         Self::PulseData(value)
-    }
-}
-
-/// The energy of a pulse over its arrival time, in equal bins.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, JsonSchema)]
-pub struct TimeProfile {
-    /// The center time and the energy of each bin, in ascending time.
-    #[schemars(with = "Vec<(SiScalarSchema, SiScalarSchema)>")]
-    pub bins: Vec<(Time, Energy)>,
-}
-
-impl TimeProfile {
-    /// Returns the full width at half maximum of the profile.
-    ///
-    /// It depends on the bin width: a pulse sampled at fewer distinct times than there are bins
-    /// leaves empty bins between its samples.
-    ///
-    /// # Returns
-    ///
-    /// `None` for a profile of fewer than two bins or without energy.
-    #[must_use]
-    pub fn fwhm(&self) -> Option<Time> {
-        let data: Vec<(f64, f64)> = self
-            .bins
-            .iter()
-            .map(|(time, energy)| (time.value, energy.value))
-            .collect();
-        full_width_at_half_maximum(&data).map(Time::new::<uom::si::time::second>)
-    }
-}
-
-impl From<TimeProfile> for Proptype {
-    fn from(value: TimeProfile) -> Self {
-        Self::TimeProfile(value)
     }
 }
 
@@ -210,39 +129,5 @@ mod test {
             samples: vec![sample(1.0, 0.0)],
         };
         assert!(dark.centroid().is_none());
-    }
-    /// Three bins of 2 ps over 0..6 ps: the last sample sits on the upper edge and falls into the
-    /// last bin.
-    #[test]
-    fn the_profile_bins_energy_by_arrival_time() {
-        let profile = three_samples().time_profile(3).unwrap();
-        let expected = [(1.0, 1.0), (3.0, 2.0), (5.0, 1.0)];
-        assert_eq!(profile.bins.len(), 3);
-        for ((time, energy), (t, e)) in profile.bins.iter().zip(expected) {
-            assert_relative_eq!(time.get::<picosecond>(), t);
-            assert_relative_eq!(energy.value, e);
-        }
-    }
-    /// Half maximum 1 J: the profile 1, 2, 1 J at 1, 3, 5 ps is at half maximum on both outer bins,
-    /// so the width is 4 ps.
-    #[test]
-    fn the_fwhm_follows_from_the_profile() {
-        let profile = three_samples().time_profile(3).unwrap();
-        assert_relative_eq!(profile.fwhm().unwrap().get::<picosecond>(), 4.0);
-    }
-    #[test]
-    fn a_pulse_at_one_moment_is_a_single_bin() {
-        let pulse = PulseData {
-            samples: vec![sample(2.0, 1.0), sample(2.0, 3.0)],
-        };
-        let profile = pulse.time_profile(10).unwrap();
-        assert_eq!(profile.bins.len(), 1);
-        assert_relative_eq!(profile.bins[0].1.value, 4.0);
-        assert!(profile.fwhm().is_none());
-    }
-    #[test]
-    fn no_profile_without_samples_or_bins() {
-        assert!(PulseData::default().time_profile(10).is_none());
-        assert!(three_samples().time_profile(0).is_none());
     }
 }

@@ -365,6 +365,7 @@ impl Rays {
         //create rays
         let nr_of_rays = ray_pos.len();
         let mut rays: Vec<Ray> = Vec::<Ray>::with_capacity(nr_of_rays);
+        let bundle = Uuid::new_v4();
         for (beamlet, (pos, energy)) in izip!(ray_pos.iter(), ray_energies.iter()).enumerate() {
             for (line, (wavelength, share)) in dist.iter().enumerate() {
                 let start = spectral_phase.group_delay(*wavelength, reference);
@@ -372,7 +373,8 @@ impl Rays {
                 for (moment, (time, time_share)) in envelope.iter().enumerate() {
                     let mut ray =
                         Ray::new_collimated(*pos, *wavelength, *energy * *share * *time_share)?;
-                    let sample = SourceSample::new(beamlet, line * envelope.len() + moment)?;
+                    let sample =
+                        SourceSample::new(bundle, beamlet, line * envelope.len() + moment)?;
                     ray.set_start(start + *time, optical_path, sample);
                     rays.push(ray);
                 }
@@ -381,7 +383,7 @@ impl Rays {
         Ok(Self {
             ray_bundle: rays,
             node_origin: None,
-            uuid: Uuid::new_v4(),
+            uuid: bundle,
             parent_id: None,
             parent_pos_split_idx: 0,
         })
@@ -529,6 +531,7 @@ impl Rays {
         let nr_of_rays = ray_pos.len();
 
         let mut rays: Vec<Ray> = Vec::<Ray>::with_capacity(nr_of_rays);
+        let bundle = Uuid::new_v4();
         for (beamlet, (pos, energy)) in izip!(ray_pos.iter(), ray_energies.iter()).enumerate() {
             let direction = Vector3::new(
                 pos.x.get::<millimeter>(),
@@ -545,7 +548,8 @@ impl Rays {
                         *wavelength,
                         *energy * *share * *time_share,
                     )?;
-                    let sample = SourceSample::new(beamlet, line * envelope.len() + moment)?;
+                    let sample =
+                        SourceSample::new(bundle, beamlet, line * envelope.len() + moment)?;
                     ray.set_start(start + *time, optical_path, sample);
                     rays.push(ray);
                 }
@@ -554,7 +558,7 @@ impl Rays {
         Ok(Self {
             ray_bundle: rays,
             node_origin: None,
-            uuid: Uuid::new_v4(),
+            uuid: bundle,
             parent_id: None,
             parent_pos_split_idx: 0,
         })

@@ -3615,11 +3615,11 @@
       ]
     },
     "TimeProfile": {
-      "description": "The energy of a pulse over its arrival time, in equal bins.",
+      "description": "The power of a pulse over time, as points joined by straight lines.\n\nA jump in power is two points at one time, so a profile of steps, as the ray tubes give it,\nis drawn and measured exactly.",
       "type": "object",
       "properties": {
-        "bins": {
-          "description": "The center time and the energy of each bin, in ascending time.",
+        "samples": {
+          "description": "The time and the power of each point, in ascending time.",
           "type": "array",
           "items": {
             "type": "array",
@@ -3637,7 +3637,7 @@
         }
       },
       "required": [
-        "bins"
+        "samples"
       ]
     },
     "PulseData": {

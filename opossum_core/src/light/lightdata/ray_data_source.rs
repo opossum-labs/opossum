@@ -1221,9 +1221,10 @@ mod tests {
         }
         Ok(())
     }
-    /// Each ray knows its beamlet, the position it starts at, and its sample in that beamlet: the
-    /// index of its wavelength or, for a narrowband pulse, of its moment in the envelope. The
-    /// sources build the rays of a position one after the other, sample by sample.
+    /// Each ray knows the bundle its source built, its beamlet, the position it starts at, and its
+    /// sample in that beamlet: the index of its wavelength or, for a narrowband pulse, of its
+    /// moment in the envelope. The sources build the rays of a position one after the other,
+    /// sample by sample.
     #[test]
     fn each_ray_knows_its_beamlet_and_its_sample() -> OpmResult<()> {
         let envelope = TempFlatTop::new(Time::new::<picosecond>(300.0), 4)?;
@@ -1235,10 +1236,16 @@ mod tests {
             for source in sources_with(&spectrum, &SpectralPhase::default())? {
                 let rays = source.build()?;
                 assert_eq!(rays.iter().count(), 7 * samples);
+                let bundle = rays
+                    .iter()
+                    .next()
+                    .and_then(Ray::source_sample)
+                    .map(|t| t.bundle);
                 for (index, ray) in rays.iter().enumerate() {
                     let tag = ray
                         .source_sample()
                         .ok_or_else(|| OpossumError::Other("no source sample".into()))?;
+                    assert_eq!(Some(tag.bundle), bundle);
                     assert_eq!(
                         (tag.beamlet as usize, tag.sample as usize),
                         (index / samples, index % samples)

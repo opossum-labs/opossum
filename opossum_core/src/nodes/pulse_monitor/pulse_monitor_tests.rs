@@ -15,6 +15,7 @@ use crate::{
             temporal_envelope::{TempGaussian, TemporalEnvelope},
         },
     },
+    error::OpossumError,
     joule,
     light::{
         LightResult, Rays, lightdata::ray_data_source::RayDataSource,
@@ -24,6 +25,7 @@ use crate::{
     nodes::{NodeGroup, ReflectiveGrating, SourcePort, test_helper::helper::*},
     num_per_mm,
     opm_document::OpmDocument,
+    properties::Proptype,
     utils::physical_constants::speed_of_light_in_vacuum,
 };
 use approx::assert_relative_eq;
@@ -41,7 +43,6 @@ fn default() {
     assert!(node.light_data.is_none());
     assert_eq!(node.name(), "pulse monitor");
     assert_eq!(node.node_type(), "pulse monitor");
-    assert_eq!(node.time_bins().unwrap(), 50);
     assert!(!node.inverted());
 }
 #[test]
@@ -74,16 +75,6 @@ fn records_inside_and_passes_all() -> OpmResult<()> {
         monitor.light_data.as_ref()
     })
 }
-/// Zero bins are rejected and the old value stays.
-#[test]
-fn set_time_bins() -> OpmResult<()> {
-    let mut node = PulseMonitor::default();
-    node.set_time_bins(7)?;
-    assert_eq!(node.time_bins()?, 7);
-    assert!(node.set_time_bins(0).is_err());
-    assert_eq!(node.time_bins()?, 7);
-    Ok(())
-}
 /// An energy analysis passes the light on unchanged; its report only says that there is nothing
 /// to show.
 #[test]
@@ -102,8 +93,16 @@ fn energy_analysis_passes_the_light_and_reports_incompatible() -> OpmResult<()> 
     assert!(node.pulse().is_none());
     Ok(())
 }
-/// Three rays at 0, 3 and 6 ps with 1, 2 and 1 J: the report and the observables carry the
-/// values of the hand calculation in `pulse_data`.
+/// Nine rays of 1 J, neighboring samples of one beamlet, at 0, 4, 6, 6.5, 7, 7.5, 8, 10 and
+/// 14 ps: dense in the middle, sparse outside. The report and the observables carry the values of
+/// this hand calculation.
+///
+/// - Centroid: the mean time, 63/9 = 7 ps. RMS duration: √(118.5/9) ps from the deviations
+///   ±7, ±3, ±1, ±0.5 and 0 ps.
+/// - Each tube carries 1 J, each end half 0.5 J over half a tube, so the profile spans −2 to
+///   16 ps: 2 J/ps from 6 to 8 ps, 0.5 J/ps from 4 to 6 and from 8 to 10 ps, and 0.25 J/ps
+///   outside.
+/// - Half maximum 1 J/ps: the power jumps across it at 6 and at 8 ps, so the FWHM is 2 ps.
 #[test]
 fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
     let mut node = PulseMonitor::default();
@@ -113,14 +112,14 @@ fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
     assert_eq!(empty.properties().iter().count(), 0);
 
     let mut rays = Rays::default();
-    for (sample, (ps, energy)) in [(0.0, 1.0), (3.0, 2.0), (6.0, 1.0)].into_iter().enumerate() {
-        let mut ray = crate::light::Ray::origin_along_z(nanometer!(800.0), joule!(energy))?;
-        let tag = crate::light::SourceSample::new(0, sample)?;
+    let times = [0.0, 4.0, 6.0, 6.5, 7.0, 7.5, 8.0, 10.0, 14.0];
+    for (sample, ps) in times.into_iter().enumerate() {
+        let mut ray = crate::light::Ray::origin_along_z(nanometer!(800.0), joule!(1.0))?;
+        let tag = crate::light::SourceSample::new(uuid::Uuid::nil(), 0, sample)?;
         ray.set_start(Time::new::<picosecond>(ps), Length::zero(), tag);
         rays.add_ray(ray);
     }
     node.set_light_data(Some(LightData::Geometric(rays)));
-    node.set_time_bins(3)?;
     let NodeReportResult::Report(report) = node.node_report("", AnalyzerKind::RayTrace)? else {
         panic!("a ray trace gives a report");
     };
@@ -150,10 +149,14 @@ fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
         ]
     );
     let ps = |name: &str| node.read_observable(name).unwrap() / 1e-12;
-    assert_relative_eq!(ps("time centroid"), 3.0, max_relative = 1e-12);
-    assert_relative_eq!(ps("rms duration"), 4.5_f64.sqrt(), max_relative = 1e-12);
-    assert_relative_eq!(ps("fwhm duration"), 4.0, max_relative = 1e-12);
-    assert_relative_eq!(node.read_observable("total energy").unwrap(), 4.0);
+    assert_relative_eq!(ps("time centroid"), 7.0, max_relative = 1e-12);
+    assert_relative_eq!(
+        ps("rms duration"),
+        (118.5_f64 / 9.0).sqrt(),
+        max_relative = 1e-12
+    );
+    assert_relative_eq!(ps("fwhm duration"), 2.0, max_relative = 1e-9);
+    assert_relative_eq!(node.read_observable("total energy").unwrap(), 9.0);
     assert!(node.read_observable("unknown").is_none());
     Ok(())
 }

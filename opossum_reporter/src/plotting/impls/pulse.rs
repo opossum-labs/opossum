@@ -30,36 +30,23 @@ fn time_axis(span: f64) -> (f64, String) {
 }
 
 impl Plottable for TimeProfile {
-    /// One histogram series: the bins as consecutive edges, as the histogram plot expects them,
-    /// with the energy of each bin on the edge that opens it.
+    /// One line series through the points of the profile, the time counted from the first point.
+    /// A jump in power is two points at one time, so steps are drawn as steps.
     fn get_plot_series(
         &self,
         plt_type: &mut PlotType,
         _legend_mode: LegendMode,
     ) -> ReporterResult<Option<Vec<PlotSeries>>> {
-        let (Some(first), Some(last)) = (self.bins.first(), self.bins.last()) else {
+        let (Some(first), Some(last)) = (self.samples.first(), self.samples.last()) else {
             return Ok(None);
         };
-        let width = self
-            .bins
-            .get(1)
-            .map_or(0.0, |second| (second.0 - first.0).value);
-        let start = first.0.value - width / 2.0;
-        let (scale, label) = time_axis(last.0.value + width / 2.0 - start);
+        let start = first.0.value;
+        let (scale, label) = time_axis(last.0.value - start);
         plt_type.set_plot_param(&PlotArgs::XLabel(label))?;
-        // A pulse arriving at one instant is a single row: the histogram draws it as one bar.
-        let rows = if self.bins.len() == 1 {
-            1
-        } else {
-            self.bins.len() + 1
-        };
-        let mut data = MatrixXx2::zeros(rows);
-        for (row, (time, energy)) in self.bins.iter().enumerate() {
-            data[(row, 0)] = (time.value - width / 2.0 - start) * scale;
-            data[(row, 1)] = energy.value;
-        }
-        if rows > self.bins.len() {
-            data[(self.bins.len(), 0)] = (last.0.value + width / 2.0 - start) * scale;
+        let mut data = MatrixXx2::zeros(self.samples.len());
+        for (row, (time, power)) in self.samples.iter().enumerate() {
+            data[(row, 0)] = (time.value - start) * scale;
+            data[(row, 1)] = power.value;
         }
         Ok(Some(vec![PlotSeries::new(
             &PlotData::Dim2 { xy_data: data },
@@ -70,14 +57,14 @@ impl Plottable for TimeProfile {
 
     fn add_plot_specific_params(&self, plt_params: &mut PlotParameters) -> ReporterResult<()> {
         plt_params
-            .set(&PlotArgs::YLabel("energy per bin in J".into()))?
+            .set(&PlotArgs::YLabel("power in W".into()))?
             .set(&PlotArgs::PlotSize((1200, 800)))?
             .set(&PlotArgs::AxisEqual(AxisScaling::Independent))?;
         Ok(())
     }
 
     fn get_plot_type(&self, plt_params: &PlotParameters) -> PlotType {
-        PlotType::Histogram2D(plt_params.clone())
+        PlotType::Line2D(plt_params.clone())
     }
 }
 
@@ -126,7 +113,11 @@ mod test {
     use crate::plotting::{PltBackEnd, parameters::PlotParameters};
     use opossum_core::{joule, nanometer, nodes::PulseSample};
     use std::path::Path;
-    use uom::si::{f64::Time, time::picosecond};
+    use uom::si::{
+        f64::{Power, Time},
+        power::watt,
+        time::picosecond,
+    };
 
     fn ps(value: f64) -> Time {
         Time::new::<picosecond>(value)
@@ -143,20 +134,21 @@ mod test {
         };
         Ok((plt_type, xy_data.clone()))
     }
-    /// Bins at 1001, 1003, 1005 ps (2 ps wide) become the edges 0, 2, 4, 6 ps after the first arrival,
-    /// each opening with the energy of its bin.
+    /// Samples at 1001, 1003 and 1005 ps become points at 0, 2 and 4 ps after the first one,
+    /// each with its power.
     #[test]
-    fn the_profile_is_plotted_as_bin_edges_from_the_first_arrival() -> ReporterResult<()> {
+    fn the_profile_is_plotted_as_power_from_the_first_sample() -> ReporterResult<()> {
         let profile = TimeProfile {
-            bins: vec![
-                (ps(1001.0), joule!(1.0)),
-                (ps(1003.0), joule!(2.0)),
-                (ps(1005.0), joule!(1.0)),
+            samples: vec![
+                (ps(1001.0), Power::new::<watt>(1.0)),
+                (ps(1003.0), Power::new::<watt>(2.0)),
+                (ps(1005.0), Power::new::<watt>(1.0)),
             ],
         };
-        let (_, data) = series_data(&profile)?;
-        let expected = [(0.0, 1.0), (2.0, 2.0), (4.0, 1.0), (6.0, 0.0)];
-        assert_eq!(data.nrows(), 4);
+        let (plt_type, data) = series_data(&profile)?;
+        assert!(matches!(plt_type, PlotType::Line2D(_)));
+        let expected = [(0.0, 1.0), (2.0, 2.0), (4.0, 1.0)];
+        assert_eq!(data.nrows(), 3);
         for (row, (x, y)) in expected.into_iter().enumerate() {
             approx::assert_relative_eq!(data[(row, 0)], x, epsilon = 1e-9);
             approx::assert_relative_eq!(data[(row, 1)], y);
@@ -196,20 +188,8 @@ mod test {
         );
         Ok(())
     }
-    /// A pulse arriving at one instant is one bar at time zero, not a bar of zero width.
     #[test]
-    fn a_single_bin_is_a_single_row() -> ReporterResult<()> {
-        let profile = TimeProfile {
-            bins: vec![(ps(1000.0), joule!(3.0))],
-        };
-        let (_, data) = series_data(&profile)?;
-        assert_eq!(data.nrows(), 1);
-        approx::assert_relative_eq!(data[(0, 0)], 0.0);
-        approx::assert_relative_eq!(data[(0, 1)], 3.0);
-        Ok(())
-    }
-    #[test]
-    fn nothing_to_plot_without_bins_or_samples() -> ReporterResult<()> {
+    fn nothing_to_plot_without_samples() -> ReporterResult<()> {
         assert!(TimeProfile::default().to_plotly_html("div")?.is_none());
         assert!(PulseData::default().to_plotly_html("div")?.is_none());
         Ok(())

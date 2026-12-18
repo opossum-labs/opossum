@@ -11,6 +11,7 @@ use uom::si::{
     f64::{Energy, Length, Time},
     length::{meter, nanometer},
 };
+use uuid::Uuid;
 
 use crate::{
     coatings::{Coating, SplittingConfig},
@@ -76,14 +77,17 @@ pub struct Ray {
     source_sample: Option<SourceSample>,
 }
 
-/// Where a ray stands among the samples of its source: the beamlet, the rays that start at one
-/// position, and the sample in that beamlet.
+/// Where a ray stands among the samples of its source: the bundle the source sent out, the
+/// beamlet, the rays of that bundle that start at one position, and the sample in that beamlet.
 ///
 /// A sample is a wavelength of the spectrum or, for a narrowband pulse, a moment of its envelope.
 /// Neighboring samples of a beamlet are neighbors in frequency or in time, so a pulse monitor
-/// can rebuild the pulse of each beamlet from its rays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// can rebuild the pulse of each beamlet from its rays. The bundle keeps apart the beamlets of
+/// two sources whose light meets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SourceSample {
+    /// The bundle of rays the source built the ray in.
+    pub bundle: Uuid,
     /// The index of the position the ray starts at.
     pub beamlet: u32,
     /// The index of the sample in its beamlet: of its wavelength, or of its moment in the
@@ -96,11 +100,12 @@ impl SourceSample {
     /// # Errors
     ///
     /// This function returns an error if an index does not fit into 32 bits.
-    pub fn new(beamlet: usize, sample: usize) -> OpmResult<Self> {
+    pub fn new(bundle: Uuid, beamlet: usize, sample: usize) -> OpmResult<Self> {
         let index = |i: usize| {
             u32::try_from(i).map_err(|_| OpossumError::Other("too many source samples".into()))
         };
         Ok(Self {
+            bundle,
             beamlet: index(beamlet)?,
             sample: index(sample)?,
         })
@@ -1471,7 +1476,7 @@ mod test {
         let mut ray =
             Ray::new_collimated(millimeter!(0., 0., 0.), nanometer!(1054.0), joule!(1.0))?;
         assert!(ray.source_sample().is_none());
-        let tag = SourceSample::new(2, 3)?;
+        let tag = SourceSample::new(Uuid::new_v4(), 2, 3)?;
         ray.set_start(Time::zero(), Length::zero(), tag);
         let split_ray = ray.split(&SplittingConfig::Ratio(percent!(10.0)))?;
         assert_eq!(ray.source_sample(), Some(tag));

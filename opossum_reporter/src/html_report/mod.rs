@@ -667,7 +667,10 @@ mod test {
             expected_empty_plotly
         );
         let profile = opossum_core::nodes::TimeProfile {
-            bins: vec![(uom::si::f64::Time::new::<second>(0.0), joule!(1.0))],
+            samples: vec![(
+                uom::si::f64::Time::new::<second>(0.0),
+                uom::si::f64::Power::new::<uom::si::power::watt>(1.0),
+            )],
         };
         assert!(
             proptype_to_html(&Proptype::TimeProfile(profile), "nodeA", "field", 3)?

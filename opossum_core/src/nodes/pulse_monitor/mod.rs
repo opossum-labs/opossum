@@ -2,7 +2,9 @@
 //! Pulse monitor: the temporal profile of the light and its mapping of time and wavelength.
 
 pub mod pulse_data;
-pub use pulse_data::{PulseData, PulseSample, TimeProfile};
+pub mod time_profile;
+pub use pulse_data::{PulseData, PulseSample};
+pub use time_profile::{ProfileResult, TimeProfile};
 
 use crate::{
     analyzers::{
@@ -14,14 +16,14 @@ use crate::{
         observable::{MetricDimension, ObservableDescriptor},
         optic_node::APERTURE_LIMIT_NOTE,
     },
-    error::{OpmResult, OpossumError},
+    error::OpmResult,
     geometry::{
         Geometry, SurfaceShape,
         body::{OPTIC_SHAPE, default_square_optic_shape},
     },
     light::LightData,
     nodes::NodeRegistration,
-    properties::{Properties, Proptype, validator::Validator},
+    properties::{Properties, validator::Validator},
     reporting::{
         node_report::{NodeReport, NodeReportResult},
         report_note::{ReportLevel, ReportNote},
@@ -29,19 +31,17 @@ use crate::{
 };
 use opm_macros_lib::OpmNode;
 
-/// Name of the property holding the number of time bins of the profile.
-const TIME_BINS: &str = "time bins";
-
 inventory::submit! {
     NodeRegistration::new::<PulseMonitor>("pulse monitor", "temporal profile of a pulse")
 }
 
 /// A pulse monitor
 ///
-/// It records when the light arrives: the temporal profile of the pulse, binned by arrival time,
-/// and the time and wavelength of every ray. This shows how a stretcher, a compressor or an
-/// amplifier deforms a pulse. Only a ray trace carries times; an energy analysis and a ghost-focus
-/// analysis pass the light on and report that the monitor has nothing to show there.
+/// It records when the light arrives: the temporal profile of the pulse, its power over time
+/// built from 1D ray tubes (see [`TimeProfile::from_ray_tubes`]), and the time and wavelength of
+/// every ray. This shows how a stretcher, a compressor or an amplifier deforms a pulse. Only a ray
+/// trace carries times; an energy analysis and a ghost-focus analysis pass the light on and report
+/// that the monitor has nothing to show there.
 ///
 /// ## Optical Ports
 ///   - Inputs
@@ -51,7 +51,6 @@ inventory::submit! {
 ///
 /// ## Properties
 ///   - `name`
-///   - `time bins`: the number of equal time bins of the profile, 50 by default
 ///   - `optic shape`: the window the light is recorded within, a 25 mm square by default; light
 ///     outside it passes unrecorded
 ///
@@ -68,14 +67,6 @@ pub struct PulseMonitor {
 impl Default for PulseMonitor {
     fn default() -> Self {
         let mut node_attr = NodeAttr::new("pulse monitor");
-        node_attr
-            .create_property_with_validator(
-                TIME_BINS,
-                "number of time bins of the temporal profile",
-                Validator::NumericIsPositive,
-                50_i32.into(),
-            )
-            .expect("Hardcoded property creation must not fail");
         node_attr
             .create_property_with_validator(
                 OPTIC_SHAPE,
@@ -114,33 +105,19 @@ impl PulseMonitor {
         monitor.update_surfaces()?;
         Ok(monitor)
     }
-    /// Returns the number of time bins of the temporal profile.
+    /// Returns the temporal profile of the pulse recorded in a ray trace, with notes on it (see
+    /// [`TimeProfile::from_ray_tubes`]).
     ///
-    /// # Errors
+    /// # Returns
     ///
-    /// This function returns an error if the property is missing or not a positive integer.
-    pub fn time_bins(&self) -> OpmResult<usize> {
-        if let Proptype::I32(bins) = self.node_attr.get_property(TIME_BINS)? {
-            usize::try_from(*bins)
-                .ok()
-                .filter(|bins| *bins > 0)
-                .ok_or_else(|| OpossumError::Properties("time bins must be positive".into()))
+    /// `None` if no ray-trace light has been recorded.
+    #[must_use]
+    pub fn time_profile(&self) -> Option<ProfileResult> {
+        if let Some(LightData::Geometric(rays)) = &self.light_data {
+            Some(TimeProfile::from_ray_tubes(rays))
         } else {
-            Err(OpossumError::Properties(
-                "time bins must be an integer".into(),
-            ))
+            None
         }
-    }
-    /// Sets the number of time bins of the temporal profile.
-    ///
-    /// # Errors
-    ///
-    /// This function returns an error, and keeps the old value, if `bins` is zero or does not fit
-    /// the property.
-    pub fn set_time_bins(&mut self, bins: usize) -> OpmResult<()> {
-        let bins = i32::try_from(bins)
-            .map_err(|_| OpossumError::Properties("too many time bins".into()))?;
-        self.node_attr.set_property(TIME_BINS, bins.into())
     }
     /// Returns the pulse recorded in a ray trace.
     ///
@@ -184,13 +161,17 @@ impl OpticNode for PulseMonitor {
             )));
         }
         let mut props = Properties::default();
-        if let Some(pulse) = self.pulse() {
-            if let Some(profile) = pulse.time_profile(self.time_bins()?) {
+        let mut notes = Vec::new();
+        if let Some(result) = self.time_profile() {
+            if let Some(profile) = result.profile {
                 if let Some(fwhm) = profile.fwhm() {
                     props.create("fwhm duration", "FWHM of the temporal profile", fwhm.into())?;
                 }
-                props.create("Time profile", "energy over arrival time", profile.into())?;
+                props.create("Time profile", "power over arrival time", profile.into())?;
             }
+            notes = result.notes;
+        }
+        if let Some(pulse) = self.pulse() {
             if let Some(centroid) = pulse.centroid() {
                 props.create(
                     "time centroid",
@@ -217,6 +198,9 @@ impl OpticNode for PulseMonitor {
             )?;
         }
         let mut report = NodeReport::new(self.node_type(), self.name(), uuid, props);
+        for note in notes {
+            report.add_note(ReportNote::new(ReportLevel::Warning, &note));
+        }
         if self.apodization_warning {
             report.add_note(ReportNote::new(ReportLevel::Warning, APERTURE_LIMIT_NOTE));
         }
@@ -260,10 +244,7 @@ impl OpticNode for PulseMonitor {
         match metric_name {
             "time centroid" => pulse.centroid().map(|t| t.value),
             "rms duration" => pulse.rms_duration().map(|t| t.value),
-            "fwhm duration" => pulse
-                .time_profile(self.time_bins().ok()?)?
-                .fwhm()
-                .map(|t| t.value),
+            "fwhm duration" => self.time_profile()?.profile?.fwhm().map(|t| t.value),
             "total energy" => Some(pulse.total_energy().value),
             _ => None,
         }
