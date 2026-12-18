@@ -548,7 +548,7 @@ mod test {
         distributions::{
             energy::UniformDist,
             position::{Grid, Hexapolar, PositionDistribution, Random},
-            spectral::LaserLines,
+            spectral::{LaserLines, SpectralPhase},
         },
         joule, millimeter, nanometer,
         nodes::test_helper::helper::rays_along_z_from,
@@ -595,6 +595,7 @@ mod test {
     fn each_wavelength_is_a_sheet_of_its_own() -> OpmResult<()> {
         let rays = Rays::new_collimated_with_spectrum(
             &LaserLines::new(vec![(nanometer!(1000.0), 1.0), (nanometer!(1064.0), 1.0)])?,
+            &SpectralPhase::default(),
             &UniformDist::new(joule!(1.0))?,
             &Hexapolar::new(millimeter!(5.0), 3)?,
         )?;
@@ -618,6 +619,7 @@ mod test {
     fn a_point_source_spans_its_tubes_by_direction() -> OpmResult<()> {
         let rays = Rays::new_point_src_with_spectrum(
             &LaserLines::new(vec![(nanometer!(1000.0), 1.0)])?,
+            &SpectralPhase::default(),
             &UniformDist::new(joule!(1.0))?,
             &Hexapolar::new(millimeter!(5.0), 3)?,
             millimeter!(100.0),

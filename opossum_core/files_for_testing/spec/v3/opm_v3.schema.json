@@ -2539,6 +2539,14 @@
         },
         "spect_dist": {
           "$ref": "#/definitions/SpecDistType"
+        },
+        "spectral_phase": {
+          "description": "When each wavelength starts; all at once if missing.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SpectralPhase"
+            }
+          ]
         }
       },
       "required": [
@@ -2867,6 +2875,19 @@
             "LaserLines"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "A single line with an envelope in time; see [`NarrowbandPulse`].",
+          "type": "object",
+          "properties": {
+            "NarrowbandPulse": {
+              "$ref": "#/definitions/NarrowbandPulse"
+            }
+          },
+          "required": [
+            "NarrowbandPulse"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -2912,6 +2933,143 @@
         "lines"
       ]
     },
+    "NarrowbandPulse": {
+      "description": "A pulse whose bandwidth is too narrow to resolve, such as a nanosecond pulse of a single laser\nline: one wavelength, and an envelope in time that sets its duration.\n\nA broad spectrum has no envelope of its own: its duration follows from its spectral phase.\nOnly a single line, whose spectrum is not sampled, needs its duration given.",
+      "type": "object",
+      "properties": {
+        "wavelength": {
+          "description": "The wavelength of the pulse.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "envelope": {
+          "description": "The envelope in time.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/TemporalEnvelope"
+            }
+          ]
+        }
+      },
+      "required": [
+        "wavelength",
+        "envelope"
+      ]
+    },
+    "TemporalEnvelope": {
+      "description": "The envelope in time of a narrowband pulse.",
+      "oneOf": [
+        {
+          "description": "A Gaussian or super-Gaussian envelope; see [`TempGaussian`].",
+          "type": "object",
+          "properties": {
+            "Gaussian": {
+              "$ref": "#/definitions/TempGaussian"
+            }
+          },
+          "required": [
+            "Gaussian"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A flat envelope; see [`TempFlatTop`].",
+          "type": "object",
+          "properties": {
+            "FlatTop": {
+              "$ref": "#/definitions/TempFlatTop"
+            }
+          },
+          "required": [
+            "FlatTop"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "TempGaussian": {
+      "description": "A Gaussian envelope in time, or a super-Gaussian one for a power above 1.\n\nThe envelope is sampled at the centers of `num_points` equal bins over twice its FWHM on\neither side of its center at time zero; each sample carries the envelope's value there, all\nshares together add up to 1.",
+      "type": "object",
+      "properties": {
+        "fwhm": {
+          "description": "Full width at half maximum of the envelope.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "power": {
+          "description": "Power of the envelope: 1 for a Gaussian, larger for a flatter super-Gaussian.",
+          "type": "number",
+          "format": "double"
+        },
+        "num_points": {
+          "description": "Number of samples in time.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "fwhm",
+        "power",
+        "num_points"
+      ]
+    },
+    "TempFlatTop": {
+      "description": "A pulse of constant power over its duration, centered at time zero.\n\nIt is sampled at the centers of `num_points` equal bins over its duration, each with the same\nshare of the energy.",
+      "type": "object",
+      "properties": {
+        "duration": {
+          "description": "Duration of the pulse.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "num_points": {
+          "description": "Number of samples in time.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "duration",
+        "num_points"
+      ]
+    },
+    "SpectralPhase": {
+      "description": "The spectral phase of a pulse, given by its group delay dispersion and its third-order\ndispersion around the central wavelength of the spectrum.\n\nEach wavelength starts at its group delay\n\nτ(ω) = GDD·Δω + TOD/2·Δω², with Δω = ω − ω₀.\n\nThe phase adds no samples, so the duration of the pulse follows from its spectrum and its\nphase and cannot contradict either. A positive GDD puts the longer wavelengths, which have the\nlower frequencies, in front. A phase of zero starts all light at once.",
+      "type": "object",
+      "properties": {
+        "gdd": {
+          "description": "Group delay dispersion.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "tod": {
+          "description": "Third-order dispersion.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        }
+      },
+      "required": [
+        "gdd",
+        "tod"
+      ]
+    },
     "PointSrc": {
       "description": "Represents a point source for ray tracing,\nstoring various distributions related to position, energy, and spectrum,\nalong with a reference length.\n\n# Fields\n\n* `pos` - Position distribution (`PosDistType`) determining how points are spatially distributed.\n* `energy` - Energy distribution (`EnergyDistType`) describing energy values for the rays.\n* `spect` - Spectral distribution (`SpecDistType`) defining wavelength properties of the rays.\n* `reference_length` - A length scale used as a reference in calculations (`Length`).",
       "type": "object",
@@ -2927,6 +3085,14 @@
         },
         "reference_length": {
           "$ref": "#/definitions/SiScalarSchema"
+        },
+        "spectral_phase": {
+          "description": "When each wavelength starts; all at once if missing.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SpectralPhase"
+            }
+          ]
         }
       },
       "required": [

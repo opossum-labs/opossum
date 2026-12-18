@@ -36,7 +36,8 @@ use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 /// Current version of the `.opm` file format schema.
 ///
-/// Version 2 adds `placing_pass_inverted` to a node. Version 3 adds the `time` of a ray. Files of
+/// Version 2 adds `placing_pass_inverted` to a node. Version 3 adds the `time` of a ray, the
+/// `spectral_phase` of a collimated or point source and the narrowband pulse spectrum. Files of
 /// versions 1 and 2 are read as version 3.
 pub const CURRENT_OPM_FILE_VERSION: u32 = 3;
 /// Key identifying a cached scalar detector metric: `(analyzer_id, node_id, metric_name)`.

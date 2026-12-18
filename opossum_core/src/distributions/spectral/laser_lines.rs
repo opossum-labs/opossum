@@ -5,10 +5,11 @@ use crate::{
     types::schema_helper_types::Vector2Schema,
     validated_vec, validated_vec_type,
 };
+use num_traits::Zero;
 use opm_macros_lib::EnsureValidated;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use uom::si::f64::Length;
+use uom::si::f64::{Length, Time};
 
 use super::SpectralDistribution;
 
@@ -224,6 +225,10 @@ impl SpectralDistribution for LaserLines {
             .iter()
             .map(|(wvl, intensity)| (*wvl, *intensity / sum_intensity))
             .collect::<Vec<(Length, f64)>>())
+    }
+    /// Returns one sample at time zero: each line starts at its group delay alone.
+    fn envelope_samples(&self) -> Vec<(Time, f64)> {
+        vec![(Time::zero(), 1.0)]
     }
 }
 impl From<LaserLines> for super::SpecDistType {

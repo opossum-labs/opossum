@@ -409,6 +409,15 @@ impl Ray {
         self.pos_hist.clear();
         self.pos = point;
     }
+    /// Sets the time this ray starts at, the moment of the pulse its source gives it.
+    pub(crate) const fn set_time(&mut self, time: Time) {
+        self.time = time;
+    }
+    /// Returns the time of this ray, for tests outside this module until a detector reads it.
+    #[cfg(test)]
+    pub(crate) const fn time(&self) -> Time {
+        self.time
+    }
     /// Create an [`Isometry`] from this [`Ray`].
     ///
     /// This function creates an [`Isometry`] with its position based on the ray position and the

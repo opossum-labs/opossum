@@ -1,6 +1,7 @@
+use num_traits::Zero;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use uom::si::f64::Length;
+use uom::si::f64::{Length, Time};
 
 use super::SpectralDistribution;
 use crate::{
@@ -228,6 +229,10 @@ impl SpectralDistribution for Gaussian {
             .zip(wvls.iter())
             .map(|v| (meter!(*v.1), *v.0 / sum))
             .collect::<Vec<(Length, f64)>>())
+    }
+    /// Returns one sample at time zero: the duration follows from the spectral phase alone.
+    fn envelope_samples(&self) -> Vec<(Time, f64)> {
+        vec![(Time::zero(), 1.0)]
     }
 }
 

@@ -129,7 +129,8 @@ impl OpmDocument {
     /// Migrates raw RON document strings from older supported schema versions to `CURRENT_OPM_FILE_VERSION`.
     ///
     /// Versions 1 and 2 read as version 3 unchanged: version 2 only adds the optional
-    /// `placing_pass_inverted` of a node, version 3 the optional `time` of a ray.
+    /// `placing_pass_inverted` of a node, version 3 the optional `time` of a ray, the optional
+    /// `spectral_phase` of a source and the narrowband pulse spectrum.
     fn migrate_file_string(file_string: &str, found_version: u32) -> OpmResult<String> {
         match found_version {
             1 | 2 | super::CURRENT_OPM_FILE_VERSION => Ok(file_string.to_string()),

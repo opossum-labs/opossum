@@ -4,7 +4,11 @@
 use crate::generic_validators::StaticInRange;
 use crate::{
     degree,
-    distributions::{energy::EnergyDistType, position::PosDistType, spectral::SpecDistType},
+    distributions::{
+        energy::EnergyDistType,
+        position::PosDistType,
+        spectral::{SpecDistType, SpectralPhase, central_wavelength},
+    },
     error::{OpmResult, OpossumError},
     generic_validators::{AllFinite, AllNormal, AllPositive, PathValid, StaticBounds},
     joule,
@@ -14,7 +18,6 @@ use crate::{
     utils::default_from_name::DefaultFromName,
     validated, validated_type,
 };
-use num_traits::Zero;
 use opm_macros_lib::EnsureValidated;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -82,6 +85,9 @@ pub struct CollimatedSrc {
     pos_dist: PosDistType,
     energy_dist: EnergyDistType,
     spect_dist: SpecDistType,
+    /// When each wavelength starts; all at once if missing.
+    #[serde(default, skip_serializing_if = "SpectralPhase::is_zero")]
+    spectral_phase: SpectralPhase,
 }
 
 impl CollimatedSrc {
@@ -97,7 +103,7 @@ impl CollimatedSrc {
     ///
     /// A new instance of `CollimatedSrc`.
     #[must_use]
-    pub const fn new(
+    pub fn new(
         pos_dist: PosDistType,
         energy_dist: EnergyDistType,
         spect_dist: SpecDistType,
@@ -106,6 +112,7 @@ impl CollimatedSrc {
             pos_dist,
             energy_dist,
             spect_dist,
+            spectral_phase: SpectralPhase::default(),
         }
     }
 
@@ -125,6 +132,12 @@ impl CollimatedSrc {
     #[must_use]
     pub const fn spect_dist(&self) -> &SpecDistType {
         &self.spect_dist
+    }
+
+    /// Returns a reference to the spectral phase.
+    #[must_use]
+    pub const fn spectral_phase(&self) -> &SpectralPhase {
+        &self.spectral_phase
     }
 
     /// Returns a mutable reference to the position distribution.
@@ -199,6 +212,9 @@ pub struct PointSrc {
     spect_dist: SpecDistType,
     #[schemars(with = "SiScalarSchema")]
     reference_length: validated_type!(Length, AllPositive && AllNormal),
+    /// When each wavelength starts; all at once if missing.
+    #[serde(default, skip_serializing_if = "SpectralPhase::is_zero")]
+    spectral_phase: SpectralPhase,
 }
 
 impl PointSrc {
@@ -228,6 +244,7 @@ impl PointSrc {
             energy_dist,
             spect_dist,
             reference_length: validated!(reference_length, AllPositive && AllNormal)?,
+            spectral_phase: SpectralPhase::default(),
         })
     }
 
@@ -247,6 +264,12 @@ impl PointSrc {
     #[must_use]
     pub const fn spect_dist(&self) -> &SpecDistType {
         &self.spect_dist
+    }
+
+    /// Returns a reference to the spectral phase.
+    #[must_use]
+    pub const fn spectral_phase(&self) -> &SpectralPhase {
+        &self.spectral_phase
     }
 
     /// Returns a reference to the reference length.
@@ -341,6 +364,7 @@ impl Default for PointSrc {
             energy_dist: EnergyDistType::default(),
             spect_dist: SpecDistType::default(),
             reference_length: validated!(meter!(1.), AllPositive && AllNormal).unwrap(),
+            spectral_phase: SpectralPhase::default(),
         }
     }
 }
@@ -605,6 +629,7 @@ impl RayDataSource {
             Self::Collimated(collimated_src) => {
                 let rays = Rays::new_collimated_with_spectrum(
                     collimated_src.spect_dist().generate(),
+                    collimated_src.spectral_phase(),
                     collimated_src.energy_dist().generate(),
                     collimated_src.pos_dist().generate(),
                 )?;
@@ -613,6 +638,7 @@ impl RayDataSource {
             Self::PointSrc(point_src) => {
                 let rays = Rays::new_point_src_with_spectrum(
                     point_src.spect_dist().generate(),
+                    point_src.spectral_phase(),
                     point_src.energy_dist().generate(),
                     point_src.pos_dist().generate(),
                     *point_src.reference_length(),
@@ -680,14 +706,7 @@ impl RayDataSource {
                 });
             }
         };
-        let samples = spectrum.generate().generate()?;
-        let (weighted, total) = samples.iter().fold(
-            (Length::zero(), 0.0),
-            |(weighted, total), (wavelength, share)| {
-                (weighted + *wavelength * *share, total + share)
-            },
-        );
-        Ok(weighted / total)
+        Ok(central_wavelength(&spectrum.generate().generate()?))
     }
 
     /// Set the position distribution type for the ray source.
@@ -861,13 +880,17 @@ mod tests {
         distributions::{
             energy::General2DGaussian,
             position::Hexapolar,
-            spectral::{Gaussian, LaserLines},
+            spectral::{
+                Gaussian, LaserLines, NarrowbandPulse,
+                temporal_envelope::{TempFlatTop, TempGaussian, TemporalEnvelope},
+            },
         },
         generic_validators::{AllNormal, AllPositive, Validate},
+        light::Ray,
         millimeter,
     };
     use approx::assert_relative_eq;
-    use uom::si::length::nanometer;
+    use uom::si::{f64::Time, length::nanometer, time::picosecond};
 
     fn get_length(src: &PointSrc) -> Length {
         *src.reference_length()
@@ -1058,6 +1081,136 @@ mod tests {
                 .central_wavelength()
                 .is_err()
         );
+        Ok(())
+    }
+
+    /// A spectral phase of `gdd` ps² and no third order.
+    fn phase(gdd: f64) -> OpmResult<SpectralPhase> {
+        let ps = Time::new::<picosecond>(1.0);
+        SpectralPhase::new(ps * ps * gdd, ps * ps * ps * 0.0)
+    }
+    /// A Gaussian spectrum of 9 wavelengths around 800 nm.
+    fn broad_spectrum() -> OpmResult<SpecDistType> {
+        Ok(SpecDistType::from(Gaussian::new(
+            (nanometer!(760.0), nanometer!(840.0)),
+            9,
+            nanometer!(800.0),
+            nanometer!(30.0),
+            1.0,
+        )?))
+    }
+    /// A collimated and a point source with 7 positions, the given spectrum and spectral phase.
+    fn sources_with(
+        spectrum: &SpecDistType,
+        spectral_phase: &SpectralPhase,
+    ) -> OpmResult<[RayDataSource; 2]> {
+        let pos_dist = PosDistType::from(Hexapolar::new(millimeter!(1.0), 1)?);
+        let energy = EnergyDistType::General2DGaussian(General2DGaussian::default());
+        let mut collimated = CollimatedSrc::new(pos_dist, energy.clone(), spectrum.clone());
+        collimated.spectral_phase = spectral_phase.clone();
+        let mut point = PointSrc::new(pos_dist, energy, spectrum.clone(), meter!(1.0))?;
+        point.spectral_phase = spectral_phase.clone();
+        Ok([collimated.into(), point.into()])
+    }
+    #[test]
+    fn a_source_without_a_phase_starts_all_rays_at_once() -> OpmResult<()> {
+        for source in sources_with(&broad_spectrum()?, &SpectralPhase::default())? {
+            let rays = source.build()?;
+            assert_eq!(rays.iter().count(), 7 * 9);
+            assert!(rays.iter().all(|ray| ray.time().value == 0.0));
+        }
+        Ok(())
+    }
+    /// A narrowband pulse repeats every ray of its line at each time of its envelope and splits
+    /// its energy among them.
+    #[test]
+    fn a_narrowband_pulse_multiplies_the_rays_and_keeps_the_energy() -> OpmResult<()> {
+        let line = SpecDistType::from(LaserLines::new(vec![(nanometer!(1064.0), 1.0)])?);
+        let envelopes = [
+            TemporalEnvelope::Gaussian(TempGaussian::new(Time::new::<picosecond>(200.0), 1.0, 7)?),
+            TemporalEnvelope::FlatTop(TempFlatTop::new(Time::new::<picosecond>(300.0), 4)?),
+        ];
+        for (envelope, n) in envelopes.iter().zip([7, 4]) {
+            let pulse =
+                SpecDistType::from(NarrowbandPulse::new(nanometer!(1064.0), envelope.clone())?);
+            let pulses = sources_with(&pulse, &SpectralPhase::default())?;
+            let lines = sources_with(&line, &SpectralPhase::default())?;
+            for (pulse, line) in pulses.into_iter().zip(lines) {
+                let (rays, line) = (pulse.build()?, line.build()?);
+                assert_eq!(rays.iter().count(), n * line.iter().count());
+                assert_relative_eq!(
+                    rays.total_energy().value,
+                    line.total_energy().value,
+                    max_relative = 1e-12
+                );
+                for (ray, (time, _)) in rays.iter().zip(envelope.samples().iter().cycle()) {
+                    assert_eq!(ray.time(), *time);
+                }
+            }
+        }
+        Ok(())
+    }
+    /// A spectral phase adds no rays; each wavelength starts at its group delay relative to the
+    /// central wavelength, so the RMS duration is |GDD| times the RMS bandwidth in angular
+    /// frequency.
+    #[test]
+    fn a_spectral_phase_gives_each_wavelength_its_group_delay() -> OpmResult<()> {
+        let gdd = 5e-24;
+        let phase = phase(5.0)?;
+        let spectrum = broad_spectrum()?;
+        let sources = sources_with(&spectrum, &phase)?;
+        let without = sources_with(&spectrum, &SpectralPhase::default())?;
+        for (source, without) in sources.into_iter().zip(without) {
+            let reference = source.central_wavelength()?;
+            let rays = source.build()?;
+            assert_eq!(rays.iter().count(), without.build()?.iter().count());
+            for ray in rays.iter() {
+                assert_eq!(ray.time(), phase.group_delay(ray.wavelength(), reference));
+            }
+            let longest = rays
+                .iter()
+                .max_by(|a, b| a.wavelength().value.total_cmp(&b.wavelength().value))
+                .ok_or_else(|| OpossumError::Other("no ray".into()))?;
+            assert!(rays.iter().all(|ray| longest.time() <= ray.time()));
+
+            let energy = rays.total_energy().value;
+            let mean = |f: &dyn Fn(&Ray) -> f64| {
+                rays.iter()
+                    .map(|ray| f(ray) * ray.energy().value)
+                    .sum::<f64>()
+                    / energy
+            };
+            let omega =
+                |ray: &Ray| 2.0 * std::f64::consts::PI * 299_792_458.0 / ray.wavelength().value;
+            let (t0, w0) = (mean(&|ray| ray.time().value), mean(&omega));
+            let rms_t = mean(&|ray| (ray.time().value - t0).powi(2)).sqrt();
+            let rms_w = mean(&|ray| (omega(ray) - w0).powi(2)).sqrt();
+            assert_relative_eq!(rms_t, gdd * rms_w, epsilon = 0.0, max_relative = 1e-9);
+        }
+        Ok(())
+    }
+    /// A source without a phase writes none, so existing files stay as they are; a phase and a
+    /// narrowband pulse are kept.
+    #[test]
+    fn the_pulse_is_kept_in_a_file_and_absent_means_no_phase() -> OpmResult<()> {
+        let to_ron = |src: &CollimatedSrc| {
+            ron::to_string(src).map_err(|e| OpossumError::Other(e.to_string()))
+        };
+        let from_ron = |ron: &str| {
+            ron::from_str::<CollimatedSrc>(ron).map_err(|e| OpossumError::Other(e.to_string()))
+        };
+        let plain = CollimatedSrc::default();
+        let written = to_ron(&plain)?;
+        assert!(!written.contains("spectral_phase"), "{written}");
+        assert_eq!(from_ron(&written)?, plain);
+
+        let mut chirped = CollimatedSrc::default();
+        chirped.spectral_phase = phase(2.0)?;
+        assert_eq!(from_ron(&to_ron(&chirped)?)?, chirped);
+
+        let mut pulsed = CollimatedSrc::default();
+        pulsed.spect_dist = NarrowbandPulse::default().into();
+        assert_eq!(from_ron(&to_ron(&pulsed)?)?, pulsed);
         Ok(())
     }
 }
