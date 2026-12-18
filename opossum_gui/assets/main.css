@@ -1476,6 +1476,11 @@ canvas {
     box-shadow: 0 0 0 0.2rem rgba(220, 76, 100, 0.25) !important;
 }
 
+/* Overrides the inline `text-align: right` that dioxus_uom_input sets. */
+.uom-input {
+    text-align: left !important;
+}
+
 .uom-input--readonly {
     opacity: 0.7;
     cursor: not-allowed;
