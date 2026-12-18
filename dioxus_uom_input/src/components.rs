@@ -552,7 +552,9 @@ fn spawn_field_arrow_step<Q, FCommit>(
                 });
                 state.is_invalid.set(false);
                 set_dirty_state(state.is_dirty, false, config.on_dirty_change);
-                state.pending_selection.set(Some(stepped.selection_utf16));
+                // Caret after the stepped digit, not a selection: the next step targets the digit before the caret.
+                let (_, digit_end) = stepped.selection_utf16;
+                state.pending_selection.set(Some((digit_end, digit_end)));
                 if previous_bits != Some(stepped.si_value.to_bits()) {
                     on_commit(Some(stepped.quantity));
                 }
