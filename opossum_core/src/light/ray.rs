@@ -409,9 +409,16 @@ impl Ray {
         self.pos_hist.clear();
         self.pos = point;
     }
-    /// Sets the time this ray starts at, the moment of the pulse its source gives it.
-    pub(crate) const fn set_time(&mut self, time: Time) {
+    /// Sets where in its pulse this ray starts, as its source gives it.
+    ///
+    /// # Arguments
+    ///
+    /// * `time` - the moment the ray starts at.
+    /// * `optical_path` - the optical path that carries its phase at the source (see
+    ///   [`SpectralPhase::optical_path`](crate::distributions::spectral::SpectralPhase::optical_path)).
+    pub(crate) const fn set_start(&mut self, time: Time, optical_path: Length) {
         self.time = time;
+        self.path_length = optical_path;
     }
     /// Returns the time of this ray: its start time at the source plus its group delay since.
     #[must_use]

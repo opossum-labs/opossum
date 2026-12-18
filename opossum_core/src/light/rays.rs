@@ -333,8 +333,9 @@ impl Rays {
     /// This functions generates a bundle of (collimated) rays of the given wavelength and the given *total* energy. The energy is
     /// distributed according to the specified distribution function over the indivual rays: [`EnergyDistribution`]. The ray positions are distributed according to the given [`PositionDistribution`].
     /// The spectral shape of the ray bundles follow the defines spectral distribution. The
-    /// spectral phase starts every wavelength at its group delay relative to the central
-    /// wavelength of the spectrum; a narrowband pulse splits its energy over its envelope.
+    /// spectral phase starts every wavelength at its group delay, with the optical path that
+    /// carries its phase, both relative to the central wavelength of the spectrum; a narrowband
+    /// pulse splits its energy over its envelope.
     ///
     /// This function returns an error if
     /// # Errors
@@ -367,10 +368,11 @@ impl Rays {
         for (pos, energy) in izip!(ray_pos.iter(), ray_energies.iter()) {
             for (wavelength, share) in &dist {
                 let start = spectral_phase.group_delay(*wavelength, reference);
+                let optical_path = spectral_phase.optical_path(*wavelength, reference);
                 for (time, time_share) in &envelope {
                     let mut ray =
                         Ray::new_collimated(*pos, *wavelength, *energy * *share * *time_share)?;
-                    ray.set_time(start + *time);
+                    ray.set_start(start + *time, optical_path);
                     rays.push(ray);
                 }
             }
@@ -482,8 +484,9 @@ impl Rays {
     /// This function generates a bundle of rays with a given spectral distribution, energy distribution, and position distribution
     /// representing a point source. The origin of all rays is (0,0,0). The direction of the rays is calculated from the position distribution
     /// the ray bundle has after propagaing along the optical axis by the reference length. The
-    /// spectral phase starts every wavelength at its group delay relative to the central
-    /// wavelength of the spectrum; a narrowband pulse splits its energy over its envelope.
+    /// spectral phase starts every wavelength at its group delay, with the optical path that
+    /// carries its phase, both relative to the central wavelength of the spectrum; a narrowband
+    /// pulse splits its energy over its envelope.
     ///
     /// # Errors
     /// This function returns an error if
@@ -533,6 +536,7 @@ impl Rays {
             );
             for (wavelength, share) in &dist {
                 let start = spectral_phase.group_delay(*wavelength, reference);
+                let optical_path = spectral_phase.optical_path(*wavelength, reference);
                 for (time, time_share) in &envelope {
                     let mut ray = Ray::new(
                         millimeter!(0.0, 0.0, 0.0),
@@ -540,7 +544,7 @@ impl Rays {
                         *wavelength,
                         *energy * *share * *time_share,
                     )?;
-                    ray.set_time(start + *time);
+                    ray.set_start(start + *time, optical_path);
                     rays.push(ray);
                 }
             }

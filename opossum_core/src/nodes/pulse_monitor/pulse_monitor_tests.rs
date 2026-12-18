@@ -28,6 +28,7 @@ use crate::{
 };
 use approx::assert_relative_eq;
 use nalgebra::{Matrix3, Vector3};
+use num_traits::Zero;
 use std::f64::consts::PI;
 use uom::si::{
     f64::{Length, Time},
@@ -114,7 +115,7 @@ fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
     let mut rays = Rays::default();
     for (ps, energy) in [(0.0, 1.0), (3.0, 2.0), (6.0, 1.0)] {
         let mut ray = crate::light::Ray::origin_along_z(nanometer!(800.0), joule!(energy))?;
-        ray.set_time(Time::new::<picosecond>(ps));
+        ray.set_start(Time::new::<picosecond>(ps), Length::zero());
         rays.add_ray(ray);
     }
     node.set_light_data(Some(LightData::Geometric(rays)));

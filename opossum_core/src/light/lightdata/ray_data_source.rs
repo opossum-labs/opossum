@@ -1112,12 +1112,15 @@ mod tests {
         point.spectral_phase = spectral_phase.clone();
         Ok([collimated.into(), point.into()])
     }
+    /// Without a phase every ray starts at time zero and with no optical path, as before sources
+    /// had a phase.
     #[test]
     fn a_source_without_a_phase_starts_all_rays_at_once() -> OpmResult<()> {
         for source in sources_with(&broad_spectrum()?, &SpectralPhase::default())? {
             let rays = source.build()?;
             assert_eq!(rays.iter().count(), 7 * 9);
             assert!(rays.iter().all(|ray| ray.time().value == 0.0));
+            assert!(rays.iter().all(|ray| ray.path_length().value == 0.0));
         }
         Ok(())
     }
@@ -1186,6 +1189,35 @@ mod tests {
             let rms_t = mean(&|ray| (ray.time().value - t0).powi(2)).sqrt();
             let rms_w = mean(&|ray| (omega(ray) - w0).powi(2)).sqrt();
             assert_relative_eq!(rms_t, gdd * rms_w, epsilon = 0.0, max_relative = 1e-9);
+        }
+        Ok(())
+    }
+    /// The phase φ = ω·L/c a source gives its rays through their optical path L has the group
+    /// delay as its slope: for a pure GDD the group delay is linear in ω, so the slope between two
+    /// neighboring wavelengths equals the mean of their start times.
+    #[test]
+    fn a_spectral_phase_gives_each_wavelength_the_phase_of_its_group_delay() -> OpmResult<()> {
+        for source in sources_with(&broad_spectrum()?, &phase(5.0)?)? {
+            let rays = source.build()?;
+            let phase_of = |ray: &Ray| {
+                let omega = 2.0 * std::f64::consts::PI * 299_792_458.0 / ray.wavelength().value;
+                (omega, omega * ray.path_length().value / 299_792_458.0)
+            };
+            let first_position: Vec<&Ray> = rays.iter().take(9).collect();
+            assert!(
+                first_position
+                    .iter()
+                    .any(|ray| ray.path_length().value != 0.0)
+            );
+            for pair in first_position.windows(2) {
+                let ((w1, phi1), (w2, phi2)) = (phase_of(pair[0]), phase_of(pair[1]));
+                assert_relative_eq!(
+                    (phi2 - phi1) / (w2 - w1),
+                    0.5 * (pair[0].time().value + pair[1].time().value),
+                    epsilon = 0.0,
+                    max_relative = 1e-6
+                );
+            }
         }
         Ok(())
     }

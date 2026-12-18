@@ -88,6 +88,24 @@ impl SpectralPhase {
         let d_omega: Frequency = 2.0 * PI * (c / wavelength - c / reference);
         self.gdd() * d_omega + 0.5 * self.tod() * d_omega * d_omega
     }
+    /// Returns the optical path that carries the phase of a wavelength.
+    ///
+    /// The phase φ = GDD/2·Δω² + TOD/6·Δω³ is the integral of the group delay over ω. A ray
+    /// carries its phase as optical path L, with φ = ω·L/c, so a source starts each ray with this
+    /// path, and a reconstruction of the field from the rays sees the phase of the source.
+    ///
+    /// # Arguments
+    ///
+    /// * `wavelength` - the wavelength of the light.
+    /// * `reference` - the wavelength whose phase is zero, the central wavelength of the spectrum.
+    #[must_use]
+    pub fn optical_path(&self, wavelength: Length, reference: Length) -> Length {
+        let c = speed_of_light_in_vacuum();
+        let omega: Frequency = 2.0 * PI * c / wavelength;
+        let d_omega: Frequency = omega - 2.0 * PI * c / reference;
+        let mean_delay: Time = 0.5 * self.gdd() * d_omega + self.tod() * d_omega * d_omega / 6.0;
+        mean_delay * d_omega * c / omega
+    }
 }
 
 impl Default for SpectralPhase {
@@ -103,7 +121,7 @@ impl Default for SpectralPhase {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::nanometer;
+    use crate::{meter, nanometer};
     use approx::assert_relative_eq;
     use uom::si::time::{picosecond, second};
 
@@ -143,6 +161,36 @@ mod test {
             gdd * d_omega + 0.5 * tod * d_omega * d_omega,
             epsilon = 0.0,
             max_relative = 1e-12
+        );
+        Ok(())
+    }
+    /// The phase ω·L/c of the optical path is zero at the reference and rises with the group delay
+    /// as its slope: a central difference over ±h in ω differs from τ(ω) only by TOD·h²/6.
+    #[test]
+    fn the_optical_path_holds_the_phase_whose_slope_is_the_group_delay() -> OpmResult<()> {
+        let c = 299_792_458.0;
+        let phase = phase(2.0, 0.03)?;
+        let reference = nanometer!(800.0);
+        assert_eq!(phase.optical_path(reference, reference), Length::zero());
+        assert_eq!(
+            SpectralPhase::default().optical_path(nanometer!(780.0), reference),
+            Length::zero()
+        );
+        let omega = 2.0 * PI * c / 780e-9;
+        let h = 1e10;
+        let phi = |w: f64| {
+            w * phase
+                .optical_path(meter!(2.0 * PI * c / w), reference)
+                .value
+                / c
+        };
+        assert_relative_eq!(
+            (phi(omega + h) - phi(omega - h)) / (2.0 * h),
+            phase
+                .group_delay(nanometer!(780.0), reference)
+                .get::<second>(),
+            epsilon = 0.0,
+            max_relative = 1e-6
         );
         Ok(())
     }
