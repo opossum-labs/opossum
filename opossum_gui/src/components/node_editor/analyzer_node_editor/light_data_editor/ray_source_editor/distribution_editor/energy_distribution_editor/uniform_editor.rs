@@ -1,43 +1,35 @@
-use crate::components::{
-    logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+use crate::{
+    OPOSSUM_UI_LOGS, components::node_editor::inputs::input_components::LabeledQuantityInput,
 };
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::distributions::energy::{EnergyDistType, EnergyDistribution, UniformDist};
-use opossum_core::joule;
-use strum::EnumIter;
+use uom::si::f64::Energy;
 
-#[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
-pub enum UniformParam {
-    Energy,
-}
-
-impl From<UniformParam> for InputParam {
-    fn from(_: UniformParam) -> Self {
-        Self::SIUnit("Energy".into(), "J".into())
-    }
-}
-
-impl IntoInputDataStrings<UniformDist> for UniformParam {
-    fn create_id_string(&self) -> String {
-        "spatialGaussianEnergyInput".to_string()
-    }
-
-    fn create_value_string(&self, obj: &UniformDist) -> String {
-        format!("{}", obj.get_total_energy().value)
-    }
-}
-
-impl IntoInputData<f64, UniformDist, EnergyDistType> for UniformParam {
-    fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
-    }
-
-    fn setter_from_obj(&self) -> impl FnMut(&mut UniformDist, f64) {
-        move |obj: &mut UniformDist, val: f64| {
-            obj.set_energy(joule!(val))
-                .log_err_with_context("`set_energy` of gaussian energy distribution");
+/// Editor for a uniform ray energy distribution.
+#[component]
+pub fn UniformEnergyEditor(
+    uniform: UniformDist,
+    on_save: EventHandler<EnergyDistType>,
+    readonly: bool,
+) -> Element {
+    rsx! {
+        LabeledQuantityInput::<Energy> {
+            id: "uniformEnergyInput".to_string(),
+            label: "Energy".to_string(),
+            value: uniform.get_total_energy(),
+            default_unit: "mJ",
+            display_mode: UnitDisplayMode::AutoSiPrefix,
+            readonly,
+            onchange: move |new_energy: Energy| {
+                let mut updated = uniform;
+                match updated.set_energy(new_energy) {
+                    Ok(()) => on_save.call(updated.into()),
+                    Err(err) => OPOSSUM_UI_LOGS.write().add_log(&format!(
+                        "Validation failed in `set_energy` of uniform energy distribution: {err}"
+                    )),
+                }
+            },
         }
     }
 }

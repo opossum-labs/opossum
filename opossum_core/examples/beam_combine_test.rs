@@ -1,6 +1,6 @@
 #![allow(missing_docs)]
 use num_traits::Zero;
-use opossum_core::{analyzers::energy::EnergyConfig, prelude::*};
+use opossum_core::{analyzers::energy::EnergyConfig, percent, prelude::*};
 use std::path::Path;
 use uom::si::f64::Length;
 
@@ -10,7 +10,7 @@ fn main() -> OpmResult<()> {
     let i_s2 = scenery.add_node(SourcePort::new("Source 1053nm"))?;
     let i_bs = scenery.add_node(BeamSplitter::new(
         "bs",
-        &SplittingConfigBuilder::FixedRatio(0.5),
+        &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
     )?)?;
     let i_spec = scenery.add_node(Spectrometer::default())?;
 

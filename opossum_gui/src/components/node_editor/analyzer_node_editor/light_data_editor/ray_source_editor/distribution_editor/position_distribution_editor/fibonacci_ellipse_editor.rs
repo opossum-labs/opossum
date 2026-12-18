@@ -1,72 +1,80 @@
-use crate::components::{
-    logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+use crate::{
+    OPOSSUM_UI_LOGS,
+    components::node_editor::inputs::input_components::{
+        LabeledQuantityInput, NodeConfigUsizeInput, RowedElements,
+    },
 };
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::{
     distributions::position::{FibonacciEllipse, PosDistType},
-    meter,
-    utils::try_f64_to_usize,
+    error::OpmResult,
 };
-use strum::EnumIter;
+use uom::si::f64::Length;
 
-#[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
-pub enum FibonacciEllipseParam {
-    MajorAxis,
-    MinorAxis,
-    Points,
-}
-
-impl From<FibonacciEllipseParam> for InputParam {
-    fn from(value: FibonacciEllipseParam) -> Self {
-        match value {
-            FibonacciEllipseParam::MajorAxis => Self::SIUnit("Major axis".into(), "m".into()),
-            FibonacciEllipseParam::MinorAxis => Self::SIUnit("Minor axis".into(), "m".into()),
-            FibonacciEllipseParam::Points => Self::Usize("#Points".into()),
-        }
+/// Applies a fallible mutation to a copy of `ellipse` and emits it on success,
+/// logging validation errors without dispatching a spurious save event.
+fn update_ellipse(
+    mut ellipse: FibonacciEllipse,
+    context: &str,
+    on_save: EventHandler<PosDistType>,
+    mutate: impl FnOnce(&mut FibonacciEllipse) -> OpmResult<()>,
+) {
+    match mutate(&mut ellipse) {
+        Ok(()) => on_save.call(ellipse.into()),
+        Err(err) => OPOSSUM_UI_LOGS
+            .write()
+            .add_log(&format!("Validation failed in {context}: {err}")),
     }
 }
 
-impl IntoInputDataStrings<FibonacciEllipse> for FibonacciEllipseParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::MajorAxis => "MajorAxis",
-            Self::MinorAxis => "MinorAxis",
-            Self::Points => "Points",
-        };
-        format!("fibonacciEllipse{id_str}Input")
-    }
-    fn create_value_string(&self, obj: &FibonacciEllipse) -> String {
-        match self {
-            Self::MajorAxis => format!("{}", obj.radius_x().value),
-            Self::MinorAxis => format!("{}", obj.radius_y().value),
-            Self::Points => format!("{}", obj.nr_of_points()),
-        }
-    }
-}
-
-impl IntoInputData<f64, FibonacciEllipse, PosDistType> for FibonacciEllipseParam {
-    fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
-    }
-
-    fn setter_from_obj(&self) -> impl FnMut(&mut FibonacciEllipse, f64) {
-        match self {
-            Self::MajorAxis => move |obj: &mut FibonacciEllipse, val: f64| {
-                obj.set_radius_x(meter!(val))
-                    .log_err_with_context("`set_radius_x` of fibonacci-ellipse.");
-            },
-            Self::MinorAxis => move |obj: &mut FibonacciEllipse, val: f64| {
-                obj.set_radius_y(meter!(val))
-                    .log_err_with_context("`set_radius_y` of fibonacci-ellipse.");
-            },
-            Self::Points => move |obj: &mut FibonacciEllipse, val: f64| {
-                if let Some(val) = try_f64_to_usize(val) {
-                    obj.set_nr_of_points(val)
-                        .log_err_with_context("`set_nr_of_points` of fibonacci-ellipse.");
-                }
-            },
-        }
+/// Editor for a Fibonacci-ellipse ray position distribution.
+#[component]
+pub fn FibonacciEllipseEditor(
+    ellipse: FibonacciEllipse,
+    on_save: EventHandler<PosDistType>,
+    readonly: bool,
+) -> Element {
+    let elements = vec![
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "fibonacciEllipseMajorAxis".to_string(),
+                label: "Major axis".to_string(),
+                value: ellipse.radius_x(),
+                default_unit: "mm",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                readonly,
+                onchange: move |val: Length| {
+                    update_ellipse(ellipse, "`set_radius_x` of fibonacci-ellipse", on_save, |e| e.set_radius_x(val));
+                },
+            }
+        },
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "fibonacciEllipseMinorAxis".to_string(),
+                label: "Minor axis".to_string(),
+                value: ellipse.radius_y(),
+                default_unit: "mm",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                readonly,
+                onchange: move |val: Length| {
+                    update_ellipse(ellipse, "`set_radius_y` of fibonacci-ellipse", on_save, |e| e.set_radius_y(val));
+                },
+            }
+        },
+        rsx! {
+            NodeConfigUsizeInput {
+                id: "fibonacciEllipsePoints".to_string(),
+                label: "#Points".to_string(),
+                value: ellipse.nr_of_points(),
+                readonly,
+                onchange: move |val: usize| {
+                    update_ellipse(ellipse, "`set_nr_of_points` of fibonacci-ellipse", on_save, |e| e.set_nr_of_points(val));
+                },
+            }
+        },
+    ];
+    rsx! {
+        RowedElements { elements, num_per_row: 2, fixed_cols: true }
     }
 }

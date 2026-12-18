@@ -2,134 +2,81 @@ use crate::{
     OPOSSUM_UI_LOGS,
     components::{
         logger::LogResultExt,
-        node_editor::inputs::{
-            InputParam, IntoInputData, IntoInputDataStrings, format_si_with_base_unit,
-            input_components::{RowedInputs, UnitHandling},
-            parse_si_number, parse_unit_input_strict,
+        node_editor::{
+            hooks::use_synced_signal,
+            inputs::input_components::{
+                LabeledQuantityInput, NodeConfigPlainF64Input, RowedElements,
+            },
         },
     },
 };
-
 use dioxus::prelude::*;
+use dioxus_uom_input::{QuantityDisplay, UnitDisplayMode};
 use opossum_core::distributions::spectral::{LaserLines, SpecDistType};
-use opossum_core::meter;
-use strum::EnumIter;
+use uom::si::f64::Length;
 
-#[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
-pub enum LaserLinesParam {
-    Wavelength,
-    RelativeIntensity,
-}
-
-impl From<LaserLinesParam> for InputParam {
-    fn from(value: LaserLinesParam) -> Self {
-        match value {
-            LaserLinesParam::Wavelength => Self::SIUnit("Wavelength".into(), "m".into()),
-            LaserLinesParam::RelativeIntensity => Self::F64("Relative intensity".into()),
-        }
-    }
-}
-
-impl IntoInputDataStrings<LaserLines> for LaserLinesParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::Wavelength => "Wavelength",
-            Self::RelativeIntensity => "RelativeIntensity",
-        };
-        format!("laserLines{id_str}Input")
-    }
-    fn create_value_string(&self, obj: &LaserLines) -> String {
-        obj.lines().last().map_or_else(
-            || match self {
-                Self::Wavelength => {
-                    // Fall back to default wavelength from global application configuration
-                    let default_wvl = crate::APP_CONFIG.read().default_wavelength();
-                    format!("{}", default_wvl.value)
-                }
-                Self::RelativeIntensity => format!("{:.3}", 1.0),
-            },
-            |laser_line| match self {
-                Self::Wavelength => format!("{}", laser_line.0.value),
-                Self::RelativeIntensity => format!("{:.3}", laser_line.1),
-            },
-        )
-    }
-}
-
-impl IntoInputData<f64, LaserLines, SpecDistType> for LaserLinesParam {
-    fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
-    }
-
-    fn setter_from_obj(&self) -> impl FnMut(&mut LaserLines, f64) {
-        move |_: &mut LaserLines, _: f64| {}
-    }
-}
-
+/// Editor for adding and removing discrete spectral laser lines with relative intensities.
 #[component]
 pub fn LaserLineInput(
     laser_lines: LaserLines,
     on_save: EventHandler<SpecDistType>,
     readonly: bool,
 ) -> Element {
-    let inputs = LaserLinesParam::to_input_data_vec(&laser_lines, on_save, readonly);
+    let initial_wvl = laser_lines
+        .lines()
+        .last()
+        .map_or_else(|| crate::APP_CONFIG.read().default_wavelength(), |ll| ll.0);
+    let initial_rel_int = laser_lines.lines().last().map_or(1.0, |ll| ll.1);
+
+    // Local staging signals updated on commit (Enter/blur) and resynced when the last line changes.
+    let mut draft_wvl = use_synced_signal(initial_wvl);
+    let mut draft_rel_int = use_synced_signal(initial_rel_int);
+
+    let ll_submit = laser_lines.clone();
+    let elements = vec![
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "laserLinesWavelength".to_string(),
+                label: "Wavelength".to_string(),
+                value: draft_wvl,
+                default_unit: "nm",
+                display_mode: UnitDisplayMode::KeepUnit,
+                readonly,
+                onchange: move |val: Length| {
+                    draft_wvl.set(val);
+                },
+            }
+        },
+        rsx! {
+            NodeConfigPlainF64Input {
+                id: "laserLinesRelativeIntensity".to_string(),
+                label: "Relative intensity".to_string(),
+                value: draft_rel_int,
+                readonly,
+                onchange: move |val: f64| {
+                    draft_rel_int.set(val);
+                },
+            }
+        },
+    ];
+
     rsx! {
         form {
-            onsubmit: {
-                let mut ll = laser_lines;
-                move |e: Event<FormData>| {
-                    if !readonly {
-
-                        let wvl_opt = e.data().get_first(&inputs[0].id);
-                        let rel_int_opt = e.data().get_first(&inputs[1].id);
-                        if let (
-                            Some(FormValue::Text(wvl_val)),
-                            Some(FormValue::Text(rel_int_val)),
-                        ) = (wvl_opt.clone(), rel_int_opt.clone()) {
-                            if let Ok((num_str, prefix_str)) = parse_unit_input_strict(
-                                &wvl_val,
-                                "m",
-                            ) {
-                                if let (Some(wvl), Ok(rel_int)) = (
-                                    parse_si_number(&num_str, &prefix_str, false),
-                                    rel_int_val.parse(),
-                                ) {
-                                    match ll.add_lines(vec![(meter!(wvl), rel_int)]) {
-                                        Ok(()) => {
-                                            on_save.call(SpecDistType::LaserLines(ll.clone()));
-                                        }
-                                        Err(e) => {
-                                            OPOSSUM_UI_LOGS
-                                                .write()
-                                                .add_log(format!("Error adding laser line: {e}").as_str());
-                                        }
-                                    }
-                                }
-                            } else {
-                                OPOSSUM_UI_LOGS
-                                    .write()
-                                    .add_log(
-                                        format!(
-                                            "Could not parse laser line inputs! Wavelength: {wvl_opt:?}. Relative Intensity: {rel_int_opt:?}",
-                                        )
-                                            .as_str(),
-                                    );
-                            }
-                        } else {
+            onsubmit: move |e: Event<FormData>| {
+                e.prevent_default();
+                if !readonly {
+                    let mut updated = ll_submit.clone();
+                    match updated.add_lines(vec![(*draft_wvl.peek(), *draft_rel_int.peek())]) {
+                        Ok(()) => on_save.call(SpecDistType::LaserLines(updated)),
+                        Err(err) => {
                             OPOSSUM_UI_LOGS
                                 .write()
-                                .add_log(
-                                    format!(
-                                        "Wrong input inputs for adding laser line! Wavelength: {wvl_opt:?}. Relative Intensity: {rel_int_opt:?}",
-                                    )
-                                        .as_str(),
-                                );
+                                .add_log(&format!("Error adding laser line: {err}"));
                         }
                     }
                 }
             },
-            RowedInputs { inputs: inputs.clone() }
+            RowedElements { elements, num_per_row: 2, fixed_cols: true }
             input {
                 class: " border-start btn",
                 r#type: "submit",
@@ -138,7 +85,7 @@ pub fn LaserLineInput(
                 readonly,
                 disabled: readonly,
             }
-            LaserLineList { laser_lines: laser_lines.clone(), on_save, readonly }
+            LaserLineList { laser_lines, on_save, readonly }
         }
     }
 }
@@ -151,7 +98,7 @@ fn LaserLineList(
 ) -> Element {
     rsx! {
         ul { class: "list-group border-start", id: "laserLineList",
-            for (i, line) in laser_lines.clone().lines().iter().enumerate() {
+            for (i, line) in laser_lines.lines().iter().enumerate() {
                 {
                     let class = if i % 2 == 0 {
                         "list-group-item d-grid text-secondary"
@@ -161,11 +108,12 @@ fn LaserLineList(
                     rsx! {
                         li { class,
                             span {
-                                {
-                                    format!(
-                                        "λ: {}",
-                                        format_si_with_base_unit(line.0.value, &UnitHandling::new("m", true), false),
-                                    )
+                                "λ: "
+                                QuantityDisplay::<Length> {
+                                    value: line.0,
+                                    unit: "nm",
+                                    display_mode: UnitDisplayMode::KeepUnit,
+                                    decimals: Some(3),
                                 }
                             }
                             span { {format!("Int: {}", line.1)} }
@@ -176,7 +124,9 @@ fn LaserLineList(
                                     move |_| {
                                         if !readonly {
                                             let mut laser_lines = laser_lines.clone();
-                                            laser_lines.delete_line(i).log_err_with_context("Deleting line failed");
+                                            laser_lines
+                                                .delete_line(i)
+                                                .log_err_with_context("Deleting line failed");
                                             on_save.call(SpecDistType::LaserLines(laser_lines));
                                         }
                                     }

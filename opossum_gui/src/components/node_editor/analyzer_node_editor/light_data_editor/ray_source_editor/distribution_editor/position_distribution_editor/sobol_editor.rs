@@ -1,73 +1,80 @@
-use crate::components::{
-    logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+use crate::{
+    OPOSSUM_UI_LOGS,
+    components::node_editor::inputs::input_components::{
+        LabeledQuantityInput, NodeConfigUsizeInput, RowedElements,
+    },
 };
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::{
     distributions::position::{PosDistType, SobolDist},
-    meter,
-    utils::try_f64_to_usize,
+    error::OpmResult,
 };
-use strum::EnumIter;
+use uom::si::f64::Length;
 
-#[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
-pub enum SobolParam {
-    SideLengthX,
-    SideLengthY,
-    Points,
-}
-
-impl From<SobolParam> for InputParam {
-    fn from(value: SobolParam) -> Self {
-        match value {
-            SobolParam::SideLengthX => Self::SIUnit("Length X ".into(), "m".into()),
-            SobolParam::SideLengthY => Self::SIUnit("Length Y ".into(), "m".into()),
-            SobolParam::Points => Self::Usize("#Points".into()),
-        }
+/// Applies a fallible mutation to a copy of `sobol` and emits it on success,
+/// logging validation errors without dispatching a spurious save event.
+fn update_sobol(
+    mut sobol: SobolDist,
+    context: &str,
+    on_save: EventHandler<PosDistType>,
+    mutate: impl FnOnce(&mut SobolDist) -> OpmResult<()>,
+) {
+    match mutate(&mut sobol) {
+        Ok(()) => on_save.call(sobol.into()),
+        Err(err) => OPOSSUM_UI_LOGS
+            .write()
+            .add_log(&format!("Validation failed in {context}: {err}")),
     }
 }
 
-impl IntoInputDataStrings<SobolDist> for SobolParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::SideLengthX => "LengthX",
-            Self::SideLengthY => "LengthY",
-            Self::Points => "Points",
-        };
-        format!("sobol{id_str}Input")
-    }
-
-    fn create_value_string(&self, obj: &SobolDist) -> String {
-        match self {
-            Self::SideLengthX => format!("{}", obj.side_length_x().value),
-            Self::SideLengthY => format!("{}", obj.side_length_y().value),
-            Self::Points => format!("{}", obj.nr_of_points()),
-        }
-    }
-}
-
-impl IntoInputData<f64, SobolDist, PosDistType> for SobolParam {
-    fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
-    }
-
-    fn setter_from_obj(&self) -> impl FnMut(&mut SobolDist, f64) {
-        match self {
-            Self::SideLengthX => move |obj: &mut SobolDist, val: f64| {
-                obj.set_side_length_x(meter!(val))
-                    .log_err_with_context("`set_side_length_x` of sobol");
-            },
-            Self::SideLengthY => move |obj: &mut SobolDist, val: f64| {
-                obj.set_side_length_y(meter!(val))
-                    .log_err_with_context("`set_side_length_y` of sobol");
-            },
-            Self::Points => move |obj: &mut SobolDist, val: f64| {
-                if let Some(val) = try_f64_to_usize(val) {
-                    obj.set_nr_of_points(val)
-                        .log_err_with_context("`set_nr_of_points` of sobol");
-                }
-            },
-        }
+/// Editor for a Sobol quasi-random ray position distribution.
+#[component]
+pub fn SobolEditor(
+    sobol: SobolDist,
+    on_save: EventHandler<PosDistType>,
+    readonly: bool,
+) -> Element {
+    let elements = vec![
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "sobolLengthX".to_string(),
+                label: "Length X".to_string(),
+                value: sobol.side_length_x(),
+                default_unit: "mm",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                readonly,
+                onchange: move |val: Length| {
+                    update_sobol(sobol, "`set_side_length_x` of sobol", on_save, |s| s.set_side_length_x(val));
+                },
+            }
+        },
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "sobolLengthY".to_string(),
+                label: "Length Y".to_string(),
+                value: sobol.side_length_y(),
+                default_unit: "mm",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                readonly,
+                onchange: move |val: Length| {
+                    update_sobol(sobol, "`set_side_length_y` of sobol", on_save, |s| s.set_side_length_y(val));
+                },
+            }
+        },
+        rsx! {
+            NodeConfigUsizeInput {
+                id: "sobolPoints".to_string(),
+                label: "#Points".to_string(),
+                value: sobol.nr_of_points(),
+                readonly,
+                onchange: move |val: usize| {
+                    update_sobol(sobol, "`set_nr_of_points` of sobol", on_save, |s| s.set_nr_of_points(val));
+                },
+            }
+        },
+    ];
+    rsx! {
+        RowedElements { elements, num_per_row: 2, fixed_cols: true }
     }
 }

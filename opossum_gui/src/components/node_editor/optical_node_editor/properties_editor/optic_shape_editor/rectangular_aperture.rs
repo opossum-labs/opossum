@@ -1,62 +1,79 @@
-use crate::components::{
-    logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+use crate::{
+    OPOSSUM_UI_LOGS,
+    components::node_editor::inputs::input_components::{LabeledQuantityInput, RowedElements},
 };
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::{
     apertures::{OutlineShape, RectangleShape},
-    meter,
+    error::OpmResult,
 };
-use strum::EnumIter;
+use uom::si::f64::Length;
 
-#[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
-pub enum RectApertureParam {
-    Width,
-    Height,
-}
-
-impl From<RectApertureParam> for InputParam {
-    fn from(value: RectApertureParam) -> Self {
-        match value {
-            RectApertureParam::Width => Self::SIUnit("Width".into(), "m".into()),
-            RectApertureParam::Height => Self::SIUnit("Height".into(), "m".into()),
-        }
+/// Applies a fallible mutation to a copy of `rectangle` and emits it on success,
+/// logging validation errors without dispatching a spurious save event.
+fn update_rectangle(
+    mut rectangle: RectangleShape,
+    context: &str,
+    on_shape_change: EventHandler<OutlineShape>,
+    mutate: impl FnOnce(&mut RectangleShape) -> OpmResult<()>,
+) {
+    match mutate(&mut rectangle) {
+        Ok(()) => on_shape_change.call(OutlineShape::Rectangle(rectangle)),
+        Err(err) => OPOSSUM_UI_LOGS
+            .write()
+            .add_log(&format!("Validation failed in {context}: {err}")),
     }
 }
 
-impl IntoInputDataStrings<RectangleShape> for RectApertureParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::Width => "Width",
-            Self::Height => "Height",
-        };
-        format!("Grid{id_str}Input")
-    }
-
-    fn create_value_string(&self, obj: &RectangleShape) -> String {
-        match self {
-            Self::Width => format!("{}", obj.width().value),
-            Self::Height => format!("{}", obj.height().value),
-        }
-    }
-}
-
-impl IntoInputData<f64, RectangleShape, OutlineShape> for RectApertureParam {
-    fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
-    }
-
-    fn setter_from_obj(&self) -> impl FnMut(&mut RectangleShape, f64) {
-        match self {
-            Self::Width => move |obj: &mut RectangleShape, val: f64| {
-                obj.set_width(meter!(val))
-                    .log_err_with_context("`set_width` of rectangle");
-            },
-            Self::Height => move |obj: &mut RectangleShape, val: f64| {
-                obj.set_height(meter!(val))
-                    .log_err_with_context("`set_height` of rectangle");
-            },
-        }
+/// Editor for a rectangular aperture outline ([`RectangleShape`]).
+#[component]
+pub fn RectangularApertureEditor(
+    rectangle: RectangleShape,
+    on_shape_change: EventHandler<OutlineShape>,
+    readonly: bool,
+) -> Element {
+    let rect_width = rectangle;
+    let rect_height = rectangle;
+    let elements = vec![
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "rectangularApertureWidth".to_string(),
+                label: "Width".to_string(),
+                value: rectangle.width(),
+                default_unit: "mm",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                readonly,
+                onchange: move |val: Length| {
+                    update_rectangle(
+                        rect_width,
+                        "`set_width` of rectangle",
+                        on_shape_change,
+                        |r| r.set_width(val),
+                    );
+                },
+            }
+        },
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "rectangularApertureHeight".to_string(),
+                label: "Height".to_string(),
+                value: rectangle.height(),
+                default_unit: "mm",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                readonly,
+                onchange: move |val: Length| {
+                    update_rectangle(
+                        rect_height,
+                        "`set_height` of rectangle",
+                        on_shape_change,
+                        |r| r.set_height(val),
+                    );
+                },
+            }
+        },
+    ];
+    rsx! {
+        RowedElements { elements, num_per_row: 2, fixed_cols: true }
     }
 }

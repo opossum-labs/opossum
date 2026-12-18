@@ -124,6 +124,7 @@ mod test {
             ideal_filter::{EdgeFilter, EdgeFilterType, SpectralFilterBuilder},
         },
         opm_document::delta::DeltaDirection,
+        percent,
         properties::{proptype::AssetRef, validator::Validator},
         refractive_index::{RefrIndexConst, RefractiveIndexType},
         types::api_types::{
@@ -269,7 +270,7 @@ mod test {
             EdgeFilter::new(
                 EdgeFilterType::ShortPass,
                 nanometer!(1000.0),
-                0.0..1.0,
+                percent!(0.0)..percent!(100.0),
                 None,
                 nanometer!(500.0)..nanometer!(1500.0),
                 nanometer!(1.0),

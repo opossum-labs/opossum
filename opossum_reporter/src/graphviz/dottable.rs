@@ -382,6 +382,7 @@ mod test {
         core_optics::{OpticPorts, PortType},
         error::OpmResult,
         nodes::{BeamSplitter, Dummy, EnergyMeter, Metertype, NodeGroup, SourcePort},
+        percent,
     };
     use uom::si::f64::Length;
 
@@ -501,7 +502,10 @@ mod test {
     fn to_dot_full() -> ReporterResult<()> {
         let mut scenery = NodeGroup::default();
         let i_s = scenery.add_node(SourcePort::default())?;
-        let bs = BeamSplitter::new("Splitter", &SplittingConfigBuilder::FixedRatio(0.6))?;
+        let bs = BeamSplitter::new(
+            "Splitter",
+            &SplittingConfigBuilder::FixedRatio(percent!(60.0)),
+        )?;
         let i_bs = scenery.add_node(bs)?;
         let i_d1 = scenery.add_node(EnergyMeter::new(
             "Energy meter 1",

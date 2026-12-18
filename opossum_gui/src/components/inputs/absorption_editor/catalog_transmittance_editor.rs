@@ -1,102 +1,76 @@
+use super::{format_spectrum_summary, selected_file_path};
+use crate::{
+    OPOSSUM_UI_LOGS,
+    components::node_editor::inputs::input_components::{LabeledFileInput, LabeledQuantityInput},
+};
+use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::{
     absorption::{
         absorption_catalog_transmittance::AbsCatTrans, absorption_model::AbsorptionModel,
     },
     light::Spectrum,
-    micrometer,
 };
 use std::path::Path;
-use strum::EnumIter;
-use uom::si::{
-    f64::Length,
-    length::{meter, nanometer},
-};
+use uom::si::f64::Length;
 
-use crate::{
-    OPOSSUM_UI_LOGS,
-    components::node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
-};
+/// Editor for the glass catalog internal transmittance absorption model ([`AbsCatTrans`]).
+#[component]
+pub fn CatalogTransmittanceEditor(
+    model: AbsCatTrans,
+    on_change: EventHandler<AbsorptionModel>,
+    readonly: bool,
+) -> Element {
+    let model_thick = model.clone();
+    let model_csv = model.clone();
 
-/// Parameter descriptors for the glass catalog internal transmittance model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]
-pub enum CatalogTransmittanceParam {
-    /// Reference sample thickness (e.g., 10 mm or 25 mm).
-    ReferenceThickness,
-    /// File path selector to import tabulated internal transmittance data.
-    CsvFile,
-}
-
-impl From<CatalogTransmittanceParam> for InputParam {
-    fn from(param: CatalogTransmittanceParam) -> Self {
-        match param {
-            CatalogTransmittanceParam::ReferenceThickness => {
-                Self::SIUnit("Reference thickness".to_string(), "m".to_string())
-            }
-            CatalogTransmittanceParam::CsvFile => {
-                Self::FilePath("Catalog Transmittance (CSV)".to_string(), "csv".to_string())
-            }
-        }
-    }
-}
-
-impl IntoInputDataStrings<AbsCatTrans> for CatalogTransmittanceParam {
-    fn create_value_string(&self, obj: &AbsCatTrans) -> String {
-        match self {
-            Self::ReferenceThickness => {
-                // Returns the value in meters as a string for NodeConfigUnitInput
-                obj.reference_thickness().get::<meter>().to_string()
-            }
-            Self::CsvFile => {
-                let count = obj.spectrum().data().len();
-                if count == 0 {
-                    "Empty spectrum".to_string()
-                } else if count == 1 {
-                    let single_nm = micrometer!(obj.spectrum().data()[0].0).get::<nanometer>();
-                    format!("1 pt ({single_nm:.1} nm)")
+    rsx! {
+        LabeledQuantityInput::<Length> {
+            id: "catTransThickness".to_string(),
+            label: "Reference thickness".to_string(),
+            value: model.reference_thickness(),
+            default_unit: "mm",
+            display_mode: UnitDisplayMode::AutoSiPrefix,
+            readonly,
+            onchange: move |val: Length| {
+                if val.value > 0.0 && val.value.is_finite() {
+                    let mut updated = model_thick.clone();
+                    match updated.set_reference_thickness(val) {
+                        Ok(()) => on_change.call(updated.into()),
+                        Err(err) => OPOSSUM_UI_LOGS
+                            .write()
+                            .add_log(&format!("Validation failed in `set_reference_thickness`: {err}")),
+                    }
                 } else {
-                    let range = obj.spectrum().range();
-                    let start_nm = range.start.get::<nanometer>();
-                    let end_nm = range.end.get::<nanometer>();
-                    format!("{count} pts ({start_nm:.1} - {end_nm:.1} nm)")
+                    OPOSSUM_UI_LOGS.write().add_log(&format!(
+                        "Reference thickness must be positive and finite (got {} m)",
+                        val.value
+                    ));
                 }
-            }
+            },
         }
-    }
-
-    fn create_id_string(&self) -> String {
-        match self {
-            Self::ReferenceThickness => "cat_trans_thickness_".to_string(),
-            Self::CsvFile => "cat_trans_csv_".to_string(),
-        }
-    }
-}
-
-impl IntoInputData<String, AbsCatTrans, AbsorptionModel> for CatalogTransmittanceParam {
-    fn setter_from_obj(&self) -> impl FnMut(&mut AbsCatTrans, String) {
-        let this = *self;
-        move |obj: &mut AbsCatTrans, val: String| match this {
-            Self::ReferenceThickness => {
-                if let Ok(thickness_val) = val.parse::<f64>()
-                    && thickness_val > 0.0
-                    && thickness_val.is_finite()
-                {
-                    let length = Length::new::<meter>(thickness_val);
-                    let _ = obj.set_reference_thickness(length);
-                }
-            }
-            Self::CsvFile => {
-                let path = Path::new(&val);
-                match Spectrum::from_csv(path) {
-                    Ok(loaded_spectrum) => {
-                        obj.set_spectrum(loaded_spectrum);
-                    }
-                    Err(err) => {
-                        let msg = format!("Failed to parse catalog CSV '{val}': {err}");
-                        log::error!("{msg}");
-                        OPOSSUM_UI_LOGS.write().add_log(&msg);
+        LabeledFileInput {
+            id: "catTransCsv".to_string(),
+            label: "Catalog Transmittance (CSV)".to_string(),
+            value: format_spectrum_summary(model.spectrum()),
+            accept: ".csv".to_string(),
+            readonly,
+            onchange: move |e: Event<FormData>| {
+                if let Some(file_path) = selected_file_path(&e) {
+                    match Spectrum::from_csv(Path::new(&file_path)) {
+                        Ok(loaded_spectrum) => {
+                            let mut updated = model_csv.clone();
+                            updated.set_spectrum(loaded_spectrum);
+                            on_change.call(updated.into());
+                        }
+                        Err(err) => {
+                            let msg = format!("Failed to parse catalog CSV '{file_path}': {err}");
+                            log::error!("{msg}");
+                            OPOSSUM_UI_LOGS.write().add_log(&msg);
+                        }
                     }
                 }
-            }
+            },
         }
     }
 }

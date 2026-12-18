@@ -33,7 +33,7 @@ pub fn FilterTypeEditor(
     match &*filter_type_builder_sig.read() {
         FilterTypeBuilder::Constant(transmission) => element_list.push(rsx! {
             ConstantFilterTypeEditor {
-                transmission: transmission.transmission().value,
+                transmission: *transmission.transmission(),
                 on_transmission_change: on_save,
                 readonly,
             }

@@ -247,6 +247,7 @@ mod tests {
             round_collimated_ray_builder,
         },
         opm_document::AnalyzerInfo,
+        percent,
         refractive_index::RefrIndexConst,
         utils::test_helper::helper::{check_logs, reposition_in_vacuum},
     };
@@ -344,7 +345,7 @@ mod tests {
             SplittingConfigBuilder::Spectrum(SpectralFilterBuilder::EdgeFilter(EdgeFilter::new(
                 EdgeFilterType::ShortPass,
                 nanometer!(1000.0),
-                0.0..1.0,
+                percent!(0.0)..percent!(100.0),
                 None,
                 nanometer!(500.0)..nanometer!(1500.0),
                 nanometer!(1.0),

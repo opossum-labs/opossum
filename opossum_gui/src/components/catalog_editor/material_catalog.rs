@@ -323,7 +323,7 @@ pub fn MaterialCatalog(
                                         }
                                         tbody {
                                             if has_rows {
-                                                for (entry , is_off , is_usr) in &snapshot_rows {
+                                                for (entry, is_off, is_usr) in &snapshot_rows {
                                                     {
                                                         let row_key = if *is_usr {
                                                             format!("user-{}", entry.common.id)

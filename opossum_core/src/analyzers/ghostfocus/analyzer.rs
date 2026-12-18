@@ -506,7 +506,10 @@ mod test_ghost_analysis_nested_groups_inversion {
 
     /// A beam splitter transmitting 70 % of the light.
     fn splitter() -> OpmResult<BeamSplitter> {
-        BeamSplitter::new("splitter", &SplittingConfigBuilder::FixedRatio(0.7))
+        BeamSplitter::new(
+            "splitter",
+            &SplittingConfigBuilder::FixedRatio(percent!(70.0)),
+        )
     }
     /// Runs a ghost focus analysis of the beam alone, 1 J from `source`, and returns the analyzer
     /// for its report.

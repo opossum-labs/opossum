@@ -22,7 +22,7 @@
 //!   detectors, and unit macros
 //! - `opossum_core::analyzers::energy::EnergyConfig` provides energy analysis tools
 //! - `std::path::Path` is used for saving the simulation output file
-use opossum_core::{analyzers::energy::EnergyConfig, prelude::*};
+use opossum_core::{analyzers::energy::EnergyConfig, percent, prelude::*};
 use std::{env, path::Path};
 
 /// Entry point of the optical simulation.
@@ -43,7 +43,7 @@ fn main() -> OpmResult<()> {
         EdgeFilter::new(
             EdgeFilterType::LongPass,
             nanometer!(980.0),
-            (0.)..1.,
+            percent!(0.0)..percent!(100.0),
             None,
             nanometer!(800.0)..nanometer!(1100.0),
             nanometer!(0.5),
@@ -66,7 +66,7 @@ fn main() -> OpmResult<()> {
         EdgeFilter::new(
             EdgeFilterType::LongPass,
             nanometer!(1025.0),
-            (0.)..1.,
+            percent!(0.0)..percent!(100.0),
             None,
             nanometer!(800.0)..nanometer!(1100.0),
             nanometer!(0.5),

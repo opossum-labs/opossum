@@ -47,100 +47,100 @@ pub fn AddVariableDialog(mut model: Signal<OptimizationModel>, mut open: Signal<
     });
 
     rsx! {
-      AlertDialog {
-        open: open(),
-        on_open_change: move |v| open.set(v),
-        max_width: "46rem".to_string(),
-        AlertDialogContent {
-          div {
-            class: "bg-dark text-light p-3 rounded border border-secondary shadow-lg",
-            style: "position: relative; z-index: 1060;",
-            AlertDialogTitle { "Add Tuning Variable" }
-            AlertDialogDescription {
-              div { class: "d-flex flex-column gap-3 text-light mt-2",
-                p { class: "small text-muted mb-0",
-                  "Select optical parameters or local node alignment degrees of freedom:"
-                }
-                if !grouped_hierarchy.read().is_empty() {
-                  ScrollArea { height: "22rem",
-                    div { class: "d-flex flex-column gap-2",
-                      for (group_name , node_list) in grouped_hierarchy.read().iter() {
-                        div { class: "border border-secondary rounded overflow-hidden bg-black bg-opacity-50",
-                          // Level 1: NodeGroup Header
-                          div { class: "bg-black py-1 px-2 text-warning fw-bold small d-flex align-items-center gap-2 border-bottom border-secondary text-uppercase",
-                            Icon { icon: FaLayerGroup }
-                            span { "{group_name}" }
-                          }
-                          // Level 2: Component Nodes
-                          div { class: "p-2 d-flex flex-column gap-2",
-                            for (node_name , vars) in node_list {
-                              {
-                                  let prop_vars: Vec<&DiscoveredVariable> = vars
-                                      .iter()
-                                      .filter(|v| !matches!(v.address, ParameterAddress::NodeAlignment { .. }))
-                                      .collect();
-                                  let align_vars: Vec<&DiscoveredVariable> = vars
-                                      .iter()
-                                      .filter(|v| matches!(v.address, ParameterAddress::NodeAlignment { .. }))
-                                      .collect();
-                                  let has_props = !prop_vars.is_empty();
-                                  let has_align = !align_vars.is_empty();
-                                  rsx! {
-                                    div { class: "rounded border border-secondary border-opacity-50 bg-dark p-2",
-                                      div { class: "fw-bold text-info small mb-1 pb-1 border-bottom border-secondary border-opacity-25 d-flex align-items-center justify-content-between",
-                                        span { "{node_name}" }
-                                        span {
-                                          class: "badge bg-secondary font-monospace",
-                                          style: "font-size: 9px;",
-                                          "{vars.len()} params"
-                                        }
-                                      }
-                                      // Optical Properties / Distances
-                                      if has_props {
-                                        div { class: "list-group list-group-flush",
-                                          for var in prop_vars {
-                                            VariablePickItem { var: var.clone(), model, open }
-                                          }
-                                        }
-                                      }
-                                      // Local Alignment (Decenter & Tilt)
-                                      if has_align {
-                                        div { class: if has_props { "mt-2 pt-1 border-top border-secondary border-opacity-25" } else { "" },
-                                          div {
-                                            class: "text-muted font-monospace mb-1 px-2 d-flex align-items-center gap-1",
-                                            style: "font-size: 10px;",
-                                            Icon { icon: FaArrowsUpDownLeftRight }
-                                            "Local Alignment"
-                                          }
-                                          div { class: "row g-1 px-1",
-                                            for var in align_vars {
-                                              div { class: "col-md-6",
-                                                VariablePickItem { var: var.clone(), model, open }
-                                              }
-                                            }
-                                          }
-                                        }
-                                      }
-                                    }
-                                  }
-                              }
+        AlertDialog {
+            open: open(),
+            on_open_change: move |v| open.set(v),
+            max_width: "46rem".to_string(),
+            AlertDialogContent {
+                div {
+                    class: "bg-dark text-light p-3 rounded border border-secondary shadow-lg",
+                    style: "position: relative; z-index: 1060;",
+                    AlertDialogTitle { "Add Tuning Variable" }
+                    AlertDialogDescription {
+                        div { class: "d-flex flex-column gap-3 text-light mt-2",
+                            p { class: "small text-muted mb-0",
+                                "Select optical parameters or local node alignment degrees of freedom:"
                             }
-                          }
+                            if !grouped_hierarchy.read().is_empty() {
+                                ScrollArea { height: "22rem",
+                                    div { class: "d-flex flex-column gap-2",
+                                        for (group_name, node_list) in grouped_hierarchy.read().iter() {
+                                            div { class: "border border-secondary rounded overflow-hidden bg-black bg-opacity-50",
+                                                // Level 1: NodeGroup Header
+                                                div { class: "bg-black py-1 px-2 text-warning fw-bold small d-flex align-items-center gap-2 border-bottom border-secondary text-uppercase",
+                                                    Icon { icon: FaLayerGroup }
+                                                    span { "{group_name}" }
+                                                }
+                                                // Level 2: Component Nodes
+                                                div { class: "p-2 d-flex flex-column gap-2",
+                                                    for (node_name, vars) in node_list {
+                                                        {
+                                                            let prop_vars: Vec<&DiscoveredVariable> = vars
+                                                                .iter()
+                                                                .filter(|v| !matches!(v.address, ParameterAddress::NodeAlignment { .. }))
+                                                                .collect();
+                                                            let align_vars: Vec<&DiscoveredVariable> = vars
+                                                                .iter()
+                                                                .filter(|v| matches!(v.address, ParameterAddress::NodeAlignment { .. }))
+                                                                .collect();
+                                                            let has_props = !prop_vars.is_empty();
+                                                            let has_align = !align_vars.is_empty();
+                                                            rsx! {
+                                                                div { class: "rounded border border-secondary border-opacity-50 bg-dark p-2",
+                                                                    div { class: "fw-bold text-info small mb-1 pb-1 border-bottom border-secondary border-opacity-25 d-flex align-items-center justify-content-between",
+                                                                        span { "{node_name}" }
+                                                                        span {
+                                                                            class: "badge bg-secondary font-monospace",
+                                                                            style: "font-size: 9px;",
+                                                                            "{vars.len()} params"
+                                                                        }
+                                                                    }
+                                                                    // Optical Properties / Distances
+                                                                    if has_props {
+                                                                        div { class: "list-group list-group-flush",
+                                                                            for var in prop_vars {
+                                                                                VariablePickItem { var: var.clone(), model, open }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    // Local Alignment (Decenter & Tilt)
+                                                                    if has_align {
+                                                                        div { class: if has_props { "mt-2 pt-1 border-top border-secondary border-opacity-25" } else { "" },
+                                                                            div {
+                                                                                class: "text-muted font-monospace mb-1 px-2 d-flex align-items-center gap-1",
+                                                                                style: "font-size: 10px;",
+                                                                                Icon { icon: FaArrowsUpDownLeftRight }
+                                                                                "Local Alignment"
+                                                                            }
+                                                                            div { class: "row g-1 px-1",
+                                                                                for var in align_vars {
+                                                                                    div { class: "col-md-6",
+                                                                                        VariablePickItem { var: var.clone(), model, open }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                div { class: "text-muted small", "No model schema loaded." }
+                            }
                         }
-                      }
                     }
-                  }
-                } else {
-                  div { class: "text-muted small", "No model schema loaded." }
+                    AlertDialogActions {
+                        AlertDialogCancel { on_click: move |_| open.set(false), "Cancel" }
+                    }
                 }
-              }
             }
-            AlertDialogActions {
-              AlertDialogCancel { on_click: move |_| open.set(false), "Cancel" }
-            }
-          }
         }
-      }
     }
 }
 
@@ -167,22 +167,22 @@ fn VariablePickItem(mut props: VariablePickItemProps) -> Element {
     let var_clone = props.var.clone();
 
     rsx! {
-      button {
-        r#type: "button",
-        class: if is_already_added { "list-group-item bg-transparent text-muted py-1 px-2 d-flex justify-content-between align-items-center pe-none opacity-50 border-0 w-100" } else { "list-group-item list-group-item-action bg-transparent text-light py-1 px-2 d-flex justify-content-between align-items-center rounded border-0 w-100" },
-        onclick: move |_| {
-            props.model.write().add_variable_from_schema(&var_clone);
-            props.open.set(false);
-        },
-        div { class: "d-flex align-items-center gap-2 text-truncate",
-          span { class: "font-monospace text-light", "{props.var.display_name}" }
-          span { class: "text-muted font-monospace small", "({val_display})" }
+        button {
+            r#type: "button",
+            class: if is_already_added { "list-group-item bg-transparent text-muted py-1 px-2 d-flex justify-content-between align-items-center pe-none opacity-50 border-0 w-100" } else { "list-group-item list-group-item-action bg-transparent text-light py-1 px-2 d-flex justify-content-between align-items-center rounded border-0 w-100" },
+            onclick: move |_| {
+                props.model.write().add_variable_from_schema(&var_clone);
+                props.open.set(false);
+            },
+            div { class: "d-flex align-items-center gap-2 text-truncate",
+                span { class: "font-monospace text-light", "{props.var.display_name}" }
+                span { class: "text-muted font-monospace small", "({val_display})" }
+            }
+            if is_already_added {
+                span { class: "badge bg-secondary", style: "font-size: 9px;", "Added" }
+            } else {
+                span { class: "badge bg-primary", style: "font-size: 9px;", "+ Add" }
+            }
         }
-        if is_already_added {
-          span { class: "badge bg-secondary", style: "font-size: 9px;", "Added" }
-        } else {
-          span { class: "badge bg-primary", style: "font-size: 9px;", "+ Add" }
-        }
-      }
     }
 }

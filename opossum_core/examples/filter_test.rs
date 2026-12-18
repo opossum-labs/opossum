@@ -1,5 +1,5 @@
 use num_traits::Zero;
-use opossum_core::{analyzers::energy::EnergyConfig, prelude::*};
+use opossum_core::{analyzers::energy::EnergyConfig, percent, prelude::*};
 use std::path::Path;
 use uom::si::f64::Length;
 
@@ -9,7 +9,7 @@ fn main() -> OpmResult<()> {
 
     let i_bs = scenery.add_node(BeamSplitter::new(
         "bs",
-        &SplittingConfigBuilder::FixedRatio(0.6),
+        &SplittingConfigBuilder::FixedRatio(percent!(60.0)),
     )?)?;
 
     let i_f = scenery.add_node(IdealFilter::new(
@@ -43,7 +43,7 @@ fn main() -> OpmResult<()> {
             BandFilterType::BandPass,
             nanometer!(630.),
             nanometer!(50.),
-            (0.)..1.,
+            percent!(0.0)..percent!(100.0),
             Some(nanometer!(25.)),
             nanometer!(560.)..nanometer!(700.),
             nanometer!(0.01),

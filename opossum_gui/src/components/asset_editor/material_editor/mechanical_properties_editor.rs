@@ -1,11 +1,10 @@
+use crate::components::{
+    node_editor::inputs::input_components::LabeledOptionalQuantityInput,
+    primitives::card::{Card, CardContent, CardHeader, CardTitle},
+};
 use dioxus::prelude::*;
 use opossum_core::material::MechanicalProperties;
 use uom::si::f64::{MassDensity, Pressure};
-use uom::si::mass_density::kilogram_per_cubic_meter;
-use uom::si::pressure::pascal;
-
-use super::OptionalPropertyInput;
-use crate::components::primitives::card::{Card, CardContent, CardHeader, CardTitle};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum MechanicalPropertiesChangeAction {
@@ -20,7 +19,6 @@ impl MechanicalPropertiesChangeAction {
             Self::Density(d) => props.density = d,
             Self::YoungsModulus(y) => props.youngs_modulus = y,
         }
-        // If both values are erased, remove the entire struct
         if props.density.is_none() && props.youngs_modulus.is_none() {
             *mechanical = None;
         } else {
@@ -42,19 +40,8 @@ pub fn MechanicalPropertiesEditor(
     #[props(default = false)] readonly: bool,
 ) -> Element {
     debug!("🔄 Render: MechanicalPropertiesEditor");
-
-    // Convert from base units (kg/m^3 and Pa) to display units (g/cm^3 and GPa)
-    let density_val = mechanical
-        .read()
-        .as_ref()
-        .and_then(|m| m.density)
-        .map(|d| d.get::<kilogram_per_cubic_meter>() / 1000.0);
-
-    let youngs_val = mechanical
-        .read()
-        .as_ref()
-        .and_then(|m| m.youngs_modulus)
-        .map(|p| p.get::<pascal>() / 1e9);
+    let density_memo = use_memo(move || mechanical.read().as_ref().and_then(|m| m.density));
+    let youngs_memo = use_memo(move || mechanical.read().as_ref().and_then(|m| m.youngs_modulus));
 
     rsx! {
         Card {
@@ -64,36 +51,31 @@ pub fn MechanicalPropertiesEditor(
             CardContent {
                 div { class: "row gy-3",
                     div { class: "col-md-6",
-                        OptionalPropertyInput {
-                            id: format!("{}_density", base_id),
-                            label: "Density [g/cm³]".to_string(),
-                            value: density_val,
+                        LabeledOptionalQuantityInput::<MassDensity> {
+                            id: format!("{base_id}_density"),
+                            label: "Density".to_string(),
+                            value: density_memo,
+                            default_unit: "g/cm³",
                             readonly,
-                            on_change: move |v: Option<f64>| {
+                            onchange: move |v: Option<MassDensity>| {
                                 on_change
                                     .call(MechanicalPropertiesChangeEvent {
-                                        action: MechanicalPropertiesChangeAction::Density(
-                                            v
-                                                .map(|val| MassDensity::new::<
-                                                    kilogram_per_cubic_meter,
-                                                >(val * 1000.0)),
-                                        ),
+                                        action: MechanicalPropertiesChangeAction::Density(v),
                                     });
                             },
                         }
                     }
                     div { class: "col-md-6",
-                        OptionalPropertyInput {
-                            id: format!("{}_youngs", base_id),
-                            label: "Young's Modulus [GPa]".to_string(),
-                            value: youngs_val,
+                        LabeledOptionalQuantityInput::<Pressure> {
+                            id: format!("{base_id}_youngs"),
+                            label: "Young's Modulus".to_string(),
+                            value: youngs_memo,
+                            default_unit: "GPa",
                             readonly,
-                            on_change: move |v: Option<f64>| {
+                            onchange: move |v: Option<Pressure>| {
                                 on_change
                                     .call(MechanicalPropertiesChangeEvent {
-                                        action: MechanicalPropertiesChangeAction::YoungsModulus(
-                                            v.map(|val| Pressure::new::<pascal>(val * 1e9)),
-                                        ),
+                                        action: MechanicalPropertiesChangeAction::YoungsModulus(v),
                                     });
                             },
                         }

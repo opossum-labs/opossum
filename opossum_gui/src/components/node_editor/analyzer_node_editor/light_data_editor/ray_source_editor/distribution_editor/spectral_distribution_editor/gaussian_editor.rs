@@ -1,97 +1,154 @@
-use crate::components::{
-    logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings},
+use crate::{
+    OPOSSUM_UI_LOGS,
+    components::node_editor::inputs::input_components::{
+        LabeledQuantityInput, NodeConfigPlainF64Input, NodeConfigUsizeInput, RowedElements,
+    },
 };
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::{
     distributions::spectral::{Gaussian, SpecDistType},
-    meter,
-    utils::try_f64_to_usize,
+    error::OpmResult,
 };
-use strum::EnumIter;
+use uom::si::f64::Length;
 
-#[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
-pub enum GaussianSpectrumParam {
-    CenterWavelength,
-    Fwhm,
-    Power,
-    WavelengthStart,
-    WavelengthEnd,
-    NumPoints,
-}
-
-impl From<GaussianSpectrumParam> for InputParam {
-    fn from(value: GaussianSpectrumParam) -> Self {
-        match value {
-            GaussianSpectrumParam::CenterWavelength => Self::SIUnit("Center λ".into(), "m".into()),
-            GaussianSpectrumParam::Fwhm => Self::SIUnit("FWHM".into(), "m".into()),
-            GaussianSpectrumParam::Power => Self::F64("Power".into()),
-            GaussianSpectrumParam::WavelengthStart => Self::SIUnit("Start λ".into(), "m".into()),
-            GaussianSpectrumParam::WavelengthEnd => Self::SIUnit("End λ".into(), "m".into()),
-            GaussianSpectrumParam::NumPoints => Self::Usize("#Points".into()),
-        }
+/// Applies a fallible mutation to a copy of `gaussian` and emits it on success,
+/// logging validation errors without dispatching a spurious save event.
+fn update_gaussian(
+    mut gaussian: Gaussian,
+    context: &str,
+    on_save: EventHandler<SpecDistType>,
+    mutate: impl FnOnce(&mut Gaussian) -> OpmResult<()>,
+) {
+    match mutate(&mut gaussian) {
+        Ok(()) => on_save.call(gaussian.into()),
+        Err(err) => OPOSSUM_UI_LOGS
+            .write()
+            .add_log(&format!("Validation failed in {context}: {err}")),
     }
 }
 
-impl IntoInputDataStrings<Gaussian> for GaussianSpectrumParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::CenterWavelength => "CenterWavelength",
-            Self::Fwhm => "FWHM",
-            Self::Power => "Power",
-            Self::WavelengthStart => "WavelengthStart",
-            Self::WavelengthEnd => "WavelengthEnd",
-            Self::NumPoints => "NumPoints",
-        };
-        format!("spectralGaussian{id_str}Input")
-    }
+/// Editor for a Gaussian spectral ray distribution.
+#[component]
+pub fn GaussianSpectrumEditor(
+    gaussian: Gaussian,
+    on_save: EventHandler<SpecDistType>,
+    readonly: bool,
+) -> Element {
+    let g_mu = gaussian.clone();
+    let g_fwhm = gaussian.clone();
+    let g_power = gaussian.clone();
+    let g_start = gaussian.clone();
+    let g_end = gaussian.clone();
+    let g_points = gaussian.clone();
 
-    fn create_value_string(&self, obj: &Gaussian) -> String {
-        match self {
-            Self::CenterWavelength => format!("{}", obj.mu().value),
-            Self::Fwhm => format!("{}", obj.fwhm().value),
-            Self::Power => format!("{}", obj.power()),
-            Self::WavelengthStart => format!("{}", obj.wvl_start().value),
-            Self::WavelengthEnd => format!("{}", obj.wvl_end().value),
-            Self::NumPoints => format!("{}", obj.num_points()),
-        }
-    }
-}
-
-impl IntoInputData<f64, Gaussian, SpecDistType> for GaussianSpectrumParam {
-    fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
-    }
-
-    fn setter_from_obj(&self) -> impl FnMut(&mut Gaussian, f64) {
-        match self {
-            Self::CenterWavelength => move |obj: &mut Gaussian, val: f64| {
-                obj.set_mu(meter!(val))
-                    .log_err_with_context("`set_mu` of spectral gaussian distribution");
-            },
-            Self::Fwhm => move |obj: &mut Gaussian, val: f64| {
-                obj.set_fwhm(meter!(val))
-                    .log_err_with_context("`set_fwhm` of spectral gaussian distribution");
-            },
-            Self::Power => move |obj: &mut Gaussian, val: f64| {
-                obj.set_power(val)
-                    .log_err_with_context("`set_power` of spectral gaussian distribution");
-            },
-            Self::WavelengthStart => move |obj: &mut Gaussian, val: f64| {
-                obj.set_wvl_start(meter!(val))
-                    .log_err_with_context("`set_wvl_start` of spectral gaussian distribution");
-            },
-            Self::WavelengthEnd => move |obj: &mut Gaussian, val: f64| {
-                obj.set_wvl_end(meter!(val))
-                    .log_err_with_context("`set_wvl_end` of spectral gaussian distribution");
-            },
-            Self::NumPoints => move |obj: &mut Gaussian, val: f64| {
-                if let Some(val) = try_f64_to_usize(val) {
-                    obj.set_num_points(val)
-                        .log_err_with_context("`set_num_points` of spectral gaussian distribution");
-                }
-            },
-        }
+    let elements = vec![
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "spectralGaussianCenterWavelength".to_string(),
+                label: "Center λ".to_string(),
+                value: gaussian.mu(),
+                default_unit: "nm",
+                display_mode: UnitDisplayMode::KeepUnit,
+                readonly,
+                onchange: move |val: Length| {
+                    update_gaussian(
+                        g_mu.clone(),
+                        "`set_mu` of spectral gaussian distribution",
+                        on_save,
+                        |g| g.set_mu(val),
+                    );
+                },
+            }
+        },
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "spectralGaussianFwhm".to_string(),
+                label: "FWHM".to_string(),
+                value: gaussian.fwhm(),
+                default_unit: "nm",
+                display_mode: UnitDisplayMode::KeepUnit,
+                readonly,
+                onchange: move |val: Length| {
+                    update_gaussian(
+                        g_fwhm.clone(),
+                        "`set_fwhm` of spectral gaussian distribution",
+                        on_save,
+                        |g| g.set_fwhm(val),
+                    );
+                },
+            }
+        },
+        rsx! {
+            NodeConfigPlainF64Input {
+                id: "spectralGaussianPower".to_string(),
+                label: "Power".to_string(),
+                value: gaussian.power(),
+                readonly,
+                onchange: move |val: f64| {
+                    update_gaussian(
+                        g_power.clone(),
+                        "`set_power` of spectral gaussian distribution",
+                        on_save,
+                        |g| g.set_power(val),
+                    );
+                },
+            }
+        },
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "spectralGaussianStartWavelength".to_string(),
+                label: "Start λ".to_string(),
+                value: gaussian.wvl_start(),
+                default_unit: "nm",
+                display_mode: UnitDisplayMode::KeepUnit,
+                readonly,
+                onchange: move |val: Length| {
+                    update_gaussian(
+                        g_start.clone(),
+                        "`set_wvl_start` of spectral gaussian distribution",
+                        on_save,
+                        |g| g.set_wvl_start(val),
+                    );
+                },
+            }
+        },
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "spectralGaussianEndWavelength".to_string(),
+                label: "End λ".to_string(),
+                value: gaussian.wvl_end(),
+                default_unit: "nm",
+                display_mode: UnitDisplayMode::KeepUnit,
+                readonly,
+                onchange: move |val: Length| {
+                    update_gaussian(
+                        g_end.clone(),
+                        "`set_wvl_end` of spectral gaussian distribution",
+                        on_save,
+                        |g| g.set_wvl_end(val),
+                    );
+                },
+            }
+        },
+        rsx! {
+            NodeConfigUsizeInput {
+                id: "spectralGaussianNumPoints".to_string(),
+                label: "#Points".to_string(),
+                value: gaussian.num_points(),
+                readonly,
+                onchange: move |val: usize| {
+                    update_gaussian(
+                        g_points.clone(),
+                        "`set_num_points` of spectral gaussian distribution",
+                        on_save,
+                        |g| g.set_num_points(val),
+                    );
+                },
+            }
+        },
+    ];
+    rsx! {
+        RowedElements { elements, num_per_row: 2, fixed_cols: true }
     }
 }

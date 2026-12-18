@@ -598,12 +598,12 @@ mod test {
     use super::*;
     use crate::{
         coatings::SplittingConfigBuilder,
-        core_optics::OpticNode,
-        core_optics::{OpticNodeExt, PortType},
+        core_optics::{OpticNode, OpticNodeExt, PortType},
         degree,
         light::spectrum_helper::create_he_ne_spec,
         millimeter,
         nodes::{BeamSplitter, Dummy, Lens, NodeReference, SourcePort},
+        percent,
         utils::{geom_transformation::Isometry, test_helper::helper::check_logs},
     };
     use approx::assert_abs_diff_eq;
@@ -840,7 +840,7 @@ mod test {
         let g1_n1 = graph.add_node(Dummy::default())?;
         let g1_n2 = graph.add_node(BeamSplitter::new(
             "test",
-            &SplittingConfigBuilder::FixedRatio(0.6),
+            &SplittingConfigBuilder::FixedRatio(percent!(60.0)),
         )?)?;
 
         graph.map_port(g1_n2, &PortType::Output, "out1_trans1_refl2", "output_1")?;

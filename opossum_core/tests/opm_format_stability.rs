@@ -23,6 +23,7 @@ use opossum_core::{
             OptimizationAlgorithm, ParameterAddress::SurfaceCurvature,
         },
     },
+    percent,
     utils::geom_transformation::Isometry,
 };
 use std::path::Path;
@@ -62,7 +63,7 @@ fn build_comprehensive_v1_document() -> opossum_core::error::OpmResult<OpmDocume
     // Additional optical components & detectors
     let bs = scenery.add_node(BeamSplitter::new(
         "Splitter",
-        &SplittingConfigBuilder::FixedRatio(0.5),
+        &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
     )?)?;
     let cyl = scenery.add_node(CylindricLens::default())?;
     let wedge = scenery.add_node(Wedge::default())?;

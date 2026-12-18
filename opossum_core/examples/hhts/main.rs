@@ -11,11 +11,11 @@ use num_traits::Zero;
 use opossum_core::apertures::CircleShape;
 use opossum_core::core_optics::OpticNodeExt;
 use opossum_core::light::lightdata::ray_data_builder::RayDataBuilder;
-use opossum_core::prelude::*;
 use opossum_core::{
     distributions::{energy::General2DGaussian, position::HexagonalTiling, spectral::LaserLines},
     refractive_index::refr_index_schott::RefrIndexSchott,
 };
+use opossum_core::{percent, prelude::*};
 use uom::si::f64::Length;
 
 fn main() -> OpmResult<()> {
@@ -133,7 +133,7 @@ fn main() -> OpmResult<()> {
     let short_pass_filter = EdgeFilter::new(
         EdgeFilterType::ShortPass,
         nanometer!(700.0),
-        (0.)..1.,
+        percent!(0.0)..percent!(100.0),
         None,
         nanometer!(400.0)..nanometer!(2000.0),
         nanometer!(1.),

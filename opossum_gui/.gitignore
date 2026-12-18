@@ -7,9 +7,9 @@
 **/*.rs.bk
 
 # Playwright
-/playwright/node_modules/
-/playwright/test-results/
-/playwright/playwright-report/
-/playwright/blob-report/
-/playwright/playwright/.cache/
-/playwright/playwright/.auth/
+node_modules/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+playwright/.auth/

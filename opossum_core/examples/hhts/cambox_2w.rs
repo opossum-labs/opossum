@@ -1,4 +1,4 @@
-use opossum_core::{core_optics::NodeAttrExt, prelude::*};
+use opossum_core::{core_optics::NodeAttrExt, percent, prelude::*};
 
 pub fn cambox_2w() -> OpmResult<NodeGroup> {
     let mut cb = NodeGroup::new("CamBox 2w");
@@ -6,7 +6,7 @@ pub fn cambox_2w() -> OpmResult<NodeGroup> {
     let d1 = cb.add_node(Dummy::new("d1"))?;
     let bs1 = cb.add_node(BeamSplitter::new(
         "bs1",
-        &SplittingConfigBuilder::FixedRatio(0.5),
+        &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
     )?)?;
 
     cb.connect_nodes(d1, "output_1", bs1, "input_1", millimeter!(35.0))?;
@@ -14,7 +14,7 @@ pub fn cambox_2w() -> OpmResult<NodeGroup> {
     // FF path
     let bs_ff = cb.add_node(BeamSplitter::new(
         "bs_ff",
-        &SplittingConfigBuilder::FixedRatio(0.04),
+        &SplittingConfigBuilder::FixedRatio(percent!(4.0)),
     )?)?;
     let ff_lens = cb.add_node(ParaxialSurface::new("FF lens", millimeter!(100.0))?)?;
     let mut node = SpotDiagram::new("FF cam")?;
@@ -52,7 +52,7 @@ pub fn cambox_2w() -> OpmResult<NodeGroup> {
     let nf_lens2 = cb.add_node(ParaxialSurface::new("NF lens2", millimeter!(125.0))?)?;
     let nf_bs = cb.add_node(BeamSplitter::new(
         "nf bs",
-        &SplittingConfigBuilder::FixedRatio(0.5),
+        &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
     )?)?;
     let node = SpotDiagram::new("NF cam")?;
     let nf_cam = cb.add_node(node)?;

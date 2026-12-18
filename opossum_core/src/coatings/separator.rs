@@ -6,6 +6,7 @@ use crate::{
     geometry::SurfaceHit,
     light::{Ray, spectrum::Spectrum},
     nodes::ideal_filter::SpectralFilterBuilder,
+    percent,
     utils::default_from_name::DefaultFromName,
 };
 use nalgebra::Vector3;
@@ -13,10 +14,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
 use strum::{EnumIter, IntoEnumIterator};
-use uom::si::{
-    f64::{Length, Ratio},
-    ratio::ratio,
-};
+use uom::si::f64::{Length, Ratio};
 
 /// The definition of a [`SplittingConfig`], as a [`CoatingType::Separator`] stores it.
 ///
@@ -25,7 +23,8 @@ use uom::si::{
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, EnumIter, JsonSchema)]
 pub enum SplittingConfigBuilder {
     /// a fixed (wavelength-independant) transmission value. Must be between 0.0 and 1.0
-    FixedRatio(f64),
+    #[schemars(with = "f64")]
+    FixedRatio(Ratio),
     /// splitting based on given transmission spectrum.
     Spectrum(SpectralFilterBuilder),
 }
@@ -50,8 +49,12 @@ impl SplittingConfigBuilder {
     /// This function returns an error if the transmission spectrum cannot be read from its file.
     pub fn is_valid(&self) -> OpmResult<bool> {
         match self {
-            Self::FixedRatio(transmission) => Ok((0.0..=1.0).contains(transmission)),
-            Self::Spectrum(spectrum) => spectrum.values_are_in_range(0.0, 1.0),
+            Self::FixedRatio(transmission) => {
+                Ok((percent!(0.0)..=(percent!(100.0))).contains(transmission))
+            }
+            Self::Spectrum(spectrum) => {
+                spectrum.values_are_in_range(percent!(0.0), percent!(100.0))
+            }
         }
     }
 }
@@ -59,7 +62,7 @@ impl SplittingConfigBuilder {
 impl Default for SplittingConfigBuilder {
     /// A 50:50 split.
     fn default() -> Self {
-        Self::FixedRatio(0.5)
+        Self::FixedRatio(percent!(50.0))
     }
 }
 
@@ -74,8 +77,8 @@ impl From<SpectralFilterBuilder> for SplittingConfigBuilder {
         Self::Spectrum(val)
     }
 }
-impl From<f64> for SplittingConfigBuilder {
-    fn from(val: f64) -> Self {
+impl From<Ratio> for SplittingConfigBuilder {
+    fn from(val: Ratio) -> Self {
         Self::FixedRatio(val)
     }
 }
@@ -114,7 +117,7 @@ pub enum SplittingConfig {
     ///
     /// The `f64` value must be in the range (0.0..=1.0), where 1.0 means all energy remains in the initial beam,
     /// and 0.0 means all energy is transferred to the split beam.
-    Ratio(f64),
+    Ratio(Ratio),
     /// Beam splitter with a wavelength-dependent transmission spectrum.
     ///
     /// The [`Spectrum`] must contain values in the range (0.0..=1.0).
@@ -127,7 +130,7 @@ impl SplittingConfig {
     #[must_use]
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::Ratio(r) => (0.0..=1.0).contains(r),
+            Self::Ratio(r) => (percent!(0.0)..=percent!(100.0)).contains(r),
             Self::Spectrum(s) => s.is_transmission_spectrum(),
         }
     }
@@ -149,16 +152,21 @@ impl SplittingConfig {
     ///
     /// This function returns an error if the wavelength is outside the given spectrum or the
     /// transmission is outside the interval `[0.0..1.0]`.
-    pub fn transmission(&self, wavelength: Length) -> OpmResult<f64> {
+    pub fn transmission(&self, wavelength: Length) -> OpmResult<Ratio> {
         let transmission = match self {
             Self::Ratio(r) => *r,
-            Self::Spectrum(spectrum) => spectrum.get_value(&wavelength).ok_or_else(|| {
-                OpossumError::Spectrum(
-                    "ray splitting failed. wavelength outside given spectrum".into(),
+            Self::Spectrum(spectrum) => {
+                percent!(
+                    100.0
+                        * spectrum.get_value(&wavelength).ok_or_else(|| {
+                            OpossumError::Spectrum(
+                                "ray splitting failed. wavelength outside given spectrum".into(),
+                            )
+                        })?
                 )
-            })?,
+            }
         };
-        if !(0.0..=1.0).contains(&transmission) {
+        if !(percent!(0.0)..=percent!(100.0)).contains(&transmission) {
             return Err(OpossumError::Other(
                 "splitting_ratio must be within [0.0;1.0]".into(),
             ));
@@ -176,9 +184,7 @@ impl Coating for SplittingConfig {
         _surface_normal: Vector3<f64>,
         _n2: f64,
     ) -> OpmResult<Ratio> {
-        Ok(Ratio::new::<ratio>(
-            1.0 - self.transmission(incoming_ray.wavelength())?,
-        ))
+        Ok(percent!(100.0) - self.transmission(incoming_ray.wavelength())?)
     }
 }
 
@@ -222,7 +228,7 @@ mod test {
         let spectrum: Spectrum = EdgeFilter::new(
             EdgeFilterType::ShortPass,
             nanometer!(1000.0),
-            0.0..1.0,
+            percent!(0.0)..percent!(100.0),
             None,
             nanometer!(500.0)..nanometer!(1500.0),
             nanometer!(1.0),
@@ -233,35 +239,35 @@ mod test {
     #[test]
     fn splitting_config_transmission() -> OpmResult<()> {
         assert_abs_diff_eq!(
-            SplittingConfig::Ratio(0.6).transmission(nanometer!(1000.0))?,
+            SplittingConfig::Ratio(percent!(60.0))
+                .transmission(nanometer!(1000.0))?
+                .value,
             0.6
         );
         assert!(
-            SplittingConfig::Ratio(1.1)
+            SplittingConfig::Ratio(percent!(100.1))
                 .transmission(nanometer!(1000.0))
                 .is_err()
         );
         assert!(
-            SplittingConfig::Ratio(-0.1)
+            SplittingConfig::Ratio(percent!(-1.0))
                 .transmission(nanometer!(1000.0))
                 .is_err()
         );
         let config = short_pass_config()?;
-        assert_abs_diff_eq!(config.transmission(nanometer!(999.0))?, 1.0);
-        assert_abs_diff_eq!(config.transmission(nanometer!(1001.0))?, 0.0);
+        assert_abs_diff_eq!(config.transmission(nanometer!(999.0))?.value, 1.0);
+        assert_abs_diff_eq!(config.transmission(nanometer!(1001.0))?.value, 0.0);
         assert!(config.transmission(nanometer!(1501.0)).is_err());
         Ok(())
     }
     #[test]
     fn splitting_config_reflectivity() -> OpmResult<()> {
-        let reflectivity = |config: &SplittingConfig, wavelength| -> OpmResult<f64> {
+        let reflectivity = |config: &SplittingConfig, wavelength| -> OpmResult<Ratio> {
             let ray = Ray::origin_along_z(wavelength, joule!(1.0))?;
-            Ok(config
-                .calc_reflectivity(&ray, Vector3::z(), 1.5)?
-                .get::<ratio>())
+            Ok(config.calc_reflectivity(&ray, Vector3::z(), 1.5)?)
         };
         assert_abs_diff_eq!(
-            reflectivity(&SplittingConfig::Ratio(0.6), nanometer!(1000.0))?,
+            reflectivity(&SplittingConfig::Ratio(percent!(60.0)), nanometer!(1000.0))?.value,
             0.4
         );
         assert!(reflectivity(&short_pass_config()?, nanometer!(1501.0)).is_err());

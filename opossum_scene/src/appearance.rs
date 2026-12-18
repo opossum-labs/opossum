@@ -257,7 +257,7 @@ mod test {
         )?;
         assert_eq!(full, Appearance::mirror());
         let (half_color, half_metallic) = mirror_parts(Appearance::mirror().coated(
-            &CoatingType::Separator(SplittingConfigBuilder::FixedRatio(0.5)),
+            &CoatingType::Separator(SplittingConfigBuilder::FixedRatio(percent!(50.0))),
             green(),
             1.0,
         )?);

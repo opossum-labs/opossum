@@ -3,7 +3,9 @@ use crate::{
     components::{
         node_editor::{
             inputs::{
-                input_components::{FormContext, LabeledSelect, NodeConfigUnitInput, UnitHandling},
+                input_components::{
+                    FormContext, LabeledQuantityInput, LabeledSelect, NodeConfigPlainF64Input,
+                },
                 select_options_from_enum_iterator,
             },
             pump_source_editor::PumpSourceEditor,
@@ -381,7 +383,7 @@ fn ScenarioAmplifiers(scenario_id: Uuid) -> Element {
                 }
             } else {
                 div { class: "amp-filter",
-                    for (label , shows_one_group) in [("All", false), ("By group", true)] {
+                    for (label, shows_one_group) in [("All", false), ("By group", true)] {
                         button {
                             key: "{label}",
                             r#type: "button",
@@ -398,7 +400,7 @@ fn ScenarioAmplifiers(scenario_id: Uuid) -> Element {
                         onchange: move |e| {
                             selected_group.set(Uuid::parse_str(&e.value()).ok());
                         },
-                        for (group_id , group_name) in groups {
+                        for (group_id, group_name) in groups {
                             option { key: "{group_id}", value: "{group_id}", "{group_name}" }
                         }
                     }
@@ -470,11 +472,8 @@ fn ScenarioAmplifierRow(
     } = amplifier;
     let gain_model = config.gain_model();
     let workspace_processor = use_coroutine_handle::<GraphsWorkspaceAction>();
-
-    // Local text form of the gain factor, re-synced whenever the fetched `gain_model` actually
-    // changes (a model picked elsewhere, an undo/redo, this very row's own save completing) -
-    // same "compare and pull in" shape `FlushableTextInput` uses, without needing that component's
-    // dirty-tracking: nothing here re-renders mid-keystroke, only after a completed save.
+    // Local FormContext required by `LabeledQuantityInput` / `NodeConfigPlainF64Input`
+    // for dirty-state tracking.
     let flush_trigger = use_signal(|| 0usize);
     let dirty_count = use_signal(|| 0usize);
     use_context_provider(|| FormContext {
@@ -482,15 +481,14 @@ fn ScenarioAmplifierRow(
         dirty_count,
     });
     let mut is_collapsed = use_signal(|| true);
-    let mut gain_str = use_signal(|| format_gain(gain_model));
+    let mut gain_val = use_signal(|| gain_f64(gain_model));
     let mut ssg_g0_val = use_signal(|| ssg_g0_f64(gain_model));
     let mut last_gain_model = use_signal(|| gain_model);
     if *last_gain_model.peek() != gain_model {
         last_gain_model.set(gain_model);
-        gain_str.set(format_gain(gain_model));
+        gain_val.set(gain_f64(gain_model));
         ssg_g0_val.set(ssg_g0_f64(gain_model));
     }
-
     let set_model = move |model: GainModel| {
         workspace_processor.send(GraphsWorkspaceAction::SetScenarioGainModel {
             scenario_id,
@@ -499,27 +497,18 @@ fn ScenarioAmplifierRow(
             model,
         });
     };
-
     // `ConstGain::new` validates finite/non-negative; a rejected value is surfaced the same way
-    // `eval_action_run` already logs errors elsewhere, and the field reverts to the last known-good
-    // value rather than keeping the rejected text.
-    let mut save_gain = move || {
-        let raw = gain_str.peek().trim().to_string();
-        match raw
-            .parse::<f64>()
-            .map_err(|e| e.to_string())
-            .and_then(|v| ConstGain::new(v).map_err(|e| e.to_string()))
-        {
-            Ok(gain) => set_model(GainModel::Const(gain)),
-            Err(err_str) => {
-                OPOSSUM_UI_LOGS
-                    .write()
-                    .add_log(&format!("'{raw}' is not a valid gain factor: {err_str}"));
-                gain_str.set(format_gain(gain_model));
-            }
+    // `eval_action_run` already logs errors elsewhere, and the signal resets to the last
+    // known-good value (matching `save_ssg` below).
+    let mut save_gain = move |v: f64| match ConstGain::new(v).map_err(|e| e.to_string()) {
+        Ok(gain) => set_model(GainModel::Const(gain)),
+        Err(err_str) => {
+            OPOSSUM_UI_LOGS
+                .write()
+                .add_log(&format!("'{v}' is not a valid gain factor: {err_str}"));
+            gain_val.set(gain_f64(gain_model));
         }
     };
-
     // The one parameter of the monochromatic model: its peak gain coefficient g₀ (in m⁻¹, and free
     // to be negative for an absorbing medium). The grid it is resolved on lives on the analytic
     // pump, not here.
@@ -534,7 +523,6 @@ fn ScenarioAmplifierRow(
             ssg_g0_val.set(ssg_g0_f64(gain_model));
         }
     };
-
     rsx! {
         div { class: "amp-overview-card",
             div {
@@ -566,29 +554,26 @@ fn ScenarioAmplifierRow(
                     // The factor belongs to `Const` specifically, not to "amplifies at all" - a
                     // later model has its own parameters and would be mis-edited by this field.
                     if matches!(gain_model, GainModel::Const(_)) {
-                        input {
-                            class: "amp-gain-input",
-                            r#type: "number",
-                            step: "0.1",
-                            min: "0",
-                            value: "{gain_str}",
-                            oninput: move |e| gain_str.set(e.value()),
-                            onblur: move |_| save_gain(),
-                            onkeydown: move |e| {
-                                if e.key() == Key::Enter {
-                                    save_gain();
-                                }
+                        NodeConfigPlainF64Input {
+                            id: format!("amp-gain-{uuid}"),
+                            label: "Gain factor".to_string(),
+                            value: gain_val,
+                            onchange: move |v: f64| {
+                                save_gain(v);
                             },
                         }
                     }
                     if let GainModel::MonochromaticSmallSignalGain(_) = gain_model {
-                        NodeConfigUnitInput {
+                        LabeledQuantityInput::<uom::si::f64::LinearNumberDensity> {
                             id: format!("ssg-g0-{uuid}"),
                             label: "Peak gain g₀".to_string(),
-                            value: *ssg_g0_val.read(),
-                            unit_config: UnitHandling::new("m⁻¹", true),
-                            reciprocal: true,
-                            onchange: move |v: f64| save_ssg(v),
+                            value: uom::si::f64::LinearNumberDensity::new::<
+                                uom::si::linear_number_density::per_meter,
+                            >(*ssg_g0_val.read()),
+                            default_unit: "1/m",
+                            onchange: move |v: uom::si::f64::LinearNumberDensity| {
+                                save_ssg(v.get::<uom::si::linear_number_density::per_meter>());
+                            },
                         }
                     }
                 }
@@ -623,14 +608,14 @@ fn ScenarioAmplifierRow(
     }
 }
 
-/// Text form of a [`GainModel`]'s gain factor - `Const`'s own value, or the default `Const` would
-/// start at (1.0) for `None` (and, defensively, for any future variant this editor doesn't know how
-/// to show a factor for yet - `GainModel` is `#[non_exhaustive]`), so the factor input is pre-filled
-/// sensibly the moment the switch turns a candidate on.
-fn format_gain(model: GainModel) -> String {
+/// Numeric form of a [`GainModel`]'s gain factor - `Const`'s own value, or the default `Const`
+/// would start at (1.0) for `None` (and, defensively, for any future variant this editor doesn't
+/// know how to show a factor for yet - `GainModel` is `#[non_exhaustive]`), so the factor input
+/// is pre-filled sensibly the moment the switch turns a candidate on.
+fn gain_f64(model: GainModel) -> f64 {
     match model {
-        GainModel::Const(gain) => format!("{}", gain.gain()),
-        _ => format!("{}", ConstGain::default().gain()),
+        GainModel::Const(gain) => gain.gain(),
+        _ => ConstGain::default().gain(),
     }
 }
 

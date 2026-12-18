@@ -4,19 +4,15 @@ mod uniform_editor;
 use crate::components::node_editor::{
     accordion::AccordionItem,
     hooks::use_synced_signal,
-    inputs::{
-        InputData, IntoInputData,
-        input_components::{LabeledSelect, RowedInputs},
-        select_options_from_enum_iterator,
-    },
+    inputs::{input_components::LabeledSelect, select_options_from_enum_iterator},
 };
 use dioxus::prelude::*;
-use gaussian_editor::get_general_2d_gaussian_input_params;
+use gaussian_editor::General2DGaussianEditor;
 use opossum_core::{
     distributions::energy::EnergyDistType, prelude::RayDataSource,
     utils::default_from_name::DefaultFromName,
 };
-use uniform_editor::UniformParam;
+use uniform_editor::UniformEnergyEditor;
 
 #[component]
 pub fn RayEnergyDistributionEditor(
@@ -24,10 +20,21 @@ pub fn RayEnergyDistributionEditor(
     on_save: EventHandler<EnergyDistType>,
     readonly: bool,
 ) -> Element {
-    let inputs: Vec<InputData> =
-        get_energy_dist_input_data(energy_dist_type_sig, on_save, readonly);
-    rsx! {
-        RowedInputs { inputs }
+    match &*energy_dist_type_sig.read() {
+        EnergyDistType::Uniform(u) => rsx! {
+            UniformEnergyEditor {
+                uniform: *u,
+                on_save,
+                readonly,
+            }
+        },
+        EnergyDistType::General2DGaussian(g) => rsx! {
+            General2DGaussianEditor {
+                gaussian: *g,
+                on_save,
+                readonly,
+            }
+        },
     }
 }
 
@@ -39,14 +46,12 @@ pub fn EnergyDistributionEditor(
     readonly: bool,
 ) -> Element {
     let mut energy_dist_type_sig = use_synced_signal(energy_dist_type);
-
     let on_energy_dist_save = EventHandler::new(move |new_energy_dist_type: EnergyDistType| {
         energy_dist_type_sig.set(new_energy_dist_type);
         let mut ray_data_builder = ray_data_builder_sig.read().clone();
         ray_data_builder.set_energy_dist(*energy_dist_type_sig.read());
         on_save.call(ray_data_builder);
     });
-
     let accordion_item_content = rsx! {
         RayEnergyDistributionSelector {
             energy_dist_type_sig,
@@ -59,7 +64,6 @@ pub fn EnergyDistributionEditor(
             readonly,
         }
     };
-
     rsx! {
         AccordionItem {
             elements: vec![accordion_item_content],
@@ -90,19 +94,6 @@ pub fn RayEnergyDistributionSelector(
                     on_save.call(edt);
                 }
             },
-        }
-    }
-}
-
-fn get_energy_dist_input_data(
-    energy_dist_type_sig: ReadSignal<EnergyDistType>,
-    on_save: EventHandler<EnergyDistType>,
-    readonly: bool,
-) -> Vec<InputData> {
-    match &*energy_dist_type_sig.read() {
-        EnergyDistType::Uniform(u) => UniformParam::to_input_data_vec(u, on_save, readonly),
-        EnergyDistType::General2DGaussian(g) => {
-            get_general_2d_gaussian_input_params(g, on_save, readonly)
         }
     }
 }

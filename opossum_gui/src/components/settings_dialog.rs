@@ -1,25 +1,23 @@
 use crate::APP_CONFIG;
 use crate::components::menu_bar::project_helper::select_folder_path;
-use crate::components::node_editor::inputs::input_components::{NodeConfigUnitInput, UnitHandling};
+use crate::components::node_editor::inputs::input_components::LabeledQuantityInput;
 use crate::components::primitives::alert_dialog::{
     AlertDialog, AlertDialogAction, AlertDialogActions, AlertDialogCancel, AlertDialogDescription,
     AlertDialogTitle,
 };
 use dioxus::prelude::*;
-use opossum_core::meter;
+use dioxus_uom_input::UnitDisplayMode;
+use uom::si::f64::Length;
 
 #[component]
 pub fn SettingsDialog(open: Signal<bool>) -> Element {
     let mut active_tab = use_signal(|| 0);
-    // Create a local temporary buffer of the entire configuration struct.
     let mut temp_config = use_signal(|| APP_CONFIG.read().clone());
-    // Signal to store an active validation error message across dialog interactions.
     let mut wavelength_error = use_signal(|| None::<String>);
 
     use_effect(move || {
         if open() {
             *temp_config.write() = APP_CONFIG.read().clone();
-            // Clear any lingering error state when opening the dialog.
             wavelength_error.set(None);
         }
     });
@@ -31,10 +29,7 @@ pub fn SettingsDialog(open: Signal<bool>) -> Element {
             max_width: "50rem".to_string(),
             AlertDialogTitle { "OPOSSUM Settings" }
             AlertDialogDescription {
-                // Body with split layout
                 div { class: "d-flex p-0", style: "min-height: 400px;",
-
-                    // Left column: Navigation tabs
                     div { class: "list-group list-group-flush w-25 bg-dark border-end border-secondary",
                         button {
                             class: format!(
@@ -62,7 +57,6 @@ pub fn SettingsDialog(open: Signal<bool>) -> Element {
                         }
                     }
 
-                    // Right column: Dynamic content
                     div {
                         class: "p-4 flex-grow-1",
                         style: "background-color: #1e1e1e; border-radius: 0 0 4px 0;",
@@ -84,7 +78,6 @@ pub fn SettingsDialog(open: Signal<bool>) -> Element {
                 AlertDialogCancel { "Cancel" }
                 AlertDialogAction {
                     on_click: move |_| {
-                        // Prevent persisting configuration if an active validation error exists.
                         if wavelength_error().is_some() {
                             eprintln!("Cannot save settings: validation error present");
                             return;
@@ -121,7 +114,6 @@ fn GeneralSettingsTab(mut temp_config: Signal<crate::AppConfig>) -> Element {
         div { class: "d-flex flex-column gap-3",
             h4 { class: "mb-3", "General Settings" }
 
-            // Report Base Directory Setting
             div { class: "form-group",
                 label { class: "form-label text-muted small", "Report Base Directory" }
                 div { class: "input-group",
@@ -148,7 +140,7 @@ fn GeneralSettingsTab(mut temp_config: Signal<crate::AppConfig>) -> Element {
                                         Some("Select OPOSSUM report directory"),
                                     )
                                     .await
-                                        && let Err(e) = temp_config.write().set_report_dir(&folder)
+                                    && let Err(e) = temp_config.write().set_report_dir(&folder)
                                 {
                                     eprintln!("Error setting report directory: {e}");
                                 }
@@ -159,7 +151,6 @@ fn GeneralSettingsTab(mut temp_config: Signal<crate::AppConfig>) -> Element {
                 }
             }
 
-            // Catalog Base Directory Setting
             div { class: "form-group",
                 label { class: "form-label text-muted small",
                     "Catalog Directory (Materials, Coatings, etc.)"
@@ -188,7 +179,7 @@ fn GeneralSettingsTab(mut temp_config: Signal<crate::AppConfig>) -> Element {
                                         Some("Select OPOSSUM catalog directory"),
                                     )
                                     .await
-                                        && let Err(e) = temp_config.write().set_catalog_dir(&folder)
+                                    && let Err(e) = temp_config.write().set_catalog_dir(&folder)
                                 {
                                     eprintln!("Error setting catalog directory: {e}");
                                 }
@@ -199,7 +190,6 @@ fn GeneralSettingsTab(mut temp_config: Signal<crate::AppConfig>) -> Element {
                 }
             }
 
-            // Catalog Remote Git URL Setting
             div { class: "form-group",
                 label { class: "form-label text-muted small", "Catalog Git Remote URL" }
                 input {
@@ -214,7 +204,6 @@ fn GeneralSettingsTab(mut temp_config: Signal<crate::AppConfig>) -> Element {
                 }
             }
 
-            // Sync on Startup Toggle Switch
             div { class: "form-check form-switch pt-1",
                 input {
                     r#type: "checkbox",
@@ -240,27 +229,25 @@ fn PhysicsSettingsTab(
     mut temp_config: Signal<crate::AppConfig>,
     mut wavelength_error: Signal<Option<String>>,
 ) -> Element {
-    // Tracks input revisions to force a dynamic remount when reverting an invalid value.
     let mut input_revision = use_signal(|| 0usize);
-    let current_wavelength = temp_config.read().default_wavelength();
+    let wavelength_memo = use_memo(move || temp_config.read().default_wavelength());
 
     rsx! {
         div { class: "d-flex flex-column gap-3",
             h4 { class: "mb-3", "Default Model Parameters" }
 
             div { class: "form-group",
-                // Rendering inside a keyed iterator forces Dioxus to completely unmount and recreate
-                // the input component and its underlying DOM node whenever `input_revision` changes.
                 for rev in [input_revision()] {
                     div { key: "{rev}",
-                        NodeConfigUnitInput {
-                            id: "defaultWavelengthSetting",
+                        LabeledQuantityInput::<Length> {
+                            id: "defaultWavelengthSetting".to_string(),
                             label: "Default Wavelength".to_string(),
-                            value: current_wavelength.value,
-                            unit_config: UnitHandling::new("m", true),
+                            value: wavelength_memo,
+                            default_unit: "nm",
+                            display_mode: UnitDisplayMode::KeepUnit,
                             readonly: false,
-                            onchange: move |new_length: f64| {
-                                match temp_config.write().set_default_wavelength(meter!(new_length)) {
+                            onchange: move |new_length: Length| {
+                                match temp_config.write().set_default_wavelength(new_length) {
                                     Ok(()) => {
                                         wavelength_error.set(None);
                                     }
@@ -273,7 +260,6 @@ fn PhysicsSettingsTab(
                     }
                 }
 
-                // Render visual validation warning if an error occurred
                 if let Some(err_msg) = wavelength_error() {
                     div {
                         class: "alert alert-danger py-2 px-3 mt-2 mb-0 d-flex align-items-center justify-content-between small",
@@ -286,7 +272,6 @@ fn PhysicsSettingsTab(
                             class: "btn btn-sm btn-outline-light py-0 px-2",
                             r#type: "button",
                             onclick: move |_| {
-                                // Clear the error banner and increment revision to force remount
                                 wavelength_error.set(None);
                                 input_revision.set(input_revision() + 1);
                             },

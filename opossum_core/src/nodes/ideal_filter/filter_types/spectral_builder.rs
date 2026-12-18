@@ -8,6 +8,7 @@ use crate::utils::default_from_name::DefaultFromName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
+use uom::si::f64::Ratio;
 
 use super::band::BandFilter;
 use super::edge::EdgeFilter;
@@ -85,7 +86,7 @@ impl SpectralFilterBuilder {
     /// This functions checks if all values are in the range (min..=max)
     /// # Errors
     /// This function returns an error if building the spectrum from a file fails
-    pub fn values_are_in_range(&self, min: f64, max: f64) -> OpmResult<bool> {
+    pub fn values_are_in_range(&self, min: Ratio, max: Ratio) -> OpmResult<bool> {
         match self {
             Self::EdgeFilter(edge_filter) => Ok(min <= edge_filter.transmission_range().start
                 && max >= edge_filter.transmission_range().end),
@@ -96,7 +97,7 @@ impl SpectralFilterBuilder {
                     // as of now this can not be checked
                     Ok(true)
                 } else {
-                    Ok(self.build()?.values_are_in_range(min, max))
+                    Ok(self.build()?.values_are_in_range(min.value, max.value))
                 }
             }
         }

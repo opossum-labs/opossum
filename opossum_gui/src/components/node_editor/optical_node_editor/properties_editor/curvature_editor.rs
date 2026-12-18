@@ -1,16 +1,14 @@
 use crate::{
     components::node_editor::{
         hooks::use_synced_signal,
-        inputs::{
-            InputData, InputParam,
-            input_components::{InputParamLabeledInput, NodeConfigUnitInput, UnitHandling},
-        },
+        inputs::input_components::{LabeledCheckboxInput, LabeledQuantityInput},
         node_config_editor::{NodeChangeAction, NodeChangeEvent},
     },
     utils::ToSentenceCase,
 };
 use approx::relative_ne;
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use heck::ToLowerCamelCase;
 use opossum_core::{meter, prelude::Proptype};
 use uom::si::f64::Length;
@@ -33,8 +31,6 @@ pub fn CurvatureEditor(
             meter!(1.)
         }
     });
-
-    // Cannot use on_save_proptype_handler here to reduce code duplication because Curvature and Length Proptypes are ambigous
     let on_save = EventHandler::new({
         let property_key = property_key.clone();
         move |new_val: Length| {
@@ -48,22 +44,22 @@ pub fn CurvatureEditor(
                 });
                 curvature_sig.set(new_val);
                 if new_val.value.is_finite() {
-                    last_finite_curvature.set(meter!(new_val.value));
+                    last_finite_curvature.set(new_val);
                 }
             }
         }
     });
-
     rsx! {
         div { class: "row gy-1 gx-2",
             div { class: "col-sm",
-                NodeConfigUnitInput {
-                    id: format!("curvatureProperty{property_key}").to_lower_camel_case().as_str(),
+                LabeledQuantityInput::<Length> {
+                    id: format!("curvatureProperty{property_key}").to_lower_camel_case(),
                     label: property_key.to_sentence_case(),
-                    value: curvature_sig.read().value,
-                    unit_config: UnitHandling::new("m", true),
-                    onchange: move |new_curv: f64| {
-                        on_save.call(meter!(new_curv));
+                    value: curvature_sig,
+                    default_unit: "mm",
+                    display_mode: UnitDisplayMode::AutoSiPrefix,
+                    onchange: move |new_curv: Length| {
+                        on_save.call(new_curv);
                     },
                     readonly: readonly || !*is_finite_sig.read(),
                 }
@@ -94,23 +90,17 @@ fn CurvatureSelector(
     on_is_curved_change: EventHandler<bool>,
     readonly: bool,
 ) -> Element {
-    let legacy_callback = EventHandler::new(move |e: Event<FormData>| {
-        if let Ok(is_finite) = e.data.value().parse::<bool>() {
-            on_is_curved_change.call(is_finite);
-        }
-    });
-    let dummy_str_callback = EventHandler::new(|_| {});
-    let checkbox_input = InputData::new(
-        InputParam::Bool("Curved".into()),
-        format!("curvatureSelectProperty{property_key}")
-            .to_lower_camel_case()
-            .as_str(),
-        legacy_callback,
-        dummy_str_callback,
-        is_finite_sig.read().to_string(),
-        readonly,
-    );
     rsx! {
-        InputParamLabeledInput { input_data: checkbox_input }
+        LabeledCheckboxInput {
+            id: format!("curvatureSelectProperty{property_key}").to_lower_camel_case(),
+            label: "Curved".to_string(),
+            value: is_finite_sig.read().to_string(),
+            readonly,
+            onchange: move |e: Event<FormData>| {
+                if let Ok(is_finite) = e.data.value().parse::<bool>() {
+                    on_is_curved_change.call(is_finite);
+                }
+            },
+        }
     }
 }

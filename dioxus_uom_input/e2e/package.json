@@ -1,0 +1,10 @@
+{
+  "name": "dioxus-uom-input-e2e",
+  "private": true,
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.0"
+  }
+}

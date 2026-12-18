@@ -1,7 +1,6 @@
-use crate::components::node_editor::inputs::{
-    format_si_with_base_unit,
-    input_components::{NumericUnitMode, UnitHandling},
-    round_to_decimals,
+use crate::components::node_editor::inputs::input_components::QuantitySpec;
+use dioxus_uom_input::{
+    UnitDisplayMode, UnitExpr, auto_scale_unit, format_number, format_quantity_value,
 };
 use opossum_core::opm_document::optimization::{
     BoxBounds, CouplingType, ParameterAddress, ParameterUnit,
@@ -9,6 +8,7 @@ use opossum_core::opm_document::optimization::{
 use uuid::Uuid;
 
 const VARIABLE_DISPLAY_DECIMALS: usize = 3;
+
 /// Formats a parameter value in SI base units for display in the UI table.
 #[must_use]
 pub fn format_parameter_value(
@@ -22,10 +22,10 @@ pub fn format_parameter_value(
                 ("Plan (R = ∞)".to_string(), Some("c = 0.0 m⁻¹".to_string()))
             } else {
                 let r_m = 1.0 / value;
-                let unit_cfg = unit
-                    .map_or_else(|| UnitHandling::new("m", true), UnitHandling::from)
-                    .with_max_decimals(VARIABLE_DISPLAY_DECIMALS);
-                let formatted_r = format_si_with_base_unit(r_m, &unit_cfg, false);
+                let base_unit = UnitExpr::parse("m").expect("valid meter unit");
+                let scaled_unit = auto_scale_unit(&base_unit, r_m);
+                let formatted_r =
+                    format_quantity_value(r_m, &scaled_unit, Some(VARIABLE_DISPLAY_DECIMALS));
                 (
                     format!("R = {formatted_r}"),
                     Some(format!("c = {value:.3} m⁻¹")),
@@ -33,13 +33,18 @@ pub fn format_parameter_value(
             }
         }
         _ => unit.map_or_else(
-            || {
-                let rounded = round_to_decimals(value, VARIABLE_DISPLAY_DECIMALS);
-                (format!("{rounded}"), None)
-            },
+            || (format_number(value, Some(VARIABLE_DISPLAY_DECIMALS)), None),
             |u| {
-                let unit_cfg = UnitHandling::from(u).with_max_decimals(VARIABLE_DISPLAY_DECIMALS);
-                let formatted = format_si_with_base_unit(value, &unit_cfg, false);
+                let Ok(base_expr) = UnitExpr::parse(&u.base_unit) else {
+                    return (format_number(value, Some(VARIABLE_DISPLAY_DECIMALS)), None);
+                };
+                let effective_unit = if u.handle_prefix {
+                    auto_scale_unit(&base_expr, value)
+                } else {
+                    base_expr
+                };
+                let formatted =
+                    format_quantity_value(value, &effective_unit, Some(VARIABLE_DISPLAY_DECIMALS));
                 (formatted, None)
             },
         ),
@@ -84,22 +89,18 @@ impl UiVariableRow {
         }
     }
 
-    /// Returns the [`NumericUnitMode`] for editing bounds of this variable.
+    /// Returns the [`QuantitySpec`] for editing bounds of this variable.
     #[must_use]
-    pub fn bound_input_mode(&self) -> NumericUnitMode {
+    pub fn bound_input_spec(&self) -> QuantitySpec {
         if self.is_curvature() {
-            NumericUnitMode::Unit(
-                self.unit
-                    .as_ref()
-                    .map_or_else(|| UnitHandling::new("m", true), UnitHandling::from)
-                    .with_max_decimals(VARIABLE_DISPLAY_DECIMALS),
-            )
+            QuantitySpec::Length {
+                default_unit: "mm",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+            }
         } else if let Some(u) = &self.unit {
-            NumericUnitMode::Unit(
-                UnitHandling::from(u).with_max_decimals(VARIABLE_DISPLAY_DECIMALS),
-            )
+            QuantitySpec::from(u)
         } else {
-            NumericUnitMode::Dimensionless
+            QuantitySpec::Dimensionless
         }
     }
 
@@ -118,7 +119,6 @@ impl UiVariableRow {
             return Ok(None);
         };
         if self.is_curvature() {
-            // Case A & B: Both radii have the same sign (e.g. R in [0.04 m, 0.75 m])
             if (b_min > 0.0 && b_max > 0.0) || (b_min < 0.0 && b_max < 0.0) {
                 let c_min = 1.0 / b_max;
                 let c_max = 1.0 / b_min;
@@ -126,7 +126,6 @@ impl UiVariableRow {
                     .map(Some)
                     .map_err(|e| e.to_string())
             } else {
-                // Case C: Crossing planar geometry allowed (e.g. min = -0.04 m, max = +0.04 m).
                 let c_min = if b_min < 0.0 { 1.0 / b_min } else { -50.0 };
                 let c_max = if b_max > 0.0 { 1.0 / b_max } else { 50.0 };
                 BoxBounds::new(c_min, c_max)

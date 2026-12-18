@@ -878,7 +878,7 @@ mod test {
     use crate::coatings::{Fresnel, SplittingConfig};
     use crate::prelude::{EdgeFilter, EdgeFilterType, SpectralFilterBuilder};
     use crate::refractive_index::{RefrIndexConst, refr_index_vaccuum};
-    use crate::{joule, nanometer};
+    use crate::{joule, nanometer, percent};
     use crate::{
         light::spectrum_helper::{
             create_he_ne_spec, create_nd_glass_spec, create_nir_spec, create_visible_spec,
@@ -1456,7 +1456,7 @@ mod test {
         let edge_filter = EdgeFilter::new(
             EdgeFilterType::LongPass,
             nanometer!(1000.0),
-            0.0..1.0,
+            percent!(0.0)..percent!(100.0),
             Some(nanometer!(0.4)),
             nanometer!(900.0)..nanometer!(1100.0),
             nanometer!(0.2),
@@ -1476,7 +1476,7 @@ mod test {
         let edge_filter = EdgeFilter::new(
             EdgeFilterType::LongPass,
             nanometer!(1000.0),
-            0.0..1.0,
+            percent!(0.0)..percent!(100.0),
             Some(nanometer!(1.0)),
             nanometer!(900.0)..nanometer!(1100.0),
             nanometer!(0.2),
@@ -1497,7 +1497,7 @@ mod test {
             EdgeFilter::new(
                 EdgeFilterType::ShortPass,
                 nanometer!(1000.0),
-                0.0..1.0,
+                percent!(0.0)..percent!(100.0),
                 None,
                 nanometer!(500.0)..nanometer!(1500.0),
                 nanometer!(1.0),

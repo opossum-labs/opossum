@@ -1,7 +1,6 @@
 use crate::{
     components::node_editor::{
-        hooks::use_synced_signal,
-        inputs::input_components::{NodeConfigUnitInput, UnitHandling},
+        hooks::use_synced_signal, inputs::input_components::LabeledQuantityInput,
         node_config_editor::NodeChangeEvent,
         optical_node_editor::properties_editor::on_save_proptype_handler,
     },
@@ -9,9 +8,7 @@ use crate::{
 };
 use approx::relative_ne;
 use dioxus::prelude::*;
-
 use heck::ToLowerCamelCase;
-use opossum_core::degree;
 use uom::si::{angle::degree, f64::Angle};
 use uuid::Uuid;
 
@@ -25,17 +22,19 @@ pub fn AngleEditor(
 ) -> Element {
     let angle_sig = use_synced_signal(angle);
     let on_save = on_save_proptype_handler(angle_sig, property_key.clone(), on_change, node_id);
-
     rsx! {
-        NodeConfigUnitInput {
-            id: format!("angleProperty{property_key}").to_lower_camel_case().as_str(),
+        LabeledQuantityInput::<Angle> {
+            id: format!("angleProperty{property_key}").to_lower_camel_case(),
             label: property_key.to_sentence_case(),
-            value: angle_sig.read().get::<degree>(),
-            unit_config: UnitHandling::new("°", true),
+            value: angle_sig,
+            default_unit: "°",
             readonly,
-            onchange: move |new_angle: f64| {
-                if relative_ne!(angle_sig.read().get::< degree > (), new_angle, epsilon = 0.0) {
-                    on_save.call(degree!(new_angle));
+            onchange: move |new_angle: Angle| {
+                if relative_ne!(
+                    angle_sig.read().get::< degree > (), new_angle.get::< degree > (), epsilon =
+                    0.0
+                ) {
+                    on_save.call(new_angle);
                 }
             },
         }
