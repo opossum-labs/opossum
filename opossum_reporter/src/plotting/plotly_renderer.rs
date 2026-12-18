@@ -182,7 +182,7 @@ fn add_histogram_2d_traces(chart: &mut PlotlyChart, series_vec: &[PlotSeries]) -
                 bin_centers.push(x0);
                 bin_heights.push(y0);
                 bin_widths.push(1.0);
-                hover_texts.push(format!("{x0:.3} nm: {y0:.4}"));
+                hover_texts.push(format!("{x0:.3}: {y0:.4}"));
             } else {
                 // Each interval [x_i, x_{i+1}] forms a bin with value y_i and variable width (x_{i+1} - x_i),
                 // matching the step-histogram semantics in `PlotType::draw_histogram_2d`.
@@ -196,7 +196,7 @@ fn add_histogram_2d_traces(chart: &mut PlotlyChart, series_vec: &[PlotSeries]) -
                     bin_centers.push(center);
                     bin_heights.push(height);
                     bin_widths.push(width);
-                    hover_texts.push(format!("[{x_left:.3}, {x_right:.3}] nm: {height:.4}"));
+                    hover_texts.push(format!("[{x_left:.3}, {x_right:.3}]: {height:.4}"));
                 }
             }
 

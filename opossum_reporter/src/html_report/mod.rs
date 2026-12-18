@@ -18,6 +18,7 @@ use opossum_core::{
 use std::{fs, path::Path};
 use uom::si::{
     Unit, energy::joule, f64::Length, length::meter, radiant_exposure::joule_per_square_centimeter,
+    time::second,
 };
 
 use crate::{
@@ -159,6 +160,10 @@ pub fn proptype_to_html(
             render_plotly_prop(spectrum, id, property_name, report_number)
         }
         Proptype::HitMap(hit_map) => render_plotly_prop(hit_map, id, property_name, report_number),
+        Proptype::TimeProfile(profile) => {
+            render_plotly_prop(profile, id, property_name, report_number)
+        }
+        Proptype::PulseData(pulse) => render_plotly_prop(pulse, id, property_name, report_number),
         Proptype::SpotDiagram(spot_diagram) => {
             render_plotly_prop(spot_diagram, id, property_name, report_number)
         }
@@ -194,6 +199,7 @@ pub fn proptype_to_html(
         )),
         Proptype::Length(value) => Ok(format_quantity(meter, *value)),
         Proptype::Energy(value) => Ok(format_quantity(joule, *value)),
+        Proptype::Time(value) => Ok(format_quantity(second, *value)),
         Proptype::OpticShape(optic_shape) => Ok(escape_html(&optic_shape.to_string())),
         Proptype::Material(AssetRef::Inline(mat)) => {
             Ok(escape_html(&format!("{} (v{})", mat.name(), mat.version())))
@@ -589,6 +595,15 @@ mod test {
             proptype_to_html(&Proptype::Energy(joule!(0.12345678)), "id", "prop", 0)?,
             " 123.457 mJ"
         );
+        assert_eq!(
+            proptype_to_html(
+                &Proptype::Time(uom::si::f64::Time::new::<second>(1.2345678e-12)),
+                "id",
+                "prop",
+                0
+            )?,
+            "   1.235 ps"
+        );
         Ok(())
     }
 
@@ -641,6 +656,22 @@ mod test {
                 3
             )?,
             expected_empty_plotly
+        );
+        assert_eq!(
+            proptype_to_html(
+                &Proptype::PulseData(opossum_core::nodes::PulseData::default()),
+                "nodeA",
+                "field",
+                3
+            )?,
+            expected_empty_plotly
+        );
+        let profile = opossum_core::nodes::TimeProfile {
+            bins: vec![(uom::si::f64::Time::new::<second>(0.0), joule!(1.0))],
+        };
+        assert!(
+            proptype_to_html(&Proptype::TimeProfile(profile), "nodeA", "field", 3)?
+                .contains("Plotly.newPlot(\"plotly_3_nodeA_field\"")
         );
         assert_eq!(
             proptype_to_html(
