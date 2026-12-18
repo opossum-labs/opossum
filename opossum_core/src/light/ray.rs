@@ -413,9 +413,9 @@ impl Ray {
     pub(crate) const fn set_time(&mut self, time: Time) {
         self.time = time;
     }
-    /// Returns the time of this ray, for tests outside this module until a detector reads it.
-    #[cfg(test)]
-    pub(crate) const fn time(&self) -> Time {
+    /// Returns the time of this ray: its start time at the source plus its group delay since.
+    #[must_use]
+    pub const fn time(&self) -> Time {
         self.time
     }
     /// Create an [`Isometry`] from this [`Ray`].

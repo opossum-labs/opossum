@@ -41,6 +41,7 @@ pub fn default_scale_for_metric(dimension: MetricDimension, metric_name: &str) -
         MetricDimension::Dimensionless => 1.0,
         MetricDimension::Angle | MetricDimension::Energy => 1.0e-3, // 1.0 mrad / 1.0 mJ
         MetricDimension::Fluence => 1.0e4,                          // 1.0 J/cm^2 = 10,000 J/m^2
+        MetricDimension::Time => 1.0e-12,                           // 1.0 ps
     }
 }
 /// Evaluation mode of a scalar optical metric operand.

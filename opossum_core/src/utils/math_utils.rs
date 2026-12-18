@@ -83,6 +83,47 @@ pub fn signed_area([a, b, c]: [Point2<f64>; 3]) -> f64 {
     (b - a).perp(&(c - a)) / 2.0
 }
 
+/// Returns the full width at half maximum of a curve sampled at ascending positions.
+///
+/// The half-maximum crossings are interpolated linearly between neighboring samples; a curve
+/// that is still above half its maximum at an end counts that end as its crossing. Shared by the
+/// spectrum and the temporal profile of a pulse.
+///
+/// # Arguments
+///
+/// * `data` - the samples as (position, value), sorted by position.
+///
+/// # Returns
+///
+/// The width in the unit of the positions, or `None` if there are fewer than two samples or no
+/// positive, finite maximum.
+#[must_use]
+pub fn full_width_at_half_maximum(data: &[(f64, f64)]) -> Option<f64> {
+    let max_val = data.iter().map(|(_, val)| *val).fold(0.0f64, f64::max);
+    if data.len() < 2 || max_val <= 0.0 || !max_val.is_finite() {
+        return None;
+    }
+    let half_max = 0.5 * max_val;
+    let crossing = |(x0, y0): (f64, f64), (x1, y1): (f64, f64)| {
+        if (y1 - y0).abs() < f64::EPSILON {
+            x0
+        } else {
+            x0 + (half_max - y0) * (x1 - x0) / (y1 - y0)
+        }
+    };
+    let left_idx = data.iter().position(|(_, val)| *val >= half_max)?;
+    let left = match left_idx.checked_sub(1).and_then(|i| data.get(i)) {
+        Some(&before) => crossing(before, *data.get(left_idx)?),
+        None => data.first()?.0,
+    };
+    let right_idx = data.iter().rposition(|(_, val)| *val >= half_max)?;
+    let right = match data.get(right_idx + 1) {
+        Some(&after) => crossing(*data.get(right_idx)?, after),
+        None => data.last()?.0,
+    };
+    (right >= left).then_some(right - left)
+}
+
 #[cfg(test)]
 mod test {
     use super::*; // Use super to import from the parent module
@@ -105,6 +146,29 @@ mod test {
         assert_eq!(try_f64_to_usize(f64::INFINITY), None); // Infinite
         // Test boundary
         assert_eq!(try_f64_to_usize(usize::MAX as f64), Some(usize::MAX));
+    }
+
+    /// A triangle 0, 2, 4, 2, 0 at x = 0..4 is at half maximum (2) at x = 1 and x = 3, which are
+    /// samples; the peak 0, 4, 0 has its crossings interpolated halfway to its neighbors.
+    #[test]
+    fn full_width_at_half_maximum_interpolates_the_crossings() {
+        let triangle = [(0.0, 0.0), (1.0, 2.0), (2.0, 4.0), (3.0, 2.0), (4.0, 0.0)];
+        assert_abs_diff_eq!(full_width_at_half_maximum(&triangle).unwrap(), 2.0);
+        let peak = [(0.0, 0.0), (1.0, 4.0), (2.0, 0.0)];
+        assert_abs_diff_eq!(full_width_at_half_maximum(&peak).unwrap(), 1.0);
+    }
+    /// A curve still above half maximum at its ends counts the ends as crossings.
+    #[test]
+    fn full_width_at_half_maximum_stops_at_the_ends() {
+        let plateau = [(0.0, 3.0), (1.0, 4.0), (2.0, 3.0)];
+        assert_abs_diff_eq!(full_width_at_half_maximum(&plateau).unwrap(), 2.0);
+    }
+    #[test]
+    fn full_width_at_half_maximum_needs_two_samples_and_a_positive_maximum() {
+        assert!(full_width_at_half_maximum(&[]).is_none());
+        assert!(full_width_at_half_maximum(&[(0.0, 1.0)]).is_none());
+        assert!(full_width_at_half_maximum(&[(0.0, 0.0), (1.0, 0.0)]).is_none());
+        assert!(full_width_at_half_maximum(&[(0.0, 1.0), (1.0, f64::INFINITY)]).is_none());
     }
 
     #[test]

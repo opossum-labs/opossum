@@ -61,6 +61,7 @@ const LOOKS: &[(&str, Option<Appearance>)] = &[
     ("energy meter", Some(Appearance::detector())),
     ("fluence detector", Some(Appearance::detector())),
     ("spectrometer", Some(Appearance::detector())),
+    ("pulse monitor", Some(Appearance::detector())),
     ("spot diagram", Some(Appearance::detector())),
     ("wavefront monitor", Some(Appearance::detector())),
     ("reflective grating", Some(Appearance::grating())),

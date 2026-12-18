@@ -11,7 +11,7 @@ use crate::{
     properties::Proptype,
     refractive_index::RefractiveIndexType,
     types::schema_helper_types::Tuple2Schema,
-    utils::{to_f64, try_f64_to_usize},
+    utils::{math_utils::full_width_at_half_maximum, to_f64, try_f64_to_usize},
     validated, validated_type, validated_vec, validated_vec_type,
 };
 use kahan::KahanSummator;
@@ -765,51 +765,7 @@ impl Spectrum {
     /// Returns `None` if no distinct peak exists or if the spectrum has fewer than 2 data points.
     #[must_use]
     pub fn fwhm(&self) -> Option<Length> {
-        let max_val = self.data.iter().map(|(_, val)| *val).fold(0.0f64, f64::max);
-
-        if max_val <= 0.0 || !max_val.is_finite() {
-            return None;
-        }
-
-        let half_max = 0.5 * max_val;
-        let data = self.data.get();
-        if data.len() < 2 {
-            return None;
-        }
-
-        // Locate the interpolated left crossing at half maximum
-        let left_idx = data.iter().position(|(_, val)| *val >= half_max)?;
-        let left_lambda = if left_idx == 0 {
-            data[0].0
-        } else {
-            let (x0, y0) = data[left_idx - 1];
-            let (x1, y1) = data[left_idx];
-            if (y1 - y0).abs() < f64::EPSILON {
-                x0
-            } else {
-                x0 + (half_max - y0) * (x1 - x0) / (y1 - y0)
-            }
-        };
-
-        // Locate the interpolated right crossing at half maximum
-        let right_idx = data.iter().rposition(|(_, val)| *val >= half_max)?;
-        let right_lambda = if right_idx >= data.len() - 1 {
-            data[data.len() - 1].0
-        } else {
-            let (x0, y0) = data[right_idx];
-            let (x1, y1) = data[right_idx + 1];
-            if (y1 - y0).abs() < f64::EPSILON {
-                x0
-            } else {
-                x0 + (half_max - y0) * (x1 - x0) / (y1 - y0)
-            }
-        };
-
-        if right_lambda >= left_lambda {
-            Some(micrometer!(right_lambda - left_lambda))
-        } else {
-            None
-        }
+        full_width_at_half_maximum(self.data.get()).map(|width| micrometer!(width))
     }
 }
 

@@ -8,6 +8,8 @@ pub enum MetricDimension {
     Angle,
     Energy,
     Fluence,
+    /// A time or a duration, in seconds.
+    Time,
 }
 
 /// Metadata describing a measurable metric provided by a detector node.

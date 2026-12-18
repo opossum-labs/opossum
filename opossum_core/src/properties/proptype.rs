@@ -19,7 +19,8 @@ use crate::{
     },
     material::Material,
     nodes::{
-        Metertype, SpectrometerType, SpotDiagramData, WaveFrontMap, WavefrontDecomposition,
+        Metertype, PulseData, SpectrometerType, SpotDiagramData, TimeProfile, WaveFrontMap,
+        WavefrontDecomposition,
         fluence_detector::{Fluence, fluence_data::FluenceData},
         ideal_filter::FilterTypeBuilder,
         ray_propagation_visualizer::RayPositionHistories,
@@ -40,7 +41,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uom::si::{
     Dimension, Quantity, Unit, Units,
-    f64::{Energy, Length, LinearNumberDensity},
+    f64::{Energy, Length, LinearNumberDensity, Time},
 };
 use uom::{lib::fmt::Debug, si::f64::Angle};
 use uuid::Uuid;
@@ -250,6 +251,13 @@ pub enum Proptype {
     Material(AssetRef<Material>),
     /// The coating and the laser induced damage threshold of one surface of a component
     SurfaceConfig(SurfaceConfig),
+    /// A time or a duration
+    #[schemars(with = "SiScalarSchema")]
+    Time(Time),
+    /// The energy of a pulse over its arrival time
+    TimeProfile(TimeProfile),
+    /// The arrival time, wavelength and energy of every ray of a pulse
+    PulseData(PulseData),
 }
 impl Proptype {
     /// Generate a html representation of a Proptype.
@@ -357,6 +365,11 @@ impl From<Length> for Proptype {
 impl From<Energy> for Proptype {
     fn from(value: Energy) -> Self {
         Self::Energy(value)
+    }
+}
+impl From<Time> for Proptype {
+    fn from(value: Time) -> Self {
+        Self::Time(value)
     }
 }
 impl From<Angle> for Proptype {

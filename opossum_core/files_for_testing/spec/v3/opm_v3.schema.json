@@ -672,6 +672,45 @@
             "SurfaceConfig"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "A time or a duration",
+          "type": "object",
+          "properties": {
+            "Time": {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          },
+          "required": [
+            "Time"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The energy of a pulse over its arrival time",
+          "type": "object",
+          "properties": {
+            "TimeProfile": {
+              "$ref": "#/definitions/TimeProfile"
+            }
+          },
+          "required": [
+            "TimeProfile"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The arrival time, wavelength and energy of every ray of a pulse",
+          "type": "object",
+          "properties": {
+            "PulseData": {
+              "$ref": "#/definitions/PulseData"
+            }
+          },
+          "required": [
+            "PulseData"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -3573,6 +3612,83 @@
           ],
           "additionalProperties": false
         }
+      ]
+    },
+    "TimeProfile": {
+      "description": "The energy of a pulse over its arrival time, in equal bins.",
+      "type": "object",
+      "properties": {
+        "bins": {
+          "description": "The center time and the energy of each bin, in ascending time.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "items": [
+              {
+                "$ref": "#/definitions/SiScalarSchema"
+              },
+              {
+                "$ref": "#/definitions/SiScalarSchema"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "bins"
+      ]
+    },
+    "PulseData": {
+      "description": "A pulse as the (λ, t) samples of its rays, the picture of a pulse in a ray model.",
+      "type": "object",
+      "properties": {
+        "samples": {
+          "description": "One sample per valid ray, in the order of the rays.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PulseSample"
+          }
+        }
+      },
+      "required": [
+        "samples"
+      ]
+    },
+    "PulseSample": {
+      "description": "One ray of a pulse: when it arrives, its wavelength and its energy.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Arrival time of the ray.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "wavelength": {
+          "description": "Wavelength of the ray.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "energy": {
+          "description": "Energy of the ray.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        }
+      },
+      "required": [
+        "time",
+        "wavelength",
+        "energy"
       ]
     },
     "NodePositioning": {

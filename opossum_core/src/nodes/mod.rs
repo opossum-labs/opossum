@@ -33,6 +33,7 @@ mod lens;
 pub mod node_group;
 mod parabolic_mirror;
 mod paraxial_surface;
+pub mod pulse_monitor;
 pub mod ray_propagation_visualizer;
 mod reference;
 pub mod reflective_grating;
@@ -57,6 +58,7 @@ pub use node_group::optic_graph::delta::{GraphDeletionDelta, GraphDelta, Removed
 pub use node_group::{ConnectionInfo, NodeGroup, OpticGraph, PositioningStop};
 pub use parabolic_mirror::ParabolicMirror;
 pub use paraxial_surface::ParaxialSurface;
+pub use pulse_monitor::{PulseData, PulseMonitor, PulseSample, TimeProfile};
 pub use ray_propagation_visualizer::RayPropagationVisualizer;
 pub use reference::NodeReference;
 pub use reflective_grating::ReflectiveGrating;
@@ -754,6 +756,23 @@ mod test {
                     ],
                 ),
                 (
+                    "pulse monitor",
+                    &[
+                        "in input_1 from (0, 0) at 0 deg: (0.000000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "in input_1 from (5, 0) at 10 deg: (5.000000, 8.816349, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "in input_1 from (-8, 3) at 0 deg: (-8.000000, 3.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "in input_1 from (0, 5) at 10 deg: (0.000000, 13.816349, 0.000000) n=(0.000000, 0.000000, -1.000000) not recorded",
+                        "in input_1 from (12.4, 0) at 0 deg: (12.400000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "in input_1 from (12.6, 0) at 0 deg: (12.600000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) not recorded",
+                        "out output_1 from (0, 0) at 0 deg: (0.000000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "out output_1 from (5, 0) at 10 deg: (5.000000, 8.816349, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "out output_1 from (-8, 3) at 0 deg: (-8.000000, 3.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "out output_1 from (0, 5) at 10 deg: (0.000000, 13.816349, 0.000000) n=(0.000000, 0.000000, -1.000000) not recorded",
+                        "out output_1 from (12.4, 0) at 0 deg: (12.400000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
+                        "out output_1 from (12.6, 0) at 0 deg: (12.600000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) not recorded",
+                    ],
+                ),
+                (
                     "ray propagation",
                     &[
                         "in input_1 from (0, 0) at 0 deg: (0.000000, 0.000000, 0.000000) n=(0.000000, 0.000000, -1.000000) recorded",
@@ -1095,6 +1114,7 @@ mod test {
                     ],
                 ),
                 ("paraxial surface", FLAT_INPUT_OUTPUT),
+                ("pulse monitor", FLAT_INPUT_OUTPUT),
                 ("ray propagation", FLAT_INPUT_OUTPUT),
                 ("reflective grating", FLAT_INPUT_OUTPUT),
                 (

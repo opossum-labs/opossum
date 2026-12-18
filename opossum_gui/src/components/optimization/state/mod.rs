@@ -751,6 +751,9 @@ impl OptimizationModel {
                         Some(MetricDimension::Fluence) => {
                             NumericUnitMode::Unit(UnitHandling::new("J/m²", true))
                         }
+                        Some(MetricDimension::Time) => {
+                            NumericUnitMode::Unit(UnitHandling::new("s", true))
+                        }
                         Some(MetricDimension::Dimensionless) | None => {
                             NumericUnitMode::Dimensionless
                         }
