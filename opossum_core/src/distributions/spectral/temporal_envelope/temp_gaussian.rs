@@ -69,6 +69,35 @@ impl TempGaussian {
     pub const fn num_points(&self) -> usize {
         *self.num_points.get()
     }
+    /// Sets the full width at half maximum of the envelope.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error, and keeps the old value, if the FWHM is not positive and
+    /// finite.
+    pub fn set_fwhm(&mut self, fwhm: Time) -> OpmResult<()> {
+        self.fwhm.set(fwhm)?;
+        Ok(())
+    }
+    /// Sets the power of the envelope.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error, and keeps the old value, if the power is not positive and
+    /// finite.
+    pub fn set_power(&mut self, power: f64) -> OpmResult<()> {
+        self.power.set(power)?;
+        Ok(())
+    }
+    /// Sets the number of samples in time.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error, and keeps the old value, if the number is zero.
+    pub fn set_num_points(&mut self, num_points: usize) -> OpmResult<()> {
+        self.num_points.set(num_points)?;
+        Ok(())
+    }
     /// Returns the samples of this envelope: their times and their shares of the energy.
     #[must_use]
     pub fn samples(&self) -> Vec<(Time, f64)> {
@@ -98,6 +127,12 @@ impl Default for TempGaussian {
     }
 }
 
+impl From<TempGaussian> for super::TemporalEnvelope {
+    fn from(gaussian: TempGaussian) -> Self {
+        Self::Gaussian(gaussian)
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -112,6 +147,20 @@ mod test {
         assert!(TempGaussian::new(ps * f64::NAN, 1.0, 10).is_err());
         assert!(TempGaussian::new(ps, 0.0, 10).is_err());
         assert!(TempGaussian::new(ps, 1.0, 0).is_err());
+    }
+    /// A setter takes a valid value and refuses an invalid one, keeping the old value.
+    #[test]
+    fn the_setters_keep_the_old_value_on_an_invalid_one() -> OpmResult<()> {
+        let ps = Time::new::<picosecond>(1.0);
+        let mut envelope = TempGaussian::default();
+        envelope.set_fwhm(ps * 300.0)?;
+        envelope.set_power(2.0)?;
+        envelope.set_num_points(5)?;
+        assert!(envelope.set_fwhm(ps * -1.0).is_err());
+        assert!(envelope.set_power(f64::NAN).is_err());
+        assert!(envelope.set_num_points(0).is_err());
+        assert_eq!(envelope, TempGaussian::new(ps * 300.0, 2.0, 5)?);
+        Ok(())
     }
     #[test]
     fn the_shares_add_up_to_one_around_time_zero() -> OpmResult<()> {

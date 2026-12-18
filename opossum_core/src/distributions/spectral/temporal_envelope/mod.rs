@@ -1,8 +1,13 @@
 //! Envelopes in time of a narrowband pulse.
+use std::fmt::Display;
+
 use opm_macros_lib::EnsureValidated;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use strum::EnumIter;
 use uom::si::f64::Time;
+
+use crate::utils::default_from_name::DefaultFromName;
 
 pub mod temp_flat_top;
 pub mod temp_gaussian;
@@ -10,7 +15,9 @@ pub use temp_flat_top::TempFlatTop;
 pub use temp_gaussian::TempGaussian;
 
 /// The envelope in time of a narrowband pulse.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, EnsureValidated, JsonSchema)]
+#[derive(
+    Debug, Clone, PartialEq, Serialize, Deserialize, EnumIter, EnsureValidated, JsonSchema,
+)]
 pub enum TemporalEnvelope {
     /// A Gaussian or super-Gaussian envelope; see [`TempGaussian`].
     Gaussian(TempGaussian),
@@ -36,18 +43,37 @@ impl Default for TemporalEnvelope {
     }
 }
 
+impl DefaultFromName for TemporalEnvelope {}
+
+impl Display for TemporalEnvelope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            Self::Gaussian(_) => "Gaussian",
+            Self::FlatTop(_) => "Flat top",
+        };
+        write!(f, "{name}")
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
+    use strum::IntoEnumIterator;
 
     #[test]
     fn the_shares_of_every_envelope_add_up_to_one() {
-        for envelope in [
-            TemporalEnvelope::Gaussian(TempGaussian::default()),
-            TemporalEnvelope::FlatTop(TempFlatTop::default()),
-        ] {
+        for envelope in TemporalEnvelope::iter() {
             let total: f64 = envelope.samples().iter().map(|(_, share)| share).sum();
             assert!((total - 1.0).abs() < 1e-14, "{envelope:?}: {total}");
+        }
+    }
+    #[test]
+    fn every_variant_is_found_by_its_name() {
+        for variant in TemporalEnvelope::iter() {
+            assert_eq!(
+                TemporalEnvelope::default_from_name(&variant.to_string()),
+                Some(variant)
+            );
         }
     }
     /// A file cannot carry an envelope of negative duration or without samples.

@@ -1,9 +1,12 @@
 mod gaussian_editor;
 mod laser_lines_editor;
+mod narrowband_pulse_editor;
 
 use crate::components::node_editor::{
     accordion::AccordionItem,
-    analyzer_node_editor::light_data_editor::{default_gaussian, default_ray_laser_lines},
+    analyzer_node_editor::light_data_editor::{
+        default_gaussian, default_narrowband_pulse, default_ray_laser_lines,
+    },
     hooks::use_synced_signal,
     inputs::{
         IntoInputData,
@@ -14,6 +17,7 @@ use crate::components::node_editor::{
 use dioxus::prelude::*;
 use gaussian_editor::GaussianSpectrumParam;
 use laser_lines_editor::LaserLineInput;
+use narrowband_pulse_editor::NarrowbandPulseEditor;
 use opossum_core::{
     distributions::spectral::SpecDistType, prelude::RayDataSource,
     utils::default_from_name::DefaultFromName,
@@ -38,6 +42,11 @@ pub fn RaySpectralDistributionEditor(
                     on_save,
                     readonly,
                 }
+            }
+        }
+        SpecDistType::NarrowbandPulse(pulse) => {
+            rsx! {
+                NarrowbandPulseEditor { pulse: pulse.clone(), on_save, readonly }
             }
         }
     }
@@ -106,6 +115,9 @@ pub fn RaySpectralDistributionSelector(
                         }
                         SpecDistType::LaserLines(_) => {
                             SpecDistType::LaserLines(default_ray_laser_lines(default_wvl))
+                        }
+                        SpecDistType::NarrowbandPulse(_) => {
+                            SpecDistType::NarrowbandPulse(default_narrowband_pulse(default_wvl))
                         }
                     };
                     on_save.call(configured_sdt);

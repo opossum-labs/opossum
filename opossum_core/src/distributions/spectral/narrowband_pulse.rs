@@ -54,6 +54,20 @@ impl NarrowbandPulse {
     pub const fn envelope(&self) -> &TemporalEnvelope {
         &self.envelope
     }
+    /// Sets the wavelength of the pulse.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error, and keeps the old value, if the wavelength is not positive
+    /// and finite.
+    pub fn set_wavelength(&mut self, wavelength: Length) -> OpmResult<()> {
+        self.wavelength.set(wavelength)?;
+        Ok(())
+    }
+    /// Sets the envelope in time.
+    pub fn set_envelope(&mut self, envelope: TemporalEnvelope) {
+        self.envelope = envelope;
+    }
 }
 
 impl Default for NarrowbandPulse {
@@ -96,6 +110,17 @@ mod test {
                 NarrowbandPulse::new(nanometer!(wavelength), TemporalEnvelope::default()).is_err()
             );
         }
+    }
+    /// The setters take valid values; an invalid wavelength is refused and the old one kept.
+    #[test]
+    fn the_setters_keep_the_old_wavelength_on_an_invalid_one() -> OpmResult<()> {
+        let envelope = TemporalEnvelope::from(TempFlatTop::default());
+        let mut pulse = NarrowbandPulse::default();
+        pulse.set_wavelength(nanometer!(1064.0))?;
+        pulse.set_envelope(envelope.clone());
+        assert!(pulse.set_wavelength(nanometer!(-1.0)).is_err());
+        assert_eq!(pulse, NarrowbandPulse::new(nanometer!(1064.0), envelope)?);
+        Ok(())
     }
     /// The pulse is one line with the whole share, sampled in time by its envelope.
     #[test]

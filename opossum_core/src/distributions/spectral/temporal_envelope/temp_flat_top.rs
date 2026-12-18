@@ -54,6 +54,25 @@ impl TempFlatTop {
     pub const fn num_points(&self) -> usize {
         *self.num_points.get()
     }
+    /// Sets the duration of the pulse.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error, and keeps the old value, if the duration is not positive
+    /// and finite.
+    pub fn set_duration(&mut self, duration: Time) -> OpmResult<()> {
+        self.duration.set(duration)?;
+        Ok(())
+    }
+    /// Sets the number of samples in time.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error, and keeps the old value, if the number is zero.
+    pub fn set_num_points(&mut self, num_points: usize) -> OpmResult<()> {
+        self.num_points.set(num_points)?;
+        Ok(())
+    }
     /// Returns the samples of this envelope: their times and their equal shares of the energy.
     #[must_use]
     pub fn samples(&self) -> Vec<(Time, f64)> {
@@ -74,6 +93,12 @@ impl Default for TempFlatTop {
     }
 }
 
+impl From<TempFlatTop> for super::TemporalEnvelope {
+    fn from(flat_top: TempFlatTop) -> Self {
+        Self::FlatTop(flat_top)
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -86,6 +111,18 @@ mod test {
         assert!(TempFlatTop::new(ps * 0.0, 10).is_err());
         assert!(TempFlatTop::new(ps * f64::INFINITY, 10).is_err());
         assert!(TempFlatTop::new(ps, 0).is_err());
+    }
+    /// A setter takes a valid value and refuses an invalid one, keeping the old value.
+    #[test]
+    fn the_setters_keep_the_old_value_on_an_invalid_one() -> OpmResult<()> {
+        let ps = Time::new::<picosecond>(1.0);
+        let mut envelope = TempFlatTop::default();
+        envelope.set_duration(ps * 400.0)?;
+        envelope.set_num_points(4)?;
+        assert!(envelope.set_duration(ps * f64::INFINITY).is_err());
+        assert!(envelope.set_num_points(0).is_err());
+        assert_eq!(envelope, TempFlatTop::new(ps * 400.0, 4)?);
+        Ok(())
     }
     /// Four samples over 400 ps sit at -150, -50, 50 and 150 ps with a quarter each.
     #[test]
