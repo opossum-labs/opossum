@@ -138,7 +138,7 @@ mod test {
         );
         assert_abs_diff_eq!(reflectivity(CoatingType::Fresnel)?, 0.04);
         assert_abs_diff_eq!(
-            reflectivity(SplittingConfigBuilder::FixedRatio(0.6).into())?,
+            reflectivity(SplittingConfigBuilder::FixedRatio(percent!(60.0)).into())?,
             0.4
         );
         Ok(())
@@ -154,10 +154,10 @@ mod test {
     }
     #[test]
     fn a_separator_must_transmit_within_zero_and_one() -> OpmResult<()> {
-        for transmission in [0.0, 0.5, 1.0] {
+        for transmission in [percent!(0.0), percent!(50.0), percent!(100.0)] {
             assert!(CoatingType::Separator(transmission.into()).is_valid()?);
         }
-        for transmission in [-0.01, 1.01] {
+        for transmission in [percent!(-0.1), percent!(101.0)] {
             assert!(!CoatingType::Separator(transmission.into()).is_valid()?);
         }
         Ok(())

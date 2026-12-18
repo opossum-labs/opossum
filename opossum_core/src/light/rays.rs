@@ -1322,10 +1322,6 @@ impl<'a> IntoIterator for &'a Rays {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::distributions::{
-        energy::General2DGaussian,
-        position::{FibonacciEllipse, FibonacciRectangle, Random},
-    };
     use crate::{
         apertures::{CircleShape, Outline},
         centimeter,
@@ -1333,6 +1329,13 @@ mod test {
         joule, meter, millimeter, nanometer, radian,
         refractive_index::RefrIndexConst,
         utils::test_helper::helper::check_logs,
+    };
+    use crate::{
+        distributions::{
+            energy::General2DGaussian,
+            position::{FibonacciEllipse, FibonacciRectangle, Random},
+        },
+        percent,
     };
     use approx::{assert_abs_diff_eq, assert_relative_eq};
     use itertools::izip;
@@ -1989,9 +1992,12 @@ mod test {
         let ray2 = Ray::new_collimated(Point3::origin(), nanometer!(1050.0), joule!(2.0))?;
         let mut rays = Rays::from(ray1.clone());
         rays.add_ray(ray2.clone());
-        assert!(rays.split(&SplittingConfig::Ratio(1.1)).is_err());
-        assert!(rays.split(&SplittingConfig::Ratio(-0.1)).is_err());
-        let split_rays = rays.split(&SplittingConfig::Ratio(0.2))?;
+        assert!(
+            rays.split(&SplittingConfig::Ratio(percent!(101.0)))
+                .is_err()
+        );
+        assert!(rays.split(&SplittingConfig::Ratio(percent!(-0.1))).is_err());
+        let split_rays = rays.split(&SplittingConfig::Ratio(percent!(20.0)))?;
         assert_abs_diff_eq!(rays.total_energy().get::<joule>(), 0.6);
         assert_abs_diff_eq!(
             split_rays.total_energy().get::<joule>(),

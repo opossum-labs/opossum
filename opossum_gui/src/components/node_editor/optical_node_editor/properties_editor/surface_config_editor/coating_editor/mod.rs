@@ -1,6 +1,8 @@
 mod splitting_config_editor;
 
+use dioxus_uom_input::UnitDisplayMode;
 use splitting_config_editor::SplittingConfigEditor;
+use uom::si::f64::Ratio;
 
 use dioxus::prelude::*;
 use opossum_core::{
@@ -40,18 +42,20 @@ pub fn CoatingEditor(
     }];
     match &*coating_type_sig.read() {
         CoatingType::ConstantR(conf) => element_list.push(rsx! {
-            LabeledQuantityInput::<uom::si::f64::Ratio> {
+            LabeledQuantityInput::<Ratio> {
                 id: "coatingReflectivityInput".to_string(),
                 label: "Reflectivity".to_string(),
                 value: conf.reflectivity(),
                 default_unit: "%",
-                onchange: move |val: uom::si::f64::Ratio| {
+                display_mode: UnitDisplayMode::DefaultUnit,
+                onchange: move |val: Ratio| {
                     if let Ok(new_conf) = CoatingConstantR::new(val) {
                         on_change.call(new_conf.into());
                     } else {
                         OPOSSUM_UI_LOGS.write().add_log("Invalid reflectivity value");
                     }
                 },
+                decimals: Some(3),
                 readonly,
             }
         }),

@@ -1,82 +1,87 @@
-use crate::components::{
-    logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind},
+use crate::{
+    OPOSSUM_UI_LOGS,
+    components::node_editor::inputs::input_components::{
+        LabeledQuantityInput, NodeConfigUsizeInput, RowedElements,
+    },
 };
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::{
     distributions::position::{Grid, PosDistType},
-    meter,
-    utils::try_f64_to_usize,
+    error::OpmResult,
 };
-use strum::EnumIter;
+use uom::si::f64::Length;
 
-#[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
-pub enum GridParam {
-    LengthX,
-    LengthY,
-    NrOfPointsX,
-    NrOfPointsY,
-}
-
-impl From<GridParam> for InputParam {
-    fn from(value: GridParam) -> Self {
-        match value {
-            GridParam::NrOfPointsX => Self::Usize("#Points X".into()),
-            GridParam::NrOfPointsY => Self::Usize("#Points Y".into()),
-            GridParam::LengthX => Self::SIUnit("Length X".into(), SiQuantityKind::length()),
-            GridParam::LengthY => Self::SIUnit("Length Y".into(), SiQuantityKind::length()),
-        }
+/// Applies a fallible mutation to a copy of `grid` and emits it on success,
+/// logging validation errors without dispatching a spurious save event.
+fn update_grid(
+    mut grid: Grid,
+    context: &str,
+    on_save: EventHandler<PosDistType>,
+    mutate: impl FnOnce(&mut Grid) -> OpmResult<()>,
+) {
+    match mutate(&mut grid) {
+        Ok(()) => on_save.call(grid.into()),
+        Err(err) => OPOSSUM_UI_LOGS
+            .write()
+            .add_log(&format!("Validation failed in {context}: {err}")),
     }
 }
 
-impl IntoInputDataStrings<Grid> for GridParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::NrOfPointsX => "NrOfPointsX",
-            Self::NrOfPointsY => "NrOfPointsY",
-            Self::LengthX => "LengthX",
-            Self::LengthY => "LengthY",
-        };
-        format!("Grid{id_str}Input")
-    }
-
-    fn create_value_string(&self, obj: &Grid) -> String {
-        match self {
-            Self::NrOfPointsX => format!("{}", obj.nr_of_points_x()),
-            Self::NrOfPointsY => format!("{}", obj.nr_of_points_y()),
-            Self::LengthX => format!("{}", obj.side_length_x().value),
-            Self::LengthY => format!("{}", obj.side_length_y().value),
-        }
-    }
-}
-
-impl IntoInputData<f64, Grid, PosDistType> for GridParam {
-    fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        e.value().parse::<f64>().ok()
-    }
-
-    fn setter_from_obj(&self) -> impl FnMut(&mut Grid, f64) {
-        match self {
-            Self::NrOfPointsX => move |obj: &mut Grid, val: f64| {
-                if let Some(val) = try_f64_to_usize(val) {
-                    obj.set_nr_of_points_x(val)
-                        .log_err_with_context("`set_nr_of_points_x` of grid");
-                }
-            },
-            Self::NrOfPointsY => move |obj: &mut Grid, val: f64| {
-                if let Some(val) = try_f64_to_usize(val) {
-                    obj.set_nr_of_points_y(val)
-                        .log_err_with_context("`set_nr_of_points_y` of grid");
-                }
-            },
-            Self::LengthX => move |obj: &mut Grid, val: f64| {
-                obj.set_side_length_x(meter!(val))
-                    .log_err_with_context("`set_side_length_x` of grid");
-            },
-            Self::LengthY => move |obj: &mut Grid, val: f64| {
-                obj.set_side_length_y(meter!(val))
-                    .log_err_with_context("`set_side_length_y` of grid");
-            },
-        }
+/// Editor for a rectangular grid ray position distribution.
+#[component]
+pub fn GridEditor(grid: Grid, on_save: EventHandler<PosDistType>, readonly: bool) -> Element {
+    let elements = vec![
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "gridLengthX".to_string(),
+                label: "Length X".to_string(),
+                value: grid.side_length_x(),
+                default_unit: "mm",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                readonly,
+                onchange: move |val: Length| {
+                    update_grid(grid, "`set_side_length_x` of grid", on_save, |g| g.set_side_length_x(val));
+                },
+            }
+        },
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "gridLengthY".to_string(),
+                label: "Length Y".to_string(),
+                value: grid.side_length_y(),
+                default_unit: "mm",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                readonly,
+                onchange: move |val: Length| {
+                    update_grid(grid, "`set_side_length_y` of grid", on_save, |g| g.set_side_length_y(val));
+                },
+            }
+        },
+        rsx! {
+            NodeConfigUsizeInput {
+                id: "gridNrOfPointsX".to_string(),
+                label: "#Points X".to_string(),
+                value: grid.nr_of_points_x(),
+                readonly,
+                onchange: move |val: usize| {
+                    update_grid(grid, "`set_nr_of_points_x` of grid", on_save, |g| g.set_nr_of_points_x(val));
+                },
+            }
+        },
+        rsx! {
+            NodeConfigUsizeInput {
+                id: "gridNrOfPointsY".to_string(),
+                label: "#Points Y".to_string(),
+                value: grid.nr_of_points_y(),
+                readonly,
+                onchange: move |val: usize| {
+                    update_grid(grid, "`set_nr_of_points_y` of grid", on_save, |g| g.set_nr_of_points_y(val));
+                },
+            }
+        },
+    ];
+    rsx! {
+        RowedElements { elements, num_per_row: 2, fixed_cols: true }
     }
 }

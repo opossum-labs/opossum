@@ -1648,7 +1648,11 @@ mod test {
     fn splitting_tilted() -> OpmResult<()> {
         let mut rays = Rays::from(collimated_ray_along_z(nanometer!(1000.0))?);
         let mut plane = tilted_splitting_plane()?;
-        let (reflected, _) = split(&mut plane, &mut rays, &SplittingConfig::Ratio(0.6))?;
+        let (reflected, _) = split(
+            &mut plane,
+            &mut rays,
+            &SplittingConfig::Ratio(percent!(60.0)),
+        )?;
         assert_abs_diff_eq!(rays.total_energy().get::<joule>(), 0.6);
         assert_abs_diff_eq!(reflected.total_energy().get::<joule>(), 0.4);
         let transmitted_ray = rays.iter().next().expect("a transmitted ray");
@@ -1664,7 +1668,11 @@ mod test {
     fn splitting_ignores_the_surface_coating() -> OpmResult<()> {
         let mut rays = Rays::from(collimated_ray_along_z(nanometer!(1000.0))?);
         let mut plane = coated(tilted_splitting_plane()?, twenty_percent()?)?;
-        let (reflected, _) = split(&mut plane, &mut rays, &SplittingConfig::Ratio(0.6))?;
+        let (reflected, _) = split(
+            &mut plane,
+            &mut rays,
+            &SplittingConfig::Ratio(percent!(60.0)),
+        )?;
         assert_abs_diff_eq!(rays.total_energy().get::<joule>(), 0.6);
         assert_abs_diff_eq!(reflected.total_energy().get::<joule>(), 0.4);
         Ok(())
@@ -1673,7 +1681,11 @@ mod test {
     fn splitting_keeps_both_parts_intended() -> OpmResult<()> {
         let mut rays = Rays::from(collimated_ray_along_z(nanometer!(1000.0))?);
         let mut plane = tilted_splitting_plane()?;
-        let (reflected, _) = split(&mut plane, &mut rays, &SplittingConfig::Ratio(0.6))?;
+        let (reflected, _) = split(
+            &mut plane,
+            &mut rays,
+            &SplittingConfig::Ratio(percent!(60.0)),
+        )?;
         // the reflected part is an intended beam, not a ghost reflection
         assert_eq!(reflected.bounce_lvl(), rays.bounce_lvl());
         // neither part loses the position history before the splitting surface
@@ -1693,7 +1705,11 @@ mod test {
         rays.set_parent_uuid(parent_uuid);
         rays.set_parent_node_split_idx(10);
         let mut plane = tilted_splitting_plane()?;
-        let (reflected, _) = split(&mut plane, &mut rays, &SplittingConfig::Ratio(0.6))?;
+        let (reflected, _) = split(
+            &mut plane,
+            &mut rays,
+            &SplittingConfig::Ratio(percent!(60.0)),
+        )?;
         assert_eq!(reflected.node_origin(), &Some(node_uuid));
         assert_eq!(reflected.parent_id(), Some(parent_uuid));
         assert_eq!(*reflected.parent_pos_split_idx(), 10);
@@ -1705,7 +1721,7 @@ mod test {
         EdgeFilter::new(
             EdgeFilterType::ShortPass,
             nanometer!(1000.0),
-            0.0..1.0,
+            percent!(0.0)..percent!(100.0),
             None,
             nanometer!(500.0)..nanometer!(1500.0),
             nanometer!(1.0),
@@ -1741,7 +1757,7 @@ mod test {
     #[test]
     fn a_separator_coating_splits_like_its_configuration() -> OpmResult<()> {
         let mut rays = Rays::from(collimated_ray_along_z(nanometer!(1000.0))?);
-        let separator = SplittingConfigBuilder::FixedRatio(0.6).into();
+        let separator = SplittingConfigBuilder::FixedRatio(percent!(60.0)).into();
         let mut plane = coated(tilted_splitting_plane()?, separator)?;
         let reflected = split_by_coating(&mut plane, &mut rays)?;
         assert_abs_diff_eq!(rays.total_energy().get::<joule>(), 0.6);
@@ -1775,7 +1791,7 @@ mod test {
         let (reflected, lost) = split(
             &mut Geometry::plane(None),
             &mut rays,
-            &SplittingConfig::Ratio(0.6),
+            &SplittingConfig::Ratio(percent!(60.0)),
         )?;
         check_logs(log::Level::Warn, vec![]);
         assert_eq!(reflected.nr_of_rays(false), 0);
@@ -1990,7 +2006,11 @@ mod test {
     #[test]
     fn the_axis_is_split_in_a_bore_as_on_the_material() -> OpmResult<()> {
         let mut rays = Rays::from(ray_at(0.0)?);
-        let (reflected, _) = split(&mut ring_plane()?, &mut rays, &SplittingConfig::Ratio(0.5))?;
+        let (reflected, _) = split(
+            &mut ring_plane()?,
+            &mut rays,
+            &SplittingConfig::Ratio(percent!(50.0)),
+        )?;
         assert_eq!(energies(&rays), [joule!(0.5)]);
         assert_eq!(energies(&reflected), [joule!(0.5)]);
         Ok(())

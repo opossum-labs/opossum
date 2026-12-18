@@ -115,10 +115,10 @@ impl BeamSplitter {
                     match splitting_config {
                         SplittingConfig::Ratio(r) => {
                             let mut s = spectrum.clone();
-                            s.scale_vertical(r)?;
+                            s.scale_vertical(&r.value)?;
                             let out1_spectrum = Some(s);
                             let mut s = spectrum.clone();
-                            s.scale_vertical(&(1.0 - r))?;
+                            s.scale_vertical(&(1.0 - r.value))?;
                             let out2_spectrum = Some(s);
                             Ok((out1_spectrum, out2_spectrum))
                         },
@@ -208,7 +208,7 @@ mod test {
         assert_eq!(
             node.surface_config(&node.face_name(SurfaceGeometry::FACE)?)?
                 .coating(),
-            &CoatingType::Separator(SplittingConfigBuilder::FixedRatio(0.5))
+            &CoatingType::Separator(SplittingConfigBuilder::FixedRatio(percent!(50.0)))
         );
         assert!(
             node.node_attr()
@@ -223,10 +223,17 @@ mod test {
     }
     #[test]
     fn new() -> OpmResult<()> {
-        let splitter = BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(0.6))?;
+        let splitter =
+            BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
         assert_eq!(splitter.name(), "test");
-        assert!(BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(-0.01)).is_err());
-        assert!(BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(1.01)).is_err());
+        assert!(
+            BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(-0.01)))
+                .is_err()
+        );
+        assert!(
+            BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(100.1)))
+                .is_err()
+        );
         Ok(())
     }
     #[test]
@@ -295,7 +302,7 @@ mod test {
         let mut splitter = placed_at_origin::<BeamSplitter>()?;
         splitter.set_coating(
             SurfaceGeometry::FACE,
-            &SplittingConfigBuilder::FixedRatio(0.3).into(),
+            &SplittingConfigBuilder::FixedRatio(percent!(30.0)).into(),
         )?;
         let (transmitted, reflected) = ray_trace(&mut splitter, rays_at(&[0.0])?)?;
         assert_valid_energies(&transmitted, &[0.3], "the separator transmits 30 %");
@@ -395,7 +402,7 @@ mod test {
     fn weak_light_at_an_output_is_warned_about() -> OpmResult<()> {
         let weak = "1 of 1 rays fell below the minimum energy per ray and were dropped at port \
                     'out1_trans1_refl2' of 'beam splitter' (beam splitter)";
-        for (transmission, warnings) in [(1e-13, vec![weak]), (0.0, vec![])] {
+        for (transmission, warnings) in [(percent!(1.0e-11), vec![weak]), (percent!(0.0), vec![])] {
             let mut splitter = placed_at_origin::<BeamSplitter>()?;
             splitter.set_coating(
                 SurfaceGeometry::FACE,

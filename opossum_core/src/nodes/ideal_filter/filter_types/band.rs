@@ -4,13 +4,17 @@ use log::warn;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
-use uom::si::{f64::Length, length::micrometer};
+use uom::si::{
+    f64::{Length, Ratio},
+    length::micrometer,
+};
 
 use crate::{
     error::{OpmResult, OpossumError},
     light::Spectrum,
     nanometer,
     nodes::ideal_filter::filter_types::math::interpolate_transition,
+    percent,
     types::SiScalarSchema,
     utils::default_from_name::DefaultFromName,
 };
@@ -75,7 +79,8 @@ pub struct BandFilter {
     width: Length,
 
     /// The minimum and maximum transmission values of the `BandFilter`
-    transmission_range: Range<f64>,
+    #[schemars(with = "Range<f64>")]
+    transmission_range: Range<Ratio>,
 
     /// Optional smooth transition width at the band edges.
     ///
@@ -98,7 +103,7 @@ impl Default for BandFilter {
             filter_type: BandFilterType::BandPass,
             center_wavelength: nanometer!(1054.),
             width: nanometer!(10.),
-            transmission_range: (0.)..1.,
+            transmission_range: percent!(0.0)..percent!(100.0),
             smooth_step_width: Some(nanometer!(2.)),
             range: nanometer!(1000.)..nanometer!(1100.),
             resolution: nanometer!(0.1),
@@ -125,7 +130,7 @@ impl BandFilter {
         band_filter_type: BandFilterType,
         center_wavelength: Length,
         width: Length,
-        transmission_range: Range<f64>,
+        transmission_range: Range<Ratio>,
         mut smooth_step_width: Option<Length>,
         range: Range<Length>,
         resolution: Length,
@@ -153,10 +158,10 @@ impl BandFilter {
         if !range.end.is_normal() || range.end.is_sign_negative() || range.end <= range.start {
             return Err(OpossumError::Other("Wavelength-range end of Band-Filter must be positive, finite and larger than its start!".into()));
         }
-        if transmission_range.start > 1. || transmission_range.end.is_sign_negative() {
+        if transmission_range.start > percent!(100.0) || transmission_range.end.is_sign_negative() {
             return Err(OpossumError::Other("Transmission minimum of Band-Filter must be positive, smaller than 1. and greater than 0!".into()));
         }
-        if transmission_range.end > 1.
+        if transmission_range.end > percent!(100.0)
             || transmission_range.end.is_sign_negative()
             || transmission_range.end <= transmission_range.start
         {
@@ -394,7 +399,7 @@ impl BandFilter {
     /// # Returns
     /// The transmission range as `Range<f64>`.
     #[must_use]
-    pub fn transmission_range(&self) -> Range<f64> {
+    pub fn transmission_range(&self) -> Range<Ratio> {
         self.transmission_range.clone()
     }
 
@@ -405,11 +410,11 @@ impl BandFilter {
     ///
     /// # Errors
     /// Returns an error if the range start or end is invalid.
-    pub fn set_transmission(&mut self, transmission_range: Range<f64>) -> OpmResult<()> {
-        if transmission_range.start > 1. || transmission_range.end.is_sign_negative() {
+    pub fn set_transmission(&mut self, transmission_range: Range<Ratio>) -> OpmResult<()> {
+        if transmission_range.start > percent!(100.0) || transmission_range.end.is_sign_negative() {
             return Err(OpossumError::Other("Transmission minimum of Band-Filter must be positive, smaller than 1. and greater than 0!".into()));
         }
-        if transmission_range.end > 1.
+        if transmission_range.end > percent!(100.0)
             || transmission_range.end.is_sign_negative()
             || transmission_range.end <= transmission_range.start
         {
@@ -425,8 +430,8 @@ impl BandFilter {
     ///
     /// # Errors
     /// Returns an error if the start is invalid.
-    pub fn set_transmission_range_start(&mut self, start: f64) -> OpmResult<()> {
-        if start > 1. || start.is_sign_negative() {
+    pub fn set_transmission_range_start(&mut self, start: Ratio) -> OpmResult<()> {
+        if start > percent!(100.0) || start.is_sign_negative() {
             return Err(OpossumError::Other(
                 "transmission-range start must be positive and finite!".into(),
             ));
@@ -448,8 +453,8 @@ impl BandFilter {
     ///
     /// # Errors
     /// Returns an error if the end is invalid.
-    pub fn set_transmission_range_end(&mut self, end: f64) -> OpmResult<()> {
-        if end > 1. || end.is_sign_negative() {
+    pub fn set_transmission_range_end(&mut self, end: Ratio) -> OpmResult<()> {
+        if end > percent!(100.0) || end.is_sign_negative() {
             return Err(OpossumError::Other(
                 "transmission-range end must be positive and finite!".into(),
             ));
@@ -512,7 +517,7 @@ impl From<BandFilter> for Spectrum {
                                 // Je nach Filtertyp (Notch/Pass) von in_band nach out_of_band oder umgekehrt
                                 interpolate_transition(x, in_band, out_of_band)
                             };
-                            (*lambda, amp)
+                            (*lambda, amp.value)
                         })
                         .collect(),
                 )
@@ -524,9 +529,9 @@ impl From<BandFilter> for Spectrum {
                         .iter_mut()
                         .map(|(lambda, _)| {
                             if (*lambda - center_wavelength_in_um).abs() >= width_in_um / 2. {
-                                (*lambda, out_of_band)
+                                (*lambda, out_of_band.value)
                             } else {
-                                (*lambda, in_band)
+                                (*lambda, in_band.value)
                             }
                         })
                         .collect::<Vec<(f64, f64)>>(),
@@ -547,7 +552,7 @@ mod test {
                 BandFilterType::BandPass,
                 nanometer!(1000.0),
                 nanometer!(30.0),
-                0.0..1.0,
+                percent!(0.0)..percent!(100.0),
                 Some(nanometer!(2.0)),
                 nanometer!(900.0)..nanometer!(1100.0),
                 nanometer!(0.5)

@@ -1,78 +1,107 @@
-use crate::components::node_editor::inputs::{
-    InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+use crate::components::node_editor::inputs::input_components::{
+    LabeledQuantityInput, NodeConfigPlainF64Input, RowedElements,
 };
 use dioxus::prelude::*;
-use opossum_core::meter;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::refractive_index::{RefrIndexConrady, RefractiveIndexType};
-use strum::EnumIter;
+use uom::si::f64::Length;
 
-#[derive(Clone, Copy, PartialEq, Eq, EnumIter)]
-pub enum ConradyParam {
-    WaveLengthStart,
-    WavelengthEnd,
-    A,
-    B,
-    C,
-}
-
-impl From<ConradyParam> for InputParam {
-    fn from(value: ConradyParam) -> Self {
-        match value {
-            ConradyParam::WaveLengthStart => {
-                Self::SIUnit("Start λ".into(), SiQuantityKind::wavelength())
-            }
-            ConradyParam::WavelengthEnd => {
-                Self::SIUnit("End λ".into(), SiQuantityKind::wavelength())
-            }
-            ConradyParam::A => Self::F64("A".into()),
-            ConradyParam::B => Self::F64("B".into()),
-            ConradyParam::C => Self::F64("C".into()),
-        }
-    }
-}
-
-impl IntoInputDataStrings<RefrIndexConrady> for ConradyParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::WaveLengthStart => "WvlStart",
-            Self::WavelengthEnd => "WvlEnd",
-            Self::A => "A",
-            Self::B => "B",
-            Self::C => "C",
-        };
-
-        format!("refractiveIndexConrady{id_str}Input")
-    }
-    fn create_value_string(&self, obj: &RefrIndexConrady) -> String {
-        match self {
-            Self::WaveLengthStart => {
-                format!("{}", obj.wavelength_range().start.value)
-            }
-            Self::WavelengthEnd => format!("{}", obj.wavelength_range().end.value),
-            Self::A => format!("{:.3e}", obj.n0()),
-            Self::B => format!("{:.3e}", obj.a()),
-            Self::C => format!("{:.3e}", obj.b()),
-        }
-    }
-}
-
-impl IntoInputData<f64, RefrIndexConrady, RefractiveIndexType> for ConradyParam {
-    fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
-    }
-
-    fn setter_from_obj(&self) -> impl FnMut(&mut RefrIndexConrady, f64) {
-        match self {
-            Self::WaveLengthStart => move |obj: &mut RefrIndexConrady, val: f64| {
-                obj.set_wavelength_range_start(meter!(val));
+fn coeff_input(
+    id: &str,
+    label: &str,
+    value: f64,
+    model: RefrIndexConrady,
+    setter: fn(&mut RefrIndexConrady, f64),
+    on_change: EventHandler<RefractiveIndexType>,
+    readonly: bool,
+) -> Element {
+    rsx! {
+        NodeConfigPlainF64Input {
+            id: id.to_string(),
+            label: label.to_string(),
+            value,
+            readonly,
+            onchange: move |val: f64| {
+                let mut updated = model.clone();
+                setter(&mut updated, val);
+                on_change.call(updated.into());
             },
-            Self::WavelengthEnd => move |obj: &mut RefrIndexConrady, val: f64| {
-                obj.set_wavelength_range_end(meter!(val));
-            },
-            Self::A => move |obj: &mut RefrIndexConrady, val: f64| obj.set_n0(val),
-            Self::B => move |obj: &mut RefrIndexConrady, val: f64| obj.set_a(val),
-            Self::C => move |obj: &mut RefrIndexConrady, val: f64| obj.set_b(val),
         }
+    }
+}
+
+/// Editor for the Conrady dispersion model ([`RefrIndexConrady`]).
+#[component]
+pub fn ConradyModelEditor(
+    model: RefrIndexConrady,
+    on_change: EventHandler<RefractiveIndexType>,
+    readonly: bool,
+) -> Element {
+    let wvl_range = model.wavelength_range();
+    let m_start = model.clone();
+    let m_end = model.clone();
+
+    let elements = vec![
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "refractiveIndexConradyWvlStart".to_string(),
+                label: "Start λ".to_string(),
+                value: wvl_range.start,
+                default_unit: "nm",
+                display_mode: UnitDisplayMode::KeepUnit,
+                readonly,
+                onchange: move |val: Length| {
+                    let mut updated = m_start.clone();
+                    updated.set_wavelength_range_start(val);
+                    on_change.call(updated.into());
+                },
+            }
+        },
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "refractiveIndexConradyWvlEnd".to_string(),
+                label: "End λ".to_string(),
+                value: wvl_range.end,
+                default_unit: "nm",
+                display_mode: UnitDisplayMode::KeepUnit,
+                readonly,
+                onchange: move |val: Length| {
+                    let mut updated = m_end.clone();
+                    updated.set_wavelength_range_end(val);
+                    on_change.call(updated.into());
+                },
+            }
+        },
+        coeff_input(
+            "refractiveIndexConradyA",
+            "A",
+            model.n0(),
+            model.clone(),
+            RefrIndexConrady::set_n0,
+            on_change,
+            readonly,
+        ),
+        coeff_input(
+            "refractiveIndexConradyB",
+            "B",
+            model.a(),
+            model.clone(),
+            RefrIndexConrady::set_a,
+            on_change,
+            readonly,
+        ),
+        coeff_input(
+            "refractiveIndexConradyC",
+            "C",
+            model.b(),
+            model,
+            RefrIndexConrady::set_b,
+            on_change,
+            readonly,
+        ),
+    ];
+
+    rsx! {
+        RowedElements { elements, num_per_row: 2, fixed_cols: true }
     }
 }

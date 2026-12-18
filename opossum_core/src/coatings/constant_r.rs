@@ -30,7 +30,7 @@ pub type ValidatedReflectivity = validated_type!(Ratio, StaticInRange::<Ratio, C
 impl Default for ValidatedReflectivity {
     fn default() -> Self {
         validated!(
-            percent!(1.0),
+            percent!(100.0),
             StaticInRange::<Ratio, ConstantRBounds>::default()
         )
         .unwrap()

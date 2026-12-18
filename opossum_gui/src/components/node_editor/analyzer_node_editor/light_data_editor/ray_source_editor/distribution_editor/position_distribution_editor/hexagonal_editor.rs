@@ -1,81 +1,56 @@
-use crate::components::{
-    logger::LogResultExt,
-    node_editor::inputs::{
-        InputData, InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
+use crate::{
+    OPOSSUM_UI_LOGS,
+    components::node_editor::inputs::input_components::{
+        LabeledQuantityInput, NodeConfigU8Input, RowedElements,
     },
 };
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use opossum_core::distributions::position::{HexagonalTiling, PosDistType};
-use opossum_core::{meter, utils::try_f64_to_u8};
-use strum::{EnumIter, IntoEnumIterator};
+use uom::si::f64::Length;
 
-#[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
-pub enum HexagonalTilingParam {
-    NrOfHex,
-    Radius,
-}
-
-impl From<HexagonalTilingParam> for InputParam {
-    fn from(value: HexagonalTilingParam) -> Self {
-        match value {
-            HexagonalTilingParam::NrOfHex => Self::U8("#Hexagons".into()),
-            HexagonalTilingParam::Radius => Self::SIUnit("Radius".into(), SiQuantityKind::length()),
-        }
-    }
-}
-
-impl IntoInputDataStrings<HexagonalTiling> for HexagonalTilingParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::NrOfHex => "NrOfHex",
-            Self::Radius => "Radius",
-        };
-        format!("hexagonalTiling{id_str}Input")
-    }
-
-    fn create_value_string(&self, obj: &HexagonalTiling) -> String {
-        match self {
-            Self::NrOfHex => format!("{}", obj.nr_of_hex_along_radius()),
-            Self::Radius => format!("{}", obj.radius().value),
-        }
-    }
-}
-
-impl IntoInputData<f64, HexagonalTiling, PosDistType> for HexagonalTilingParam {
-    fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        e.value().parse::<f64>().ok()
-    }
-
-    fn setter_from_obj(&self) -> impl FnMut(&mut HexagonalTiling, f64) {
-        match self {
-            Self::NrOfHex => move |obj: &mut HexagonalTiling, val: f64| {
-                if let Some(val) = try_f64_to_u8(val) {
-                    obj.set_nr_of_hex_along_radius(val);
-                }
-            },
-            Self::Radius => move |obj: &mut HexagonalTiling, val: f64| {
-                obj.set_radius(meter!(val))
-                    .log_err_with_context("`set_radius` of hexagonal_tiling");
-            },
-        }
-    }
-}
-
-pub fn get_hexagonal_input_params(
-    hexagonal: &HexagonalTiling,
-    pos_dist_type_handler: EventHandler<PosDistType>,
+/// Editor for a hexagonal-tiling ray position distribution.
+#[component]
+pub fn HexagonalTilingEditor(
+    hexagonal: HexagonalTiling,
+    on_save: EventHandler<PosDistType>,
     readonly: bool,
-) -> Vec<InputData> {
-    let mut input_data = Vec::<InputData>::new();
-    for enum_variant in HexagonalTilingParam::iter() {
-        input_data.push(
-            IntoInputData::<f64, HexagonalTiling, PosDistType>::to_input_data(
-                &enum_variant,
-                *hexagonal,
-                pos_dist_type_handler,
+) -> Element {
+    let elements = vec![
+        rsx! {
+            NodeConfigU8Input {
+                id: "hexagonalTilingNrOfHex".to_string(),
+                label: "#Hexagons".to_string(),
+                value: hexagonal.nr_of_hex_along_radius(),
                 readonly,
-            ),
-        );
+                onchange: move |val: u8| {
+                    let mut updated = hexagonal;
+                    updated.set_nr_of_hex_along_radius(val);
+                    on_save.call(updated.into());
+                },
+            }
+        },
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "hexagonalTilingRadius".to_string(),
+                label: "Radius".to_string(),
+                value: hexagonal.radius(),
+                default_unit: "mm",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                readonly,
+                onchange: move |val: Length| {
+                    let mut updated = hexagonal;
+                    match updated.set_radius(val) {
+                        Ok(()) => on_save.call(updated.into()),
+                        Err(err) => OPOSSUM_UI_LOGS.write().add_log(&format!(
+                            "Validation failed in `set_radius` of hexagonal_tiling: {err}"
+                        )),
+                    }
+                },
+            }
+        },
+    ];
+    rsx! {
+        RowedElements { elements, num_per_row: 2, fixed_cols: true }
     }
-    input_data
 }

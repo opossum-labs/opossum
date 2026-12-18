@@ -16,6 +16,7 @@ use crate::{
     error::{OpmResult, OpossumError},
     joule,
     light::{LightData, LightRays, LightResult, LossCause, LostLight, Rays, rays::ReflectedPart},
+    percent,
 };
 
 /// A node that splits the light of two inputs into two outputs.
@@ -445,7 +446,7 @@ pub trait Splitter: OpticNode {
         let (reflected, _) = geometry.interact_with_rays(
             face,
             &mut transmitted,
-            &SplittingConfig::Ratio(0.5),
+            &SplittingConfig::Ratio(percent!(50.0)),
             ReflectedPart::Branch,
             *config.missed_surface_strategy(),
         )?;

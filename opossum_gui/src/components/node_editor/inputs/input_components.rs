@@ -1,19 +1,12 @@
-use crate::{
-    OPOSSUM_UI_LOGS,
-    components::node_editor::inputs::{InputData, InputParam, SiQuantityKind},
-};
+use crate::OPOSSUM_UI_LOGS;
 use dioxus::prelude::*;
 use dioxus_uom_input::{
     NumberFormat, OptionalQuantityInput, QuantityInput, SiDimension, UnitDisplayMode, UnitExpr,
     UnitQuantity,
 };
-use itertools::Itertools;
 use opossum_core::opm_document::optimization::ParameterUnit;
 use std::ops::{AddAssign, SubAssign};
-use uom::si::f64::{
-    Angle, Energy, Length, LinearNumberDensity, Pressure, RadiantExposure, Ratio,
-    ThermodynamicTemperature,
-};
+use uom::si::f64::{Angle, Energy, Length, LinearNumberDensity, RadiantExposure, Ratio};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct FormContext {
@@ -575,183 +568,43 @@ pub fn LabeledFileInput(
     }
 }
 
+/// Lays out `elements` in Bootstrap rows of `num_per_row` items.
+///
+/// When `fixed_cols` is `true`, each item receives a fixed column width (for example `col-sm-6`
+/// when `num_per_row == 2`) plus bottom spacing, matching the former `RowedInputs` layout so a
+/// single trailing item keeps its column width instead of stretching across the row.
 #[component]
-pub fn InputParamLabeledInput(input_data: InputData) -> Element {
-    if let InputParam::Bool(label) = input_data.input_param {
-        rsx! {
-            LabeledCheckboxInput {
-                id: input_data.id,
-                label,
-                value: input_data.value,
-                onchange: input_data.callback,
-                readonly: input_data.readonly,
-            }
-        }
-    } else if let InputParam::FilePath(label, accept) = input_data.input_param {
-        rsx! {
-            LabeledFileInput {
-                id: input_data.id,
-                label,
-                value: input_data.value,
-                onchange: input_data.callback,
-                accept,
-                readonly: input_data.readonly,
-            }
-        }
-    } else if let InputParam::Selection(label, options) = input_data.input_param {
-        rsx! {
-            LabeledSelect {
-                id: input_data.id,
-                label,
-                options,
-                readonly: input_data.readonly,
-                onchange: move |e| input_data.callback.call(e),
-            }
-        }
-    } else if let InputParam::SIUnit(label, kind) = input_data.input_param {
-        let si_val = input_data.value.parse::<f64>().unwrap_or_default();
-        let callback_str = input_data.callback_str;
-        let readonly = input_data.readonly;
-        let id = input_data.id;
-        match kind {
-            SiQuantityKind::Length {
-                default_unit,
-                display_mode,
-            } => rsx! {
-                LabeledQuantityInput::<Length> {
-                    id,
-                    label,
-                    value: Length::from_si_value(si_val),
-                    default_unit,
-                    display_mode,
-                    readonly,
-                    onchange: move |q: Length| callback_str.call(q.to_si_value().to_string()),
-                }
-            },
-            SiQuantityKind::Angle => rsx! {
-                LabeledQuantityInput::<Angle> {
-                    id,
-                    label,
-                    value: Angle::from_si_value(si_val),
-                    default_unit: "°",
-                    readonly,
-                    onchange: move |q: Angle| callback_str.call(q.to_si_value().to_string()),
-                }
-            },
-            SiQuantityKind::Energy => rsx! {
-                LabeledQuantityInput::<Energy> {
-                    id,
-                    label,
-                    value: Energy::from_si_value(si_val),
-                    default_unit: "mJ",
-                    display_mode: UnitDisplayMode::AutoSiPrefix,
-                    readonly,
-                    onchange: move |q: Energy| callback_str.call(q.to_si_value().to_string()),
-                }
-            },
-            SiQuantityKind::Pressure => rsx! {
-                LabeledQuantityInput::<Pressure> {
-                    id,
-                    label,
-                    value: Pressure::from_si_value(si_val),
-                    default_unit: "bar",
-                    readonly,
-                    onchange: move |q: Pressure| callback_str.call(q.to_si_value().to_string()),
-                }
-            },
-            SiQuantityKind::Temperature => rsx! {
-                LabeledQuantityInput::<ThermodynamicTemperature> {
-                    id,
-                    label,
-                    value: ThermodynamicTemperature::from_si_value(si_val),
-                    default_unit: "°C",
-                    readonly,
-                    onchange: move |q: ThermodynamicTemperature| {
-                        callback_str.call(q.to_si_value().to_string());
-                    },
-                }
-            },
-            SiQuantityKind::LinearDensity => rsx! {
-                LabeledQuantityInput::<LinearNumberDensity> {
-                    id,
-                    label,
-                    value: LinearNumberDensity::from_si_value(si_val),
-                    default_unit: "1/m",
-                    readonly,
-                    onchange: move |q: LinearNumberDensity| {
-                        callback_str.call(q.to_si_value().to_string());
-                    },
-                }
-            },
-        }
-    } else if let InputParam::F64(label) = input_data.input_param {
-        rsx! {
-            NodeConfigPlainF64Input {
-                id: input_data.id,
-                label,
-                value: input_data.value.parse::<f64>().unwrap_or_default(),
-                onchange: move |new_value: f64| {
-                    input_data.callback_str.call(new_value.to_string());
-                },
-                readonly: input_data.readonly,
-            }
+pub fn RowedElements(
+    elements: Vec<Element>,
+    num_per_row: usize,
+    #[props(default = false)] fixed_cols: bool,
+) -> Element {
+    if num_per_row == 0 {
+        return rsx! {};
+    }
+    let col_class = if fixed_cols {
+        match num_per_row {
+            1 => "col-sm-12",
+            2 => "col-sm-6",
+            3 => "col-sm-4",
+            4 => "col-sm-3",
+            6 => "col-sm-2",
+            12 => "col-sm-1",
+            _ => "col-sm",
         }
     } else {
-        rsx! {
-            FlushableTextInput {
-                id: input_data.id,
-                label: input_data.input_param.label(),
-                value: input_data.value,
-                on_save: input_data.callback_str,
-                r#type: input_data.input_param.rtype(),
-                readonly: input_data.readonly,
-                container_class: "form-floating border-start".to_string(),
-                input_class: "form-control bg-dark text-light form-control-sm noselect".to_string(),
-                label_class: "form-label text-secondary".to_string(),
-            }
-        }
-    }
-}
-
-#[component]
-pub fn RowedInputs(inputs: Vec<InputData>) -> Element {
-    debug!("🔄 Render: RowedInputs");
+        "col-sm"
+    };
+    let row_class = if fixed_cols {
+        "row gy-1 gx-2 mb-1"
+    } else {
+        "row gy-1 gx-2"
+    };
     rsx! {
-        for (row_idx, chunk) in inputs.chunks(2).enumerate() {
-            div { key: "input_row_{row_idx}", class: "row gy-1 gx-2 mb-1",
-                match chunk {
-                    [first, second] => rsx! {
-                        div { class: "col-sm-6", title: first.tooltip.clone().unwrap_or_default(),
-                            InputParamLabeledInput { input_data: first.clone() }
-                        }
-                        div { class: "col-sm-6", title: second.tooltip.clone().unwrap_or_default(),
-                            InputParamLabeledInput { input_data: second.clone() }
-                        }
-                    },
-                    [single] => rsx! {
-                        div { class: "col-sm-6", title: single.tooltip.clone().unwrap_or_default(),
-                            InputParamLabeledInput { input_data: single.clone() }
-                        }
-                    },
-                    _ => rsx! {},
-                }
-            }
-        }
-    }
-}
-
-#[component]
-pub fn RowedElements(elements: Vec<Element>, num_per_row: usize) -> Element {
-    rsx! {
-        for chunk in elements.iter().chunks(num_per_row) {
-            {
-                let elements_in_row: Vec<&Element> = chunk.collect::<Vec<&Element>>();
-                rsx! {
-                    div { class: "row gy-1 gx-2",
-                        for elem in elements_in_row {
-                            div { class: "col-sm", {elem.clone()} }
-                        }
-                    }
+        for (row_idx, chunk) in elements.chunks(num_per_row).enumerate() {
+            div { key: "rowed_elements_{row_idx}", class: row_class,
+                for elem in chunk {
+                    div { class: col_class, {elem.clone()} }
                 }
             }
         }
@@ -791,12 +644,16 @@ pub fn LabeledInput(
     }
 }
 
+/// Integer input for `usize` values backed by [`FlushableTextInput`], validating on commit and
+/// reverting invalid entries to the last confirmed prop value.
 #[component]
 pub fn NodeConfigUsizeInput(
     id: String,
     label: String,
     value: usize,
     onchange: EventHandler<usize>,
+    #[props(optional)] min: Option<&'static str>,
+    #[props(default = false)] readonly: bool,
 ) -> Element {
     let mut last_value = use_signal(|| value);
     let mut val_str = use_signal(|| format!("{value}"));
@@ -812,6 +669,8 @@ pub fn NodeConfigUsizeInput(
                 .write()
                 .add_log(&format!("'{val}' is not a valid positive integer"));
         }
+        // Revert displayed text to the last confirmed value; if `onchange` is accepted, the parent
+        // re-renders with the new `value` and resyncs both signals above.
         val_str.set(format!("{}", *last_value.peek()));
     });
     rsx! {
@@ -821,6 +680,51 @@ pub fn NodeConfigUsizeInput(
             value: val_str,
             r#type: "number",
             step: Some("1"),
+            min: min.unwrap_or("0"),
+            readonly,
+            container_class: "form-floating border-start".to_string(),
+            input_class: "form-control bg-dark text-light form-control-sm noselect".to_string(),
+            label_class: "form-label text-secondary".to_string(),
+            on_save: on_input_submission,
+        }
+    }
+}
+/// Integer input for `u8` values (`0..=255`) backed by [`FlushableTextInput`], validating on
+/// commit and reverting invalid entries to the last confirmed prop value.
+#[component]
+pub fn NodeConfigU8Input(
+    id: String,
+    label: String,
+    value: u8,
+    onchange: EventHandler<u8>,
+    #[props(default = false)] readonly: bool,
+) -> Element {
+    let mut last_value = use_signal(|| value);
+    let mut val_str = use_signal(|| format!("{value}"));
+    if *last_value.peek() != value {
+        last_value.set(value);
+        val_str.set(format!("{value}"));
+    }
+    let on_input_submission = EventHandler::new(move |val: String| {
+        if let Ok(parsed) = val.trim().parse::<u8>() {
+            onchange.call(parsed);
+        } else {
+            OPOSSUM_UI_LOGS
+                .write()
+                .add_log(&format!("'{val}' is not a valid integer between 0 and 255"));
+        }
+        val_str.set(format!("{}", *last_value.peek()));
+    });
+    rsx! {
+        FlushableTextInput {
+            id,
+            label,
+            value: val_str,
+            r#type: "number",
+            step: Some("1"),
+            min: Some("0"),
+            max: Some("255"),
+            readonly,
             container_class: "form-floating border-start".to_string(),
             input_class: "form-control bg-dark text-light form-control-sm noselect".to_string(),
             label_class: "form-label text-secondary".to_string(),

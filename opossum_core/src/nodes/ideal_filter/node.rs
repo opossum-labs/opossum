@@ -51,7 +51,7 @@ impl Default for IdealFilter {
             .create_property_with_validator(
                 "filter type builder",
                 "used filter algorithm",
-                Validator::NumericInRange { min: 0., max: 1. },
+                Validator::NumericInRange { min: 0., max: 100. }, // values are in percent!
                 FilterTypeBuilder::default().into(),
             )
             .unwrap();
@@ -240,13 +240,16 @@ mod test {
         joule,
         light::spectrum_helper::create_he_ne_spec,
         millimeter, nanometer,
-        nodes::test_helper::helper::{
-            assert_valid_energies, placed_at_origin, rays_along_z_from, test_analyze_empty,
-            test_analyze_wrong_data_type, test_inverted, test_optic_shape_absent_in_file,
-            test_rays_beyond_optic_shape_are_lost,
+        nodes::{
+            ideal_filter::SpectralFilterBuilder,
+            test_helper::helper::{
+                assert_valid_energies, placed_at_origin, rays_along_z_from, test_analyze_empty,
+                test_analyze_wrong_data_type, test_inverted, test_optic_shape_absent_in_file,
+                test_rays_beyond_optic_shape_are_lost,
+            },
         },
         percent,
-        prelude::{BandFilter, Isometry},
+        prelude::Isometry,
         utils::test_helper::helper::check_logs,
     };
     use approx::assert_abs_diff_eq;
@@ -298,10 +301,8 @@ mod test {
         assert_eq!(node.optical_density(), Some(1.0));
         node.set_transmission(percent!(1.0))?;
         assert_eq!(node.optical_density(), Some(2.0));
-        let node = IdealFilter::new(
-            "test",
-            &FilterTypeBuilder::Spectrum(BandFilter::default().into()),
-        )?;
+        let ftb = FilterTypeBuilder::Spectrum(SpectralFilterBuilder::default());
+        let node = IdealFilter::new("test", &ftb)?;
         assert_eq!(node.optical_density(), None);
         Ok(())
     }

@@ -6,17 +6,13 @@ mod rectangular_aperture;
 use crate::components::{
     logger::LogResultExt,
     node_editor::{
-        hooks::use_synced_signal,
-        inputs::{
-            IntoInputData,
-            input_components::{LabeledSelect, RowedInputs},
-        },
+        hooks::use_synced_signal, inputs::input_components::LabeledSelect,
         node_config_editor::NodeChangeEvent,
         optical_node_editor::properties_editor::on_save_proptype_handler,
     },
 };
 use bores::BoreEditor;
-use circular_aperture::CircularApertureParam;
+use circular_aperture::CircularApertureEditor;
 use dioxus::prelude::*;
 use heck::ToLowerCamelCase;
 use opossum_core::{
@@ -26,7 +22,7 @@ use opossum_core::{
     utils::default_from_name::DefaultFromName,
 };
 use polygon_aperture::PolygonApertureInput;
-use rectangular_aperture::RectApertureParam;
+use rectangular_aperture::RectangularApertureEditor;
 use std::mem::discriminant;
 use strum::IntoEnumIterator;
 use uuid::Uuid;
@@ -74,25 +70,28 @@ fn OutlineShapeInput(
     on_shape_change: EventHandler<OutlineShape>,
     readonly: bool,
 ) -> Element {
-    let inputs = match &shape {
-        OutlineShape::Circle(circle) => {
-            CircularApertureParam::to_input_data_vec(circle, on_shape_change, readonly)
-        }
-        OutlineShape::Rectangle(rectangle) => {
-            RectApertureParam::to_input_data_vec(rectangle, on_shape_change, readonly)
-        }
-        OutlineShape::Polygon(polygon) => {
-            return rsx! {
-                PolygonApertureInput {
-                    polygon_config: polygon.clone(),
-                    on_shape_change,
-                    readonly,
-                }
-            };
-        }
-    };
-    rsx! {
-        RowedInputs { inputs }
+    match &shape {
+        OutlineShape::Circle(circle) => rsx! {
+            CircularApertureEditor {
+                circle: *circle,
+                on_shape_change,
+                readonly,
+            }
+        },
+        OutlineShape::Rectangle(rectangle) => rsx! {
+            RectangularApertureEditor {
+                rectangle: *rectangle,
+                on_shape_change,
+                readonly,
+            }
+        },
+        OutlineShape::Polygon(polygon) => rsx! {
+            PolygonApertureInput {
+                polygon_config: polygon.clone(),
+                on_shape_change,
+                readonly,
+            }
+        },
     }
 }
 

@@ -51,6 +51,7 @@ mod test {
         light::{LightData, LightResult, spectrum_helper::create_he_ne_spec},
         nanometer,
         nodes::BeamSplitter,
+        percent,
         prelude::{
             EdgeFilter, EdgeFilterType, EnergyDataBuilder, EnergyLaserLines, LightDataBuilder,
             SpectralFilterBuilder,
@@ -67,7 +68,8 @@ mod test {
     }
     #[test]
     fn analyze_one_input() -> OpmResult<()> {
-        let mut node = BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(0.6))?;
+        let mut node =
+            BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
         let mut input = LightResult::default();
         input.insert("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?));
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
@@ -89,7 +91,8 @@ mod test {
     }
     #[test]
     fn analyze_two_input_fixed_ratio() -> OpmResult<()> {
-        let mut node = BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(0.6))?;
+        let mut node =
+            BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
         let mut input = LightResult::default();
         input.insert("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?));
         input.insert("input_2".into(), LightData::Energy(create_he_ne_spec(0.5)?));
@@ -117,7 +120,7 @@ mod test {
         let edge_filter = EdgeFilter::new(
             EdgeFilterType::LongPass,
             nanometer!(1000.0),
-            0.0..1.0,
+            percent!(0.0)..percent!(100.0),
             Some(nanometer!(0.4)),
             nanometer!(900.0)..nanometer!(1100.0),
             nanometer!(0.2),
@@ -142,7 +145,8 @@ mod test {
     }
     #[test]
     fn analyze_inverse() -> OpmResult<()> {
-        let mut node = BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(0.6))?;
+        let mut node =
+            BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
         node.set_inverted(true)?;
         let mut input = LightResult::default();
         input.insert(

@@ -5,14 +5,10 @@ use crate::components::node_editor::{
     accordion::AccordionItem,
     analyzer_node_editor::light_data_editor::{default_gaussian, default_ray_laser_lines},
     hooks::use_synced_signal,
-    inputs::{
-        IntoInputData,
-        input_components::{LabeledSelect, RowedInputs},
-        select_options_from_enum_iterator,
-    },
+    inputs::{input_components::LabeledSelect, select_options_from_enum_iterator},
 };
 use dioxus::prelude::*;
-use gaussian_editor::GaussianSpectrumParam;
+use gaussian_editor::GaussianSpectrumEditor;
 use laser_lines_editor::LaserLineInput;
 use opossum_core::{
     distributions::spectral::SpecDistType, prelude::RayDataSource,
@@ -26,20 +22,20 @@ pub fn RaySpectralDistributionEditor(
     readonly: bool,
 ) -> Element {
     match &*spect_dist_type_sig.read() {
-        SpecDistType::Gaussian(g) => {
-            rsx! {
-                RowedInputs { inputs: GaussianSpectrumParam::to_input_data_vec(g, on_save, readonly) }
+        SpecDistType::Gaussian(g) => rsx! {
+            GaussianSpectrumEditor {
+                gaussian: g.clone(),
+                on_save,
+                readonly,
             }
-        }
-        SpecDistType::LaserLines(laser_lines) => {
-            rsx! {
-                LaserLineInput {
-                    laser_lines: laser_lines.clone(),
-                    on_save,
-                    readonly,
-                }
+        },
+        SpecDistType::LaserLines(laser_lines) => rsx! {
+            LaserLineInput {
+                laser_lines: laser_lines.clone(),
+                on_save,
+                readonly,
             }
-        }
+        },
     }
 }
 
@@ -51,14 +47,12 @@ pub fn SpectralDistributionEditor(
     readonly: bool,
 ) -> Element {
     let mut spect_dist_type_sig = use_synced_signal(spect_dist_type);
-
     let on_spect_dist_save = EventHandler::new(move |new_spect_dist_type: SpecDistType| {
         spect_dist_type_sig.set(new_spect_dist_type);
         let mut ray_data_builder = ray_data_builder_sig.read().clone();
         ray_data_builder.set_spectral_dist(spect_dist_type_sig.read().clone());
         on_save.call(ray_data_builder);
     });
-
     let accordion_item_content = rsx! {
         RaySpectralDistributionSelector {
             spect_dist_type_sig,
@@ -71,7 +65,6 @@ pub fn SpectralDistributionEditor(
             readonly,
         }
     };
-
     rsx! {
         AccordionItem {
             elements: vec![accordion_item_content],

@@ -8,6 +8,7 @@ use crate::{
     coatings::CoatingType,
     error::{OpmResult, OpossumError},
     nodes::ideal_filter::FilterTypeBuilder,
+    percent,
     properties::Proptype,
 };
 
@@ -257,7 +258,9 @@ impl Validator {
             Proptype::WfLambda(l, _) => allowed_range.contains(l),
             Proptype::FilterTypeBuilder(ftb) => match ftb {
                 FilterTypeBuilder::Constant(c) => allowed_range.contains(&c.transmission().value),
-                FilterTypeBuilder::Spectrum(s) => s.values_are_in_range(min, max)?,
+                FilterTypeBuilder::Spectrum(s) => {
+                    s.values_are_in_range(percent!(min), percent!(max))?
+                }
             },
             _ => true,
         };
@@ -551,7 +554,7 @@ mod test_apertures {
 #[cfg(test)]
 mod test_surface_coating {
     use super::*;
-    use crate::{coatings::SplittingConfigBuilder, core_optics::SurfaceConfig};
+    use crate::{coatings::SplittingConfigBuilder, core_optics::SurfaceConfig, percent};
 
     fn surface(coating: CoatingType) -> Proptype {
         SurfaceConfig::from(coating).into()
@@ -575,7 +578,7 @@ mod test_surface_coating {
     #[test]
     fn a_separator_out_of_range_is_refused() {
         let validator = Validator::SurfaceCoating { splitting: true };
-        let too_much = surface(SplittingConfigBuilder::FixedRatio(1.5).into());
+        let too_much = surface(SplittingConfigBuilder::FixedRatio(percent!(150.0)).into());
         assert!(validator.may_accept(&too_much));
         assert!(validator.validate(&too_much).is_err());
     }
