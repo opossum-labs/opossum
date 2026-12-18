@@ -4,7 +4,7 @@
 pub mod pulse_data;
 pub mod time_profile;
 pub use pulse_data::{PulseData, PulseSample};
-pub use time_profile::{ProfileResult, TimeProfile};
+pub use time_profile::{ProfileDisplay, ProfileResult, TimeProfile};
 
 use crate::{
     analyzers::{
@@ -16,20 +16,23 @@ use crate::{
         observable::{MetricDimension, ObservableDescriptor},
         optic_node::APERTURE_LIMIT_NOTE,
     },
-    error::OpmResult,
+    error::{OpmResult, OpossumError},
     geometry::{
         Geometry, SurfaceShape,
         body::{OPTIC_SHAPE, default_square_optic_shape},
     },
     light::LightData,
     nodes::NodeRegistration,
-    properties::{Properties, validator::Validator},
+    properties::{Properties, Proptype, validator::Validator},
     reporting::{
         node_report::{NodeReport, NodeReportResult},
         report_note::{ReportLevel, ReportNote},
     },
 };
 use opm_macros_lib::OpmNode;
+
+/// Name of the property holding how the temporal profile is shown.
+const PROFILE_DISPLAY: &str = "profile display";
 
 inventory::submit! {
     NodeRegistration::new::<PulseMonitor>("pulse monitor", "temporal profile of a pulse")
@@ -51,6 +54,8 @@ inventory::submit! {
 ///
 /// ## Properties
 ///   - `name`
+///   - `profile display`: how the temporal profile is shown and its FWHM measured, the middles of
+///     its steps joined by default (see [`ProfileDisplay`])
 ///   - `optic shape`: the window the light is recorded within, a 25 mm square by default; light
 ///     outside it passes unrecorded
 ///
@@ -67,6 +72,13 @@ pub struct PulseMonitor {
 impl Default for PulseMonitor {
     fn default() -> Self {
         let mut node_attr = NodeAttr::new("pulse monitor");
+        node_attr
+            .create_property(
+                PROFILE_DISPLAY,
+                "how the temporal profile is shown and its width measured",
+                ProfileDisplay::default().into(),
+            )
+            .expect("Hardcoded property creation must not fail");
         node_attr
             .create_property_with_validator(
                 OPTIC_SHAPE,
@@ -105,19 +117,47 @@ impl PulseMonitor {
         monitor.update_surfaces()?;
         Ok(monitor)
     }
-    /// Returns the temporal profile of the pulse recorded in a ray trace, with notes on it (see
-    /// [`TimeProfile::from_ray_tubes`]).
+    /// Returns how the temporal profile is shown and its width measured.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the property is missing or of another type.
+    pub fn profile_display(&self) -> OpmResult<ProfileDisplay> {
+        if let Proptype::ProfileDisplay(display) = self.node_attr.get_property(PROFILE_DISPLAY)? {
+            Ok(*display)
+        } else {
+            Err(OpossumError::Properties(
+                "profile display has the wrong type".into(),
+            ))
+        }
+    }
+    /// Sets how the temporal profile is shown and its width measured.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the property cannot be set.
+    pub fn set_profile_display(&mut self, display: ProfileDisplay) -> OpmResult<()> {
+        self.node_attr.set_property(PROFILE_DISPLAY, display.into())
+    }
+    /// Returns the temporal profile of the pulse recorded in a ray trace, in the display of this
+    /// monitor, with notes on it (see [`TimeProfile::from_ray_tubes`]).
     ///
     /// # Returns
     ///
     /// `None` if no ray-trace light has been recorded.
-    #[must_use]
-    pub fn time_profile(&self) -> Option<ProfileResult> {
-        if let Some(LightData::Geometric(rays)) = &self.light_data {
-            Some(TimeProfile::from_ray_tubes(rays))
-        } else {
-            None
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the display cannot be read.
+    pub fn time_profile(&self) -> OpmResult<Option<ProfileResult>> {
+        let Some(LightData::Geometric(rays)) = &self.light_data else {
+            return Ok(None);
+        };
+        let mut result = TimeProfile::from_ray_tubes(rays);
+        if let Some(profile) = &mut result.profile {
+            profile.display = self.profile_display()?;
         }
+        Ok(Some(result))
     }
     /// Returns the pulse recorded in a ray trace.
     ///
@@ -162,7 +202,7 @@ impl OpticNode for PulseMonitor {
         }
         let mut props = Properties::default();
         let mut notes = Vec::new();
-        if let Some(result) = self.time_profile() {
+        if let Some(result) = self.time_profile()? {
             if let Some(profile) = result.profile {
                 if let Some(fwhm) = profile.fwhm() {
                     props.create("fwhm duration", "FWHM of the temporal profile", fwhm.into())?;
@@ -244,7 +284,7 @@ impl OpticNode for PulseMonitor {
         match metric_name {
             "time centroid" => pulse.centroid().map(|t| t.value),
             "rms duration" => pulse.rms_duration().map(|t| t.value),
-            "fwhm duration" => self.time_profile()?.profile?.fwhm().map(|t| t.value),
+            "fwhm duration" => self.time_profile().ok()??.profile?.fwhm().map(|t| t.value),
             "total energy" => Some(pulse.total_energy().value),
             _ => None,
         }

@@ -687,7 +687,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The energy of a pulse over its arrival time",
+          "description": "The power of a pulse over time",
           "type": "object",
           "properties": {
             "TimeProfile": {
@@ -696,6 +696,19 @@
           },
           "required": [
             "TimeProfile"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "How a temporal profile of steps is shown and its width measured",
+          "type": "object",
+          "properties": {
+            "ProfileDisplay": {
+              "$ref": "#/definitions/ProfileDisplay"
+            }
+          },
+          "required": [
+            "ProfileDisplay"
           ],
           "additionalProperties": false
         },
@@ -3615,7 +3628,7 @@
       ]
     },
     "TimeProfile": {
-      "description": "The power of a pulse over time, as points joined by straight lines.\n\nA jump in power is two points at one time, so a profile of steps, as the ray tubes give it,\nis drawn and measured exactly.",
+      "description": "The power of a pulse over time, as points joined by straight lines.\n\nA jump in power is two points at one time, so a profile of steps, as the ray tubes give it,\nis kept exactly. How it is shown, and measured, is its [`ProfileDisplay`].",
       "type": "object",
       "properties": {
         "samples": {
@@ -3634,10 +3647,34 @@
               }
             ]
           }
+        },
+        "display": {
+          "description": "How the profile is shown and its width measured.",
+          "default": "Midpoints",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ProfileDisplay"
+            }
+          ]
         }
       },
       "required": [
         "samples"
+      ]
+    },
+    "ProfileDisplay": {
+      "description": "How a temporal profile of steps is shown and its width measured.",
+      "oneOf": [
+        {
+          "description": "The middles of the steps joined by straight lines, from zero at the start to zero at the\nend. Smoother, and closer to a smooth pulse; a sharp edge spreads over about one step.",
+          "type": "string",
+          "const": "Midpoints"
+        },
+        {
+          "description": "The steps as they are, exact to the ray tubes.",
+          "type": "string",
+          "const": "Steps"
+        }
       ]
     },
     "PulseData": {

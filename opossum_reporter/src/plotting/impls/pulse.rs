@@ -30,21 +30,22 @@ fn time_axis(span: f64) -> (f64, String) {
 }
 
 impl Plottable for TimeProfile {
-    /// One line series through the points of the profile, the time counted from the first point.
-    /// A jump in power is two points at one time, so steps are drawn as steps.
+    /// One line series through the points of the profile as its display shows them (see
+    /// [`TimeProfile::displayed`]), the time counted from the first point.
     fn get_plot_series(
         &self,
         plt_type: &mut PlotType,
         _legend_mode: LegendMode,
     ) -> ReporterResult<Option<Vec<PlotSeries>>> {
-        let (Some(first), Some(last)) = (self.samples.first(), self.samples.last()) else {
+        let points = self.displayed();
+        let (Some(first), Some(last)) = (points.first(), points.last()) else {
             return Ok(None);
         };
         let start = first.0.value;
         let (scale, label) = time_axis(last.0.value - start);
         plt_type.set_plot_param(&PlotArgs::XLabel(label))?;
-        let mut data = MatrixXx2::zeros(self.samples.len());
-        for (row, (time, power)) in self.samples.iter().enumerate() {
+        let mut data = MatrixXx2::zeros(points.len());
+        for (row, (time, power)) in points.iter().enumerate() {
             data[(row, 0)] = (time.value - start) * scale;
             data[(row, 1)] = power.value;
         }
@@ -111,7 +112,10 @@ impl Plottable for PulseData {
 mod test {
     use super::*;
     use crate::plotting::{PltBackEnd, parameters::PlotParameters};
-    use opossum_core::{joule, nanometer, nodes::PulseSample};
+    use opossum_core::{
+        joule, nanometer,
+        nodes::{ProfileDisplay, PulseSample},
+    };
     use std::path::Path;
     use uom::si::{
         f64::{Power, Time},
@@ -134,24 +138,39 @@ mod test {
         };
         Ok((plt_type, xy_data.clone()))
     }
-    /// Samples at 1001, 1003 and 1005 ps become points at 0, 2 and 4 ps after the first one,
-    /// each with its power.
+    /// A step of 2 W from 1001 to 1003 ps. As steps its four points are drawn at 0 and 2 ps after
+    /// the first one; as midpoints, the default, the curve runs from zero at 0 ps through 2 W at
+    /// 1 ps to zero at 2 ps.
     #[test]
-    fn the_profile_is_plotted_as_power_from_the_first_sample() -> ReporterResult<()> {
-        let profile = TimeProfile {
+    fn the_profile_is_plotted_as_its_display_shows_it() -> ReporterResult<()> {
+        let mut profile = TimeProfile {
             samples: vec![
-                (ps(1001.0), Power::new::<watt>(1.0)),
+                (ps(1001.0), Power::new::<watt>(0.0)),
+                (ps(1001.0), Power::new::<watt>(2.0)),
                 (ps(1003.0), Power::new::<watt>(2.0)),
-                (ps(1005.0), Power::new::<watt>(1.0)),
+                (ps(1003.0), Power::new::<watt>(0.0)),
             ],
+            display: ProfileDisplay::Steps,
         };
-        let (plt_type, data) = series_data(&profile)?;
-        assert!(matches!(plt_type, PlotType::Line2D(_)));
-        let expected = [(0.0, 1.0), (2.0, 2.0), (4.0, 1.0)];
-        assert_eq!(data.nrows(), 3);
-        for (row, (x, y)) in expected.into_iter().enumerate() {
-            approx::assert_relative_eq!(data[(row, 0)], x, epsilon = 1e-9);
-            approx::assert_relative_eq!(data[(row, 1)], y);
+        let cases = [
+            (
+                ProfileDisplay::Steps,
+                vec![(0.0, 0.0), (0.0, 2.0), (2.0, 2.0), (2.0, 0.0)],
+            ),
+            (
+                ProfileDisplay::Midpoints,
+                vec![(0.0, 0.0), (1.0, 2.0), (2.0, 0.0)],
+            ),
+        ];
+        for (display, expected) in cases {
+            profile.display = display;
+            let (plt_type, data) = series_data(&profile)?;
+            assert!(matches!(plt_type, PlotType::Line2D(_)));
+            assert_eq!(data.nrows(), expected.len());
+            for (row, (x, y)) in expected.into_iter().enumerate() {
+                approx::assert_relative_eq!(data[(row, 0)], x, epsilon = 1e-9);
+                approx::assert_relative_eq!(data[(row, 1)], y);
+            }
         }
         assert!(profile.to_plotly_html("div")?.is_some());
         Ok(())

@@ -58,7 +58,7 @@ pub use node_group::optic_graph::delta::{GraphDeletionDelta, GraphDelta, Removed
 pub use node_group::{ConnectionInfo, NodeGroup, OpticGraph, PositioningStop};
 pub use parabolic_mirror::ParabolicMirror;
 pub use paraxial_surface::ParaxialSurface;
-pub use pulse_monitor::{PulseData, PulseMonitor, PulseSample, TimeProfile};
+pub use pulse_monitor::{ProfileDisplay, PulseData, PulseMonitor, PulseSample, TimeProfile};
 pub use ray_propagation_visualizer::RayPropagationVisualizer;
 pub use reference::NodeReference;
 pub use reflective_grating::ReflectiveGrating;

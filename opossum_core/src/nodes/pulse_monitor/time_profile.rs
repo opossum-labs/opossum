@@ -2,16 +2,20 @@
 //! The temporal profile of a pulse, its power over time, and how a
 //! [`PulseMonitor`](super::PulseMonitor) builds it from its rays.
 
-use std::{collections::HashMap, f64::consts::PI};
+use std::{collections::HashMap, f64::consts::PI, fmt::Display};
 
 use crate::{
     light::Rays,
     properties::Proptype,
     types::SiScalarSchema,
-    utils::{math_utils::full_width_at_half_maximum, physical_constants::speed_of_light_in_vacuum},
+    utils::{
+        default_from_name::DefaultFromName, math_utils::full_width_at_half_maximum,
+        physical_constants::speed_of_light_in_vacuum,
+    },
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use strum::EnumIter;
 use uom::si::{
     f64::{Power, Time},
     power::watt,
@@ -26,12 +30,42 @@ const MIN_STRETCH: f64 = 10.0;
 /// The power of a pulse over time, as points joined by straight lines.
 ///
 /// A jump in power is two points at one time, so a profile of steps, as the ray tubes give it,
-/// is drawn and measured exactly.
+/// is kept exactly. How it is shown, and measured, is its [`ProfileDisplay`].
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, JsonSchema)]
 pub struct TimeProfile {
     /// The time and the power of each point, in ascending time.
     #[schemars(with = "Vec<(SiScalarSchema, SiScalarSchema)>")]
     pub samples: Vec<(Time, Power)>,
+    /// How the profile is shown and its width measured.
+    #[serde(default)]
+    pub display: ProfileDisplay,
+}
+
+/// How a temporal profile of steps is shown and its width measured.
+#[derive(
+    Default, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, EnumIter, JsonSchema,
+)]
+pub enum ProfileDisplay {
+    /// The middles of the steps joined by straight lines, from zero at the start to zero at the
+    /// end. Smoother, and closer to a smooth pulse; a sharp edge spreads over about one step.
+    #[default]
+    Midpoints,
+    /// The steps as they are, exact to the ray tubes.
+    Steps,
+}
+impl Display for ProfileDisplay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Midpoints => write!(f, "Midpoints"),
+            Self::Steps => write!(f, "Steps"),
+        }
+    }
+}
+impl DefaultFromName for ProfileDisplay {}
+impl From<ProfileDisplay> for Proptype {
+    fn from(value: ProfileDisplay) -> Self {
+        Self::ProfileDisplay(value)
+    }
 }
 
 /// A temporal profile, if one could be built from the rays, and notes that qualify it or say why
@@ -63,15 +97,40 @@ struct TubePiece {
 }
 
 impl TimeProfile {
-    /// Returns the full width at half maximum of the profile.
+    /// Returns the points of the profile as its [`ProfileDisplay`] shows them.
+    ///
+    /// For [`ProfileDisplay::Midpoints`] these are the first point, the middle of every step, a
+    /// stretch of constant power between two points of different times, and the last point.
+    #[must_use]
+    pub fn displayed(&self) -> Vec<(Time, Power)> {
+        match self.display {
+            ProfileDisplay::Steps => self.samples.clone(),
+            ProfileDisplay::Midpoints => {
+                let middles = self
+                    .samples
+                    .windows(2)
+                    .filter(|pair| pair[0].0 < pair[1].0)
+                    .map(|pair| ((pair[0].0 + pair[1].0) / 2.0, pair[0].1));
+                self.samples
+                    .first()
+                    .copied()
+                    .into_iter()
+                    .chain(middles)
+                    .chain(self.samples.last().copied())
+                    .collect()
+            }
+        }
+    }
+    /// Returns the full width at half maximum of the profile as its [`ProfileDisplay`] shows it
+    /// (see [`displayed`](Self::displayed)).
     ///
     /// # Returns
     ///
-    /// `None` for a profile of fewer than two samples or without power.
+    /// `None` for a profile of fewer than two points or without power.
     #[must_use]
     pub fn fwhm(&self) -> Option<Time> {
         let data: Vec<(f64, f64)> = self
-            .samples
+            .displayed()
             .iter()
             .map(|(time, power)| (time.value, power.value))
             .collect();
@@ -276,7 +335,10 @@ fn step_profile(pieces: &[TubePiece]) -> Option<TimeProfile> {
         samples.push((Time::new::<second>(time), Power::new::<watt>(before)));
         samples.push((Time::new::<second>(time), Power::new::<watt>(power)));
     }
-    Some(TimeProfile { samples })
+    Some(TimeProfile {
+        samples,
+        display: ProfileDisplay::default(),
+    })
 }
 
 impl TubePiece {
@@ -358,6 +420,11 @@ mod test {
     /// Rays at 0, 2, 4, 2 and 0 ps with 1 J each fold back at 4 ps. Each tube carries 1 J over
     /// 2 ps, the end halves 0.5 J over 1 ps before 0 ps. Both branches add up, so the power is
     /// 1 J/ps from −1 to 4 ps; one branch alone would give half of it.
+    ///
+    /// - As steps the FWHM is the full 5 ps.
+    /// - As midpoints the steps [−1, 0], [0, 2] and [2, 4] ps give the points (−0.5 ps, 1),
+    ///   (1 ps, 1) and (3 ps, 1) between zero at −1 and at 4 ps. Half height is crossed at −0.75
+    ///   and 3.5 ps: 4.25 ps.
     #[test]
     fn tubes_that_fold_back_add_up() -> OpmResult<()> {
         let rays = (0..5)
@@ -366,17 +433,23 @@ mod test {
             .collect::<OpmResult<Vec<Ray>>>()?;
         let result = TimeProfile::from_ray_tubes(&rays_of(rays));
         assert!(result.notes.is_empty(), "{:?}", result.notes);
-        let profile = result.profile.unwrap();
+        let mut profile = result.profile.unwrap();
         for ps in [-0.5, 0.5, 1.5, 2.5, 3.5] {
             assert_relative_eq!(power_at(&profile, ps), 1e12, max_relative = 1e-12);
         }
         assert_eq!(power_at(&profile, -1.5), 0.0);
+        assert_relative_eq!(profile.fwhm().unwrap().get::<picosecond>(), 4.25);
+        profile.display = ProfileDisplay::Steps;
         assert_relative_eq!(profile.fwhm().unwrap().get::<picosecond>(), 5.0);
         assert_relative_eq!(energy_of(&profile), 5.0, max_relative = 1e-12);
         Ok(())
     }
-    /// A flat top of 300 ps sampled at the centers of 6 cells: the tubes rebuild it exactly, 1 J
-    /// over 300 ps from −150 to 150 ps, with edges as sharp as the flat top itself.
+    /// A flat top of 300 ps sampled at the centers of 6 cells, 50 ps apart: the tubes rebuild it
+    /// exactly, 1 J over 300 ps from −150 to 150 ps.
+    ///
+    /// - As steps the edges are as sharp as the flat top itself: the FWHM is 300 ps.
+    /// - As midpoints the curve rises from zero at −150 ps to the middle of the outer half tube at
+    ///   −137.5 ps and crosses half its height at −143.75 ps, likewise at the end: 287.5 ps.
     #[test]
     fn a_narrowband_flat_top_is_rebuilt_exactly() -> OpmResult<()> {
         let envelope = TempFlatTop::new(Time::new::<picosecond>(300.0), 6)?;
@@ -384,10 +457,17 @@ mod test {
         let rays = one_beamlet(&pulse, &SpectralPhase::default())?;
         let result = TimeProfile::from_ray_tubes(&rays);
         assert!(result.notes.is_empty(), "{:?}", result.notes);
-        let profile = result.profile.unwrap();
+        let mut profile = result.profile.unwrap();
         for ps in [-149.0, -100.0, 0.0, 75.0, 149.0] {
             assert_relative_eq!(power_at(&profile, ps), 1.0 / 300e-12, max_relative = 1e-9);
         }
+        assert_eq!(profile.display, ProfileDisplay::Midpoints);
+        assert_relative_eq!(
+            profile.fwhm().unwrap().get::<picosecond>(),
+            287.5,
+            max_relative = 1e-9
+        );
+        profile.display = ProfileDisplay::Steps;
         assert_relative_eq!(
             profile.fwhm().unwrap().get::<picosecond>(),
             300.0,
@@ -396,16 +476,27 @@ mod test {
         Ok(())
     }
     /// A narrowband Gaussian pulse of 200 ps FWHM keeps its width. Its 401 samples span 4 FWHM,
-    /// 800/401 ≈ 2 ps apart. The step profile changes only at the samples, so each half-maximum
-    /// crossing lands on a sample within one spacing of the true crossing: the width is right to
-    /// within two spacings, 2 %.
+    /// Δ = 800/401 ≈ 2 ps apart; σ = 200/2.355 ≈ 85 ps.
+    ///
+    /// - As steps the power changes only at the samples, so each half-maximum crossing lands on a
+    ///   sample within one spacing of the true crossing: the width is right to two spacings, 2 %.
+    /// - As midpoints the crossings are interpolated. A step holds the mean of its two samples, and
+    ///   joining the middles errs by second order: per side about Δ²/8·|P″/P′| = Δ²/8·0.33/σ, below
+    ///   0.002 ps, the same again from the mean. The width is right to 0.05 ps.
     #[test]
     fn a_narrowband_gaussian_keeps_its_width() -> OpmResult<()> {
         let envelope = TempGaussian::new(Time::new::<picosecond>(200.0), 1.0, 401)?;
         let pulse = NarrowbandPulse::new(nanometer!(1064.0), TemporalEnvelope::Gaussian(envelope))?;
-        let profile = TimeProfile::from_ray_tubes(&one_beamlet(&pulse, &SpectralPhase::default())?)
-            .profile
-            .unwrap();
+        let mut profile =
+            TimeProfile::from_ray_tubes(&one_beamlet(&pulse, &SpectralPhase::default())?)
+                .profile
+                .unwrap();
+        assert_abs_diff_eq!(
+            profile.fwhm().unwrap().get::<picosecond>(),
+            200.0,
+            epsilon = 0.05
+        );
+        profile.display = ProfileDisplay::Steps;
         assert_abs_diff_eq!(
             profile.fwhm().unwrap().get::<picosecond>(),
             200.0,
@@ -415,7 +506,8 @@ mod test {
         Ok(())
     }
     /// A linear chirp maps ω to t = GDD·(ω − ω₀). The power is the spectral energy density over
-    /// ω, the Gaussian over λ times λ², over GDD; the profile follows it within 3 % of the peak.
+    /// ω, the Gaussian over λ times λ², over GDD; each step follows it at its middle within 1 % of
+    /// the peak.
     #[test]
     fn a_linear_chirp_follows_its_spectrum() -> OpmResult<()> {
         let (mu, fwhm) = (1054e-9, 10e-9);
@@ -630,16 +722,50 @@ mod test {
         assert!(result.notes[0].starts_with("50.0 %"), "{:?}", result.notes);
         Ok(())
     }
-    /// Half maximum 1 W: the profile 1, 2, 1 W at 1, 3, 5 ps is at half maximum on both outer
-    /// samples, so the width is 4 ps.
+    /// Steps of 1 W from 0 to 2 ps and 3 W from 2 to 3 ps. As steps the points stay as they are;
+    /// as midpoints the curve runs from zero at 0 ps through 1 W at 1 ps and 3 W at 2.5 ps to zero
+    /// at 3 ps.
+    #[test]
+    fn the_midpoints_join_the_middles_of_the_steps() {
+        let points = |list: &[(f64, f64)]| -> Vec<(Time, Power)> {
+            list.iter()
+                .map(|(ps, w)| (Time::new::<picosecond>(*ps), Power::new::<watt>(*w)))
+                .collect()
+        };
+        let steps = points(&[
+            (0.0, 0.0),
+            (0.0, 1.0),
+            (2.0, 1.0),
+            (2.0, 3.0),
+            (3.0, 3.0),
+            (3.0, 0.0),
+        ]);
+        let mut profile = TimeProfile {
+            samples: steps.clone(),
+            display: ProfileDisplay::Steps,
+        };
+        assert_eq!(profile.displayed(), steps);
+        profile.display = ProfileDisplay::Midpoints;
+        let expected = points(&[(0.0, 0.0), (1.0, 1.0), (2.5, 3.0), (3.0, 0.0)]);
+        for ((time, power), (t, p)) in profile.displayed().iter().zip(&expected) {
+            assert_relative_eq!(time.value, t.value, max_relative = 1e-12);
+            assert_relative_eq!(power.value, p.value);
+        }
+        assert_eq!(profile.displayed().len(), expected.len());
+    }
+    /// Half maximum 1 W: the points 1, 2, 1 W at 1, 3, 5 ps are at half maximum on both outer
+    /// points, so the width is 4 ps in either display.
     #[test]
     fn the_fwhm_follows_from_the_profile() {
-        let profile = TimeProfile {
+        let mut profile = TimeProfile {
             samples: [(1.0, 1.0), (3.0, 2.0), (5.0, 1.0)]
                 .into_iter()
                 .map(|(ps, w)| (Time::new::<picosecond>(ps), Power::new::<watt>(w)))
                 .collect(),
+            display: ProfileDisplay::Steps,
         };
+        assert_relative_eq!(profile.fwhm().unwrap().get::<picosecond>(), 4.0);
+        profile.display = ProfileDisplay::Midpoints;
         assert_relative_eq!(profile.fwhm().unwrap().get::<picosecond>(), 4.0);
         assert!(TimeProfile::default().fwhm().is_none());
     }

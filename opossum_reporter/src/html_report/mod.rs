@@ -671,6 +671,7 @@ mod test {
                 uom::si::f64::Time::new::<second>(0.0),
                 uom::si::f64::Power::new::<uom::si::power::watt>(1.0),
             )],
+            display: opossum_core::nodes::ProfileDisplay::Steps,
         };
         assert!(
             proptype_to_html(&Proptype::TimeProfile(profile), "nodeA", "field", 3)?

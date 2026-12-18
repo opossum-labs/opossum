@@ -19,8 +19,8 @@ use crate::{
     },
     material::Material,
     nodes::{
-        Metertype, PulseData, SpectrometerType, SpotDiagramData, TimeProfile, WaveFrontMap,
-        WavefrontDecomposition,
+        Metertype, ProfileDisplay, PulseData, SpectrometerType, SpotDiagramData, TimeProfile,
+        WaveFrontMap, WavefrontDecomposition,
         fluence_detector::{Fluence, fluence_data::FluenceData},
         ideal_filter::FilterTypeBuilder,
         ray_propagation_visualizer::RayPositionHistories,
@@ -254,8 +254,10 @@ pub enum Proptype {
     /// A time or a duration
     #[schemars(with = "SiScalarSchema")]
     Time(Time),
-    /// The energy of a pulse over its arrival time
+    /// The power of a pulse over time
     TimeProfile(TimeProfile),
+    /// How a temporal profile of steps is shown and its width measured
+    ProfileDisplay(ProfileDisplay),
     /// The arrival time, wavelength and energy of every ray of a pulse
     PulseData(PulseData),
 }
