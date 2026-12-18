@@ -2,126 +2,97 @@ use crate::{
     OPOSSUM_UI_LOGS,
     components::{
         logger::LogResultExt,
-        node_editor::inputs::{
-            InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind,
-            input_components::RowedInputs,
+        node_editor::{
+            hooks::use_synced_signal,
+            inputs::input_components::{LabeledQuantityInput, RowedElements},
         },
     },
 };
 use dioxus::prelude::*;
-use dioxus_uom_input::{QuantityDisplay, UnitDisplayMode, UnitExpr, parse_quantity};
-use opossum_core::apertures::{OutlineShape, PolygonShape};
-use opossum_core::meter;
-use strum::EnumIter;
+use dioxus_uom_input::{QuantityDisplay, UnitDisplayMode};
+use nalgebra::Point2;
+use opossum_core::{
+    apertures::{OutlineShape, PolygonShape},
+    meter,
+};
 use uom::si::f64::Length;
 
-#[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
-pub enum PolygonConfigParam {
-    X,
-    Y,
-}
-
-impl From<PolygonConfigParam> for InputParam {
-    fn from(value: PolygonConfigParam) -> Self {
-        match value {
-            PolygonConfigParam::X => Self::SIUnit("Pos x".into(), SiQuantityKind::length()),
-            PolygonConfigParam::Y => Self::SIUnit("Pos y".into(), SiQuantityKind::length()),
-        }
-    }
-}
-
-impl IntoInputDataStrings<PolygonShape> for PolygonConfigParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::X => "PosX",
-            Self::Y => "PosY",
-        };
-        format!("polygonConfig{id_str}Input")
-    }
-
-    fn create_value_string(&self, obj: &PolygonShape) -> String {
-        obj.points().last().map_or_else(
-            || "0".to_string(),
-            |p| match self {
-                Self::X => format!("{}", p.x.value),
-                Self::Y => format!("{}", p.y.value),
-            },
-        )
-    }
-}
-
-impl IntoInputData<f64, PolygonShape, OutlineShape> for PolygonConfigParam {
-    fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        e.value().parse::<f64>().ok()
-    }
-
-    fn setter_from_obj(&self) -> impl FnMut(&mut PolygonShape, f64) {
-        move |_: &mut PolygonShape, _: f64| {}
-    }
-}
-
+/// Editor for adding and removing vertices of a polygonal aperture outline ([`PolygonShape`]).
 #[component]
 pub fn PolygonApertureInput(
     polygon_config: PolygonShape,
     on_shape_change: EventHandler<OutlineShape>,
     readonly: bool,
 ) -> Element {
-    let inputs = PolygonConfigParam::to_input_data_vec(&polygon_config, on_shape_change, readonly);
+    let (initial_x, initial_y) = polygon_config
+        .points()
+        .last()
+        .map_or_else(|| (meter!(0.0), meter!(0.0)), |p| (p.x, p.y));
+
+    // Local staging signals updated on commit (Enter/blur) and resynced when the last point changes.
+    let mut draft_x = use_synced_signal(initial_x);
+    let mut draft_y = use_synced_signal(initial_y);
+
+    let polygon_submit = polygon_config.clone();
+    let elements = vec![
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "polygonConfigPosX".to_string(),
+                label: "Pos x".to_string(),
+                value: draft_x,
+                default_unit: "mm",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                readonly,
+                onchange: move |val: Length| {
+                    draft_x.set(val);
+                },
+            }
+        },
+        rsx! {
+            LabeledQuantityInput::<Length> {
+                id: "polygonConfigPosY".to_string(),
+                label: "Pos y".to_string(),
+                value: draft_y,
+                default_unit: "mm",
+                display_mode: UnitDisplayMode::AutoSiPrefix,
+                readonly,
+                onchange: move |val: Length| {
+                    draft_y.set(val);
+                },
+            }
+        },
+    ];
+
     rsx! {
-    form {
-        onsubmit: {
-            let mut pp = polygon_config;
-            move |e: Event<FormData>| {
+        form {
+            onsubmit: move |e: Event<FormData>| {
+                e.prevent_default();
                 if !readonly {
-                    let x_pos_opt = e.data().get_first(&inputs[0].id);
-                    let y_pos_opt = e.data().get_first(&inputs[1].id);
-                    if let (
-                        Some(FormValue::Text(x_pos_val)),
-                        Some(FormValue::Text(y_pos_val)),
-                    ) = (x_pos_opt.clone(), y_pos_opt.clone()) {
-                        let default_mm = UnitExpr::parse("mm").expect("valid mm unit");
-                        if let (Ok(parsed_x), Ok(parsed_y)) = (
-                            parse_quantity::<Length>(&x_pos_val, &default_mm),
-                            parse_quantity::<Length>(&y_pos_val, &default_mm),
-                        ) {
-                            match pp
-                                .add_points(&[meter!(parsed_x.si_value, parsed_y.si_value)])
-                            {
-                                Ok(()) => {
-                                    on_shape_change.call(OutlineShape::Polygon(pp.clone()));
-                                }
-                                Err(err) => {
-                                    OPOSSUM_UI_LOGS
-                                        .write()
-                                        .add_log(&format!("Error adding polygon points: {err}"));
-                                }
-                            }
-                        }
+                    let mut updated = polygon_submit.clone();
+                    match updated.add_points(&[Point2::new(*draft_x.peek(), *draft_y.peek())]) {
+                        Ok(()) => on_shape_change.call(OutlineShape::Polygon(updated)),
+                        Err(err) => {
                             OPOSSUM_UI_LOGS
                                 .write()
-                                .add_log(
-                                    &format!(
-                                        "Could not parse polygon point coordinates! X: {x_pos_opt:?}, Y: {y_pos_opt:?}",
-                                    ),
-                                );
+                                .add_log(&format!("Error adding polygon points: {err}"));
                         }
                     }
                 }
+            },
+            RowedElements { elements, num_per_row: 2, fixed_cols: true }
+            input {
+                class: " border-start btn",
+                r#type: "submit",
+                id: "polygonPointSubmit",
+                value: "Add point",
+                readonly,
+                disabled: readonly,
             }
-        },
-        RowedInputs { inputs: inputs.clone() }
-        input {
-            class: " border-start btn",
-            r#type: "submit",
-            id: "polygonPointSubmit",
-            value: "Add point",
-            readonly,
-            disabled: readonly,
-        }
-        PolygonPointList {
-            polygon_config: polygon_config.clone(),
-            on_shape_change,
-            readonly,
+            PolygonPointList {
+                polygon_config,
+                on_shape_change,
+                readonly,
+            }
         }
     }
 }
@@ -134,7 +105,7 @@ fn PolygonPointList(
 ) -> Element {
     rsx! {
         ul { class: "list-group border-start", id: "polygonPointList",
-            for (i, point) in polygon_config.clone().points().iter().enumerate() {
+            for (i, point) in polygon_config.points().iter().enumerate() {
                 {
                     let class = if i % 2 == 0 {
                         "list-group-item d-grid text-secondary"

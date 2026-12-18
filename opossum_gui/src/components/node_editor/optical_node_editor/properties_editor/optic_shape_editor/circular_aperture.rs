@@ -1,55 +1,34 @@
-use crate::components::{
-    logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind},
+use crate::{
+    OPOSSUM_UI_LOGS, components::node_editor::inputs::input_components::LabeledQuantityInput,
 };
 use dioxus::prelude::*;
-use opossum_core::{
-    apertures::{CircleShape, OutlineShape},
-    meter,
-};
-use strum::EnumIter;
+use dioxus_uom_input::UnitDisplayMode;
+use opossum_core::apertures::{CircleShape, OutlineShape};
+use uom::si::f64::Length;
 
-#[derive(Clone, Copy, PartialEq, Debug, Eq, EnumIter)]
-pub enum CircularApertureParam {
-    Radius,
-}
-
-impl From<CircularApertureParam> for InputParam {
-    fn from(value: CircularApertureParam) -> Self {
-        match value {
-            CircularApertureParam::Radius => {
-                Self::SIUnit("Radius".into(), SiQuantityKind::length())
-            }
-        }
-    }
-}
-
-impl IntoInputDataStrings<CircleShape> for CircularApertureParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::Radius => "Radius",
-        };
-        format!("Grid{id_str}Input")
-    }
-
-    fn create_value_string(&self, obj: &CircleShape) -> String {
-        match self {
-            Self::Radius => format!("{}", obj.radius().value),
-        }
-    }
-}
-
-impl IntoInputData<f64, CircleShape, OutlineShape> for CircularApertureParam {
-    fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        let e_value = e.value();
-        e_value.parse::<f64>().ok()
-    }
-
-    fn setter_from_obj(&self) -> impl FnMut(&mut CircleShape, f64) {
-        match self {
-            Self::Radius => move |obj: &mut CircleShape, val: f64| {
-                obj.set_radius(meter!(val))
-                    .log_err_with_context("`set_radius` of circular aperture");
+/// Editor for a circular aperture outline ([`CircleShape`]).
+#[component]
+pub fn CircularApertureEditor(
+    circle: CircleShape,
+    on_shape_change: EventHandler<OutlineShape>,
+    readonly: bool,
+) -> Element {
+    rsx! {
+        LabeledQuantityInput::<Length> {
+            id: "circularApertureRadius".to_string(),
+            label: "Radius".to_string(),
+            value: circle.radius(),
+            default_unit: "mm",
+            display_mode: UnitDisplayMode::AutoSiPrefix,
+            readonly,
+            onchange: move |val: Length| {
+                let mut updated = circle;
+                match updated.set_radius(val) {
+                    Ok(()) => on_shape_change.call(OutlineShape::Circle(updated)),
+                    Err(err) => OPOSSUM_UI_LOGS.write().add_log(&format!(
+                        "Validation failed in `set_radius` of circular aperture: {err}"
+                    )),
+                }
             },
         }
     }

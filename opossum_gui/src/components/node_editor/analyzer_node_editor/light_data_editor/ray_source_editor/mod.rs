@@ -6,12 +6,10 @@ mod ray_type_selection;
 use crate::components::node_editor::{
     accordion::{AccordionItem, ElementList},
     analyzer_node_editor::light_data_editor::ray_source_editor::{
-        distribution_editor::DistributionEditor,
-        image_source_editor::get_image_source_input_params,
+        distribution_editor::DistributionEditor, image_source_editor::ImageSourceEditor,
         point_source_editor::ReferenceLengthEditor,
     },
     hooks::use_synced_signal,
-    inputs::input_components::RowedInputs,
     optical_node_editor::{
         RotationAlignmentInputs, TranslationAlignmentInputs, on_new_rotation, on_new_translation,
     },
@@ -96,9 +94,12 @@ pub fn RaySourceEditor(
             });
         }
         RayDataSource::Image(img_src) => {
-            let inputs = get_image_source_input_params(img_src, on_ray_source_save, readonly);
             element_list.push(rsx! {
-                RowedInputs { inputs }
+                ImageSourceEditor {
+                    image_src: img_src.clone(),
+                    on_save: on_ray_source_save,
+                    readonly,
+                }
             });
         }
     }

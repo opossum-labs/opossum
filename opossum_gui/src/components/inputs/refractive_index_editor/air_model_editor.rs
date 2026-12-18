@@ -1,73 +1,83 @@
-use crate::components::{
-    logger::LogResultExt,
-    node_editor::inputs::{InputParam, IntoInputData, IntoInputDataStrings, SiQuantityKind},
+use crate::{
+    OPOSSUM_UI_LOGS,
+    components::node_editor::inputs::input_components::{
+        LabeledQuantityInput, NodeConfigPlainF64Input, RowedElements,
+    },
 };
-use dioxus::{core::Event, html::FormData};
-use opossum_core::refractive_index::{RefrIndexAir, RefractiveIndexType};
-use strum::EnumIter;
-use uom::si::{
-    f64::{Pressure, ThermodynamicTemperature},
-    pressure::pascal,
-    thermodynamic_temperature::kelvin,
+use dioxus::prelude::*;
+use opossum_core::{
+    error::OpmResult,
+    refractive_index::{RefrIndexAir, RefractiveIndexType},
 };
+use uom::si::f64::{Pressure, ThermodynamicTemperature};
 
-#[derive(Clone, Copy, PartialEq, Eq, EnumIter)]
-pub enum AirParam {
-    Temperature,
-    Pressure,
-    Humidity,
+/// Applies a fallible mutation to a copy of `air` and emits it on success,
+/// logging validation errors without dispatching a spurious save event.
+fn update_air(
+    air: &RefrIndexAir,
+    context: &str,
+    on_change: EventHandler<RefractiveIndexType>,
+    mutate: impl FnOnce(&mut RefrIndexAir) -> OpmResult<()>,
+) {
+    let mut updated = air.clone();
+    match mutate(&mut updated) {
+        Ok(()) => on_change.call(updated.into()),
+        Err(err) => OPOSSUM_UI_LOGS
+            .write()
+            .add_log(&format!("Validation failed in {context}: {err}")),
+    }
 }
 
-impl From<AirParam> for InputParam {
-    fn from(value: AirParam) -> Self {
-        match value {
-            AirParam::Temperature => {
-                Self::SIUnit("Temperature".into(), SiQuantityKind::Temperature)
+/// Editor for the atmospheric air refractive index model ([`RefrIndexAir`]).
+#[component]
+pub fn AirModelEditor(
+    model: RefrIndexAir,
+    on_change: EventHandler<RefractiveIndexType>,
+    readonly: bool,
+) -> Element {
+    let air_temp = model.clone();
+    let air_press = model.clone();
+    let air_hum = model.clone();
+
+    let elements = vec![
+        rsx! {
+            LabeledQuantityInput::<ThermodynamicTemperature> {
+                id: "refractiveIndexAirTemperature".to_string(),
+                label: "Temperature".to_string(),
+                value: model.temperature(),
+                default_unit: "°C",
+                readonly,
+                onchange: move |val: ThermodynamicTemperature| {
+                    update_air(&air_temp, "`set_temperature` of RefrIndexAir", on_change, |a| a.set_temperature(val));
+                },
             }
-            AirParam::Pressure => Self::SIUnit("Pressure".into(), SiQuantityKind::Pressure),
-            AirParam::Humidity => Self::F64("rel. Humidity in %".into()),
-        }
-    }
-}
+        },
+        rsx! {
+            LabeledQuantityInput::<Pressure> {
+                id: "refractiveIndexAirPressure".to_string(),
+                label: "Pressure".to_string(),
+                value: model.pressure(),
+                default_unit: "bar",
+                readonly,
+                onchange: move |val: Pressure| {
+                    update_air(&air_press, "`set_pressure` of RefrIndexAir", on_change, |a| a.set_pressure(val));
+                },
+            }
+        },
+        rsx! {
+            NodeConfigPlainF64Input {
+                id: "refractiveIndexAirHumidity".to_string(),
+                label: "rel. Humidity in %".to_string(),
+                value: model.humidity(),
+                readonly,
+                onchange: move |val: f64| {
+                    update_air(&air_hum, "`set_humidity` of RefrIndexAir", on_change, |a| a.set_humidity(val));
+                },
+            }
+        },
+    ];
 
-impl IntoInputDataStrings<RefrIndexAir> for AirParam {
-    fn create_id_string(&self) -> String {
-        let id_str = match self {
-            Self::Temperature => "Temperature",
-            Self::Pressure => "Pressure",
-            Self::Humidity => "Humidity",
-        };
-        format!("refractiveIndexAir{id_str}Input")
-    }
-
-    fn create_value_string(&self, obj: &RefrIndexAir) -> String {
-        match self {
-            Self::Temperature => format!("{}", obj.temperature().value),
-            Self::Pressure => format!("{}", obj.pressure().value),
-            Self::Humidity => format!("{}", obj.humidity()),
-        }
-    }
-}
-
-impl IntoInputData<f64, RefrIndexAir, RefractiveIndexType> for AirParam {
-    fn parse_value(&self, e: Event<FormData>) -> Option<f64> {
-        e.value().parse::<f64>().ok()
-    }
-
-    fn setter_from_obj(&self) -> impl FnMut(&mut RefrIndexAir, f64) {
-        match self {
-            Self::Temperature => move |obj: &mut RefrIndexAir, val: f64| {
-                obj.set_temperature(ThermodynamicTemperature::new::<kelvin>(val))
-                    .log_err_with_context("validation failed in `set_temperature` of RefrIndexAir");
-            },
-            Self::Pressure => move |obj: &mut RefrIndexAir, val: f64| {
-                obj.set_pressure(Pressure::new::<pascal>(val))
-                    .log_err_with_context("validation failed in `set_pressure` of RefrIndexAir");
-            },
-            Self::Humidity => move |obj: &mut RefrIndexAir, val: f64| {
-                obj.set_humidity(val)
-                    .log_err_with_context("validation failed in `set_humidity` of RefrIndexAir");
-            },
-        }
+    rsx! {
+        RowedElements { elements, num_per_row: 2, fixed_cols: true }
     }
 }
