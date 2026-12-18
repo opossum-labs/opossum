@@ -711,6 +711,32 @@ pub fn InputParamLabeledInput(input_data: InputData) -> Element {
                 readonly: input_data.readonly,
             }
         }
+    } else if let InputParam::Usize(label) = input_data.input_param {
+        let callback_str = input_data.callback_str;
+        rsx! {
+            NodeConfigUsizeInput {
+                id: input_data.id,
+                label,
+                value: input_data.value.parse::<usize>().unwrap_or_default(),
+                readonly: input_data.readonly,
+                onchange: move |new_value: usize| {
+                    callback_str.call(new_value.to_string());
+                },
+            }
+        }
+    } else if let InputParam::U8(label) = input_data.input_param {
+        let callback_str = input_data.callback_str;
+        rsx! {
+            NodeConfigU8Input {
+                id: input_data.id,
+                label,
+                value: input_data.value.parse::<u8>().unwrap_or_default(),
+                readonly: input_data.readonly,
+                onchange: move |new_value: u8| {
+                    callback_str.call(new_value.to_string());
+                },
+            }
+        }
     } else {
         rsx! {
             FlushableTextInput {
@@ -806,12 +832,16 @@ pub fn LabeledInput(
     }
 }
 
+/// Integer input for `usize` values backed by [`FlushableTextInput`], validating on commit and
+/// reverting invalid entries to the last confirmed prop value.
 #[component]
 pub fn NodeConfigUsizeInput(
     id: String,
     label: String,
     value: usize,
     onchange: EventHandler<usize>,
+    #[props(optional)] min: Option<&'static str>,
+    #[props(default = false)] readonly: bool,
 ) -> Element {
     let mut last_value = use_signal(|| value);
     let mut val_str = use_signal(|| format!("{value}"));
@@ -827,6 +857,8 @@ pub fn NodeConfigUsizeInput(
                 .write()
                 .add_log(&format!("'{val}' is not a valid positive integer"));
         }
+        // Revert displayed text to the last confirmed value; if `onchange` is accepted, the parent
+        // re-renders with the new `value` and resyncs both signals above.
         val_str.set(format!("{}", *last_value.peek()));
     });
     rsx! {
@@ -836,6 +868,51 @@ pub fn NodeConfigUsizeInput(
             value: val_str,
             r#type: "number",
             step: Some("1"),
+            min: min.unwrap_or("0"),
+            readonly,
+            container_class: "form-floating border-start".to_string(),
+            input_class: "form-control bg-dark text-light form-control-sm noselect".to_string(),
+            label_class: "form-label text-secondary".to_string(),
+            on_save: on_input_submission,
+        }
+    }
+}
+/// Integer input for `u8` values (`0..=255`) backed by [`FlushableTextInput`], validating on
+/// commit and reverting invalid entries to the last confirmed prop value.
+#[component]
+pub fn NodeConfigU8Input(
+    id: String,
+    label: String,
+    value: u8,
+    onchange: EventHandler<u8>,
+    #[props(default = false)] readonly: bool,
+) -> Element {
+    let mut last_value = use_signal(|| value);
+    let mut val_str = use_signal(|| format!("{value}"));
+    if *last_value.peek() != value {
+        last_value.set(value);
+        val_str.set(format!("{value}"));
+    }
+    let on_input_submission = EventHandler::new(move |val: String| {
+        if let Ok(parsed) = val.trim().parse::<u8>() {
+            onchange.call(parsed);
+        } else {
+            OPOSSUM_UI_LOGS
+                .write()
+                .add_log(&format!("'{val}' is not a valid integer between 0 and 255"));
+        }
+        val_str.set(format!("{}", *last_value.peek()));
+    });
+    rsx! {
+        FlushableTextInput {
+            id,
+            label,
+            value: val_str,
+            r#type: "number",
+            step: Some("1"),
+            min: Some("0"),
+            max: Some("255"),
+            readonly,
             container_class: "form-floating border-start".to_string(),
             input_class: "form-control bg-dark text-light form-control-sm noselect".to_string(),
             label_class: "form-label text-secondary".to_string(),

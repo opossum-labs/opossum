@@ -6,7 +6,7 @@ use crate::components::{
             light_data_editor::default_ray_data_builder, source_port_card::SourcePortCard,
         },
         inputs::{
-            input_components::{FlushableTextInput, LabeledSelect},
+            input_components::{LabeledSelect, NodeConfigUsizeInput},
             select_options_from_enum_iterator,
         },
         node_config_editor::{NodeChangeAction, NodeChangeEvent},
@@ -30,19 +30,15 @@ pub fn GhostFocusEditor(
     available_sources: Vec<SourcePortDto>,
 ) -> Element {
     debug!("🔄 Render: GhostFocusEditor");
-
     // Stable callback reading directly from the reactive ReadSignal handle
-    let on_save_max_bounces = use_callback(move |val: String| {
-        if let Ok(max_bounces) = val.parse::<usize>() {
-            let mut local_config = ghost_focus_config.peek().clone();
-            local_config.set_max_bounces(max_bounces);
-            on_change.call(NodeChangeEvent {
-                node_id,
-                action: NodeChangeAction::AnalyzerType(AnalyzerType::GhostFocus(local_config)),
-            });
-        }
+    let on_save_max_bounces = use_callback(move |max_bounces: usize| {
+        let mut local_config = ghost_focus_config.peek().clone();
+        local_config.set_max_bounces(max_bounces);
+        on_change.call(NodeChangeEvent {
+            node_id,
+            action: NodeChangeAction::AnalyzerType(AnalyzerType::GhostFocus(local_config)),
+        });
     });
-
     // Stable callback reading directly from the reactive ReadSignal handle
     let on_change_fluence = use_callback(move |e: Event<FormData>| {
         let val = e.value();
@@ -55,7 +51,6 @@ pub fn GhostFocusEditor(
             });
         }
     });
-
     // Callback for updating the ambient medium material
     let on_change_ambient_material = use_callback(move |updated_material: Material| {
         let mut local_config = ghost_focus_config.peek().clone();
@@ -65,22 +60,14 @@ pub fn GhostFocusEditor(
             action: NodeChangeAction::AnalyzerType(AnalyzerType::GhostFocus(local_config)),
         });
     });
-
     let current_config = ghost_focus_config.read();
-
     rsx! {
         StaticSection { header: "Ghost Focus",
-            FlushableTextInput {
+            NodeConfigUsizeInput {
                 id: "ghostFocusMaxBounces".to_string(),
                 label: "Max Bounces".to_string(),
-                value: format!("{}", current_config.max_bounces()),
-                r#type: "number",
-                step: "1",
-                min: "0",
-                container_class: "form-floating border-start".to_string(),
-                input_class: "form-control bg-dark text-light form-control-sm noselect".to_string(),
-                label_class: "form-label text-secondary".to_string(),
-                on_save: on_save_max_bounces,
+                value: current_config.max_bounces(),
+                onchange: on_save_max_bounces,
             }
             LabeledSelect {
                 id: "ghostFocusFluence".to_string(),
@@ -88,7 +75,6 @@ pub fn GhostFocusEditor(
                 options: select_options_from_enum_iterator(current_config.fluence_estimator(), None),
                 onchange: on_change_fluence,
             }
-
             // Material selector for the ambient medium
             MaterialSelector {
                 label: "Ambient Material".to_string(),
@@ -97,7 +83,6 @@ pub fn GhostFocusEditor(
                 on_change: on_change_ambient_material,
             }
         }
-
         StaticSection { header: "Sources Definitions",
             if available_sources.is_empty() {
                 div { class: "text-muted small italic", "No Source Ports found." }
