@@ -13,7 +13,7 @@ fn main() -> OpmResult<()> {
     let i_l2 = scenery.add_node(ParaxialSurface::new("f=200", millimeter!(200.0))?)?;
     let i_bs = scenery.add_node(BeamSplitter::new(
         "1% BS",
-        &SplittingConfigBuilder::FixedRatio(0.99),
+        &SplittingConfigBuilder::FixedRatio(percent!(99.0)),
     )?)?;
     let i_e1 = scenery.add_node(EnergyMeter::new(
         "Energy meter 1",
@@ -39,7 +39,7 @@ fn main() -> OpmResult<()> {
 
     let i_cb_bs = cam_box.add_node(BeamSplitter::new(
         "50/50 BS",
-        &SplittingConfigBuilder::FixedRatio(0.5),
+        &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
     )?)?;
     let i_cb_l = cam_box.add_node(ParaxialSurface::new("FF lens", millimeter!(100.0))?)?;
     let i_cb_sd1 = cam_box.add_node(SpotDiagram::new("Nearfield")?)?;

@@ -75,6 +75,7 @@ mod test {
             BeamSplitter, Dummy, NodeGroup, NodeReference, SourcePort, ThinMirror,
             round_collimated_ray_builder,
         },
+        percent,
         prelude::{AnalyzerType, OpmDocument},
         utils::geom_transformation::Isometry,
     };
@@ -89,7 +90,8 @@ mod test {
     }
     #[test]
     fn analyze_one_input() -> OpmResult<()> {
-        let mut node = BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(0.6))?;
+        let mut node =
+            BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         let mut input = LightResult::default();
         let rays = Rays::from(Ray::new_collimated(
@@ -117,7 +119,8 @@ mod test {
     }
     #[test]
     fn analyze_two_input() -> OpmResult<()> {
-        let mut node = BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(0.6))?;
+        let mut node =
+            BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         let mut input = LightResult::default();
         let rays = Rays::from(Ray::new_collimated(
@@ -153,7 +156,8 @@ mod test {
     }
     #[test]
     fn analyze_inverse() -> OpmResult<()> {
-        let mut node = BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(0.6))?;
+        let mut node =
+            BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         node.set_inverted(true)?;
         let mut input = LightResult::default();
@@ -188,7 +192,8 @@ mod test {
     }
     /// A 60:40 beam splitter at the origin, tilted by 45° about the y axis.
     fn tilted_beam_splitter() -> OpmResult<BeamSplitter> {
-        let mut node = BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(0.6))?;
+        let mut node =
+            BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         node.set_alignment(millimeter!(0., 0., 0.), degree!(0., 45., 0.))?;
         Ok(node)
@@ -309,7 +314,7 @@ mod test {
     fn pin_group_positioning_via_input_1() -> OpmResult<()> {
         let mut scenery = NodeGroup::default();
         let src = scenery.add_node(SourcePort::default())?;
-        let mut bs = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(0.5))?;
+        let mut bs = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(percent!(50.0)))?;
         bs.set_alignment(millimeter!(0., 0., 0.), degree!(0., 45., 0.))?;
         let bs = scenery.add_node(bs)?;
         let transmitted = scenery.add_node(Dummy::new("transmitted"))?;
@@ -364,7 +369,7 @@ mod test {
     fn group_positioning_via_input_2_tilted() -> OpmResult<()> {
         let mut scenery = NodeGroup::default();
         let src = scenery.add_node(SourcePort::default())?;
-        let mut bs = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(0.5))?;
+        let mut bs = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(percent!(50.0)))?;
         bs.set_alignment(millimeter!(0., 0., 0.), degree!(0., 45., 0.))?;
         let bs = scenery.add_node(bs)?;
         let out1 = scenery.add_node(Dummy::new("out1"))?;
@@ -408,7 +413,7 @@ mod test {
         let src = scenery.add_node(SourcePort::default())?;
         let bs = scenery.add_node(BeamSplitter::new(
             "bs",
-            &SplittingConfigBuilder::FixedRatio(0.5),
+            &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
         )?)?;
         let out1 = scenery.add_node(Dummy::new("out1"))?;
         let out2 = scenery.add_node(Dummy::new("out2"))?;
@@ -468,7 +473,7 @@ mod test {
     }
     #[test]
     fn axis_entrance_frame_second_input_untilted() -> OpmResult<()> {
-        let node = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(0.5))?;
+        let node = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(percent!(50.0)))?;
         // No tilt mirrors +z straight back onto −z.
         assert_abs_diff_eq!(
             entrance_dir(&node, "input_2")?,
@@ -479,7 +484,8 @@ mod test {
     }
     #[test]
     fn axis_entrance_frame_second_input_decentered() -> OpmResult<()> {
-        let mut node = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(0.5))?;
+        let mut node =
+            BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(percent!(50.0)))?;
         node.set_alignment(millimeter!(0., 0., 10.), degree!(0., 0., 0.))?;
         let frame = node.axis_entrance_frame("input_2")?;
         // The plane sits 10 mm along +z; the origin mirrored on it lands at 20 mm, direction −z.
@@ -528,7 +534,7 @@ mod test {
         let src2 = scenery.add_node(s2)?;
         let bs = scenery.add_node(BeamSplitter::new(
             "bs",
-            &SplittingConfigBuilder::FixedRatio(0.5),
+            &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
         )?)?;
         scenery.connect_nodes(src1, "output_1", bs, "input_1", millimeter!(100.0))?;
         scenery.connect_nodes(src2, "output_1", bs, "input_2", millimeter!(100.0))?;
@@ -570,7 +576,7 @@ mod test {
         let src2 = scenery.add_node(SourcePort::new("s2"))?;
         let bs = scenery.add_node(BeamSplitter::new(
             "bs",
-            &SplittingConfigBuilder::FixedRatio(0.5),
+            &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
         )?)?;
         scenery.connect_nodes(src1, "output_1", bs, "input_1", millimeter!(100.0))?;
         scenery.connect_nodes(src2, "output_1", bs, "input_2", millimeter!(100.0))?;
@@ -619,7 +625,7 @@ mod test {
     fn forward_reference_to_beam_splitter_via_input_2_uses_mirrored_frame() -> OpmResult<()> {
         let mut scenery = NodeGroup::default();
         let src = scenery.add_node(SourcePort::default())?;
-        let mut bs = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(0.5))?;
+        let mut bs = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(percent!(50.0)))?;
         bs.set_alignment(millimeter!(0., 0., 0.), degree!(0., 45., 0.))?;
         let bs = scenery.add_node(bs)?;
         // The reference is reached while the beam splitter it refers to is still unplaced, so it is
@@ -717,7 +723,7 @@ mod test {
     /// light: the axis also reaches the output a fully transmitting splitter sends no light to.
     #[test]
     fn a_referenced_splitter_places_the_branch_it_sends_no_light_to() -> OpmResult<()> {
-        let bs = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(1.0))?;
+        let bs = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(percent!(100.0)))?;
         let (mut scenery, src, _, reflected) = behind_a_referenced_splitter(bs)?;
         position(&mut scenery, src)?;
         let (refl_pos, refl_dir) = placed(&scenery, reflected);
@@ -731,7 +737,7 @@ mod test {
     #[test]
     fn a_referenced_group_passes_the_axis_through_its_splitter() -> OpmResult<()> {
         let mut group = NodeGroup::new("splitter group");
-        let mut bs = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(0.0))?;
+        let mut bs = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(percent!(0.0)))?;
         bs.set_alignment(millimeter!(0., 0., 0.), degree!(0., 45., 0.))?;
         let bs = group.add_node(bs)?;
         group.map_input_port(bs, "input_1", "input_1")?;
@@ -766,12 +772,16 @@ mod test {
     fn mach_zehnder() -> OpmResult<(NodeGroup, [uuid::Uuid; 7])> {
         let mut scenery = NodeGroup::default();
         let src = scenery.add_node(SourcePort::default())?;
-        let mut first = BeamSplitter::new("first", &SplittingConfigBuilder::FixedRatio(0.5))?;
+        let mut first =
+            BeamSplitter::new("first", &SplittingConfigBuilder::FixedRatio(percent!(50.0)))?;
         first.set_alignment(millimeter!(0., 0., 0.), degree!(0., 45., 0.))?;
         let first = scenery.add_node(first)?;
         let along = scenery.add_node(ThinMirror::new("along").with_tilt(degree!(0., 45., 0.))?)?;
         let aside = scenery.add_node(ThinMirror::new("aside").with_tilt(degree!(0., -45., 0.))?)?;
-        let mut second = BeamSplitter::new("second", &SplittingConfigBuilder::FixedRatio(0.5))?;
+        let mut second = BeamSplitter::new(
+            "second",
+            &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
+        )?;
         second.set_alignment(millimeter!(0., 0., 0.), degree!(0., -45., 0.))?;
         let second = scenery.add_node(second)?;
         let out_1 = scenery.add_node(Dummy::new("out 1"))?;

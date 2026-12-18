@@ -673,8 +673,8 @@ impl Ray {
     pub fn split(&mut self, config: &SplittingConfig) -> OpmResult<Self> {
         let splitting_ratio = config.transmission(self.wvl)?;
         let mut split_ray = self.clone();
-        self.e *= splitting_ratio;
-        split_ray.e *= 1.0 - splitting_ratio;
+        self.e *= splitting_ratio.value;
+        split_ray.e *= 1.0 - splitting_ratio.value;
         Ok(split_ray)
     }
     /// Returns the validity of this [`Ray`].
@@ -1366,9 +1366,9 @@ mod test {
     fn split_by_ratio() -> OpmResult<()> {
         let mut ray =
             Ray::new_collimated(millimeter!(0., 0., 0.), nanometer!(1054.0), joule!(1.0))?;
-        assert!(ray.split(&SplittingConfig::Ratio(1.1)).is_err());
-        assert!(ray.split(&SplittingConfig::Ratio(-0.1)).is_err());
-        let split_ray = ray.split(&SplittingConfig::Ratio(0.1))?;
+        assert!(ray.split(&SplittingConfig::Ratio(percent!(100.1))).is_err());
+        assert!(ray.split(&SplittingConfig::Ratio(percent!(-0.1))).is_err());
+        let split_ray = ray.split(&SplittingConfig::Ratio(percent!(10.0)))?;
         assert_eq!(ray.energy(), joule!(0.1));
         assert_eq!(split_ray.energy(), joule!(0.9));
         assert_eq!(ray.position(), split_ray.position());
@@ -1383,7 +1383,7 @@ mod test {
         let spectrum: Spectrum = EdgeFilter::new(
             EdgeFilterType::ShortPass,
             nanometer!(1000.0),
-            (0.)..1.,
+            percent!(0.0)..percent!(100.0),
             None,
             nanometer!(500.0)..nanometer!(1500.0),
             nanometer!(1.0),
@@ -1412,7 +1412,7 @@ mod test {
         let spectrum: Spectrum = EdgeFilter::new(
             EdgeFilterType::ShortPass,
             nanometer!(1000.0),
-            (0.)..1.,
+            percent!(0.0)..percent!(100.0),
             None,
             nanometer!(500.0)..nanometer!(1500.0),
             nanometer!(1.0),

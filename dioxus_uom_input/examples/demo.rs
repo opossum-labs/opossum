@@ -299,7 +299,7 @@ fn DemoApp() -> Element {
                 value: transmission,
                 onchange: move |v| transmission.set(v),
                 default_unit: "%",
-                display_mode: UnitDisplayMode::KeepUnit,
+                display_mode: UnitDisplayMode::DefaultUnit,
                 decimals: Some(3),
                 readonly: *readonly.read(),
             }

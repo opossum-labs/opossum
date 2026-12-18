@@ -683,6 +683,21 @@ pub fn InputParamLabeledInput(input_data: InputData) -> Element {
                     },
                 }
             },
+            SiQuantityKind::Ratio {
+                default_unit,
+                display_mode,
+            } => rsx! {
+                LabeledQuantityInput::<Ratio> {
+                    id,
+                    label,
+                    value: Ratio::from_si_value(si_val),
+                    default_unit,
+                    display_mode,
+                    decimals: Some(3),
+                    readonly,
+                    onchange: move |q: Ratio| callback_str.call(q.to_si_value().to_string()),
+                }
+            },
         }
     } else if let InputParam::F64(label) = input_data.input_param {
         rsx! {

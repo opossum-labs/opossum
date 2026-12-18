@@ -102,6 +102,7 @@ mod test {
         coatings::SplittingConfigBuilder,
         nanometer,
         nodes::ideal_filter::{EdgeFilter, EdgeFilterType, SpectralFilterBuilder},
+        percent,
         properties::{Properties, Proptype},
         utils::test_helper::helper::check_logs,
     };
@@ -116,11 +117,11 @@ mod test {
     #[test]
     fn an_invalid_coating_is_rejected() {
         let lidt = J_per_cm2!(f64::INFINITY);
-        for transmission in [-0.01, 1.01] {
+        for transmission in [percent!(-0.01), percent!(100.1)] {
             let coating = CoatingType::Separator(transmission.into());
             assert!(SurfaceConfig::new(coating, lidt).is_err());
         }
-        assert!(SurfaceConfig::new(CoatingType::Separator(1.0.into()), lidt).is_ok());
+        assert!(SurfaceConfig::new(CoatingType::Separator(percent!(100.0).into()), lidt).is_ok());
     }
     /// A default surface, which leaves out its infinite LIDT, reads back as a property of a node
     /// file, and so does one with both fields set, and one with a separator whose spectrum is
@@ -132,7 +133,7 @@ mod test {
             SplittingConfigBuilder::Spectrum(SpectralFilterBuilder::EdgeFilter(EdgeFilter::new(
                 EdgeFilterType::ShortPass,
                 nanometer!(1000.0),
-                0.0..1.0,
+                percent!(0.0)..percent!(100.0),
                 None,
                 nanometer!(500.0)..nanometer!(1500.0),
                 nanometer!(1.0),

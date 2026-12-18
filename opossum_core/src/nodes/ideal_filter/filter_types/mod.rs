@@ -71,7 +71,7 @@ impl FilterConst {
     ///
     /// # Errors
     ///
-    /// Returns an error if the transmission value is not between 0.0 and 1.0 or if it is not a finite number.
+    /// Returns an error if the transmission value is not between 0.0 % and 100.0 % or if it is not a finite number.
     pub fn new(transmission: Ratio) -> OpmResult<Self> {
         let mut new_transmission = ValidatedTransmission::default();
         new_transmission.set(transmission)?;
@@ -165,11 +165,16 @@ impl SurfaceEffect for FilterType {
         false
     }
 }
-impl TryFrom<f64> for FilterTypeBuilder {
+impl TryFrom<Ratio> for FilterTypeBuilder {
     type Error = OpossumError;
 
-    fn try_from(value: f64) -> Result<Self, Self::Error> {
-        Ok(Self::Constant(FilterConst::new(value.into())?))
+    /// Converts a transmission `Ratio` into a constant [`FilterTypeBuilder`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `value` is not finite or outside `[0.0 %, 100.0 %]`.
+    fn try_from(value: Ratio) -> Result<Self, Self::Error> {
+        Ok(Self::Constant(FilterConst::new(value)?))
     }
 }
 #[cfg(test)]

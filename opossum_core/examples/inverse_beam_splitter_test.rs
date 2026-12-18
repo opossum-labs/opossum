@@ -1,12 +1,12 @@
 use num_traits::Zero;
-use opossum_core::{analyzers::energy::EnergyConfig, prelude::*};
+use opossum_core::{analyzers::energy::EnergyConfig, percent, prelude::*};
 use std::path::Path;
 use uom::si::f64::Length;
 fn main() -> OpmResult<()> {
     let mut scenery = NodeGroup::new("inverse beam splitter test");
     let i_src = scenery.add_node(SourcePort::new("Source"))?;
 
-    let mut bs = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(0.6))?;
+    let mut bs = BeamSplitter::new("bs", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
     bs.set_inverted(true)?;
     let i_bs = scenery.add_node(bs)?;
     let i_d1 = scenery.add_node(EnergyMeter::new(

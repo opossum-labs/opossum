@@ -1,7 +1,3 @@
-use dioxus::prelude::*;
-use opossum_core::prelude::{EdgeFilter, EdgeFilterType, SpectralFilterBuilder, meter};
-use strum::{EnumIter, IntoEnumIterator};
-
 use crate::{
     OPOSSUM_UI_LOGS,
     components::node_editor::{
@@ -12,6 +8,9 @@ use crate::{
         },
     },
 };
+use dioxus::prelude::*;
+use opossum_core::prelude::{EdgeFilter, EdgeFilterType, SpectralFilterBuilder, meter};
+use strum::{EnumIter, IntoEnumIterator};
 
 #[component]
 pub fn EdgeFilterEditor(
@@ -20,7 +19,6 @@ pub fn EdgeFilterEditor(
     readonly: bool,
 ) -> Element {
     let mut edge_filter_sig = use_synced_signal(edge_filter);
-
     let on_edge_filter_change = EventHandler::new(move |new_edge_filter: EdgeFilter| {
         if new_edge_filter != *edge_filter_sig.read() {
             on_spectral_filter_change
@@ -28,7 +26,6 @@ pub fn EdgeFilterEditor(
             edge_filter_sig.set(new_edge_filter);
         }
     });
-
     let mut inputs = Vec::<InputData>::new();
     for param in EdgeFilterParam::iter() {
         if let EdgeFilterParam::FilterType(_) = param {
@@ -49,7 +46,6 @@ pub fn EdgeFilterEditor(
             ));
         }
     }
-
     rsx! {
         RowedInputs { inputs }
     }
@@ -74,8 +70,12 @@ impl From<EdgeFilterParam> for InputParam {
                 "Edge filter type".to_string(),
                 select_options_from_enum_iterator(&bft, None),
             ),
-            EdgeFilterParam::TransmissionStart => Self::F64("Min. transmission".to_string()),
-            EdgeFilterParam::TransmissionEnd => Self::F64("Max. transmission".to_string()),
+            EdgeFilterParam::TransmissionStart => {
+                Self::SIUnit("Min. transmission".to_string(), SiQuantityKind::ratio())
+            }
+            EdgeFilterParam::TransmissionEnd => {
+                Self::SIUnit("Max. transmission".to_string(), SiQuantityKind::ratio())
+            }
             EdgeFilterParam::EdgeWavelength => {
                 Self::SIUnit("Edge λ".to_string(), SiQuantityKind::wavelength())
             }
@@ -107,16 +107,17 @@ impl IntoInputDataStrings<EdgeFilter> for EdgeFilterParam {
             Self::RangeEnd => "EndWvl",
             Self::Resolution => "Resolution",
         };
-
         format!("edgeFilterParam{id_str}Input")
     }
+
     fn create_value_string(&self, obj: &EdgeFilter) -> String {
         match self {
             Self::FilterType(bft) => bft.to_string(),
             Self::EdgeWavelength => format!("{}", obj.edge_wavelength().value),
             Self::SmoothStepWidth => format!("{}", obj.smooth_step_width().map_or(0., |s| s.value)),
-            Self::TransmissionStart => format!("{:.3}", obj.transmission_range().start),
-            Self::TransmissionEnd => format!("{:.3}", obj.transmission_range().end),
+            // Pass full-precision SI value; `LabeledQuantityInput<Ratio>` formats display as `%`.
+            Self::TransmissionStart => format!("{}", obj.transmission_range().start.value),
+            Self::TransmissionEnd => format!("{}", obj.transmission_range().end.value),
             Self::RangeStart => format!("{}", obj.range().start.value),
             Self::RangeEnd => format!("{}", obj.range().end.value),
             Self::Resolution => format!("{}", obj.resolution().value),
@@ -156,20 +157,23 @@ impl IntoInputData<f64, EdgeFilter, EdgeFilter> for EdgeFilterParam {
                         });
                 }
             },
-
             Self::TransmissionStart => move |obj: &mut EdgeFilter, val: f64| {
-                obj.set_transmission_range_start(val).unwrap_or_else(|_| {
-                    OPOSSUM_UI_LOGS
-                        .write()
-                        .add_log(&format!("Invalid minimum transmission value: {val}"));
-                });
+                obj.set_transmission_range_start(val.into())
+                    .unwrap_or_else(|err| {
+                        OPOSSUM_UI_LOGS.write().add_log(&format!(
+                            "Invalid minimum transmission value ({:.3} %): {err}",
+                            val * 100.0
+                        ));
+                    });
             },
             Self::TransmissionEnd => move |obj: &mut EdgeFilter, val: f64| {
-                obj.set_transmission_range_end(val).unwrap_or_else(|_| {
-                    OPOSSUM_UI_LOGS
-                        .write()
-                        .add_log(&format!("Invalid maximum transmission value: {val}"));
-                });
+                obj.set_transmission_range_end(val.into())
+                    .unwrap_or_else(|err| {
+                        OPOSSUM_UI_LOGS.write().add_log(&format!(
+                            "Invalid maximum transmission value ({:.3} %): {err}",
+                            val * 100.0
+                        ));
+                    });
             },
             Self::RangeStart => move |obj: &mut EdgeFilter, val: f64| {
                 obj.set_range_start(meter!(val)).unwrap_or_else(|_| {

@@ -1,17 +1,17 @@
 use std::{fmt::Display, ops::Range, str::FromStr};
 
 use log::warn;
-use num_traits::Zero;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
-use uom::si::f64::Length;
+use uom::si::f64::{Length, Ratio};
 
 use crate::{
     error::{OpmResult, OpossumError},
     light::Spectrum,
     micrometer, nanometer,
     nodes::ideal_filter::filter_types::math::interpolate_transition,
+    percent,
     prelude::SpectralFilterBuilder,
     types::SiScalarSchema,
     utils::default_from_name::DefaultFromName,
@@ -35,7 +35,8 @@ pub struct EdgeFilter {
     edge_wavelength: Length,
 
     /// Minimum and maximum values of this filters' transmission
-    transmission_range: Range<f64>,
+    #[schemars(with = "Range<f64>")]
+    transmission_range: Range<Ratio>,
     /// The optional smooth transition width at the edge wavelength.
     ///
     /// If `Some`, this specifies the width of a gradual transition;
@@ -56,7 +57,7 @@ impl Default for EdgeFilter {
         Self {
             filter_type: EdgeFilterType::ShortPass,
             edge_wavelength: nanometer!(1000.),
-            transmission_range: (0.)..1.,
+            transmission_range: percent!(0.0)..percent!(100.0),
             smooth_step_width: Some(nanometer!(2.)),
             range: nanometer!(900.)..nanometer!(1100.),
             resolution: nanometer!(0.2),
@@ -81,7 +82,7 @@ impl EdgeFilter {
     pub fn new(
         edge_filter_type: EdgeFilterType,
         edge_wavelength: Length,
-        transmission_range: Range<f64>,
+        transmission_range: Range<Ratio>,
         smooth_step_width: Option<Length>,
         range: Range<Length>,
         resolution: Length,
@@ -116,10 +117,10 @@ impl EdgeFilter {
         if !range.contains(&edge_wavelength) {
             warn!("cut-off / cut-on wavelength must be inside the spectrum range");
         }
-        if transmission_range.start > 1. || transmission_range.end.is_sign_negative() {
+        if transmission_range.start > percent!(100.0) || transmission_range.end.is_sign_negative() {
             return Err(OpossumError::Other("Transmission minimum of Band-Filter must be positive, smaller than 1. and greater than 0!".into()));
         }
-        if transmission_range.end > 1.
+        if transmission_range.end > percent!(100.0)
             || transmission_range.end.is_sign_negative()
             || transmission_range.end <= transmission_range.start
         {
@@ -300,7 +301,7 @@ impl EdgeFilter {
     /// # Returns
     /// The transmission range as `Range<f64>`.
     #[must_use]
-    pub fn transmission_range(&self) -> Range<f64> {
+    pub fn transmission_range(&self) -> Range<Ratio> {
         self.transmission_range.clone()
     }
 
@@ -311,11 +312,11 @@ impl EdgeFilter {
     ///
     /// # Errors
     /// Returns an error if the range start or end is invalid.
-    pub fn set_transmission_range(&mut self, transmission: Range<f64>) -> OpmResult<()> {
-        if transmission.start > 1. || transmission.end.is_sign_negative() {
+    pub fn set_transmission_range(&mut self, transmission: Range<Ratio>) -> OpmResult<()> {
+        if transmission.start > percent!(100.0) || transmission.end.is_sign_negative() {
             return Err(OpossumError::Other("Transmission minimum of Band-Filter must be positive, smaller than 1. and greater than 0!".into()));
         }
-        if transmission.end > 1.
+        if transmission.end > percent!(100.0)
             || transmission.end.is_sign_negative()
             || transmission.end <= transmission.start
         {
@@ -331,8 +332,8 @@ impl EdgeFilter {
     ///
     /// # Errors
     /// Returns an error if the start is invalid.
-    pub fn set_transmission_range_start(&mut self, start: f64) -> OpmResult<()> {
-        if start > 1. || start.is_sign_negative() {
+    pub fn set_transmission_range_start(&mut self, start: Ratio) -> OpmResult<()> {
+        if start > percent!(100.0) || start.is_sign_negative() {
             return Err(OpossumError::Other(
                 "transmission-range start must be positive and finite!".into(),
             ));
@@ -354,8 +355,8 @@ impl EdgeFilter {
     ///
     /// # Errors
     /// Returns an error if the end is invalid.
-    pub fn set_transmission_range_end(&mut self, end: f64) -> OpmResult<()> {
-        if end > 1. || end.is_sign_negative() {
+    pub fn set_transmission_range_end(&mut self, end: Ratio) -> OpmResult<()> {
+        if end > percent!(100.0) || end.is_sign_negative() {
             return Err(OpossumError::Other(
                 "transmission-range end must be positive and finite!".into(),
             ));
@@ -383,7 +384,7 @@ impl EdgeFilter {
     ///   function (`smooth_step_transmission`).
     /// - Otherwise, it uses a sharp step function (`step_transmission`).
     #[must_use]
-    pub fn transmission(&self, wavelength: Length) -> f64 {
+    pub fn transmission(&self, wavelength: Length) -> Ratio {
         let (before_edge_wvl, after_edge_wvl) = match self.edge_filter_type() {
             EdgeFilterType::LongPass => {
                 (self.transmission_range.start, self.transmission_range.end)
@@ -405,29 +406,29 @@ impl EdgeFilter {
         &self,
         wavelength: Length,
         width: Length,
-        before_edge_wvl: f64,
-        after_edge_wvl: f64,
-    ) -> f64 {
+        before_edge_transmission: Ratio,
+        after_edge_transmission: Ratio,
+    ) -> Ratio {
         let wvl_diff = wavelength - self.edge_wavelength();
         let half_width = width / 2.0;
 
         if wvl_diff <= -half_width {
-            before_edge_wvl
+            before_edge_transmission
         } else if wvl_diff >= half_width {
-            after_edge_wvl
+            after_edge_transmission
         } else {
-            let x = (wvl_diff + half_width).value / width.value;
-            interpolate_transition(x, before_edge_wvl, after_edge_wvl)
+            let x = (wvl_diff + half_width) / width;
+            interpolate_transition(x.value, before_edge_transmission, after_edge_transmission)
         }
     }
 
     fn step_transmission(
         &self,
         wavelength: Length,
-        before_edge_wvl: f64,
-        after_edge_wvl: f64,
-    ) -> f64 {
-        if wavelength - self.edge_wavelength() > Length::zero() {
+        before_edge_wvl: Ratio,
+        after_edge_wvl: Ratio,
+    ) -> Ratio {
+        if wavelength > self.edge_wavelength() {
             after_edge_wvl
         } else {
             before_edge_wvl
@@ -440,16 +441,17 @@ impl From<EdgeFilter> for Spectrum {
         let mut spectrum =
             Self::new(edge_filter.range().clone(), edge_filter.resolution()).unwrap();
         let mut spectrum_data = spectrum.data().clone();
-        let (before_edge_wvl, after_edge_wvl) = match edge_filter.edge_filter_type() {
-            EdgeFilterType::LongPass => (
-                edge_filter.transmission_range().start,
-                edge_filter.transmission_range().end,
-            ),
-            EdgeFilterType::ShortPass => (
-                edge_filter.transmission_range().end,
-                edge_filter.transmission_range().start,
-            ),
-        };
+        let (before_edge_transmission, after_edge_transmission) =
+            match edge_filter.edge_filter_type() {
+                EdgeFilterType::LongPass => (
+                    edge_filter.transmission_range().start,
+                    edge_filter.transmission_range().end,
+                ),
+                EdgeFilterType::ShortPass => (
+                    edge_filter.transmission_range().end,
+                    edge_filter.transmission_range().start,
+                ),
+            };
         if let Some(width) = edge_filter.smooth_step_width() {
             spectrum
                 .set_data(
@@ -458,12 +460,14 @@ impl From<EdgeFilter> for Spectrum {
                         .map(|(lambda, _)| {
                             (
                                 *lambda,
-                                edge_filter.smooth_step_transmission(
-                                    micrometer!(*lambda),
-                                    width,
-                                    before_edge_wvl,
-                                    after_edge_wvl,
-                                ),
+                                edge_filter
+                                    .smooth_step_transmission(
+                                        micrometer!(*lambda),
+                                        width,
+                                        before_edge_transmission,
+                                        after_edge_transmission,
+                                    )
+                                    .value,
                             )
                         })
                         .collect::<Vec<(f64, f64)>>(),
@@ -477,11 +481,13 @@ impl From<EdgeFilter> for Spectrum {
                         .map(|(lambda, _)| {
                             (
                                 *lambda,
-                                edge_filter.step_transmission(
-                                    micrometer!(*lambda),
-                                    before_edge_wvl,
-                                    after_edge_wvl,
-                                ),
+                                edge_filter
+                                    .step_transmission(
+                                        micrometer!(*lambda),
+                                        before_edge_transmission,
+                                        after_edge_transmission,
+                                    )
+                                    .value,
                             )
                         })
                         .collect::<Vec<(f64, f64)>>(),
@@ -540,6 +546,8 @@ impl From<EdgeFilter> for SpectralFilterBuilder {
 }
 #[cfg(test)]
 mod test {
+    use num_traits::Zero;
+
     use crate::utils::test_helper::helper::check_logs;
 
     use super::*;
@@ -550,7 +558,7 @@ mod test {
             EdgeFilter::new(
                 EdgeFilterType::ShortPass,
                 micrometer!(7.0),
-                (0.)..1.,
+                percent!(0.0)..percent!(100.0),
                 None,
                 micrometer!(1.0)..micrometer!(5.0),
                 micrometer!(1.0)
@@ -564,7 +572,7 @@ mod test {
         let s: Spectrum = EdgeFilter::new(
             EdgeFilterType::ShortPass,
             micrometer!(3.0),
-            (0.)..1.,
+            percent!(0.0)..percent!(100.0),
             None,
             micrometer!(1.0)..micrometer!(5.0),
             micrometer!(1.0),
@@ -585,7 +593,7 @@ mod test {
             EdgeFilter::new(
                 EdgeFilterType::LongPass,
                 micrometer!(7.0),
-                (0.)..1.,
+                percent!(0.0)..percent!(100.0),
                 None,
                 micrometer!(1.0)..micrometer!(5.0),
                 micrometer!(1.0)
@@ -599,7 +607,7 @@ mod test {
         let s: Spectrum = EdgeFilter::new(
             EdgeFilterType::LongPass,
             micrometer!(3.0),
-            (0.)..1.,
+            percent!(0.0)..percent!(100.0),
             None,
             micrometer!(1.0)..micrometer!(5.0),
             micrometer!(1.0),
@@ -620,7 +628,7 @@ mod test {
             EdgeFilter::new(
                 EdgeFilterType::ShortPass,
                 micrometer!(3.0),
-                (0.)..1.,
+                percent!(0.0)..percent!(100.0),
                 Some(Length::zero()),
                 range.clone(),
                 resolution
@@ -631,7 +639,7 @@ mod test {
             EdgeFilter::new(
                 EdgeFilterType::ShortPass,
                 micrometer!(3.0),
-                (0.)..1.,
+                percent!(0.0)..percent!(100.0),
                 Some(micrometer!(-1.0)),
                 range.clone(),
                 resolution
@@ -641,7 +649,7 @@ mod test {
         let s: Spectrum = EdgeFilter::new(
             EdgeFilterType::ShortPass,
             micrometer!(3.0),
-            (0.)..1.,
+            percent!(0.0)..percent!(100.0),
             Some(micrometer!(1.0)),
             range,
             resolution,

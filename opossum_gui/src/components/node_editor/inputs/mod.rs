@@ -18,6 +18,11 @@ pub enum SiQuantityKind {
     Pressure,
     Temperature,
     LinearDensity,
+    /// Dimensionless ratio (e.g. transmission or reflectivity), stored in `[0.0, 1.0]`.
+    Ratio {
+        default_unit: &'static str,
+        display_mode: UnitDisplayMode,
+    },
 }
 
 impl SiQuantityKind {
@@ -36,6 +41,15 @@ impl SiQuantityKind {
         Self::Length {
             default_unit: "nm",
             display_mode: UnitDisplayMode::KeepUnit,
+        }
+    }
+
+    /// Dimensionless ratio defaulting to `"%"` (consistent with `CoatingEditor`).
+    #[must_use]
+    pub const fn ratio() -> Self {
+        Self::Ratio {
+            default_unit: "%",
+            display_mode: UnitDisplayMode::DefaultUnit,
         }
     }
 }
