@@ -60,7 +60,11 @@ impl From<Fresnel> for CoatingType {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{error::OpmResult, joule, nanometer, percent};
+    use crate::{
+        error::OpmResult,
+        joule, nanometer, percent,
+        refractive_index::{RefrIndexConst, refr_index_vaccuum},
+    };
     use approx::assert_abs_diff_eq;
     use nalgebra::vector;
 
@@ -72,7 +76,7 @@ mod test {
     #[test]
     fn calc_refl_same_index() -> OpmResult<()> {
         let mut ray = Ray::origin_along_z(nanometer!(1000.0), joule!(1.0))?;
-        ray.set_refractive_index(1.0)?;
+        ray.set_refractive_index(&refr_index_vaccuum())?;
         let surface_normal = vector![0.0, 0.0, -1.0];
         let coating = Fresnel;
         assert_eq!(
@@ -80,7 +84,7 @@ mod test {
             percent!(0.0)
         );
 
-        ray.set_refractive_index(2.0)?;
+        ray.set_refractive_index(&RefrIndexConst::new(2.0)?.into())?;
         assert_eq!(
             coating.calc_reflectivity(&ray, surface_normal, 2.0)?,
             percent!(0.0)
@@ -90,7 +94,7 @@ mod test {
     #[test]
     fn calc_refl_glass_perpendicular() -> OpmResult<()> {
         let mut ray = Ray::origin_along_z(nanometer!(1000.0), joule!(1.0))?;
-        ray.set_refractive_index(1.0)?;
+        ray.set_refractive_index(&refr_index_vaccuum())?;
         let surface_normal = vector![0.0, 0.0, -1.0];
         let coating = Fresnel;
         assert_abs_diff_eq!(
@@ -102,7 +106,7 @@ mod test {
     #[test]
     fn calc_refl_glass_45_deg() -> OpmResult<()> {
         let mut ray = Ray::origin_along_z(nanometer!(1000.0), joule!(1.0))?;
-        ray.set_refractive_index(1.0)?;
+        ray.set_refractive_index(&refr_index_vaccuum())?;
         ray.set_direction(vector![0.0, 1.0, 1.0])?;
         let surface_normal = vector![0.0, 0.0, -1.0];
         let coating = Fresnel;

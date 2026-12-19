@@ -60,11 +60,7 @@ impl AnalysisRayTrace for SourcePort {
             joule!(1.0),
         )?;
 
-        // Explicitly assign the ambient refractive index for the axis ray at its specific wavelength
-        let ambient_n = config
-            .ambient_refractive_index()
-            .get_refractive_index(axis_ray.wavelength())?;
-        axis_ray.set_refractive_index(ambient_n)?;
+        axis_ray.set_refractive_index(&config.ambient_refractive_index())?;
 
         let iso = self.effective_surface_iso("output_1")?;
         axis_ray = axis_ray.transformed_ray(&iso);

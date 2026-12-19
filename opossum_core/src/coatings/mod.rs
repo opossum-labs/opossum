@@ -119,13 +119,13 @@ pub trait Coating {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{joule, nanometer, percent};
+    use crate::{joule, nanometer, percent, refractive_index::refr_index_vaccuum};
     use approx::assert_abs_diff_eq;
 
     #[test]
     fn built_model_reflects_like_its_coating_type() -> OpmResult<()> {
         let mut ray = Ray::origin_along_z(nanometer!(1000.0), joule!(1.0))?;
-        ray.set_refractive_index(1.0)?;
+        ray.set_refractive_index(&refr_index_vaccuum())?;
         let reflectivity = |coating: CoatingType| -> OpmResult<f64> {
             Ok(Box::<dyn Coating>::try_from(&coating)?
                 .calc_reflectivity(&ray, -Vector3::z(), 1.5)?

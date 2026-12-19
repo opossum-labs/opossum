@@ -11,6 +11,7 @@ use opossum_core::{
     joule,
     light::Ray,
     millimeter, nanometer, percent,
+    refractive_index::{RefrIndexConst, RefractiveIndexType},
     utils::geom_transformation::Isometry,
 };
 use uom::si::f64::Length;
@@ -86,13 +87,14 @@ fn bench_refract_on_surface(c: &mut Criterion) {
             )
             .expect("Setup of ray failed");
             let plane = Geometry::from(Face::new(SurfaceShape::Plane, isometry));
-            (ray, plane, Some(1.5))
+            let glass = RefractiveIndexType::from(RefrIndexConst::default());
+            (ray, plane, glass)
         };
 
         // iter_with_setup is used because the function requires mutable access to the ray.
-        b.iter_with_setup(setup, |(mut ray, plane, n2)| {
+        b.iter_with_setup(setup, |(mut ray, plane, glass)| {
             if let Some(hit) = plane.intersect(SurfaceGeometry::FACE, &ray) {
-                std::hint::black_box(ray.refract_at(&hit, &IdealAR, n2))?;
+                std::hint::black_box(ray.refract_at(&hit, &IdealAR, Some(&glass)))?;
             }
             Ok::<(), OpossumError>(())
         });

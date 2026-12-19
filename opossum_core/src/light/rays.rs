@@ -1098,7 +1098,8 @@ impl Rays {
     ///
     /// # Errors
     ///
-    /// This function will return an error if the given refractive index is < 1.0 or not finite.
+    /// This function returns an error if the model gives no valid refractive index at the wavelength
+    /// of a ray (see [`Ray::set_refractive_index`]).
     pub fn set_refractive_index(
         &mut self,
         refractive_index: &RefractiveIndexType,
@@ -1108,9 +1109,7 @@ impl Rays {
         } else {
             for ray in &mut self.ray_bundle {
                 if ray.valid() {
-                    ray.set_refractive_index(
-                        refractive_index.get_refractive_index(ray.wavelength())?,
-                    )?;
+                    ray.set_refractive_index(refractive_index)?;
                 }
             }
         }
@@ -1263,28 +1262,6 @@ impl Rays {
         {
             ray.set_invalid();
         }
-    }
-    /// Returns a ray representing the optical axis of this [`Rays`].
-    ///
-    /// This function returns a single [`Ray`], which represents the optical axis of the bundle.
-    /// **Note**: Currently, it simply generates a ray a the coordinate origin, pointing along the z-axis with
-    /// an energy-weigthed mean wavelength of the individual rays in the ray bundle.
-    /// # Errors
-    ///
-    /// This function will return an error if the central wavelength could not be determined. This might be the case
-    /// if [`Rays`] is empty.
-    pub fn get_optical_axis_ray(&self) -> OpmResult<Ray> {
-        let Some(wvl) = self.central_wavelength() else {
-            return Err(OpossumError::Other(
-                "could not determine wavelength for axis ray".into(),
-            ));
-        };
-        let mut ray = Ray::new_collimated(millimeter!(0.0, 0.0, 0.0), wvl, joule!(1.0))?;
-        // Inherit the refractive index from the ray bundle if available
-        if let Some(first_valid) = self.ray_bundle.iter().find(|r| r.valid()) {
-            ray.set_refractive_index(first_valid.refractive_index())?;
-        }
-        Ok(ray)
     }
     /// Return a ray bundle transformed by a given [`Isometry`].
     #[must_use]

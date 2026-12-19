@@ -23,6 +23,7 @@ use crate::{
     meter,
     nodes::FilterType,
     percent,
+    refractive_index::RefractiveIndexType,
     types::{SiScalarSchema, Vector3Schema},
     utils::{
         geom_transformation::Isometry, math_utils::distance_3d_point,
@@ -390,18 +391,19 @@ impl Ray {
     pub const fn refractive_index(&self) -> f64 {
         self.refractive_index
     }
-    /// Sets the refractive index of this [`Ray`].
+    /// Puts this [`Ray`] into a medium: it takes the refractive index the medium has at its
+    /// wavelength.
+    ///
+    /// # Arguments
+    ///
+    /// * `medium` - the refractive index model of the medium.
     ///
     /// # Errors
     ///
-    /// This function will return an error if the given refractive index is <1.0 or not finite.
-    pub fn set_refractive_index(&mut self, refractive_index: f64) -> OpmResult<()> {
-        if refractive_index < 1.0 || !refractive_index.is_finite() {
-            return Err(OpossumError::Other(
-                "refractive index must be >=1.0 and finite".into(),
-            ));
-        }
-        self.refractive_index = refractive_index;
+    /// This function returns an error if the model gives no valid refractive index at the wavelength
+    /// of the ray (see [`RefractiveIndexType::get_refractive_index`]). The ray stays unchanged then.
+    pub fn set_refractive_index(&mut self, medium: &RefractiveIndexType) -> OpmResult<()> {
+        self.refractive_index = medium.get_refractive_index(self.wvl)?;
         Ok(())
     }
     /// Propagate a ray freely along its direction by the given length.
@@ -634,7 +636,8 @@ impl Ray {
     /// * `hit` - where the ray meets the surface (see
     ///   [`Geometry::intersect`](crate::geometry::Geometry::intersect)).
     /// * `coating` - the coating determining the energies of the refracted and the reflected ray.
-    /// * `n2` - the refractive index behind the surface. `None` keeps the refractive index of the ray.
+    /// * `medium_behind` - the refractive index model of the medium behind the surface. `None` keeps
+    ///   the refractive index of the ray.
     ///
     /// # Returns
     ///
@@ -643,19 +646,18 @@ impl Ray {
     ///
     /// # Errors
     ///
-    /// This function will return an error if the given refractive index `n2` if <1.0 or not finite.
+    /// This function returns an error if the medium behind the surface has no valid refractive index
+    /// at the wavelength of the ray (see [`RefractiveIndexType::get_refractive_index`]), or if the
+    /// coating states no reflectivity for the ray.
     pub fn refract_at(
         &mut self,
         hit: &SurfaceHit,
         coating: &dyn Coating,
-        n2: Option<f64>,
+        medium_behind: Option<&RefractiveIndexType>,
     ) -> OpmResult<(Option<Self>, Option<HitPoint>)> {
-        let n_refri_2 = n2.unwrap_or_else(|| self.refractive_index());
-        if n_refri_2 < 1.0 || !n_refri_2.is_finite() {
-            return Err(OpossumError::Other(
-                "the refractive index must be >=1.0 and finite".into(),
-            ));
-        }
+        let n_refri_2 = medium_behind.map_or(Ok(self.refractive_index), |medium| {
+            medium.get_refractive_index(self.wvl)
+        })?;
         // Snell's law in vector form (src: https://www.starkeffects.com/snells-law-vector.shtml)
         // mu=n_1 / n_2
         // s1: incoming direction (normalized??)
@@ -861,6 +863,7 @@ mod test {
         millimeter, nanometer,
         nodes::ideal_filter::{EdgeFilter, EdgeFilterType, FilterConst},
         percent,
+        refractive_index::{RefrIndexConst, RefrIndexSellmeier1},
     };
     use approx::{abs_diff_eq, assert_abs_diff_eq, assert_relative_eq, relative_eq};
     use itertools::izip;
@@ -952,17 +955,37 @@ mod test {
         assert_eq!(ray.refractive_index(), 2.0);
         Ok(())
     }
+    /// A ray takes the index its medium has at its own wavelength: in N-BK7 (300 nm to 2500 nm),
+    /// 1.51078 at 800 nm and 1.50663 at 1064 nm, both rounded to five digits.
     #[test]
-    fn set_refractive_index() -> OpmResult<()> {
-        let wvl = nanometer!(1053.0);
-        let energy = joule!(1.0);
-        let mut ray = Ray::origin_along_z(wvl, energy)?;
-        assert!(ray.set_refractive_index(f64::NAN).is_err());
-        assert!(ray.set_refractive_index(f64::INFINITY).is_err());
-        assert!(ray.set_refractive_index(0.99).is_err());
-        assert!(ray.set_refractive_index(1.0).is_ok());
-        assert!(ray.set_refractive_index(2.0).is_ok());
-        assert_eq!(ray.refractive_index, 2.0);
+    fn a_ray_takes_the_refractive_index_at_its_wavelength() -> OpmResult<()> {
+        let glass = RefractiveIndexType::from(RefrIndexSellmeier1::default());
+        for (wavelength, index) in [(800.0, 1.51078), (1064.0, 1.50663)] {
+            let mut ray = Ray::origin_along_z(nanometer!(wavelength), joule!(1.0))?;
+            ray.set_refractive_index(&glass)?;
+            assert_abs_diff_eq!(ray.refractive_index(), index, epsilon = 5e-6);
+        }
+        Ok(())
+    }
+    /// A medium without an index at the wavelength of the ray is an error, and the ray stays as it
+    /// was: N-BK7 is defined from 300 nm to 2500 nm, the ray has 3000 nm.
+    #[test]
+    fn a_medium_undefined_at_the_wavelength_leaves_the_ray_unchanged() -> OpmResult<()> {
+        let glass = RefractiveIndexType::from(RefrIndexSellmeier1::default());
+        let mut ray = Ray::origin_along_z(nanometer!(3000.0), joule!(1.0))?;
+        ray.set_refractive_index(&RefrIndexConst::new(2.0)?.into())?;
+        let before = ray.clone();
+        assert!(ray.set_refractive_index(&glass).is_err());
+        assert_eq!(ray, before);
+
+        let hit = Geometry::from(Face::new(
+            SurfaceShape::Plane,
+            Isometry::new_along_z(millimeter!(10.0))?,
+        ))
+        .intersect(SurfaceGeometry::FACE, &ray)
+        .ok_or_else(|| OpossumError::Other("the ray missed the plane".into()))?;
+        assert!(ray.refract_at(&hit, &IdealAR, Some(&glass)).is_err());
+        assert_eq!(ray, before);
         Ok(())
     }
     #[test]
@@ -1046,7 +1069,7 @@ mod test {
         let wvl = nanometer!(1053.0);
         let energy = joule!(1.0);
         let mut ray = Ray::new(millimeter!(0., 0., 0.), Vector3::z(), wvl, energy)?;
-        ray.set_refractive_index(2.0)?;
+        ray.set_refractive_index(&RefrIndexConst::new(2.0)?.into())?;
         ray.propagate(millimeter!(1.0))?;
         assert_eq!(ray.wavelength(), wvl);
         assert_eq!(ray.energy(), energy);
@@ -1162,7 +1185,8 @@ mod test {
         assert_eq!(ray.dir, Vector3::z());
         Ok(())
     }
-    /// Refract a ray where it hits an unbounded plane with its vertex at the given frame.
+    /// Refract a ray where it hits an unbounded plane with its vertex at the given frame, into a
+    /// medium with the constant index `n2` or, for `None`, into the one it comes from.
     fn refract_on_plane(
         ray: &mut Ray,
         frame: Isometry,
@@ -1172,7 +1196,10 @@ mod test {
         let hit = Geometry::from(Face::new(SurfaceShape::Plane, frame))
             .intersect(SurfaceGeometry::FACE, ray)
             .ok_or_else(|| OpossumError::Other("the ray missed the plane".into()))?;
-        ray.refract_at(&hit, coating, n2)
+        let medium_behind = n2
+            .map(|n2| RefrIndexConst::new(n2).map(RefractiveIndexType::from))
+            .transpose()?;
+        ray.refract_at(&hit, coating, medium_behind.as_ref())
     }
     #[test]
     fn refract_on_surface_collimated() -> OpmResult<()> {
@@ -1187,9 +1214,6 @@ mod test {
             degree!(0.0, 0.0, 0.0),
         )?;
         let coating = CoatingConstantR::new(reflectivity)?;
-        for n2 in [0.9, f64::NAN, f64::INFINITY] {
-            assert!(refract_on_plane(&mut ray, isometry, &coating, Some(n2)).is_err());
-        }
         let (reflected_ray, _hitpoint) = refract_on_plane(&mut ray, isometry, &coating, Some(1.5))?;
 
         let reflected_ray = reflected_ray.unwrap();
@@ -1247,7 +1271,11 @@ mod test {
         let surface_hit = lens
             .intersect(Extruded::FRONT, &ray)
             .ok_or_else(|| OpossumError::Other("the ray missed the lens".into()))?;
-        let (_, hit) = ray.refract_at(&surface_hit, &IdealAR, Some(1.5))?;
+        let (_, hit) = ray.refract_at(
+            &surface_hit,
+            &IdealAR,
+            Some(&RefrIndexConst::new(1.5)?.into()),
+        )?;
         let Some(hit) = hit else {
             return Err(OpossumError::Other("the ray left no energy hit".into()));
         };
@@ -1299,7 +1327,7 @@ mod test {
         let e = joule!(1.0);
         let mut ray = Ray::new(position, direction, wvl, e)?;
         let refractive_index = 2.0;
-        ray.set_refractive_index(refractive_index)?;
+        ray.set_refractive_index(&RefrIndexConst::new(refractive_index)?.into())?;
         let plane_z_pos = millimeter!(10.0);
         let isometry = Isometry::new(
             Point3::new(Length::zero(), Length::zero(), plane_z_pos),
@@ -1345,9 +1373,6 @@ mod test {
             degree!(0.0, 0.0, 0.0),
         )?;
         let coating = IdealAR;
-        for n2 in [0.9, f64::NAN, f64::INFINITY] {
-            assert!(refract_on_plane(&mut ray, isometry, &coating, Some(n2)).is_err());
-        }
         refract_on_plane(&mut ray, isometry, &coating, Some(1.0))?;
         assert_eq!(ray.pos, millimeter!(0., 10., 10.));
         assert_eq!(ray.dir[0], 0.0);
@@ -1377,7 +1402,7 @@ mod test {
         let wvl = nanometer!(1054.0);
         let e = joule!(1.0);
         let mut ray = Ray::new(position, direction, wvl, e)?;
-        ray.set_refractive_index(1.5)?;
+        ray.set_refractive_index(&RefrIndexConst::new(1.5)?.into())?;
         let isometry = Isometry::new(
             Point3::new(Length::zero(), Length::zero(), millimeter!(10.0)),
             degree!(0.0, 0.0, 0.0),
@@ -1926,7 +1951,7 @@ mod test {
 
         // Totally reflected at a glass-air face tilted by 60°.
         let mut ray = Ray::origin_along_z(nanometer!(800.0), joule!(1.0))?;
-        ray.set_refractive_index(1.5)?;
+        ray.set_refractive_index(&RefrIndexConst::new(1.5)?.into())?;
         refract_on_plane(
             &mut ray,
             Isometry::new(millimeter!(0.0, 0.0, 10.0), degree!(60.0, 0.0, 0.0))?,

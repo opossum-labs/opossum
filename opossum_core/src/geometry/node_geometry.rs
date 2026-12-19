@@ -1472,14 +1472,14 @@ mod test {
             nanometer!(1053.0),
             joule!(1.0),
         )?;
-        ray0.set_refractive_index(1.5)?;
+        ray0.set_refractive_index(&RefrIndexConst::new(1.5)?.into())?;
         let mut ray1 = Ray::new(
             millimeter!(0., 1., -10.),
             vector![0.0, 1.0, 1.0],
             nanometer!(1053.0),
             joule!(1.0),
         )?;
-        ray1.set_refractive_index(2.0)?;
+        ray1.set_refractive_index(&RefrIndexConst::new(2.0)?.into())?;
         rays.add_ray(ray0);
         rays.add_ray(ray1);
         Geometry::plane(None).interact_with_rays(
@@ -1573,7 +1573,7 @@ mod test {
             nanometer!(1000.0),
             joule!(1.0),
         )?;
-        inside_glass.set_refractive_index(1.5)?;
+        inside_glass.set_refractive_index(&RefrIndexConst::new(1.5)?.into())?;
         let mut rays = Rays::from(inside_glass);
         let (_, lost) = refract(&mut Geometry::plane(None), &mut rays)?;
         assert!(rays.iter().all(Ray::valid), "it goes on");

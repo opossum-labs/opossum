@@ -58,11 +58,7 @@ impl SurfaceEffect for Refraction<'_> {
         hit: &SurfaceHit,
         coating: &dyn Coating,
     ) -> OpmResult<(Option<Ray>, Option<HitPoint>)> {
-        let n2 = self
-            .0
-            .map(|index| index.get_refractive_index(ray.wavelength()))
-            .transpose()?;
-        ray.refract_at(hit, coating, n2)
+        ray.refract_at(hit, coating, self.0)
     }
     fn acts_in_bores(&self) -> bool {
         false

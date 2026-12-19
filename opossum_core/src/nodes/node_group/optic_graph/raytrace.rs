@@ -612,11 +612,7 @@ impl OpticGraph {
         probe.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         let frame = probe.axis_entrance_frame(&entrance)?;
         let mut axis = Ray::new_collimated(millimeter!(0.0, 0.0, 0.0), wavelength, joule!(1.0))?;
-        axis.set_refractive_index(
-            config
-                .ambient_refractive_index()
-                .get_refractive_index(wavelength)?,
-        )?;
+        axis.set_refractive_index(&config.ambient_refractive_index())?;
         let mut axis = axis.transformed_ray(&frame);
         axis.set_up_direction(frame.transform_vector_f64(&Vector3::y()));
         let left = AnalysisRayTrace::calc_node_positions(
