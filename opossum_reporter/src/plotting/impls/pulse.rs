@@ -150,11 +150,11 @@ mod test {
                 (ps(1003.0), Power::new::<watt>(2.0)),
                 (ps(1003.0), Power::new::<watt>(0.0)),
             ],
-            display: ProfileDisplay::Steps,
+            display: ProfileDisplay::Exact,
         };
         let cases = [
             (
-                ProfileDisplay::Steps,
+                ProfileDisplay::Exact,
                 vec![(0.0, 0.0), (0.0, 2.0), (2.0, 2.0), (2.0, 0.0)],
             ),
             (

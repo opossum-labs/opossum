@@ -19,8 +19,8 @@ use crate::{
     },
     material::Material,
     nodes::{
-        Metertype, ProfileDisplay, PulseData, SpectrometerType, SpotDiagramData, TimeProfile,
-        WaveFrontMap, WavefrontDecomposition,
+        Metertype, ProfileDisplay, ProfileMethod, PulseData, SpectrometerType, SpotDiagramData,
+        TimeProfile, WaveFrontMap, WavefrontDecomposition,
         fluence_detector::{Fluence, fluence_data::FluenceData},
         ideal_filter::FilterTypeBuilder,
         ray_propagation_visualizer::RayPositionHistories,
@@ -258,6 +258,8 @@ pub enum Proptype {
     TimeProfile(TimeProfile),
     /// How a temporal profile of steps is shown and its width measured
     ProfileDisplay(ProfileDisplay),
+    /// How a pulse monitor builds the temporal profile from its rays
+    ProfileMethod(ProfileMethod),
     /// The arrival time, wavelength and energy of every ray of a pulse
     PulseData(PulseData),
 }

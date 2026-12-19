@@ -4,7 +4,7 @@
 pub mod pulse_data;
 pub mod time_profile;
 pub use pulse_data::{PulseData, PulseSample};
-pub use time_profile::{ProfileDisplay, ProfileResult, TimeProfile};
+pub use time_profile::{ProfileDisplay, ProfileMethod, ProfileResult, TimeProfile};
 
 use crate::{
     analyzers::{
@@ -31,6 +31,8 @@ use crate::{
 };
 use opm_macros_lib::OpmNode;
 
+/// Name of the property holding how the temporal profile is built.
+const PROFILE_METHOD: &str = "profile method";
 /// Name of the property holding how the temporal profile is shown.
 const PROFILE_DISPLAY: &str = "profile display";
 
@@ -41,10 +43,10 @@ inventory::submit! {
 /// A pulse monitor
 ///
 /// It records when the light arrives: the temporal profile of the pulse, its power over time
-/// built from 1D ray tubes (see [`TimeProfile::from_ray_tubes`]), and the time and wavelength of
-/// every ray. This shows how a stretcher, a compressor or an amplifier deforms a pulse. Only a ray
-/// trace carries times; an energy analysis and a ghost-focus analysis pass the light on and report
-/// that the monitor has nothing to show there.
+/// rebuilt from the coherent field or from 1D ray tubes (see [`ProfileMethod`]), and the time and
+/// wavelength of every ray. This shows how a stretcher, a compressor or an amplifier deforms a
+/// pulse. Only a ray trace carries times; an energy analysis and a ghost-focus analysis pass the
+/// light on and report that the monitor has nothing to show there.
 ///
 /// ## Optical Ports
 ///   - Inputs
@@ -54,8 +56,10 @@ inventory::submit! {
 ///
 /// ## Properties
 ///   - `name`
-///   - `profile display`: how the temporal profile is shown and its FWHM measured, the middles of
-///     its steps joined by default (see [`ProfileDisplay`])
+///   - `profile method`: how the temporal profile is built, from the coherent field by default
+///     (see [`ProfileMethod`])
+///   - `profile display`: how the profile of the ray tubes is shown and its FWHM measured, the
+///     middles of its steps joined by default (see [`ProfileDisplay`])
 ///   - `optic shape`: the window the light is recorded within, a 25 mm square by default; light
 ///     outside it passes unrecorded
 ///
@@ -72,6 +76,13 @@ pub struct PulseMonitor {
 impl Default for PulseMonitor {
     fn default() -> Self {
         let mut node_attr = NodeAttr::new("pulse monitor");
+        node_attr
+            .create_property(
+                PROFILE_METHOD,
+                "how the temporal profile is built from the rays",
+                ProfileMethod::default().into(),
+            )
+            .expect("Hardcoded property creation must not fail");
         node_attr
             .create_property(
                 PROFILE_DISPLAY,
@@ -139,8 +150,33 @@ impl PulseMonitor {
     pub fn set_profile_display(&mut self, display: ProfileDisplay) -> OpmResult<()> {
         self.node_attr.set_property(PROFILE_DISPLAY, display.into())
     }
-    /// Returns the temporal profile of the pulse recorded in a ray trace, in the display of this
-    /// monitor, with notes on it (see [`TimeProfile::from_ray_tubes`]).
+    /// Returns how the temporal profile is built from the rays.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the property is missing or of another type.
+    pub fn profile_method(&self) -> OpmResult<ProfileMethod> {
+        if let Proptype::ProfileMethod(method) = self.node_attr.get_property(PROFILE_METHOD)? {
+            Ok(*method)
+        } else {
+            Err(OpossumError::Properties(
+                "profile method has the wrong type".into(),
+            ))
+        }
+    }
+    /// Sets how the temporal profile is built from the rays.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the property cannot be set.
+    pub fn set_profile_method(&mut self, method: ProfileMethod) -> OpmResult<()> {
+        self.node_attr.set_property(PROFILE_METHOD, method.into())
+    }
+    /// Returns the temporal profile of the pulse recorded in a ray trace, built by the method of
+    /// this monitor, with notes on it (see [`ProfileMethod`]).
+    ///
+    /// The display of this monitor applies to the profile of the ray tubes; a coherent profile,
+    /// the samples of a field, is shown as it is.
     ///
     /// # Returns
     ///
@@ -148,13 +184,14 @@ impl PulseMonitor {
     ///
     /// # Errors
     ///
-    /// This function returns an error if the display cannot be read.
+    /// This function returns an error if the method or the display cannot be read.
     pub fn time_profile(&self) -> OpmResult<Option<ProfileResult>> {
         let Some(LightData::Geometric(rays)) = &self.light_data else {
             return Ok(None);
         };
-        let mut result = TimeProfile::from_ray_tubes(rays);
-        if let Some(profile) = &mut result.profile {
+        let method = self.profile_method()?;
+        let mut result = method.profile(rays);
+        if let (ProfileMethod::RayTubes, Some(profile)) = (method, &mut result.profile) {
             profile.display = self.profile_display()?;
         }
         Ok(Some(result))

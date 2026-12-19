@@ -26,7 +26,7 @@ use crate::{
     opm_document::OpmDocument,
     utils::physical_constants::speed_of_light_in_vacuum,
 };
-use approx::assert_relative_eq;
+use approx::{assert_abs_diff_eq, assert_relative_eq};
 use nalgebra::{Matrix3, Vector3};
 use num_traits::Zero;
 use std::f64::consts::PI;
@@ -41,15 +41,18 @@ fn default() {
     assert!(node.light_data.is_none());
     assert_eq!(node.name(), "pulse monitor");
     assert_eq!(node.node_type(), "pulse monitor");
+    assert_eq!(node.profile_method().unwrap(), ProfileMethod::Coherent);
     assert_eq!(node.profile_display().unwrap(), ProfileDisplay::Midpoints);
     assert!(!node.inverted());
 }
-/// The display set on the monitor is the one read back.
+/// The method and the display set on the monitor are the ones read back.
 #[test]
-fn set_profile_display() -> OpmResult<()> {
+fn set_profile_method_and_display() -> OpmResult<()> {
     let mut node = PulseMonitor::default();
-    node.set_profile_display(ProfileDisplay::Steps)?;
-    assert_eq!(node.profile_display()?, ProfileDisplay::Steps);
+    node.set_profile_display(ProfileDisplay::Exact)?;
+    assert_eq!(node.profile_display()?, ProfileDisplay::Exact);
+    node.set_profile_method(ProfileMethod::RayTubes)?;
+    assert_eq!(node.profile_method()?, ProfileMethod::RayTubes);
     Ok(())
 }
 #[test]
@@ -110,9 +113,12 @@ fn energy_analysis_passes_the_light_and_reports_incompatible() -> OpmResult<()> 
 ///   16 ps: 2 J/ps from 6 to 8 ps, 0.5 J/ps from 4 to 6 and from 8 to 10 ps, and 0.25 J/ps
 ///   outside.
 /// - Half maximum 1 J/ps. As steps the power jumps across it at 6 and at 8 ps: 2 ps.
-/// - As midpoints, the default, the steps [4, 6] and [6, 6.5] ps give the points (5 ps, 0.5) and
-///   (6.25 ps, 2), which cross 1 J/ps at 5 + 1.25/3 ps; [7.5, 8] and [8, 10] ps give (7.75 ps, 2)
-///   and (9 ps, 0.5), which cross at 7.75 + 2.5/3 ps. The FWHM is 2.25 + 1.25/3 = 19/6 ps.
+/// - The rays have one frequency, so the coherent method, the default, takes the field as their
+///   envelope, the steps of the tubes, shown as they are: 2 ps.
+/// - The ray tubes with midpoints, their default display: the steps [4, 6] and [6, 6.5] ps give
+///   the points (5 ps, 0.5) and (6.25 ps, 2), which cross 1 J/ps at 5 + 1.25/3 ps; [7.5, 8] and
+///   [8, 10] ps give (7.75 ps, 2) and (9 ps, 0.5), which cross at 7.75 + 2.5/3 ps. The FWHM is
+///   2.25 + 1.25/3 = 19/6 ps. With the exact display it is again 2 ps.
 #[test]
 fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
     let mut node = PulseMonitor::default();
@@ -165,15 +171,14 @@ fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
         (118.5_f64 / 9.0).sqrt(),
         max_relative = 1e-12
     );
-    assert_relative_eq!(ps("fwhm duration"), 19.0 / 6.0, max_relative = 1e-9);
+    assert_relative_eq!(ps("fwhm duration"), 2.0, max_relative = 1e-9);
     assert_relative_eq!(node.read_observable("total energy").unwrap(), 9.0);
     assert!(node.read_observable("unknown").is_none());
-    node.set_profile_display(ProfileDisplay::Steps)?;
-    assert_relative_eq!(
-        node.read_observable("fwhm duration").unwrap() / 1e-12,
-        2.0,
-        max_relative = 1e-9
-    );
+    let fwhm_ps = |node: &PulseMonitor| node.read_observable("fwhm duration").unwrap() / 1e-12;
+    node.set_profile_method(ProfileMethod::RayTubes)?;
+    assert_relative_eq!(fwhm_ps(&node), 19.0 / 6.0, max_relative = 1e-9);
+    node.set_profile_display(ProfileDisplay::Exact)?;
+    assert_relative_eq!(fwhm_ps(&node), 2.0, max_relative = 1e-9);
     Ok(())
 }
 
@@ -184,10 +189,23 @@ fn pulse_at_monitor(
     between: Option<NodeGroup>,
     distance: Length,
 ) -> OpmResult<PulseData> {
+    let report = report_at_monitor(rays, between, distance, PulseMonitor::default())?;
+    match report.properties().get("Pulse samples")? {
+        Proptype::PulseData(pulse) => Ok(pulse.clone()),
+        _ => Err(OpossumError::Other("no pulse samples".into())),
+    }
+}
+/// A ray trace of `rays` from a source port through `between` (if any) to `monitor`, opened to
+/// record all light, `distance` behind it. Returns the report of the monitor.
+fn report_at_monitor(
+    rays: Rays,
+    between: Option<NodeGroup>,
+    distance: Length,
+    mut monitor: PulseMonitor,
+) -> OpmResult<NodeReport> {
     let mut scenery = NodeGroup::default();
     let source =
         scenery.add_node(SourcePort::default().with_alignment_wavelength(nanometer!(1054.0))?)?;
-    let mut monitor = PulseMonitor::default();
     monitor.set_optic_shape(OpticShape::Open)?;
     let monitor = scenery.add_node(monitor)?;
     if let Some(group) = between {
@@ -202,15 +220,12 @@ fn pulse_at_monitor(
     let mut document = OpmDocument::new(scenery);
     document.add_analyzer(AnalyzerType::RayTrace(config));
     let reports = document.analyze()?;
-    let report = reports
+    reports
         .iter()
         .flat_map(|report| report.node_reports())
         .find(|node_report| node_report.uuid() == monitor.simple().to_string())
-        .ok_or_else(|| OpossumError::Other("the monitor gave no report".into()))?;
-    match report.properties().get("Pulse samples")? {
-        Proptype::PulseData(pulse) => Ok(pulse.clone()),
-        _ => Err(OpossumError::Other("no pulse samples".into())),
-    }
+        .cloned()
+        .ok_or_else(|| OpossumError::Other("the monitor gave no report".into()))
 }
 fn seven_positions() -> OpmResult<Hexapolar> {
     Hexapolar::new(millimeter!(1.0), 1)
@@ -407,6 +422,75 @@ fn a_prechirped_pulse_leaves_a_treacy_compressor_compressed() -> OpmResult<()> {
         compressed.total_energy().value,
         stretched.total_energy().value,
         max_relative = 1e-12
+    );
+    Ok(())
+}
+/// Treacy compressor end to end in the coherent profile. The temporal centroid of |E(t)|² is the
+/// energy-weighted mean of the group delay dφ/dω, so the field rebuilt from the optical paths
+/// must center where the arrival times do. This joins the phase a grating adds across its lines,
+/// carried in the optical path only, with the group delay on the ray.
+///
+/// The prechirped pulse leaves the compressor with a higher-order delay spanning 88 ps over
+/// 1040 to 1068 nm, which needs about 700 spectral samples (the monitor names the number); 801
+/// are used. The slope of the phase between neighboring samples differs from the group delay at
+/// their middle by φ‴·δω²/24, and the window loses e^(−32): the centroids agree to 1 fs. Without
+/// the grating term in the optical path the coherent centroid moves by 7 ps.
+#[test]
+fn the_coherent_pulse_behind_a_treacy_compressor_centers_on_its_group_delay() -> OpmResult<()> {
+    let spectrum_of = |samples: usize| {
+        Gaussian::new(
+            (nanometer!(1040.0), nanometer!(1068.0)),
+            samples,
+            nanometer!(1054.0),
+            nanometer!(8.0),
+            1.0,
+        )
+    };
+    let rays_with = |samples: usize, phase: &SpectralPhase| {
+        Rays::new_collimated_with_spectrum(
+            &spectrum_of(samples)?,
+            phase,
+            &UniformDist::new(joule!(1.0))?,
+            &seven_positions()?,
+        )
+    };
+    let reference = central_wavelength(&spectrum_of(21)?.generate()?);
+    let stretched = pulse_at_monitor(
+        rays_with(21, &SpectralPhase::default())?,
+        Some(treacy_compressor()?),
+        millimeter!(400.0),
+    )?;
+    let (gdd, tod, _) = fit_dispersion(&stretched, reference);
+    let s = Time::new::<second>(1.0);
+    let prechirp = SpectralPhase::new(s * s * -gdd, s * s * s * -tod)?;
+
+    let report = report_at_monitor(
+        rays_with(801, &prechirp)?,
+        Some(treacy_compressor()?),
+        millimeter!(400.0),
+        PulseMonitor::default(),
+    )?;
+    assert!(report.notes().is_empty(), "{:?}", report.notes());
+    let Proptype::PulseData(pulse) = report.properties().get("Pulse samples")? else {
+        panic!("no pulse samples");
+    };
+    let Proptype::TimeProfile(profile) = report.properties().get("Time profile")? else {
+        panic!("no time profile");
+    };
+    let (weighted, total) =
+        profile
+            .samples
+            .iter()
+            .fold((0.0, 0.0), |(weighted, total), (time, power)| {
+                (
+                    time.value.mul_add(power.value, weighted),
+                    total + power.value,
+                )
+            });
+    assert_abs_diff_eq!(
+        weighted / total,
+        pulse.centroid().unwrap().value,
+        epsilon = 1e-15
     );
     Ok(())
 }

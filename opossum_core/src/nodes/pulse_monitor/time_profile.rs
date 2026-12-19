@@ -10,15 +10,18 @@ use crate::{
     types::SiScalarSchema,
     utils::{
         default_from_name::DefaultFromName, math_utils::full_width_at_half_maximum,
-        physical_constants::speed_of_light_in_vacuum,
+        physical_constants::speed_of_light_in_vacuum, to_f64,
     },
 };
+use num_traits::Zero;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
 use uom::si::{
-    f64::{Power, Time},
+    angular_velocity::radian_per_second,
+    f64::{AngularVelocity, Energy, Power, Time},
     power::watt,
+    ratio::percent,
     time::second,
 };
 use uuid::Uuid;
@@ -41,7 +44,7 @@ pub struct TimeProfile {
     pub display: ProfileDisplay,
 }
 
-/// How a temporal profile of steps is shown and its width measured.
+/// How a temporal profile is shown and its width measured.
 #[derive(
     Default, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, EnumIter, JsonSchema,
 )]
@@ -50,14 +53,15 @@ pub enum ProfileDisplay {
     /// end. Smoother, and closer to a smooth pulse; a sharp edge spreads over about one step.
     #[default]
     Midpoints,
-    /// The steps as they are, exact to the ray tubes.
-    Steps,
+    /// The points as they were computed: the steps of the ray tubes, or the samples of a
+    /// coherent field.
+    Exact,
 }
 impl Display for ProfileDisplay {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Midpoints => write!(f, "Midpoints"),
-            Self::Steps => write!(f, "Steps"),
+            Self::Exact => write!(f, "Exact"),
         }
     }
 }
@@ -65,6 +69,45 @@ impl DefaultFromName for ProfileDisplay {}
 impl From<ProfileDisplay> for Proptype {
     fn from(value: ProfileDisplay) -> Self {
         Self::ProfileDisplay(value)
+    }
+}
+
+/// How a pulse monitor builds the temporal profile from its rays.
+#[derive(
+    Default, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, EnumIter, JsonSchema,
+)]
+pub enum ProfileMethod {
+    /// Rebuild the field of each beamlet from the amplitudes and phases of its spectral samples
+    /// (see [`TimeProfile::from_coherent_field`]). Right also near the Fourier limit and for
+    /// interfering paths; needs a spectrum sampled finely enough for the chirp.
+    #[default]
+    Coherent,
+    /// Follow the arrival times of neighboring samples (see [`TimeProfile::from_ray_tubes`]).
+    /// Cheap and right for strongly chirped pulses; wrong near the Fourier limit.
+    RayTubes,
+}
+impl ProfileMethod {
+    /// Builds the temporal profile of the given rays with this method.
+    #[must_use]
+    pub fn profile(self, rays: &Rays) -> ProfileResult {
+        match self {
+            Self::Coherent => TimeProfile::from_coherent_field(rays),
+            Self::RayTubes => TimeProfile::from_ray_tubes(rays),
+        }
+    }
+}
+impl Display for ProfileMethod {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Coherent => write!(f, "Coherent"),
+            Self::RayTubes => write!(f, "RayTubes"),
+        }
+    }
+}
+impl DefaultFromName for ProfileMethod {}
+impl From<ProfileMethod> for Proptype {
+    fn from(value: ProfileMethod) -> Self {
+        Self::ProfileMethod(value)
     }
 }
 
@@ -78,23 +121,64 @@ pub struct ProfileResult {
     pub notes: Vec<String>,
 }
 
-/// One ray of a beamlet: its place in the beamlet and what the ray tubes read from it.
-struct TubeSample {
+/// One ray of a beamlet: its place in the beamlet and what the profile reads from it.
+struct BeamletSample {
     sample: u32,
-    /// Arrival time, in s.
-    time: f64,
-    /// Energy, in J.
-    energy: f64,
-    /// Angular frequency, in rad/s.
-    omega: f64,
+    /// Arrival time, the group delay.
+    time: Time,
+    /// Optical path over the speed of light.
+    phase_delay: Time,
+    energy: Energy,
+    /// Angular frequency.
+    omega: AngularVelocity,
 }
 
-/// A piece of energy spread evenly between two times, in s and J.
+/// A piece of energy spread evenly between two times.
 struct TubePiece {
-    from: f64,
-    to: f64,
-    energy: f64,
+    from: Time,
+    to: Time,
+    energy: Energy,
 }
+
+/// The part of one ray in the field of its beamlet.
+struct FieldTerm {
+    /// Angular frequency.
+    omega: AngularVelocity,
+    /// Optical path over the speed of light.
+    phase_delay: Time,
+    /// Amplitude in √W, a unit `uom` cannot express.
+    amplitude: f64,
+}
+
+/// The field of one beamlet, rebuilt from its spectral samples on one frequency grid, and the
+/// window of time it is evaluated in.
+struct CoherentBeamlet {
+    /// The part of each ray in the field.
+    terms: Vec<FieldTerm>,
+    /// Start of the window.
+    from: Time,
+    /// End of the window.
+    to: Time,
+    /// The time step that samples the field.
+    step: Time,
+}
+
+/// Why a beamlet has no coherent field.
+enum Unfit {
+    /// Its samples do not lie on one equidistant frequency grid.
+    OffGrid,
+    /// Its pulse is longer than the period of its frequency grid; it needs this many samples.
+    Aliased(usize),
+}
+
+/// The spread of a frequency grid, a relative deviation of a sample from its grid frequency
+/// beyond which the samples are not on one grid.
+const GRID_TOLERANCE: f64 = 1e-6;
+/// How many Fourier-limited RMS durations, 1/(2·σ_ω), the window of a coherent field reaches
+/// beyond the earliest and the latest ray: a Gaussian pulse keeps all but e^(−32) of its energy.
+const WINDOW_MARGIN: f64 = 8.0;
+/// How many time samples a coherent field gets per 2π/Δω, Δω the span of its frequency grid.
+const OVERSAMPLING: f64 = 8.0;
 
 impl TimeProfile {
     /// Returns the points of the profile as its [`ProfileDisplay`] shows them.
@@ -104,7 +188,7 @@ impl TimeProfile {
     #[must_use]
     pub fn displayed(&self) -> Vec<(Time, Power)> {
         match self.display {
-            ProfileDisplay::Steps => self.samples.clone(),
+            ProfileDisplay::Exact => self.samples.clone(),
             ProfileDisplay::Midpoints => {
                 let middles = self
                     .samples
@@ -164,45 +248,12 @@ impl TimeProfile {
     /// arrives at single instants.
     #[must_use]
     pub fn from_ray_tubes(rays: &Rays) -> ProfileResult {
-        let mut notes = Vec::new();
-        let mut beamlets: Vec<Vec<TubeSample>> = Vec::new();
-        let mut index_of: HashMap<(Uuid, u32), usize> = HashMap::new();
-        let mut untagged = 0_usize;
-        let c = speed_of_light_in_vacuum().value;
-        for ray in rays.iter().filter(|ray| ray.valid()) {
-            let Some(tag) = ray.source_sample() else {
-                untagged += 1;
-                continue;
-            };
-            let index = *index_of
-                .entry((tag.bundle, tag.beamlet))
-                .or_insert_with(|| {
-                    beamlets.push(Vec::new());
-                    beamlets.len() - 1
-                });
-            if let Some(beamlet) = beamlets.get_mut(index) {
-                beamlet.push(TubeSample {
-                    sample: tag.sample,
-                    time: ray.time().get::<second>(),
-                    energy: ray.energy().value,
-                    omega: 2.0 * PI * c / ray.wavelength().value,
-                });
-            }
-        }
-        if untagged > 0 {
-            notes.push(format!(
-                "{untagged} rays do not know their place in a source, as raw rays do, and are left \
-                 out of the temporal profile."
-            ));
-        }
+        let (beamlets, untagged) = collect_beamlets(rays);
+        let mut notes: Vec<String> = untagged_note(untagged).into_iter().collect();
         let mut pieces = Vec::new();
         let (mut collapsed, mut broadband) = (0_usize, 0_usize);
-        for beamlet in &mut beamlets {
-            beamlet.sort_by_key(|s| s.sample);
-            if beamlet
-                .windows(2)
-                .any(|pair| pair[0].sample == pair[1].sample)
-            {
+        for beamlet in &beamlets {
+            if has_repeated_sample(beamlet) {
                 notes.push(
                     "Light of one source reaches the monitor over more than one path. The ray \
                      tubes cannot tell the paths apart, so there is no temporal profile."
@@ -213,7 +264,7 @@ impl TimeProfile {
                     notes,
                 };
             }
-            for chain in beamlet.chunk_by(|a, b| a.sample.checked_add(1) == Some(b.sample)) {
+            for chain in chains(beamlet) {
                 add_tube_pieces(chain, &mut pieces);
                 if let Some(stretch) = stretch(chain) {
                     broadband += 1;
@@ -229,29 +280,256 @@ impl TimeProfile {
                  {MIN_STRETCH} times its Fourier limit (2·σ_t·σ_ω). Ray tubes do not hold there."
             ));
         }
-        let total: f64 = pieces.iter().map(|p| p.energy).sum();
-        let instant: f64 = pieces
-            .iter()
-            .filter(|p| p.length() <= 0.0)
-            .map(|p| p.energy)
-            .sum();
         let profile = step_profile(&pieces);
-        if profile.is_none() && !pieces.is_empty() {
-            notes.push("All light arrives at single instants, so the pulse has no profile.".into());
-        } else if instant > 0.0 {
+        notes.extend(instant_note(&pieces, profile.is_some()));
+        ProfileResult { profile, notes }
+    }
+    /// Builds the temporal profile from the coherent field of each beamlet.
+    ///
+    /// The rays of a beamlet are samples of its spectrum on one equidistant grid of angular
+    /// frequency ω_j, spaced δω. Each carries the amplitude √(E_j·δω/2π) and the phase
+    /// φ_j = ω_j·L_j/c of its optical path L_j. The field is E(t) = Σ_j √(E_j·δω/2π)·e^{iφ_j}·
+    /// e^{−iω_j·t}, and its power |E(t)|² holds the energy Σ_j E_j over one period 2π/δω.
+    /// Rays of one sample that arrive over several paths add up with their phases and interfere.
+    /// Beamlets of different positions or sources add up in power. Their stationary points, where
+    /// the phase does not change with ω, are the arrival times of the rays, so the field lies
+    /// within the window from the earliest to the latest ray, widened by eight Fourier-limited RMS
+    /// durations 1/(2·σ_ω); it is sampled at an eighth of 2π/Δω, Δω the span of the grid.
+    ///
+    /// A beamlet of one frequency, a narrowband pulse, has no spectral samples: its field is its
+    /// envelope, which its ray tubes rebuild exactly (see [`from_ray_tubes`](Self::from_ray_tubes)).
+    ///
+    /// # Arguments
+    ///
+    /// * `rays` - the rays the monitor recorded.
+    ///
+    /// # Returns
+    ///
+    /// The profile, sampled on one time grid, and notes on it. A beamlet is left out with a note
+    /// if its samples do not lie on one frequency grid, as laser lines do not, if its pulse is
+    /// longer than the period 2π/δω, so that its field would overlap itself, or if it is
+    /// narrowband and arrives over several paths.
+    #[must_use]
+    pub fn from_coherent_field(rays: &Rays) -> ProfileResult {
+        let (beamlets, untagged) = collect_beamlets(rays);
+        let mut notes: Vec<String> = untagged_note(untagged).into_iter().collect();
+        let mut pieces = Vec::new();
+        let mut fields = Vec::new();
+        let (mut off_grid, mut aliased, mut repeated, mut needed) = (0_usize, 0_usize, 0_usize, 0);
+        for beamlet in &beamlets {
+            if one_frequency(beamlet) {
+                if has_repeated_sample(beamlet) {
+                    repeated += 1;
+                } else {
+                    chains(beamlet).for_each(|chain| add_tube_pieces(chain, &mut pieces));
+                }
+                continue;
+            }
+            match CoherentBeamlet::new(beamlet) {
+                Ok(field) => fields.push(field),
+                Err(Unfit::OffGrid) => off_grid += 1,
+                Err(Unfit::Aliased(samples)) => {
+                    aliased += 1;
+                    needed = needed.max(samples);
+                }
+            }
+        }
+        if off_grid > 0 {
             notes.push(format!(
-                "{:.1} % of the energy arrives at single instants, where the ray tubes have no \
-                 width, and is left out of the profile.",
-                100.0 * instant / total
+                "{off_grid} beamlets are not sampled on one equidistant frequency grid, as laser \
+                 lines are not, and are left out of the coherent profile."
             ));
+        }
+        if aliased > 0 {
+            notes.push(format!(
+                "{aliased} beamlets are chirped too strongly for their spectral sampling: the pulse \
+                 is longer than the period 2π/δω of the frequency grid. They are left out of the \
+                 coherent profile; they need at least {needed} spectral samples, or the ray tubes."
+            ));
+        }
+        if repeated > 0 {
+            notes.push(format!(
+                "{repeated} narrowband beamlets reach the monitor over more than one path and are \
+                 left out of the coherent profile."
+            ));
+        }
+        let mut profile = sampled_profile(&fields, &pieces);
+        if fields.is_empty() {
+            profile = step_profile(&pieces);
+        }
+        notes.extend(instant_note(&pieces, profile.is_some()));
+        if let Some(profile) = &mut profile {
+            profile.display = ProfileDisplay::Exact;
         }
         ProfileResult { profile, notes }
     }
 }
 
+impl CoherentBeamlet {
+    /// Prepares the field of a beamlet of several frequencies, its samples sorted by their place
+    /// in the source.
+    ///
+    /// # Errors
+    ///
+    /// [`Unfit::OffGrid`] if the samples are not on one equidistant frequency grid,
+    /// [`Unfit::Aliased`] if the pulse is longer than the period of that grid.
+    fn new(beamlet: &[BeamletSample]) -> Result<Self, Unfit> {
+        let (Some(first), Some(last)) = (beamlet.first(), beamlet.last()) else {
+            return Err(Unfit::OffGrid);
+        };
+        let spacing = f64::from(last.sample - first.sample);
+        let d_omega = (last.omega - first.omega) / spacing;
+        let on_grid = beamlet.iter().all(|s| {
+            let grid = first.omega + d_omega * f64::from(s.sample - first.sample);
+            (s.omega - grid).abs() <= d_omega.abs() * GRID_TOLERANCE
+        });
+        if !on_grid || !d_omega.value.is_normal() {
+            return Err(Unfit::OffGrid);
+        }
+        let d_omega = d_omega.abs();
+        let bandwidth = d_omega * (spacing + 1.0);
+        let total: f64 = beamlet.iter().map(|s| s.energy.value).sum();
+        let mean = |f: &dyn Fn(&BeamletSample) -> f64| {
+            beamlet.iter().map(|s| f(s) * s.energy.value).sum::<f64>() / total
+        };
+        let omega_0 = mean(&|s| s.omega.value);
+        let sigma_omega = mean(&|s| (s.omega.value - omega_0).powi(2)).sqrt();
+        let margin = Time::new::<second>(WINDOW_MARGIN / (2.0 * sigma_omega));
+        let times = beamlet.iter().map(|s| s.time);
+        let from = times.clone().fold(first.time, Time::min) - margin;
+        let to = times.fold(first.time, Time::max) + margin;
+        if !(to - from < Time::new::<second>(2.0 * PI / d_omega.value)) {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let samples = (((to - from) * bandwidth).value / (2.0 * PI)).ceil() as usize + 1;
+            return Err(Unfit::Aliased(samples));
+        }
+        Ok(Self {
+            terms: beamlet
+                .iter()
+                .map(|s| FieldTerm {
+                    omega: s.omega,
+                    phase_delay: s.phase_delay,
+                    amplitude: (s.energy.value * d_omega.value / (2.0 * PI)).sqrt(),
+                })
+                .collect(),
+            from,
+            to,
+            step: Time::new::<second>(2.0 * PI / (OVERSAMPLING * bandwidth.value)),
+        })
+    }
+    /// Returns the power of the field at time `t`, or zero outside its window.
+    fn power_at(&self, t: Time) -> Power {
+        if t < self.from || t > self.to {
+            return Power::zero();
+        }
+        let (re, im) = self.terms.iter().fold((0.0, 0.0), |(re, im), term| {
+            let (sin, cos) = (term.omega * (term.phase_delay - t)).value.sin_cos();
+            (
+                term.amplitude.mul_add(cos, re),
+                term.amplitude.mul_add(sin, im),
+            )
+        });
+        Power::new::<watt>(re.mul_add(re, im * im))
+    }
+}
+
+/// Groups the valid rays by beamlet, the bundle and the position they were sent out from, in the
+/// order the beamlets first appear, each sorted by the place of its rays in the source.
+///
+/// # Returns
+///
+/// The beamlets and the number of valid rays that do not know their place in a source.
+fn collect_beamlets(rays: &Rays) -> (Vec<Vec<BeamletSample>>, usize) {
+    let mut beamlets: Vec<Vec<BeamletSample>> = Vec::new();
+    let mut index_of: HashMap<(Uuid, u32), usize> = HashMap::new();
+    let mut untagged = 0_usize;
+    let c = speed_of_light_in_vacuum();
+    for ray in rays.iter().filter(|ray| ray.valid()) {
+        let Some(tag) = ray.source_sample() else {
+            untagged += 1;
+            continue;
+        };
+        let index = *index_of
+            .entry((tag.bundle, tag.beamlet))
+            .or_insert_with(|| {
+                beamlets.push(Vec::new());
+                beamlets.len() - 1
+            });
+        if let Some(beamlet) = beamlets.get_mut(index) {
+            beamlet.push(BeamletSample {
+                sample: tag.sample,
+                time: ray.time(),
+                phase_delay: ray.path_length() / c,
+                energy: ray.energy(),
+                omega: AngularVelocity::new::<radian_per_second>(
+                    2.0 * PI * (c / ray.wavelength()).value,
+                ),
+            });
+        }
+    }
+    for beamlet in &mut beamlets {
+        beamlet.sort_by_key(|s| s.sample);
+    }
+    (beamlets, untagged)
+}
+
+/// Returns the note on rays left out because they do not know their place in a source.
+fn untagged_note(untagged: usize) -> Option<String> {
+    (untagged > 0).then(|| {
+        format!(
+            "{untagged} rays do not know their place in a source, as raw rays do, and are left \
+             out of the temporal profile."
+        )
+    })
+}
+
+/// Returns the note on energy left out because it arrives at single instants: all of it, if
+/// there is no profile, or its share.
+fn instant_note(pieces: &[TubePiece], has_profile: bool) -> Option<String> {
+    if pieces.is_empty() {
+        return None;
+    }
+    if !has_profile {
+        return Some("All light arrives at single instants, so the pulse has no profile.".into());
+    }
+    let total: Energy = pieces.iter().map(|p| p.energy).sum();
+    let instant: Energy = pieces
+        .iter()
+        .filter(|p| p.length() <= Time::zero())
+        .map(|p| p.energy)
+        .sum();
+    (instant > Energy::zero()).then(|| {
+        format!(
+            "{:.1} % of the energy arrives at single instants, where the ray tubes have no width, \
+             and is left out of the profile.",
+            (instant / total).get::<percent>()
+        )
+    })
+}
+
+/// Returns whether a beamlet, sorted by sample, holds one sample more than once.
+fn has_repeated_sample(beamlet: &[BeamletSample]) -> bool {
+    beamlet
+        .windows(2)
+        .any(|pair| pair[0].sample == pair[1].sample)
+}
+
+/// Returns whether all rays of a beamlet have one frequency, as those of a narrowband pulse.
+fn one_frequency(beamlet: &[BeamletSample]) -> bool {
+    beamlet
+        .windows(2)
+        .all(|pair| pair[0].omega.value.to_bits() == pair[1].omega.value.to_bits())
+}
+
+/// Splits a beamlet, sorted by sample, into chains of neighboring samples: a gap where rays were
+/// lost ends a chain.
+fn chains(beamlet: &[BeamletSample]) -> impl Iterator<Item = &[BeamletSample]> {
+    beamlet.chunk_by(|a, b| a.sample.checked_add(1) == Some(b.sample))
+}
+
 /// Adds the tubes of a chain of neighboring samples, with half a tube beyond each end. A single
 /// sample arrives at one instant.
-fn add_tube_pieces(chain: &[TubeSample], pieces: &mut Vec<TubePiece>) {
+fn add_tube_pieces(chain: &[BeamletSample], pieces: &mut Vec<TubePiece>) {
     match chain {
         [] => {}
         [only] => pieces.push(TubePiece {
@@ -287,19 +565,17 @@ fn add_tube_pieces(chain: &[TubeSample], pieces: &mut Vec<TubePiece>) {
 
 /// Returns the stretch 2·σ_t·σ_ω of a chain, its energy-weighted spreads of arrival time and
 /// angular frequency, or `None` for a chain of one frequency or without energy.
-fn stretch(chain: &[TubeSample]) -> Option<f64> {
-    let total: f64 = chain.iter().map(|s| s.energy).sum();
-    let one_frequency = chain
-        .windows(2)
-        .all(|pair| pair[0].omega.to_bits() == pair[1].omega.to_bits());
-    if one_frequency || total <= 0.0 {
+fn stretch(chain: &[BeamletSample]) -> Option<f64> {
+    let total: f64 = chain.iter().map(|s| s.energy.value).sum();
+    if one_frequency(chain) || total <= 0.0 {
         return None;
     }
-    let mean =
-        |f: &dyn Fn(&TubeSample) -> f64| chain.iter().map(|s| f(s) * s.energy).sum::<f64>() / total;
-    let (t0, w0) = (mean(&|s| s.time), mean(&|s| s.omega));
-    let sigma_t = mean(&|s| (s.time - t0).powi(2)).sqrt();
-    let sigma_w = mean(&|s| (s.omega - w0).powi(2)).sqrt();
+    let mean = |f: &dyn Fn(&BeamletSample) -> f64| {
+        chain.iter().map(|s| f(s) * s.energy.value).sum::<f64>() / total
+    };
+    let (t0, w0) = (mean(&|s| s.time.value), mean(&|s| s.omega.value));
+    let sigma_t = mean(&|s| (s.time.value - t0).powi(2)).sqrt();
+    let sigma_w = mean(&|s| (s.omega.value - w0).powi(2)).sqrt();
     Some(2.0 * sigma_t * sigma_w)
 }
 
@@ -311,9 +587,9 @@ fn stretch(chain: &[TubeSample]) -> Option<f64> {
 ///
 /// `None` if no piece has a length.
 fn step_profile(pieces: &[TubePiece]) -> Option<TimeProfile> {
-    let mut changes: Vec<(f64, f64)> = pieces
+    let mut changes: Vec<(Time, Power)> = pieces
         .iter()
-        .filter(|piece| piece.length() > 0.0)
+        .filter(|piece| piece.length() > Time::zero())
         .flat_map(|piece| {
             let power = piece.energy / piece.length();
             let (from, to) = (piece.from.min(piece.to), piece.from.max(piece.to));
@@ -323,17 +599,17 @@ fn step_profile(pieces: &[TubePiece]) -> Option<TimeProfile> {
     if changes.is_empty() {
         return None;
     }
-    changes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    changes.sort_by(|a, b| a.0.value.total_cmp(&b.0.value));
     let mut samples = Vec::with_capacity(changes.len());
-    let mut power = 0.0;
-    for group in changes.chunk_by(|a, b| a.0.total_cmp(&b.0).is_eq()) {
+    let mut power = Power::zero();
+    for group in changes.chunk_by(|a, b| a.0.value.total_cmp(&b.0.value).is_eq()) {
         let Some(&(time, _)) = group.first() else {
             continue;
         };
         let before = power;
-        power += group.iter().map(|(_, change)| change).sum::<f64>();
-        samples.push((Time::new::<second>(time), Power::new::<watt>(before)));
-        samples.push((Time::new::<second>(time), Power::new::<watt>(power)));
+        power += group.iter().map(|(_, change)| *change).sum::<Power>();
+        samples.push((time, before));
+        samples.push((time, power));
     }
     Some(TimeProfile {
         samples,
@@ -341,9 +617,45 @@ fn step_profile(pieces: &[TubePiece]) -> Option<TimeProfile> {
     })
 }
 
+/// Samples the coherent fields and the tubes of narrowband beamlets on one time grid: from the
+/// earliest to the latest window or tube, at the finest step of the fields.
+///
+/// # Returns
+///
+/// `None` if there are no fields.
+fn sampled_profile(fields: &[CoherentBeamlet], pieces: &[TubePiece]) -> Option<TimeProfile> {
+    let step = fields.iter().map(|f| f.step).reduce(Time::min)?;
+    let ends = fields
+        .iter()
+        .flat_map(|f| [f.from, f.to])
+        .chain(pieces.iter().flat_map(|p| [p.from, p.to]));
+    let start = ends.clone().reduce(Time::min)?;
+    let end = ends.reduce(Time::max)?;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let count = ((end - start) / step).value.ceil() as usize + 1;
+    let samples = (0..count)
+        .map(|n| {
+            let t = start + step * to_f64(n);
+            let fields: Power = fields.iter().map(|f| f.power_at(t)).sum();
+            let tubes: Power = pieces
+                .iter()
+                .filter(|p| {
+                    p.length() > Time::zero() && p.from.min(p.to) <= t && t < p.from.max(p.to)
+                })
+                .map(|p| p.energy / p.length())
+                .sum();
+            (t, fields + tubes)
+        })
+        .collect();
+    Some(TimeProfile {
+        samples,
+        display: ProfileDisplay::Exact,
+    })
+}
+
 impl TubePiece {
-    /// Returns the length of this piece in time, in s.
-    fn length(&self) -> f64 {
+    /// Returns the length of this piece in time.
+    fn length(&self) -> Time {
         (self.to - self.from).abs()
     }
 }
@@ -362,7 +674,8 @@ mod test {
             energy::UniformDist,
             position::Hexapolar,
             spectral::{
-                Gaussian, NarrowbandPulse, SpectralDistribution, SpectralPhase, central_wavelength,
+                Gaussian, LaserLines, NarrowbandPulse, SpectralDistribution, SpectralPhase,
+                central_wavelength,
                 temporal_envelope::{TempFlatTop, TempGaussian, TemporalEnvelope},
             },
         },
@@ -372,7 +685,6 @@ mod test {
         meter, millimeter, nanometer,
     };
     use approx::{assert_abs_diff_eq, assert_relative_eq};
-    use num_traits::Zero;
     use uom::si::{f64::Length, time::picosecond};
 
     /// A ray of 800 nm, or of `nm`, with `energy` J that arrives at `ps` as sample `sample` of
@@ -439,7 +751,7 @@ mod test {
         }
         assert_eq!(power_at(&profile, -1.5), 0.0);
         assert_relative_eq!(profile.fwhm().unwrap().get::<picosecond>(), 4.25);
-        profile.display = ProfileDisplay::Steps;
+        profile.display = ProfileDisplay::Exact;
         assert_relative_eq!(profile.fwhm().unwrap().get::<picosecond>(), 5.0);
         assert_relative_eq!(energy_of(&profile), 5.0, max_relative = 1e-12);
         Ok(())
@@ -467,7 +779,7 @@ mod test {
             287.5,
             max_relative = 1e-9
         );
-        profile.display = ProfileDisplay::Steps;
+        profile.display = ProfileDisplay::Exact;
         assert_relative_eq!(
             profile.fwhm().unwrap().get::<picosecond>(),
             300.0,
@@ -496,7 +808,7 @@ mod test {
             200.0,
             epsilon = 0.05
         );
-        profile.display = ProfileDisplay::Steps;
+        profile.display = ProfileDisplay::Exact;
         assert_abs_diff_eq!(
             profile.fwhm().unwrap().get::<picosecond>(),
             200.0,
@@ -722,6 +1034,212 @@ mod test {
         assert!(result.notes[0].starts_with("50.0 %"), "{:?}", result.notes);
         Ok(())
     }
+    /// A Gaussian spectrum of 10 nm FWHM around 1054 nm, sampled from 1024 to 1084 nm.
+    fn spectrum_of(samples: usize) -> OpmResult<Gaussian> {
+        Gaussian::new(
+            (nanometer!(1024.0), nanometer!(1084.0)),
+            samples,
+            nanometer!(1054.0),
+            nanometer!(10.0),
+            1.0,
+        )
+    }
+    /// A spectral phase of `gdd` ps².
+    fn chirp(gdd: f64) -> OpmResult<SpectralPhase> {
+        let ps = Time::new::<picosecond>(1.0);
+        SpectralPhase::new(ps * ps * gdd, ps * ps * ps * 0.0)
+    }
+    /// The Fourier-limited intensity FWHM 4·ln2/Δω_S of the test spectrum, Δω_S the FWHM of its
+    /// power spectrum over ω, from its half-maximum wavelengths 1049 and 1059 nm.
+    fn fourier_limit() -> f64 {
+        let c = 299_792_458.0;
+        4.0 * f64::ln(2.0) / (2.0 * PI * c * (1.0 / 1049e-9 - 1.0 / 1059e-9))
+    }
+    /// The powers of a sampled profile.
+    fn powers(profile: &TimeProfile) -> Vec<f64> {
+        profile.samples.iter().map(|(_, p)| p.value).collect()
+    }
+
+    /// Without a phase the field is Fourier limited. Its FWHM is 4·ln2/Δω_S ≈ 163 fs, up to the
+    /// part of the λ² weight that is not Gaussian in ω, of order (10/1054)² ≈ 1e-4. The field is
+    /// sampled Δt ≈ 7.6 fs apart (an eighth of 2π/Δω over 1024 to 1084 nm), with σ ≈ 69 fs:
+    ///
+    /// - The highest sample may miss the peak by Δt/2 and lie lower by (Δt/2)²/(2σ²) ≈ 0.15 %;
+    ///   the half maximum drops with it and widens the FWHM by that over 2·ln2, 0.18 fs.
+    /// - The crossings are interpolated linearly: per side Δt²/8·|P″/P′| = Δt²/8·0.33/σ ≈ 0.04 fs.
+    ///
+    /// The width is right to 0.5 fs. Over its window the profile holds the energy up to e^(−32),
+    /// and its samples, finer than |E|² needs, sum it exactly: 1 J to 1e-6.
+    #[test]
+    fn a_fourier_limited_gaussian_has_its_time_bandwidth_product() -> OpmResult<()> {
+        let rays = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
+        let result = TimeProfile::from_coherent_field(&rays);
+        assert!(result.notes.is_empty(), "{:?}", result.notes);
+        let profile = result.profile.unwrap();
+        assert_eq!(profile.display, ProfileDisplay::Exact);
+        assert_abs_diff_eq!(
+            profile.fwhm().unwrap().value,
+            fourier_limit(),
+            epsilon = 0.5e-15
+        );
+        assert_relative_eq!(energy_of(&profile), 1.0, max_relative = 1e-6);
+        Ok(())
+    }
+    /// A linear chirp of 0.5 ps² stretches the Gaussian to τ₀·√(1 + (4·ln2·GDD/τ₀²)²) ≈ 8.5 ps,
+    /// τ₀ the Fourier limit. 2001 samples keep the period 2π/δω ≈ 123 ps longer than the pulse.
+    /// The λ² weight changes the width by order 1e-4, the sampling by less: right to 0.2 %.
+    #[test]
+    fn a_chirped_gaussian_has_its_analytic_width() -> OpmResult<()> {
+        let rays = one_beamlet(&spectrum_of(2001)?, &chirp(0.5)?)?;
+        let result = TimeProfile::from_coherent_field(&rays);
+        assert!(result.notes.is_empty(), "{:?}", result.notes);
+        let profile = result.profile.unwrap();
+        let tau_0 = fourier_limit();
+        let expected = tau_0 * (4.0 * f64::ln(2.0) * 0.5e-24 / (tau_0 * tau_0)).hypot(1.0);
+        assert_relative_eq!(profile.fwhm().unwrap().value, expected, max_relative = 2e-3);
+        assert_relative_eq!(energy_of(&profile), 1.0, max_relative = 1e-6);
+        Ok(())
+    }
+    /// The same chirp over 121 samples: the pulse is longer than the period, so the field would
+    /// overlap itself. The note names how many samples it needs, and with them the field fits.
+    #[test]
+    fn too_strong_a_chirp_for_its_sampling_is_noted() -> OpmResult<()> {
+        let coarse =
+            TimeProfile::from_coherent_field(&one_beamlet(&spectrum_of(121)?, &chirp(0.5)?)?);
+        assert!(coarse.profile.is_none());
+        let note = coarse
+            .notes
+            .iter()
+            .find(|n| n.contains("at least"))
+            .unwrap();
+        let needed: usize = note
+            .split("at least ")
+            .nth(1)
+            .and_then(|rest| rest.split(' ').next())
+            .and_then(|n| n.parse().ok())
+            .unwrap();
+        let fine =
+            TimeProfile::from_coherent_field(&one_beamlet(&spectrum_of(needed)?, &chirp(0.5)?)?);
+        assert!(fine.notes.is_empty(), "{:?}", fine.notes);
+        assert!(fine.profile.is_some());
+        Ok(())
+    }
+    /// Three laser lines at 1050, 1054 and 1060 nm are no equidistant frequency grid: they are
+    /// left out of the coherent profile with a note.
+    #[test]
+    fn laser_lines_are_left_out_of_the_coherent_profile() -> OpmResult<()> {
+        let lines = LaserLines::new(vec![
+            (nanometer!(1050.0), 1.0),
+            (nanometer!(1054.0), 1.0),
+            (nanometer!(1060.0), 1.0),
+        ])?;
+        let result = TimeProfile::from_coherent_field(&one_beamlet(&lines, &chirp(1.0)?)?);
+        assert!(result.profile.is_none());
+        assert!(
+            result.notes.iter().any(|n| n.contains("equidistant")),
+            "{:?}",
+            result.notes
+        );
+        Ok(())
+    }
+    /// A narrowband pulse has no spectral samples: its coherent profile is its envelope, the exact
+    /// steps of its ray tubes.
+    #[test]
+    fn a_narrowband_pulse_is_its_envelope() -> OpmResult<()> {
+        let envelope = TempFlatTop::new(Time::new::<picosecond>(300.0), 6)?;
+        let pulse = NarrowbandPulse::new(nanometer!(1064.0), TemporalEnvelope::FlatTop(envelope))?;
+        let rays = one_beamlet(&pulse, &SpectralPhase::default())?;
+        let coherent = TimeProfile::from_coherent_field(&rays);
+        assert!(coherent.notes.is_empty(), "{:?}", coherent.notes);
+        let mut tubes = TimeProfile::from_ray_tubes(&rays).profile.unwrap();
+        tubes.display = ProfileDisplay::Exact;
+        assert_eq!(coherent.profile.unwrap(), tubes);
+        Ok(())
+    }
+    /// Each ray of a Fourier-limited beamlet split into two halves over two paths. In phase their
+    /// amplitudes √(E/2) add to √(2E): twice the power of the single beamlet everywhere. Half a
+    /// wavelength apart they cancel: no power anywhere.
+    #[test]
+    fn two_paths_interfere() -> OpmResult<()> {
+        let single = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
+        let reference = powers(&TimeProfile::from_coherent_field(&single).profile.unwrap());
+        let peak = reference.iter().copied().fold(0.0, f64::max);
+        for shift in [0.0, 0.5] {
+            let mut rays = Vec::new();
+            for ray in single.iter() {
+                let mut half = ray.clone();
+                half.scale_energy(0.5)?;
+                let mut other = half.clone();
+                let tag = other.source_sample().unwrap();
+                let path = other.path_length() + other.wavelength() * shift;
+                other.set_start(other.time(), path, tag);
+                rays.extend([half, other]);
+            }
+            let result = TimeProfile::from_coherent_field(&rays_of(rays));
+            assert!(result.notes.is_empty(), "{:?}", result.notes);
+            let profile = powers(&result.profile.unwrap());
+            assert_eq!(profile.len(), reference.len());
+            for (power, single) in profile.iter().zip(&reference) {
+                let expected = if shift > 0.0 { 0.0 } else { 2.0 * single };
+                assert_abs_diff_eq!(*power, expected, epsilon = 1e-12 * peak);
+            }
+        }
+        Ok(())
+    }
+    /// A Fourier-limited beamlet delayed by 100 ps in both its arrival times and its optical path
+    /// (30 mm of vacuum) peaks at 100 ps, within half a time step of 7.6 fs. With the sign of the
+    /// phase turned, its field would lie at −100 ps, outside its window.
+    #[test]
+    fn a_delayed_beamlet_peaks_at_its_delay() -> OpmResult<()> {
+        let delay = Time::new::<picosecond>(100.0);
+        let path = delay * crate::utils::physical_constants::speed_of_light_in_vacuum();
+        let mut rays = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
+        for ray in rays.iter_mut() {
+            let tag = ray.source_sample().unwrap();
+            ray.set_start(ray.time() + delay, ray.path_length() + path, tag);
+        }
+        let profile = TimeProfile::from_coherent_field(&rays).profile.unwrap();
+        let (peak_time, _) = profile
+            .samples
+            .iter()
+            .max_by(|a, b| a.1.value.total_cmp(&b.1.value))
+            .unwrap();
+        assert_abs_diff_eq!(peak_time.value, 100e-12, epsilon = 3.9e-15);
+        assert_relative_eq!(energy_of(&profile), 1.0, max_relative = 1e-6);
+        Ok(())
+    }
+    /// The same halves, half a wavelength apart, from two sources: beamlets of different sources
+    /// add in power and do not interfere, so together they give the power of the single beamlet.
+    #[test]
+    fn two_sources_add_in_power() -> OpmResult<()> {
+        let single = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
+        let reference = powers(&TimeProfile::from_coherent_field(&single).profile.unwrap());
+        let peak = reference.iter().copied().fold(0.0, f64::max);
+        let mut rays = Vec::new();
+        for ray in single.iter() {
+            let mut half = ray.clone();
+            half.scale_energy(0.5)?;
+            let mut other = half.clone();
+            let tag = other.source_sample().unwrap();
+            let moved = SourceSample::new(
+                Uuid::from_u128(7),
+                tag.beamlet as usize,
+                tag.sample as usize,
+            )?;
+            let path = other.path_length() + other.wavelength() * 0.5;
+            other.set_start(other.time(), path, moved);
+            rays.extend([half, other]);
+        }
+        let profile = powers(
+            &TimeProfile::from_coherent_field(&rays_of(rays))
+                .profile
+                .unwrap(),
+        );
+        for (power, single) in profile.iter().zip(&reference) {
+            assert_abs_diff_eq!(*power, *single, epsilon = 1e-12 * peak);
+        }
+        Ok(())
+    }
     /// Steps of 1 W from 0 to 2 ps and 3 W from 2 to 3 ps. As steps the points stay as they are;
     /// as midpoints the curve runs from zero at 0 ps through 1 W at 1 ps and 3 W at 2.5 ps to zero
     /// at 3 ps.
@@ -742,7 +1260,7 @@ mod test {
         ]);
         let mut profile = TimeProfile {
             samples: steps.clone(),
-            display: ProfileDisplay::Steps,
+            display: ProfileDisplay::Exact,
         };
         assert_eq!(profile.displayed(), steps);
         profile.display = ProfileDisplay::Midpoints;
@@ -762,7 +1280,7 @@ mod test {
                 .into_iter()
                 .map(|(ps, w)| (Time::new::<picosecond>(ps), Power::new::<watt>(w)))
                 .collect(),
-            display: ProfileDisplay::Steps,
+            display: ProfileDisplay::Exact,
         };
         assert_relative_eq!(profile.fwhm().unwrap().get::<picosecond>(), 4.0);
         profile.display = ProfileDisplay::Midpoints;

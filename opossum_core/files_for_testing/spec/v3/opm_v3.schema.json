@@ -713,6 +713,19 @@
           "additionalProperties": false
         },
         {
+          "description": "How a pulse monitor builds the temporal profile from its rays",
+          "type": "object",
+          "properties": {
+            "ProfileMethod": {
+              "$ref": "#/definitions/ProfileMethod"
+            }
+          },
+          "required": [
+            "ProfileMethod"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "The arrival time, wavelength and energy of every ray of a pulse",
           "type": "object",
           "properties": {
@@ -3663,7 +3676,7 @@
       ]
     },
     "ProfileDisplay": {
-      "description": "How a temporal profile of steps is shown and its width measured.",
+      "description": "How a temporal profile is shown and its width measured.",
       "oneOf": [
         {
           "description": "The middles of the steps joined by straight lines, from zero at the start to zero at the\nend. Smoother, and closer to a smooth pulse; a sharp edge spreads over about one step.",
@@ -3671,9 +3684,24 @@
           "const": "Midpoints"
         },
         {
-          "description": "The steps as they are, exact to the ray tubes.",
+          "description": "The points as they were computed: the steps of the ray tubes, or the samples of a\ncoherent field.",
           "type": "string",
-          "const": "Steps"
+          "const": "Exact"
+        }
+      ]
+    },
+    "ProfileMethod": {
+      "description": "How a pulse monitor builds the temporal profile from its rays.",
+      "oneOf": [
+        {
+          "description": "Rebuild the field of each beamlet from the amplitudes and phases of its spectral samples\n(see [`TimeProfile::from_coherent_field`]). Right also near the Fourier limit and for\ninterfering paths; needs a spectrum sampled finely enough for the chirp.",
+          "type": "string",
+          "const": "Coherent"
+        },
+        {
+          "description": "Follow the arrival times of neighboring samples (see [`TimeProfile::from_ray_tubes`]).\nCheap and right for strongly chirped pulses; wrong near the Fourier limit.",
+          "type": "string",
+          "const": "RayTubes"
         }
       ]
     },
