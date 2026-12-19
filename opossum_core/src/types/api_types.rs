@@ -1130,7 +1130,9 @@ pub struct PositioningSummary {
     #[serde(default)]
     pub marks: Vec<NodeMark>,
     /// The warnings the run logged, as why a source could not be placed in front of what it
-    /// feeds; an editor shows them, as it sees no log of the run.
+    /// feeds, followed by those on light a pulse monitor will not be able to show (see
+    /// [`OpmDocument::pulse_profile_warnings`](crate::opm_document::OpmDocument::pulse_profile_warnings));
+    /// an editor shows them, as it sees no log of the run.
     #[serde(default)]
     pub warnings: Vec<String>,
 }

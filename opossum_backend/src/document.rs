@@ -428,10 +428,11 @@ async fn get_scene_manifest(
 /// of the node it refers to, into a node an earlier pass placed, or into one placed absolutely - so
 /// an editor offers it only where the list names it or the node it leads into is unplaced. The
 /// marks name the nodes the positioning lost the optical axis at, with the reason, the nodes it
-/// left unplaced and every group holding one of them. The warnings are those the run logged, as why a source could
-/// not be placed in front of what it feeds. A model without a source port cannot be positioned at
-/// all; it lists no connections, no reason, no placements, no marks and no warnings: that is a
-/// model still being built.
+/// left unplaced and every group holding one of them. The warnings are those the run logged, as why
+/// a source could not be placed in front of what it feeds, and those on light a pulse monitor will
+/// not be able to show, which an editor tells before an analysis runs. A model without a source
+/// port cannot be positioned at all; it lists no connections, no reason, no placements, no marks
+/// and no warnings: that is a model still being built.
 #[utoipa::path(tag = "document",
     responses(
         (status = 200, description = "what the positioning of the model found", body = PositioningSummary)
@@ -461,7 +462,11 @@ async fn get_positioning(data: web::Data<AppState>) -> Json<PositioningSummary> 
             })
             .collect(),
         marks: run.marks(),
-        warnings: document.positioning_warnings(),
+        warnings: [
+            document.positioning_warnings(),
+            document.pulse_profile_warnings(),
+        ]
+        .concat(),
     };
     drop(document);
     Json(summary)
@@ -1961,6 +1966,40 @@ pub(crate) mod test {
             "{:?}",
             summary.warnings
         );
+    }
+
+    /// Beside the warnings of the run, the summary hands out those on light a pulse monitor cannot
+    /// show, here raw rays, so the editor shows them before an analysis runs. Given a source the
+    /// monitor can show, the warning is gone.
+    #[actix_web::test]
+    async fn the_positioning_warns_about_light_a_pulse_monitor_cannot_show() {
+        use opossum_core::{
+            analyzers::{AnalyzerType, RayTraceConfig},
+            light::{Rays, lightdata::ray_data_source::RayDataSource},
+            millimeter,
+            nodes::{NodeGroup, PulseMonitor, SourcePort},
+        };
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default()).unwrap();
+        let monitor = scenery.add_node(PulseMonitor::default()).unwrap();
+        scenery
+            .connect_nodes(source, "output_1", monitor, "input_1", millimeter!(50.0))
+            .unwrap();
+        let app_state = Data::new(AppState::default());
+        for (light, expected) in [
+            (RayDataSource::Raw(Rays::default()), 1),
+            (RayDataSource::default(), 0),
+        ] {
+            let mut document = OpmDocument::new(scenery.clone());
+            let mut config = RayTraceConfig::default();
+            config.map_source(source, light.into());
+            document.add_analyzer(AnalyzerType::RayTrace(config));
+            *app_state.document.lock() = document;
+
+            let warnings = request_positioning(&app_state).await.warnings;
+            assert_eq!(warnings.len(), expected, "{warnings:?}");
+            assert!(warnings.iter().all(|w| w.contains("'pulse monitor'")));
+        }
     }
 
     /// The positioning tells where it placed each node: here the lens, 100 mm along the axis of

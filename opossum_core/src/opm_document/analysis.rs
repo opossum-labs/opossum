@@ -3,8 +3,9 @@
 use super::{AnalyzerInfo, OpmDocument, PositioningRun};
 use crate::{
     analyzers::{AnalyzerKind, AnalyzerRegistration, AnalyzerType, RayTraceConfig},
-    core_optics::OpticNode,
+    core_optics::{NodeAttrExt, OpticNode},
     error::{OpmResult, OpossumError},
+    nodes::PulseMonitor,
     reporting::analysis_report::AnalysisReport,
 };
 use log::info;
@@ -228,6 +229,52 @@ impl OpmDocument {
         config.for_positioning()
     }
 
+    /// Returns a warning for every pulse monitor that will show no temporal profile for the light
+    /// of a source that reaches it, as its profile method does not suit the source (see
+    /// [`ProfileMethod::reason_against`](crate::nodes::ProfileMethod::reason_against)).
+    ///
+    /// Such a model can be analyzed all the same, so this is no error; the report of the monitor
+    /// would say the same, but only after the analysis. Only ray tracing analyses are asked, as a
+    /// pulse monitor shows nothing in any other.
+    ///
+    /// # Returns
+    ///
+    /// One sentence for each analyzer, source and monitor concerned.
+    #[must_use]
+    pub fn pulse_profile_warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        for analyzer in self.analyzers.values() {
+            let AnalyzerType::RayTrace(config) = analyzer.analyzer_type() else {
+                continue;
+            };
+            for (&source_id, light) in config.source_map() {
+                let Ok((source, _)) = self.scenery.node_recursive(source_id) else {
+                    continue;
+                };
+                for node_id in self.scenery.graph().components_fed_by(source_id) {
+                    let Ok((node, _)) = self.scenery.node_recursive(node_id) else {
+                        continue;
+                    };
+                    let reason = node
+                        .as_any()
+                        .downcast_ref::<PulseMonitor>()
+                        .and_then(|monitor| monitor.profile_method().ok())
+                        .and_then(|method| method.reason_against(light.source()));
+                    if let Some(reason) = reason {
+                        warnings.push(format!(
+                            "Analysis '{}': '{}' will show no temporal profile for the light of \
+                             '{}': {reason}.",
+                            analyzer.display_name(),
+                            node.name(),
+                            source.name()
+                        ));
+                    }
+                }
+            }
+        }
+        warnings
+    }
+
     /// Returns the analyzer whose light a drawing of this model shows.
     ///
     /// Where the setup stands is its own, whichever analyzer examines it; which light is drawn
@@ -337,7 +384,8 @@ mod tests {
         material::Material,
         millimeter, nanometer,
         nodes::{
-            Dummy, EnergyMeter, Lens, NodeGroup, NodeReference, ReflectiveGrating, SourcePort,
+            Dummy, EnergyMeter, Lens, NodeGroup, NodeReference, ProfileMethod, ReflectiveGrating,
+            SourcePort,
         },
         prelude::{CollimatedSrc, RayDataSource},
         refractive_index::RefrIndexConst,
@@ -348,6 +396,65 @@ mod tests {
     use num_traits::Zero;
     use uom::si::f64::Length;
     use uuid::Uuid;
+
+    /// Two sources, "seed" with three laser lines and "pump" with the default spectrum, each in
+    /// front of its own pulse monitor. Only the monitor behind the seed is warned about, and only
+    /// while it rebuilds the coherent field; the analysis is named by its type, then by its name.
+    /// An energy analysis warns about nothing, and the source of a deleted node is passed over.
+    #[test]
+    fn pulse_profile_warnings_name_the_monitor_behind_the_unsuited_source() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let mut add_arm = |source: &str, monitor: &str| -> OpmResult<(Uuid, Uuid)> {
+            let source = scenery.add_node(SourcePort::new(source))?;
+            let monitor = scenery.add_node(PulseMonitor::new(monitor)?)?;
+            scenery.connect_nodes(source, "output_1", monitor, "input_1", Length::zero())?;
+            Ok((source, monitor))
+        };
+        let (seed, seed_monitor) = add_arm("seed", "seed monitor")?;
+        let (pump, _) = add_arm("pump", "pump monitor")?;
+        let mut document = OpmDocument::new(scenery);
+        document.add_analyzer(AnalyzerType::Energy(EnergyConfig::default()));
+        assert!(document.pulse_profile_warnings().is_empty());
+
+        let lines = LaserLines::new(vec![
+            (nanometer!(1050.0), 1.0),
+            (nanometer!(1054.0), 1.0),
+            (nanometer!(1060.0), 1.0),
+        ])?;
+        let light = RayDataSource::Collimated(CollimatedSrc::new(
+            Hexapolar::default().into(),
+            UniformDist::default().into(),
+            lines.into(),
+        ));
+        let mut config = RayTraceConfig::default();
+        config.map_source(seed, light.clone().into());
+        config.map_source(Uuid::new_v4(), light.into());
+        config.map_source(
+            pump,
+            RayDataSource::Collimated(CollimatedSrc::default()).into(),
+        );
+        let analyzer = document.add_analyzer(AnalyzerType::RayTrace(config));
+        let warnings = document.pulse_profile_warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        for part in ["'RayTracing'", "'seed monitor'", "'seed'", "laser lines"] {
+            assert!(warnings[0].contains(part), "{warnings:?}");
+        }
+        document
+            .analyzers
+            .get_mut(&analyzer)
+            .unwrap()
+            .set_name_str("my run");
+        assert!(document.pulse_profile_warnings()[0].contains("'my run'"));
+
+        document
+            .scenery
+            .graph_mut()
+            .node_recursive_mut(seed_monitor)?
+            .node_attr_mut()
+            .set_property("profile method", ProfileMethod::RayTubes.into())?;
+        assert!(document.pulse_profile_warnings().is_empty());
+        Ok(())
+    }
 
     /// Helper to assemble a minimal document with one source, one meter, and an energy analyzer.
     fn document_with_one_analyzer() -> OpmResult<(OpmDocument, Uuid)> {

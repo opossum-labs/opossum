@@ -161,13 +161,16 @@ pub fn scenery_to_dot(scenery: &NodeGroup, rankdir: &str) -> ReporterResult<Stri
 
 /// Converts a DOT string into an SVG string using the pure-Rust `graphviz-pure` engine.
 ///
+/// The diagnostics of the engine go to the debug log only: they concern the picture of the graph,
+/// as the guessed width of the "μ" in a distance, and never the model.
+///
 /// # Errors
 /// Returns an error if parsing the DOT syntax, laying out the graph, or SVG rendering fails.
 pub fn dot_to_svg(dot_string: &str) -> ReporterResult<String> {
     let rendered = graphviz_pure::render_dot(dot_string, "dot", "svg")
         .map_err(|e| ReporterError::Graphviz(format!("conversion to SVG failed: {e}")))?;
     for diag in rendered.diagnostics() {
-        log::warn!("Graphviz diagnostic: {diag:?}");
+        log::debug!("Graphviz diagnostic: {diag:?}");
     }
     Ok(rendered.into_output())
 }

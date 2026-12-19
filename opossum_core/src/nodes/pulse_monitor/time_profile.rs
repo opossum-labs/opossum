@@ -5,7 +5,8 @@
 use std::{collections::HashMap, f64::consts::PI, fmt::Display};
 
 use crate::{
-    light::Rays,
+    distributions::spectral::SpecDistType,
+    light::{Rays, lightdata::ray_data_source::RayDataSource},
     properties::Proptype,
     types::SiScalarSchema,
     utils::{
@@ -94,6 +95,28 @@ impl ProfileMethod {
         match self {
             Self::Coherent => TimeProfile::from_coherent_field(rays),
             Self::RayTubes => TimeProfile::from_ray_tubes(rays),
+        }
+    }
+    /// Returns why this method gives no temporal profile for the light of `source`, as far as its
+    /// definition tells, so an editor can say so before an analysis runs.
+    ///
+    /// # Returns
+    ///
+    /// The reason, or `None` if the method suits the source. Whether the spectrum is sampled
+    /// finely enough only shows at the monitor, whose report then says so.
+    #[must_use]
+    pub fn reason_against(self, source: &RayDataSource) -> Option<&'static str> {
+        match source.get_spectral_distribution_type() {
+            None => Some("raw and image rays do not know their place in the source"),
+            Some(SpecDistType::LaserLines(lines))
+                if self == Self::Coherent && lines.lines().len() > 1 =>
+            {
+                Some(
+                    "its laser lines are no continuous spectrum; the profile method 'RayTubes' \
+                     can use them",
+                )
+            }
+            Some(_) => None,
         }
     }
 }
@@ -708,7 +731,7 @@ mod test {
         },
         error::OpmResult,
         joule,
-        light::{Ray, SourceSample},
+        light::{Ray, SourceSample, lightdata::ray_data_source::CollimatedSrc},
         meter, millimeter, nanometer,
     };
     use approx::{assert_abs_diff_eq, assert_relative_eq};
@@ -1231,6 +1254,59 @@ mod test {
         assert!(expected.profile.is_some());
         let both = rays_of(lit.iter().chain(dark.iter()).cloned().collect());
         assert_eq!(TimeProfile::from_coherent_field(&both), expected);
+        Ok(())
+    }
+    /// What a method says against a source before a run agrees with what it makes of its rays: raw
+    /// rays suit neither method, several laser lines suit the ray tubes only, and a continuous
+    /// spectrum or a narrowband pulse suits both. The chirp of 1 ps² gives the lines different
+    /// arrival times, without which no method could show them.
+    #[test]
+    fn a_method_names_the_sources_it_does_not_suit() -> OpmResult<()> {
+        let lines = LaserLines::new(vec![
+            (nanometer!(1050.0), 1.0),
+            (nanometer!(1054.0), 1.0),
+            (nanometer!(1060.0), 1.0),
+        ])?;
+        let envelope = TempFlatTop::new(Time::new::<picosecond>(300.0), 6)?;
+        let pulse = NarrowbandPulse::new(nanometer!(1064.0), TemporalEnvelope::FlatTop(envelope))?;
+        let collimated = |spectrum: SpecDistType| {
+            RayDataSource::Collimated(CollimatedSrc::new(
+                Hexapolar::default().into(),
+                UniformDist::default().into(),
+                spectrum,
+            ))
+        };
+        let raw_rays = rays_of(vec![Ray::origin_along_z(nanometer!(1054.0), joule!(1.0))?]);
+        let cases = [
+            (RayDataSource::Raw(raw_rays.clone()), raw_rays, false, false),
+            (
+                collimated(lines.clone().into()),
+                one_beamlet(&lines, &chirp(1.0)?)?,
+                false,
+                true,
+            ),
+            (
+                collimated(spectrum_of(2001)?.into()),
+                one_beamlet(&spectrum_of(2001)?, &chirp(0.5)?)?,
+                true,
+                true,
+            ),
+            (
+                collimated(pulse.clone().into()),
+                one_beamlet(&pulse, &SpectralPhase::default())?,
+                true,
+                true,
+            ),
+        ];
+        for (source, rays, coherent, tubes) in cases {
+            for (method, suits) in [
+                (ProfileMethod::Coherent, coherent),
+                (ProfileMethod::RayTubes, tubes),
+            ] {
+                assert_eq!(method.reason_against(&source).is_none(), suits);
+                assert_eq!(method.profile(&rays).profile.is_some(), suits);
+            }
+        }
         Ok(())
     }
     /// A narrowband pulse has no spectral samples: its coherent profile is its envelope, the steps

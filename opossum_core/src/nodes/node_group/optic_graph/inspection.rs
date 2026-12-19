@@ -431,6 +431,71 @@ impl OpticGraph {
         }
         Ok(source_ports)
     }
+
+    /// Returns the component a port of a node leads to: the node itself, or for a group the
+    /// component inside it that the port is mapped to, through any number of nested groups.
+    ///
+    /// `None` is returned if the node does not exist or the port is not mapped.
+    fn component_at_port(&self, node_id: Uuid, port: &str, port_type: &PortType) -> Option<Uuid> {
+        let node = &self.g[self.node_idx_by_uuid(node_id)?];
+        let Some(group) = node.as_any().downcast_ref::<NodeGroup>() else {
+            return Some(node_id);
+        };
+        let graph = group.graph();
+        let (inner_id, inner_port) = graph.port_map(port_type).get(port)?;
+        graph.component_at_port(*inner_id, inner_port, port_type)
+    }
+
+    /// Returns the connections between the components of this graph and of all nested groups, as
+    /// source and target. A connection to a group ends at the component behind its port.
+    fn component_connections(&self) -> Vec<(Uuid, Uuid)> {
+        let mut connections: Vec<(Uuid, Uuid)> = self
+            .connections()
+            .iter()
+            .filter_map(|c| {
+                Some((
+                    self.component_at_port(c.src_id, &c.src_port, &PortType::Output)?,
+                    self.component_at_port(c.target_id, &c.target_port, &PortType::Input)?,
+                ))
+            })
+            .collect();
+        for node in self.g.node_weights() {
+            if let Some(group) = node.as_any().downcast_ref::<NodeGroup>() {
+                connections.extend(group.graph().component_connections());
+            }
+        }
+        connections
+    }
+
+    /// Returns the components the light of a component reaches along the connections, into and out
+    /// of nested groups, whether or not they let it pass.
+    ///
+    /// Light passing a component again through a reference counts for the reference, not for the
+    /// component, and light is not followed through an inverted group.
+    ///
+    /// # Arguments
+    ///
+    /// * `source_id` - the component that sends out the light, in this graph or a nested group.
+    ///
+    /// # Returns
+    ///
+    /// The components, the nearest first, without the one that sends out the light.
+    #[must_use]
+    pub fn components_fed_by(&self, source_id: Uuid) -> Vec<Uuid> {
+        let connections = self.component_connections();
+        let mut reached = vec![source_id];
+        let mut next = 0;
+        while let Some(&current) = reached.get(next) {
+            for (_, target) in connections.iter().filter(|(src, _)| *src == current) {
+                if !reached.contains(target) {
+                    reached.push(*target);
+                }
+            }
+            next += 1;
+        }
+        reached.remove(0);
+        reached
+    }
 }
 
 #[cfg(test)]
@@ -439,6 +504,43 @@ mod test {
     use crate::nodes::{Dummy, NodeGroup};
     use num_traits::Zero;
     use uom::si::f64::Length;
+
+    /// The light of `before` runs through two nested groups to `behind`: it reaches the components
+    /// in them in the order of the light, not the groups themselves. `unmapped`, beside them in the
+    /// inner group, and `other`, which feeds `behind` from elsewhere, are not reached, and against
+    /// the light nothing is.
+    #[test]
+    fn components_fed_by_follows_the_light_through_nested_groups() -> OpmResult<()> {
+        let mut inner = NodeGroup::new("inner");
+        let first = inner.add_node(Dummy::default())?;
+        let second = inner.add_node(Dummy::default())?;
+        let unmapped = inner.add_node(Dummy::default())?;
+        inner.connect_nodes(first, "output_1", second, "input_1", Length::zero())?;
+        inner.map_input_port(first, "input_1", "in")?;
+        inner.map_output_port(second, "output_1", "out")?;
+        let mut outer = NodeGroup::new("outer");
+        let inner_id = outer.add_node(inner)?;
+        outer.map_input_port(inner_id, "in", "outer_in")?;
+        outer.map_output_port(inner_id, "out", "outer_out")?;
+
+        let mut scenery = NodeGroup::default();
+        let before = scenery.add_node(Dummy::default())?;
+        let outer_id = scenery.add_node(outer)?;
+        let behind = scenery.add_node(crate::nodes::BeamSplitter::default())?;
+        let other = scenery.add_node(Dummy::default())?;
+        scenery.connect_nodes(before, "output_1", outer_id, "outer_in", Length::zero())?;
+        scenery.connect_nodes(outer_id, "outer_out", behind, "input_1", Length::zero())?;
+        scenery.connect_nodes(other, "output_1", behind, "input_2", Length::zero())?;
+
+        let graph = scenery.graph();
+        assert_eq!(graph.components_fed_by(before), [first, second, behind]);
+        assert_eq!(graph.components_fed_by(second), [behind]);
+        assert_eq!(graph.components_fed_by(other), [behind]);
+        for end in [behind, unmapped, Uuid::nil()] {
+            assert!(graph.components_fed_by(end).is_empty());
+        }
+        Ok(())
+    }
 
     #[test]
     fn node_by_uuid() -> OpmResult<()> {
