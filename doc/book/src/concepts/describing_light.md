@@ -118,6 +118,8 @@ works is the subject of [Pulse profile](./pulse_profile.md).
   [position](../reference/source_distributions/position_distributions.md) — including how each pattern
   shows in a spot diagram —, [energy](../reference/source_distributions/energy_distributions.md) and
   [spectral distributions](../reference/source_distributions/spectral_distributions.md).
+* The formula for the start times, and how to set GDD and TOD:
+  [Spectral phase](../reference/source_distributions/spectral_phase.md).
 * Setting the light of an analyzer: [Analyzers](../reference/analyzers.md).
 
 *Next: [Materials](./materials.md) explains what the components the light passes are made of, and

@@ -59,6 +59,7 @@
       - [Position distributions](./reference/source_distributions/position_distributions.md)
       - [Energy distributions](./reference/source_distributions/energy_distributions.md)
       - [Spectral distributions](./reference/source_distributions/spectral_distributions.md)
+      - [Spectral phase](./reference/source_distributions/spectral_phase.md)
     - [Fluence estimators](./reference/fluence_estimators.md)
     - [Pump scenarios](./reference/pump_scenarios.md)
     - [Optimization](./reference/optimization.md)

@@ -1,61 +1,108 @@
 # Spectral Distribution
 
-In OPOSSUM, the spectral distribution defines the wavelength composition of an optical source. It describes which wavelength components are present in the source and how these components are relatively distributed.
+The spectral distribution defines which wavelengths a source sends out, and how the energy is shared
+among them. It gives relative shares only; the absolute energy comes from the energy distribution.
+Every ray position of the source sends out one ray for each wavelength, so the number of rays is the
+number of positions times the number of wavelengths.
 
-While the position distribution defines where rays originate and the energy distribution defines the energy assigned to rays, the spectral distribution defines the wavelength components associated with the source.
+The following spectral distributions are available, chosen under `Rays Spectral Distribution`:
 
-The following spectral distributions are currently available:
+- `Laser Lines`: single wavelengths
+- `Gaussian`: a continuous spectrum
+- `Narrowband pulse`: one wavelength with an envelope in time
 
-- `LaserLines`
-- `Gaussian`
+When the wavelengths of the first two start is set by the [spectral phase](./spectral_phase.md) of the
+source. [Describing light](../../concepts/describing_light.md#when-does-the-light-start) explains why
+only the third has an envelope of its own.
 
-## General Concepts
+## Laser Lines
 
-The spectral distribution describes how the source is distributed over wavelength. It generates wavelength components together with their corresponding relative contribution values.
+One or more single wavelengths, each with a relative intensity. The intensities need not add up to 1;
+OPOSSUM divides them by their sum. No two lines may have the same wavelength.
 
-The generated spectral distribution consists of wavelength-value pairs:
+Laser lines have no duration: between them there is no light, and a single line has no bandwidth. A
+pulse monitor with the profile method `Coherent` therefore shows no profile for them. For a pulse of a
+single wavelength, use a [narrowband pulse](#narrowband-pulse).
 
-- The wavelength defines the spectral component.
-- The value defines the relative contribution of that wavelength component within the spectral distribution.
+## Gaussian
 
-The spectral distribution is defined independently from the position and energy distributions. The position distribution determines the spatial origin of rays, while the energy distribution determines the energy assigned to rays. The spectral distribution determines the wavelength composition of the source.
+A Gaussian or super-Gaussian spectrum, sampled at a number of wavelengths within a range.
 
-Different spectral distributions can therefore represent different types of optical sources, such as sources with discrete wavelength components or sources with continuous spectral profiles.
+`Center λ`
+: The wavelength of the peak, by default the `Default Wavelength` of the
+  [Application Settings](../configuration.md#physics--model-settings).
 
-The spectral distribution describes the relative wavelength composition of the source and does not define the absolute energy of the source.
+`FWHM`
+: The full width at half maximum of the spectrum in wavelength, 10 nm by default.
 
-## Laser Lines Distribution
+`Power`
+: The shape: 1, the default, for a Gaussian; larger values give a super-Gaussian with a flatter top and
+  steeper edges. The FWHM stays the same.
 
-The `LaserLines` distribution represents sources containing discrete wavelength components.
+`Start λ`, `End λ`
+: The range that is sampled, by default 50 nm to either side of the default wavelength. Light outside it
+  is cut off, and the shares of the rest are scaled to add up to 1.
 
-Each laser line is defined by:
+`#Points`
+: The number of wavelengths in the range, 50 by default.
 
-- wavelength
-- relative contribution value
+### How it is sampled
 
-A single wavelength source can be represented by one laser line. For example:
+The samples lie at equal steps of the **frequency**, not of the wavelength, with the first and the last
+one on the ends of the range. The steps in wavelength are therefore a little wider at the long end. A
+field can only be rebuilt from its samples on such a regular frequency grid, which a pulse monitor
+relies on (see [Pulse profile](../../concepts/pulse_profile.md)).
 
-- wavelength: `1.054 µm`
-- relative contribution: `1.0`
+The spectrum, with its center and its FWHM, is an energy per wavelength. Each sample stands for a piece
+of equal width in frequency, which is wider in wavelength the longer the wavelength is. Its share is
+therefore the value of the Gaussian $S$ times the square of its wavelength:
 
-represents a source containing one wavelength component with a relative contribution of 1.
+$$w_j \propto S(\lambda_j)\,\lambda_j^2 .$$
 
-Multiple laser lines can be defined to represent sources containing several discrete wavelengths. Each wavelength component can have its own relative contribution value, allowing different spectral components to be represented within the same source.
+### Choosing the range and the number of points
 
-## Gaussian Distribution
+The default range is wide compared to the default FWHM: of its 50 samples, only about five lie within the
+FWHM. That is enough to see the colors of a spectrum, but not its pulse.
 
-The `Gaussian` distribution represents a continuous spectral profile based on a Gaussian function.
+- Keep the range close to the spectrum. At twice the FWHM to either side of the center, a Gaussian has
+  dropped to 0.002 % of its peak.
+- A pulse profile needs more samples the longer the pulse and the wider the range is. With a strong
+  chirp, half the range needs only a quarter of the samples for the method `Coherent`. If there are too
+  few, the report of the pulse monitor names the number needed.
 
-Instead of defining individual wavelength components, the Gaussian distribution generates multiple wavelength samples within a specified wavelength range. Each wavelength sample receives a relative contribution value calculated according to the Gaussian profile.
+## Narrowband pulse
 
-The Gaussian distribution is defined by the following parameters:
+A pulse of one wavelength whose bandwidth is too narrow to sample, such as a nanosecond pulse of a
+single laser line. Its duration cannot follow from a sampled spectrum, so it is given directly, as an
+envelope in time. A source with any other spectrum has no such setting.
 
-- `wvl_range` – defines the wavelength interval over which the spectral profile is generated.
-- `num_points` – defines the number of discrete wavelength samples generated within the specified wavelength range.
-- `μ` (`mu`) – defines the center wavelength of the Gaussian spectral profile.
-- `FWHM` – defines the full width at half maximum of the spectral peak and controls the spectral width.
-- `Power` – controls the shape of the Gaussian profile. A value of `1` produces a standard Gaussian distribution, while larger values produce super-Gaussian profiles.
+`λ`
+: The wavelength, by default the `Default Wavelength` of the
+  [Application Settings](../configuration.md#physics--model-settings).
 
-The generated Gaussian spectral distribution is normalized so that the sum of all generated relative contribution values equals `1`. Therefore, the generated values describe the relative spectral contribution of each wavelength sample rather than an absolute energy value.
+`Temporal envelope`
+: The power over time, centered at time zero: `Gaussian`, the default, or `Flat top`.
 
-By changing the Gaussian parameters, different spectral profiles can be represented while maintaining the same wavelength-based representation.
+For the envelope `Gaussian`:
+
+`FWHM`
+: The full width at half maximum in time, 1 ns by default.
+
+`Power`
+: 1, the default, for a Gaussian; larger values give a super-Gaussian of the same FWHM with a flatter top.
+
+`#Points in time`
+: The number of samples, 21 by default. They lie in the middle of equal steps, from twice the FWHM before
+  the center to twice the FWHM behind it.
+
+For the envelope `Flat top`:
+
+`Duration`
+: How long the power stays constant, 1 ns by default.
+
+`#Points in time`
+: The number of samples, 20 by default, in the middle of equal steps over the duration. Each carries the
+  same energy.
+
+Every ray position sends out one ray for each of these samples, all of the same wavelength but with
+different start times. The number of rays is the number of positions times `#Points in time`.
