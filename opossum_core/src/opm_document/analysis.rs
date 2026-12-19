@@ -460,7 +460,7 @@ mod tests {
             .graph_mut()
             .node_recursive_mut(seed_monitor)?
             .node_attr_mut()
-            .set_property("profile method", ProfileMethod::RayTubes.into())?;
+            .set_property("profile method", ProfileMethod::Incoherent.into())?;
         assert!(document.pulse_profile_warnings().is_empty());
         Ok(())
     }

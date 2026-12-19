@@ -75,6 +75,9 @@ impl From<ProfileDisplay> for Proptype {
 }
 
 /// How a pulse monitor builds the temporal profile from its rays.
+///
+/// Both methods add the power of light from different start positions or sources. They differ in
+/// the light of one start position, its wavelengths and the paths they arrive over.
 #[derive(
     Default, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, EnumIter, JsonSchema,
 )]
@@ -84,9 +87,10 @@ pub enum ProfileMethod {
     /// interfering paths; needs a spectrum sampled finely enough for the chirp.
     #[default]
     Coherent,
-    /// Follow the arrival times of neighboring samples (see [`TimeProfile::from_ray_tubes`]).
-    /// Cheap and right for strongly chirped pulses; wrong near the Fourier limit.
-    RayTubes,
+    /// Add up power alone, without any phase: the energy of neighboring samples is spread between
+    /// their arrival times, as in a ray tube (see [`TimeProfile::from_ray_tubes`]). Cheap and
+    /// right for strongly chirped pulses; wrong near the Fourier limit, and without interference.
+    Incoherent,
 }
 impl ProfileMethod {
     /// Builds the temporal profile of the given rays with this method.
@@ -94,7 +98,7 @@ impl ProfileMethod {
     pub fn profile(self, rays: &Rays) -> ProfileResult {
         match self {
             Self::Coherent => TimeProfile::from_coherent_field(rays),
-            Self::RayTubes => TimeProfile::from_ray_tubes(rays),
+            Self::Incoherent => TimeProfile::from_ray_tubes(rays),
         }
     }
     /// Returns why this method gives no temporal profile for the light of `source`, as far as its
@@ -115,7 +119,7 @@ impl ProfileMethod {
             return Some("a single laser line has no duration; a narrowband pulse has one");
         }
         (self == Self::Coherent).then_some(
-            "its laser lines are no continuous spectrum; the profile method 'RayTubes' can use \
+            "its laser lines are no continuous spectrum; the profile method 'Incoherent' can use \
              them if they arrive over a single path",
         )
     }
@@ -124,7 +128,7 @@ impl Display for ProfileMethod {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Coherent => write!(f, "Coherent"),
-            Self::RayTubes => write!(f, "RayTubes"),
+            Self::Incoherent => write!(f, "Incoherent"),
         }
     }
 }
@@ -287,8 +291,9 @@ impl TimeProfile {
         for beamlet in &beamlets {
             if has_repeated_sample(beamlet) {
                 notes.push(
-                    "Light of one source reaches the monitor over more than one path. The ray \
-                     tubes cannot tell the paths apart, so there is no temporal profile."
+                    "Light of one source reaches the monitor over more than one path. The profile \
+                     method 'Incoherent' cannot tell the paths apart, so there is no temporal \
+                     profile."
                         .into(),
                 );
                 return ProfileResult {
@@ -309,7 +314,8 @@ impl TimeProfile {
         if collapsed > 0 {
             notes.push(format!(
                 "In {collapsed} of {broadband} beamlets the pulse is stretched less than \
-                 {MIN_STRETCH} times its Fourier limit (2·σ_t·σ_ω). Ray tubes do not hold there."
+                 {MIN_STRETCH} times its Fourier limit (2·σ_t·σ_ω). The profile method \
+                 'Incoherent' does not hold there."
             ));
         }
         let profile = step_profile(&pieces);
@@ -393,7 +399,8 @@ impl TimeProfile {
             notes.push(format!(
                 "{aliased} beamlets are chirped too strongly for their spectral sampling: the pulse \
                  is longer than the period 2π/δω of the frequency grid. They are left out of the \
-                 coherent profile; they need at least {needed} spectral samples, or the ray tubes."
+                 coherent profile; they need at least {needed} spectral samples, or the profile \
+                 method 'Incoherent'."
             ));
         }
         if repeated > 0 {
@@ -550,8 +557,8 @@ fn instant_note(pieces: &[TubePiece], has_profile: bool) -> Option<String> {
         .sum();
     (instant > Energy::zero()).then(|| {
         format!(
-            "{:.1} % of the energy arrives at single instants, where the ray tubes have no width, \
-             and is left out of the profile.",
+            "{:.1} % of the energy arrives at single instants, so it has no duration, and is left \
+             out of the profile.",
             (instant / total).get::<percent>()
         )
     })
@@ -1309,7 +1316,7 @@ mod test {
         for (source, rays, coherent, tubes) in cases {
             for (method, suits) in [
                 (ProfileMethod::Coherent, coherent),
-                (ProfileMethod::RayTubes, tubes),
+                (ProfileMethod::Incoherent, tubes),
             ] {
                 assert_eq!(method.reason_against(&source).is_none(), suits);
                 assert_eq!(method.profile(&rays).profile.is_some(), suits);

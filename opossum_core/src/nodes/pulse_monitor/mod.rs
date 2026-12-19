@@ -43,7 +43,7 @@ inventory::submit! {
 /// A pulse monitor
 ///
 /// It records when the light arrives: the temporal profile of the pulse, its power over time
-/// rebuilt from the coherent field or from 1D ray tubes (see [`ProfileMethod`]), and the time and
+/// rebuilt with or without the phase of the light (see [`ProfileMethod`]), and the time and
 /// wavelength of every ray. This shows how a stretcher, a compressor or an amplifier deforms a
 /// pulse. Only a ray trace carries times; an energy analysis and a ghost-focus analysis pass the
 /// light on and report that the monitor has nothing to show there.

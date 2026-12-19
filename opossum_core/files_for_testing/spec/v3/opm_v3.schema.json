@@ -3691,7 +3691,7 @@
       ]
     },
     "ProfileMethod": {
-      "description": "How a pulse monitor builds the temporal profile from its rays.",
+      "description": "How a pulse monitor builds the temporal profile from its rays.\n\nBoth methods add the power of light from different start positions or sources. They differ in\nthe light of one start position, its wavelengths and the paths they arrive over.",
       "oneOf": [
         {
           "description": "Rebuild the field of each beamlet from the amplitudes and phases of its spectral samples\n(see [`TimeProfile::from_coherent_field`]). Right also near the Fourier limit and for\ninterfering paths; needs a spectrum sampled finely enough for the chirp.",
@@ -3699,9 +3699,9 @@
           "const": "Coherent"
         },
         {
-          "description": "Follow the arrival times of neighboring samples (see [`TimeProfile::from_ray_tubes`]).\nCheap and right for strongly chirped pulses; wrong near the Fourier limit.",
+          "description": "Add up power alone, without any phase: the energy of neighboring samples is spread between\ntheir arrival times, as in a ray tube (see [`TimeProfile::from_ray_tubes`]). Cheap and\nright for strongly chirped pulses; wrong near the Fourier limit, and without interference.",
           "type": "string",
-          "const": "RayTubes"
+          "const": "Incoherent"
         }
       ]
     },

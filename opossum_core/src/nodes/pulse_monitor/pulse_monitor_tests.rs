@@ -51,8 +51,8 @@ fn set_profile_method_and_display() -> OpmResult<()> {
     let mut node = PulseMonitor::default();
     node.set_profile_display(ProfileDisplay::Exact)?;
     assert_eq!(node.profile_display()?, ProfileDisplay::Exact);
-    node.set_profile_method(ProfileMethod::RayTubes)?;
-    assert_eq!(node.profile_method()?, ProfileMethod::RayTubes);
+    node.set_profile_method(ProfileMethod::Incoherent)?;
+    assert_eq!(node.profile_method()?, ProfileMethod::Incoherent);
     Ok(())
 }
 #[test]
@@ -174,7 +174,7 @@ fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
     assert_relative_eq!(ps("fwhm duration"), 19.0 / 6.0, max_relative = 1e-9);
     assert_relative_eq!(node.read_observable("total energy").unwrap(), 9.0);
     assert!(node.read_observable("unknown").is_none());
-    for method in [ProfileMethod::Coherent, ProfileMethod::RayTubes] {
+    for method in [ProfileMethod::Coherent, ProfileMethod::Incoherent] {
         node.set_profile_method(method)?;
         for (display, expected) in [
             (ProfileDisplay::Midpoints, 19.0 / 6.0),
