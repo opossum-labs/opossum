@@ -106,18 +106,18 @@ impl ProfileMethod {
     /// finely enough only shows at the monitor, whose report then says so.
     #[must_use]
     pub fn reason_against(self, source: &RayDataSource) -> Option<&'static str> {
-        match source.get_spectral_distribution_type() {
-            None => Some("raw and image rays do not know their place in the source"),
-            Some(SpecDistType::LaserLines(lines))
-                if self == Self::Coherent && lines.lines().len() > 1 =>
-            {
-                Some(
-                    "its laser lines are no continuous spectrum; the profile method 'RayTubes' \
-                     can use them",
-                )
-            }
-            Some(_) => None,
+        let lines = match source.get_spectral_distribution_type() {
+            None => return Some("raw and image rays do not know their place in the source"),
+            Some(SpecDistType::LaserLines(lines)) => lines,
+            Some(_) => return None,
+        };
+        if lines.lines().len() == 1 {
+            return Some("a single laser line has no duration; a narrowband pulse has one");
         }
+        (self == Self::Coherent).then_some(
+            "its laser lines are no continuous spectrum; the profile method 'RayTubes' can use \
+             them if they arrive over a single path",
+        )
     }
 }
 impl Display for ProfileMethod {
@@ -1257,11 +1257,13 @@ mod test {
         Ok(())
     }
     /// What a method says against a source before a run agrees with what it makes of its rays: raw
-    /// rays suit neither method, several laser lines suit the ray tubes only, and a continuous
-    /// spectrum or a narrowband pulse suits both. The chirp of 1 ps² gives the lines different
-    /// arrival times, without which no method could show them.
+    /// rays and a single laser line suit neither method, several laser lines suit the ray tubes
+    /// only, and a continuous spectrum or a narrowband pulse suits both. The chirp of 1 ps² gives
+    /// the lines different arrival times, without which no method could show them; the single line
+    /// arrives at one instant all the same.
     #[test]
     fn a_method_names_the_sources_it_does_not_suit() -> OpmResult<()> {
+        let single_line = LaserLines::new(vec![(nanometer!(1054.0), 1.0)])?;
         let lines = LaserLines::new(vec![
             (nanometer!(1050.0), 1.0),
             (nanometer!(1054.0), 1.0),
@@ -1279,6 +1281,12 @@ mod test {
         let raw_rays = rays_of(vec![Ray::origin_along_z(nanometer!(1054.0), joule!(1.0))?]);
         let cases = [
             (RayDataSource::Raw(raw_rays.clone()), raw_rays, false, false),
+            (
+                collimated(single_line.clone().into()),
+                one_beamlet(&single_line, &chirp(1.0)?)?,
+                false,
+                false,
+            ),
             (
                 collimated(lines.clone().into()),
                 one_beamlet(&lines, &chirp(1.0)?)?,

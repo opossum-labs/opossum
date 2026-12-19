@@ -501,7 +501,7 @@ impl OpticGraph {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::nodes::{Dummy, NodeGroup};
+    use crate::nodes::{BeamSplitter, Dummy, NodeGroup};
     use num_traits::Zero;
     use uom::si::f64::Length;
 
@@ -526,7 +526,7 @@ mod test {
         let mut scenery = NodeGroup::default();
         let before = scenery.add_node(Dummy::default())?;
         let outer_id = scenery.add_node(outer)?;
-        let behind = scenery.add_node(crate::nodes::BeamSplitter::default())?;
+        let behind = scenery.add_node(BeamSplitter::default())?;
         let other = scenery.add_node(Dummy::default())?;
         scenery.connect_nodes(before, "output_1", outer_id, "outer_in", Length::zero())?;
         scenery.connect_nodes(outer_id, "outer_out", behind, "input_1", Length::zero())?;
@@ -539,6 +539,32 @@ mod test {
         for end in [behind, unmapped, Uuid::nil()] {
             assert!(graph.components_fed_by(end).is_empty());
         }
+        Ok(())
+    }
+
+    /// A Mach-Zehnder interferometer: what stands behind both arms is reached over two paths, but
+    /// listed once.
+    #[test]
+    fn components_fed_by_lists_what_two_paths_reach_once() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let first = scenery.add_node(BeamSplitter::default())?;
+        let arm_1 = scenery.add_node(Dummy::default())?;
+        let arm_2 = scenery.add_node(Dummy::default())?;
+        let second = scenery.add_node(BeamSplitter::default())?;
+        let behind = scenery.add_node(Dummy::default())?;
+        for (src, src_port, target, target_port) in [
+            (first, "out1_trans1_refl2", arm_1, "input_1"),
+            (first, "out2_trans2_refl1", arm_2, "input_1"),
+            (arm_1, "output_1", second, "input_1"),
+            (arm_2, "output_1", second, "input_2"),
+            (second, "out1_trans1_refl2", behind, "input_1"),
+        ] {
+            scenery.connect_nodes(src, src_port, target, target_port, Length::zero())?;
+        }
+        assert_eq!(
+            scenery.graph().components_fed_by(first),
+            [arm_1, arm_2, second, behind]
+        );
         Ok(())
     }
 

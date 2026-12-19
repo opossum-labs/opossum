@@ -371,7 +371,11 @@ mod tests {
         analyzers::{AnalyzerType, RayTraceConfig, energy::EnergyConfig},
         core_optics::{Alignable, OpticNode, OpticRef, node_attr::NodePositioning},
         degree,
-        distributions::{energy::UniformDist, position::Hexapolar, spectral::LaserLines},
+        distributions::{
+            energy::UniformDist,
+            position::Hexapolar,
+            spectral::{LaserLines, NarrowbandPulse},
+        },
         gain::{ConstGain, GainModel},
         joule,
         light::{
@@ -397,7 +401,7 @@ mod tests {
     use uom::si::f64::Length;
     use uuid::Uuid;
 
-    /// Two sources, "seed" with three laser lines and "pump" with the default spectrum, each in
+    /// Two sources, "seed" with three laser lines and "pump" with a narrowband pulse, each in
     /// front of its own pulse monitor. Only the monitor behind the seed is warned about, and only
     /// while it rebuilds the coherent field; the analysis is named by its type, then by its name.
     /// An energy analysis warns about nothing, and the source of a deleted node is passed over.
@@ -431,7 +435,12 @@ mod tests {
         config.map_source(Uuid::new_v4(), light.into());
         config.map_source(
             pump,
-            RayDataSource::Collimated(CollimatedSrc::default()).into(),
+            RayDataSource::Collimated(CollimatedSrc::new(
+                Hexapolar::default().into(),
+                UniformDist::default().into(),
+                NarrowbandPulse::default().into(),
+            ))
+            .into(),
         );
         let analyzer = document.add_analyzer(AnalyzerType::RayTrace(config));
         let warnings = document.pulse_profile_warnings();

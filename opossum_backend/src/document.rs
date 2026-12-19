@@ -1969,16 +1969,23 @@ pub(crate) mod test {
     }
 
     /// Beside the warnings of the run, the summary hands out those on light a pulse monitor cannot
-    /// show, here raw rays, so the editor shows them before an analysis runs. Given a source the
-    /// monitor can show, the warning is gone.
+    /// show, here raw rays and the single laser line of the default source, so the editor shows them
+    /// before an analysis runs. Given a narrowband pulse, which the monitor can show, the warning
+    /// is gone.
     #[actix_web::test]
     async fn the_positioning_warns_about_light_a_pulse_monitor_cannot_show() {
         use opossum_core::{
             analyzers::{AnalyzerType, RayTraceConfig},
-            light::{Rays, lightdata::ray_data_source::RayDataSource},
+            distributions::spectral::NarrowbandPulse,
+            light::{
+                Rays,
+                lightdata::ray_data_source::{CollimatedSrc, RayDataSource},
+            },
             millimeter,
             nodes::{NodeGroup, PulseMonitor, SourcePort},
         };
+        let mut narrowband = CollimatedSrc::default();
+        narrowband.set_spect_dist(NarrowbandPulse::default().into());
         let mut scenery = NodeGroup::default();
         let source = scenery.add_node(SourcePort::default()).unwrap();
         let monitor = scenery.add_node(PulseMonitor::default()).unwrap();
@@ -1988,7 +1995,8 @@ pub(crate) mod test {
         let app_state = Data::new(AppState::default());
         for (light, expected) in [
             (RayDataSource::Raw(Rays::default()), 1),
-            (RayDataSource::default(), 0),
+            (RayDataSource::default(), 1),
+            (RayDataSource::Collimated(narrowband), 0),
         ] {
             let mut document = OpmDocument::new(scenery.clone());
             let mut config = RayTraceConfig::default();
