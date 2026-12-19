@@ -1,6 +1,7 @@
 #![warn(missing_docs)]
 //! Pulse monitor: the temporal profile of the light and its mapping of time and wavelength.
 
+mod footprint;
 pub mod pulse_data;
 pub mod time_profile;
 pub use pulse_data::{PulseData, PulseSample};

@@ -8,8 +8,8 @@ use crate::{
     core_optics::{PortType, node_attr::HasNodeAttr},
     degree,
     distributions::{
-        energy::UniformDist,
-        position::Hexapolar,
+        energy::{General2DGaussian, UniformDist},
+        position::{Grid, Hexapolar},
         spectral::{
             Gaussian, NarrowbandPulse, SpectralDistribution, SpectralPhase, central_wavelength,
             temporal_envelope::{TempFlatTop, TempGaussian, TemporalEnvelope},
@@ -27,14 +27,14 @@ use crate::{
     opm_document::OpmDocument,
     percent,
     refractive_index::{RefrIndexConst, RefrIndexSellmeier1, RefractiveIndexType},
-    utils::physical_constants::speed_of_light_in_vacuum,
+    utils::{geom_transformation::Isometry, physical_constants::speed_of_light_in_vacuum},
 };
 use approx::{assert_abs_diff_eq, assert_relative_eq};
-use nalgebra::{Matrix3, Vector3};
+use nalgebra::{Matrix3, Point2, Vector3};
 use num_traits::Zero;
 use std::f64::consts::PI;
 use uom::si::{
-    f64::{Length, Power, Ratio, Time},
+    f64::{Length, Power, Time},
     time::{picosecond, second},
 };
 
@@ -576,6 +576,10 @@ fn block_of(glass: impl Into<Material>, thickness: Length) -> OpmResult<NodeGrou
 /// One beamlet with 1 J and no spectral phase: a Gaussian spectrum of 10 nm FWHM about `center`
 /// in nm, sampled 400 times up to `half_span` nm on both sides.
 fn unchirped_beamlet(center: f64, half_span: f64) -> OpmResult<Rays> {
+    chirped_beamlet(center, half_span, &SpectralPhase::default())
+}
+/// The beamlet of [`unchirped_beamlet`] with a spectral phase.
+fn chirped_beamlet(center: f64, half_span: f64, phase: &SpectralPhase) -> OpmResult<Rays> {
     Rays::new_collimated_with_spectrum(
         &Gaussian::new(
             (
@@ -587,10 +591,77 @@ fn unchirped_beamlet(center: f64, half_span: f64) -> OpmResult<Rays> {
             nanometer!(10.0),
             1.0,
         )?,
-        &SpectralPhase::default(),
+        phase,
         &UniformDist::new(joule!(1.0))?,
         &Hexapolar::new(millimeter!(1.0), 0)?,
     )
+}
+/// A single grating of 300 lines/mm spreads the colors, and at one place behind it they arrive
+/// with the negative GDD of their angular dispersion, −λ³·g²·L/(2π·c²·cos²θ) at the distance L
+/// along the diffracted ray of 1054 nm, θ its angle to the grating normal: at 0.3 m −0.060 ps².
+///
+/// - A pulse without chirp is stretched to τ₀·√(1 + (4·ln2·GDD/τ₀²)²) = 1.02 ps, τ₀ = 163 fs its
+///   width without a grating, and keeps its 1 J. The third order, 3·|GDD|/ω, shears the delay by 1 %
+///   and changes the width by its square. That the spectrum is Gaussian over the wavelength adds
+///   (Δλ/λ)² = 0.01 %, and joining the samples by straight lines less. 0.2 % covers them.
+/// - A pulse with the opposite GDD from the source is compressed to τ₀. What is left of the third
+///   order, TOD·Δω³/6 at the half maximum, is 0.01 rad. The highest of the samples, 8 fs apart, may
+///   miss the peak, which widens the pulse by 0.2 fs: 0.5 fs in all.
+///
+/// Compared where each color arrives instead, the second pulse would be the stretched one. The
+/// arrival times of the rays tell nothing of the dispersion, so a window that followed them would
+/// cut off the first.
+#[test]
+fn a_single_grating_compresses_a_chirped_pulse() -> OpmResult<()> {
+    let wavelength = nanometer!(1054.0);
+    let distance = millimeter!(300.0);
+    let lines = num_per_mm!(300.0);
+    let order = (lines * wavelength).value;
+    // the Littrow angle of the order −1 is negative, so 5° more bring the grating closer to normal
+    let incidence = (order / 2.0).asin() - degree!(5.0).value;
+    let cos_squared = 1.0 - (order - incidence.sin()).powi(2);
+    let c = speed_of_light_in_vacuum();
+    let gdd = -order * order * wavelength * distance / (2.0 * PI * c * c * cos_squared);
+    let no_tod = Time::zero() * Time::zero() * Time::zero();
+
+    let fwhm_and_energy = |grating: bool, phase: &SpectralPhase| -> OpmResult<(f64, f64)> {
+        let group = grating
+            .then(|| -> OpmResult<NodeGroup> {
+                let mut group = NodeGroup::new("grating");
+                let grating = ReflectiveGrating::new("grating", lines, -1)?
+                    .with_rot_from_littrow(wavelength, degree!(5.0))?;
+                let grating = group.add_node(grating)?;
+                group.map_input_port(grating, "input_1", "input_1")?;
+                group.map_output_port(grating, "output_1", "output_1")?;
+                Ok(group)
+            })
+            .transpose()?;
+        let rays = chirped_beamlet(1054.0, 28.0, phase)?;
+        let report = report_at_monitor(rays, group, distance, PulseMonitor::default())?;
+        assert!(report.notes().is_empty(), "{:?}", report.notes());
+        let Proptype::TimeProfile(profile) = report.properties().get("Time profile")? else {
+            panic!("the monitor reports a profile");
+        };
+        let fwhm = profile.fwhm().expect("the pulse has a width");
+        Ok((fwhm.value, energy_of(&profile.samples)))
+    };
+    let unchirped = SpectralPhase::default();
+    let (limit, _) = fwhm_and_energy(false, &unchirped)?;
+    let (stretched, energy) = fwhm_and_energy(true, &unchirped)?;
+    let stretch = 4.0 * 2.0_f64.ln() * gdd.value / (limit * limit);
+    assert_relative_eq!(
+        stretched,
+        limit * stretch.hypot(1.0),
+        epsilon = 0.0,
+        max_relative = 2e-3
+    );
+    assert_relative_eq!(energy, 1.0, max_relative = 1e-6);
+
+    let opposite = SpectralPhase::new(-gdd, no_tod)?;
+    let (compressed, energy) = fwhm_and_energy(true, &opposite)?;
+    assert_abs_diff_eq!(compressed, limit, epsilon = 0.5e-15);
+    assert_relative_eq!(energy, 1.0, max_relative = 1e-6);
+    Ok(())
 }
 /// A pulse of 163 fs keeps its energy behind glass, and its field arrives when its rays do: the
 /// centroid of |E|², which follows from the phase and so from n, is the mean arrival time of the
@@ -661,7 +732,7 @@ fn glass_stretches_a_pulse_alike_in_both_methods() -> OpmResult<()> {
 ///
 /// # Arguments
 ///
-/// * `transmission` - the share of the energy each splitter transmits.
+/// * `interferometer` - the interferometer as [`mach_zehnder`] returns it.
 /// * `block` - what stands in the middle of the last leg of the arm the first splitter reflects,
 ///   if anything, and its thickness.
 /// * `method` - the profile method of the monitors.
@@ -672,12 +743,12 @@ fn glass_stretches_a_pulse_alike_in_both_methods() -> OpmResult<()> {
 /// The time profile and the notes at output 1 and at output 2. The light of an empty arm runs
 /// 3·100 + 50 mm to the dummies and 50 mm on to the monitors.
 fn profiles_behind_a_mach_zehnder(
-    transmission: Ratio,
+    interferometer: (NodeGroup, [uuid::Uuid; 7]),
     block: Option<(NodeGroup, Length)>,
     method: ProfileMethod,
     rays: Rays,
 ) -> OpmResult<[(TimeProfile, Vec<String>); 2]> {
-    let (mut scenery, [source, _, _, aside, combiner, out_1, out_2]) = mach_zehnder(transmission)?;
+    let (mut scenery, [source, _, _, aside, combiner, out_1, out_2]) = interferometer;
     if let Some((block, thickness)) = block {
         scenery.disconnect_nodes(aside, "output_1")?;
         let block = scenery.add_node(block)?;
@@ -732,7 +803,8 @@ fn both_arms_of_a_mach_zehnder_arrive_at_each_output() -> OpmResult<()> {
             &Hexapolar::new(millimeter!(1.0), 0)?,
         )?;
         let method = ProfileMethod::Incoherent;
-        for (profile, notes) in profiles_behind_a_mach_zehnder(percent!(50.0), block, method, rays)?
+        let interferometer = mach_zehnder(percent!(50.0))?;
+        for (profile, notes) in profiles_behind_a_mach_zehnder(interferometer, block, method, rays)?
         {
             let in_arm = |ps: f64| if ps.abs() < 15.0 { 0.25 / 30e-12 } else { 0.0 };
             for after in [
@@ -752,6 +824,13 @@ fn both_arms_of_a_mach_zehnder_arrive_at_each_output() -> OpmResult<()> {
         }
     }
     Ok(())
+}
+/// The energy in J under points of a profile, joined by straight lines.
+fn energy_of(points: &[(Time, Power)]) -> f64 {
+    points
+        .windows(2)
+        .map(|pair| (0.5 * (pair[0].1 + pair[1].1) * (pair[1].0 - pair[0].0)).value)
+        .sum()
 }
 /// A Fourier-limited pulse of 1 J and 163 fs behind a Mach-Zehnder interferometer whose splitters
 /// transmit the share T and reflect R = 1 − T. Each reflection at a splitter turns the phase by
@@ -774,12 +853,6 @@ fn both_arms_of_a_mach_zehnder_arrive_at_each_output() -> OpmResult<()> {
 fn the_outputs_of_a_mach_zehnder_share_the_energy() -> OpmResult<()> {
     let wavelength = nanometer!(1054.0);
     let c = speed_of_light_in_vacuum();
-    let energy_of = |points: &[(Time, Power)]| -> f64 {
-        points
-            .windows(2)
-            .map(|pair| (0.5 * (pair[0].1 + pair[1].1) * (pair[1].0 - pair[0].0)).value)
-            .sum()
-    };
     for (transmission, longer_by) in [
         (0.5, None),
         (0.3, None),
@@ -803,7 +876,7 @@ fn the_outputs_of_a_mach_zehnder_share_the_energy() -> OpmResult<()> {
             })
             .transpose()?;
         let outputs = profiles_behind_a_mach_zehnder(
-            percent!(100.0 * transmission),
+            mach_zehnder(percent!(100.0 * transmission))?,
             block,
             ProfileMethod::Coherent,
             rays,
@@ -819,6 +892,69 @@ fn the_outputs_of_a_mach_zehnder_share_the_energy() -> OpmResult<()> {
                 assert_abs_diff_eq!(energy_of(late), 0.25, epsilon = 1e-8);
             }
         }
+    }
+    Ok(())
+}
+/// Turning the mirror of one arm by half of α tilts this arm against the other by α. The beams are
+/// Gaussian with w = 1 mm, so both outputs are the sum over the plane of the monitor of two waves
+/// with the amplitude of the beam, one moved by δ = L·tan α, L = 200 mm from the mirror, and with
+/// the phase k·(x·sin α + L·(cos α − 1)) against the other. The integral gives them the energy
+/// (1 ± V·cos φ)/2 at each wavelength, with
+///
+/// - V = exp(−δ²/(2w²))·exp(−(k·w·sin α)²/8): the overlap, and the fringes across the beam, and
+/// - φ = k·(sin α·δ/2 + L·(cos α − 1)), the phase in the middle between both beams.
+///
+/// So the light moves from one output to the other until each holds half of it, and together they
+/// keep all of it. The start points, up to 0.5 mm apart, give the variance of the beam to 2e-7, and
+/// the profile holds the energy to 1e-6: 2e-6 in all. Across the fringes, at least 1 mm wide, the
+/// points lie h = 0.25 mm apart: their sum errs by exp(−(2π/h − k·sin α)²·w²/8) < 1e-19.
+#[test]
+fn a_tilted_arm_shares_the_light_between_both_outputs() -> OpmResult<()> {
+    let length = millimeter!(200.0);
+    let waist = millimeter!(1.0);
+    for tilt in [0.0, 2e-4, 5e-4, 1e-3] {
+        let rays = Rays::new_collimated_with_spectrum(
+            &Gaussian::new(
+                (nanometer!(1024.0), nanometer!(1084.0)),
+                31,
+                nanometer!(1054.0),
+                nanometer!(10.0),
+                1.0,
+            )?,
+            &SpectralPhase::default(),
+            &General2DGaussian::new(
+                joule!(1.0),
+                millimeter!(0.0, 0.0),
+                millimeter!(0.5, 0.5),
+                1.0,
+                degree!(0.0),
+                false,
+            )?,
+            &Grid::new(millimeter!(6.0, 6.0), Point2::new(25, 13))?,
+        )?;
+        let offset = length * f64::tan(tilt);
+        let interference: f64 = rays
+            .iter()
+            .map(|ray| {
+                let per_wave = |path: Length| 2.0 * PI * (path / ray.wavelength()).value;
+                let fringes = per_wave(waist * tilt.sin());
+                let overlap = f64::exp(-0.5 * (offset / waist).value.powi(2));
+                let contrast = overlap * f64::exp(-fringes * fringes / 8.0);
+                let middle = per_wave(offset * tilt.sin() / 2.0 + length * (tilt.cos() - 1.0));
+                ray.energy().value * contrast * middle.cos()
+            })
+            .sum();
+
+        let (mut scenery, nodes) = mach_zehnder(percent!(50.0))?;
+        let turned = degree!(0.0, 0.5 * tilt.to_degrees() - 45.0, 0.0);
+        let alignment = Isometry::new(millimeter!(0.0, 0.0, 0.0), turned)?;
+        scenery.with_node_attr_mut(nodes[3], |attr| attr.set_alignment(alignment))?;
+        let method = ProfileMethod::Coherent;
+        let [(dark, _), (bright, _)] =
+            profiles_behind_a_mach_zehnder((scenery, nodes), None, method, rays)?;
+        let (dark, bright) = (energy_of(&dark.samples), energy_of(&bright.samples));
+        assert_abs_diff_eq!(dark, 0.5 - 0.5 * interference, epsilon = 2e-6);
+        assert_abs_diff_eq!(bright, 0.5 + 0.5 * interference, epsilon = 2e-6);
     }
     Ok(())
 }
