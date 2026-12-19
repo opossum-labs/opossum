@@ -34,6 +34,11 @@ impl PulseData {
     pub fn total_energy(&self) -> Energy {
         self.samples.iter().map(|s| s.energy).sum()
     }
+    /// Returns when the first ray arrives, or `None` if there are no samples.
+    #[must_use]
+    pub fn first_arrival(&self) -> Option<Time> {
+        self.samples.iter().map(|s| s.time).reduce(Time::min)
+    }
     /// Returns the energy-weighted mean arrival time.
     ///
     /// # Returns
@@ -129,5 +134,14 @@ mod test {
             samples: vec![sample(1.0, 0.0)],
         };
         assert!(dark.centroid().is_none());
+    }
+    /// The first arrival is the earliest time, not that of the first sample.
+    #[test]
+    fn the_first_arrival_is_the_earliest_sample() {
+        let pulse = PulseData {
+            samples: vec![sample(3.0, 1.0), sample(1.0, 1.0), sample(2.0, 1.0)],
+        };
+        assert_eq!(pulse.first_arrival(), Some(Time::new::<picosecond>(1.0)));
+        assert!(PulseData::default().first_arrival().is_none());
     }
 }

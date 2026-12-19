@@ -192,6 +192,7 @@ pub fn proptype_to_html(
             joule_per_square_centimeter::abbreviation()
         )),
         Proptype::FluenceEstimator(estimator) => Ok(escape_html(&estimator.to_string())),
+        Proptype::ProfileMethod(method) => Ok(escape_html(&method.to_string())),
         Proptype::WfLambda(value, wvl) => Ok(format!(
             "{}λ, (λ = {})",
             format_value_with_prefix(*value),
@@ -422,7 +423,7 @@ mod test {
         material::Material,
         meter, nanometer,
         nodes::{
-            Metertype, NodeGroup, SpectrometerType, SpotDiagramData, WaveFrontMap,
+            Metertype, NodeGroup, ProfileMethod, SpectrometerType, SpotDiagramData, WaveFrontMap,
             fluence_detector::fluence_data::FluenceData,
             ray_propagation_visualizer::RayPositionHistories,
         },
@@ -549,6 +550,15 @@ mod test {
         );
         assert_eq!(
             proptype_to_html(
+                &Proptype::ProfileMethod(ProfileMethod::Incoherent),
+                "id",
+                "prop",
+                0
+            )?,
+            "Incoherent"
+        );
+        assert_eq!(
+            proptype_to_html(
                 &Proptype::FluenceEstimator(FluenceEstimator::Voronoi),
                 "id",
                 "prop",
@@ -671,7 +681,7 @@ mod test {
                 uom::si::f64::Time::new::<second>(0.0),
                 uom::si::f64::Power::new::<uom::si::power::watt>(1.0),
             )],
-            display: opossum_core::nodes::ProfileDisplay::Exact,
+            ..opossum_core::nodes::TimeProfile::default()
         };
         assert!(
             proptype_to_html(&Proptype::TimeProfile(profile), "nodeA", "field", 3)?

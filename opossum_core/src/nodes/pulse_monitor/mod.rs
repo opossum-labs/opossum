@@ -190,6 +190,9 @@ impl PulseMonitor {
         let mut result = self.profile_method()?.profile(rays);
         if let Some(profile) = &mut result.profile {
             profile.display = self.profile_display()?;
+            if let Some(first_arrival) = PulseData::from(rays).first_arrival() {
+                profile.first_arrival = first_arrival;
+            }
         }
         Ok(Some(result))
     }
@@ -237,6 +240,11 @@ impl OpticNode for PulseMonitor {
         let mut props = Properties::default();
         let mut notes = Vec::new();
         if let Some(result) = self.time_profile()? {
+            props.create(
+                PROFILE_METHOD,
+                "how the temporal profile is built from the rays",
+                self.profile_method()?.into(),
+            )?;
             if let Some(profile) = result.profile {
                 if let Some(fwhm) = profile.fwhm() {
                     props.create("fwhm duration", "FWHM of the temporal profile", fwhm.into())?;

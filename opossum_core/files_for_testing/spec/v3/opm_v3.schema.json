@@ -3669,6 +3669,15 @@
               "$ref": "#/definitions/ProfileDisplay"
             }
           ]
+        },
+        "first_arrival": {
+          "description": "When the first ray arrives, which a plot counts the time from. The profile begins a little\nearlier. Zero unless a [`PulseMonitor`](super::PulseMonitor) set it.",
+          "default": 0.0,
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
         }
       },
       "required": [

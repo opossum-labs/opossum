@@ -118,7 +118,8 @@ fn energy_analysis_passes_the_light_and_reports_incompatible() -> OpmResult<()> 
 ///   is 2.25 + 1.25/3 = 19/6 ps.
 /// - With the exact display the power jumps across half maximum at 6 and at 8 ps: 2 ps.
 /// - The rays have one frequency, so the coherent method, the default, takes the field as their
-///   envelope, the steps of the tubes: both methods give the same widths.
+///   envelope, the steps of the tubes: both methods give the same widths. The report names the
+///   method used.
 #[test]
 fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
     let mut node = PulseMonitor::default();
@@ -184,6 +185,13 @@ fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
             let fwhm = node.read_observable("fwhm duration").unwrap() / 1e-12;
             assert_relative_eq!(fwhm, expected, max_relative = 1e-9);
         }
+        let NodeReportResult::Report(report) = node.node_report("", AnalyzerKind::RayTrace)? else {
+            panic!("a ray trace gives a report");
+        };
+        let Proptype::ProfileMethod(reported) = report.properties().get("profile method")? else {
+            panic!("the report names the method");
+        };
+        assert_eq!(*reported, method);
     }
     Ok(())
 }
@@ -483,6 +491,9 @@ fn the_coherent_pulse_behind_a_treacy_compressor_centers_on_its_group_delay() ->
     let Proptype::TimeProfile(profile) = report.properties().get("Time profile")? else {
         panic!("no time profile");
     };
+    // The window of the field opens before the first ray, which plots count the time from.
+    assert_eq!(Some(profile.first_arrival), pulse.first_arrival());
+    assert!(profile.samples[0].0 < profile.first_arrival);
     let (weighted, total) =
         profile
             .samples

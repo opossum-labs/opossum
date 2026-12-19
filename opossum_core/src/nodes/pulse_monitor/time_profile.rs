@@ -43,6 +43,11 @@ pub struct TimeProfile {
     /// How the profile is shown and its width measured.
     #[serde(default)]
     pub display: ProfileDisplay,
+    /// When the first ray arrives, which a plot counts the time from. The profile begins a little
+    /// earlier. Zero unless a [`PulseMonitor`](super::PulseMonitor) set it.
+    #[serde(default = "Time::zero")]
+    #[schemars(with = "SiScalarSchema")]
+    pub first_arrival: Time,
 }
 
 /// How a temporal profile is shown and its width measured.
@@ -670,7 +675,7 @@ fn step_profile(pieces: &[TubePiece]) -> Option<TimeProfile> {
     }
     Some(TimeProfile {
         samples,
-        display: ProfileDisplay::default(),
+        ..TimeProfile::default()
     })
 }
 
@@ -706,7 +711,7 @@ fn sampled_profile(fields: &[CoherentBeamlet], pieces: &[TubePiece]) -> Option<T
         .collect();
     Some(TimeProfile {
         samples,
-        display: ProfileDisplay::default(),
+        ..TimeProfile::default()
     })
 }
 
@@ -1441,6 +1446,7 @@ mod test {
         let mut profile = TimeProfile {
             samples: steps.clone(),
             display: ProfileDisplay::Exact,
+            ..TimeProfile::default()
         };
         assert_eq!(profile.displayed(), steps);
         profile.display = ProfileDisplay::Midpoints;
@@ -1461,6 +1467,7 @@ mod test {
                 .map(|(ps, w)| (Time::new::<picosecond>(ps), Power::new::<watt>(w)))
                 .collect(),
             display: ProfileDisplay::Exact,
+            ..TimeProfile::default()
         };
         for display in [ProfileDisplay::Exact, ProfileDisplay::Midpoints] {
             profile.display = display;
@@ -1477,6 +1484,7 @@ mod test {
                 .map(|(ps, w)| (Time::new::<picosecond>(ps), Power::new::<watt>(w)))
                 .collect(),
             display: ProfileDisplay::Exact,
+            ..TimeProfile::default()
         };
         assert_relative_eq!(profile.fwhm().unwrap().get::<picosecond>(), 4.0);
         profile.display = ProfileDisplay::Midpoints;
