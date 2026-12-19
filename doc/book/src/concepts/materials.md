@@ -13,6 +13,9 @@ of what happens to the light inside it:
 - **How the light is bent.** The refractive index sets how strongly a lens or a wedge refracts the
   light at its surfaces. Because the index depends on the wavelength, it also sets how differently the
   wavelengths of a beam are bent: the dispersion.
+- **How long the light takes.** The same dispersion decides how long each wavelength needs through the
+  material, and so how much glass stretches a short pulse (see
+  [Every ray carries a time](./describing_light.md#every-ray-carries-a-time)).
 - **How much light is lost.** The absorption model sets how much energy the medium takes from the
   light along its path through it. This is the subject of [Absorption](./absorption.md).
 - **What a gain medium starts from.** A pumped, doped medium amplifies the light, but the material it

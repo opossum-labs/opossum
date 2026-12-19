@@ -151,9 +151,6 @@ single laser line with either method, and several laser lines with `Coherent`.
 - **Coatings and gain media** change the energy of the light but not its phase. This includes the beam splitter:
   where split light is joined again, `Coherent` shows the interference, but the energy may be divided wrongly
   between the two outputs.
-- **Glass.** The arrival times use the refractive index in place of the group index (see
-  [Group delay](./derivations/group_delay.md)). `Incoherent` and the arrival times in the report are affected.
-  `Coherent` takes the shape of the pulse from the phase, which is right, but looks for it around the arrival
-  times. Behind thick glass it can miss a short pulse: one of 163 fs loses 8 % of its energy behind 10 mm of N-BK7
-  and is gone behind 20 mm. The report does not warn about it; a peak power far too low for the `total energy` gives
-  it away.
+- **The RMS duration of a cut spectrum.** If the range of the source cuts the spectrum off where it still has power,
+  the pulse gets weak but long tails. The `rms duration` weighs them strongly and then depends on how much time
+  the profile covers. Use the `fwhm duration`, or a wider range.

@@ -1,14 +1,14 @@
 # Group delay
 
-This page explains what the time a ray carries is (see [Describing light](../../concepts/describing_light.md#every-ray-carries-a-time)), why it is not simply the optical path length over the speed of light, and how it gives a grating pair the dispersion of a compressor.
+This page explains what the time a ray carries is (see [Describing light](../../concepts/describing_light.md#every-ray-carries-a-time)), why it is not simply the optical path length over the speed of light, and how it gives a piece of glass and a grating pair their dispersion.
 
 ## In short
 
 - A ray carries its **group delay**: the time its share of a pulse needs from the source to where the ray is. It starts with the delay the source gives the ray, zero without a [spectral phase](../source_distributions/spectral_phase.md).
-- In a medium without dispersion, the group delay is the optical path length over the speed of light, $t = \sum n\,s/c$.
+- In a medium, the group delay grows with the **group index** $n_g$, not with the refractive index $n$: $t = \sum n_g\,s/c$. The optical path length grows with $n$. Without dispersion, both are the same.
+- The group index differs from one wavelength to the next, so glass stretches a pulse: 20 mm of N-BK7 turn a pulse of 30 fs at 800 nm into one of 88 fs.
 - A grating adds a phase that depends on where it is hit. The optical path length of a ray includes it; the group delay does not. At the hit point the ray actually takes, that phase does not change the group delay.
 - That is why a grating pair delays the wavelengths by different times without anything else being modeled: the dispersion of a stretcher or compressor follows from the geometry.
-- Limit: inside glass, OPOSSUM uses the refractive index $n$ where the group index $n_g$ belongs. All light in a piece of glass is then delayed by about the same small amount too little — for N-BK7 at 800 nm ($n = 1.511$, $n_g = 1.527$) about one percent of the time spent in the glass.
 
 ## Phase and group delay
 
@@ -26,9 +26,26 @@ In a medium with refractive index $n$, $P = n\,s$ over a distance $s$. If $n$ do
 
 $$\tau = \frac{s}{c}\left(n + \omega\frac{\mathrm{d}n}{\mathrm{d}\omega}\right) = \frac{s}{c}\left(n - \lambda\frac{\mathrm{d}n}{\mathrm{d}\lambda}\right) = \frac{n_g\,s}{c} .$$
 
-OPOSSUM uses $n$ in place of $n_g$ for now. For a pulse that crosses a piece of glass, the delay is too small by $(n_g - n)\,s/c$, nearly the same for all its light. The small differences between the wavelengths are what the glass contributes to the dispersion, and the times get them wrong. The optical path length gets them right: it uses the $n$ of each wavelength, and the phase $\omega P/c$ is all that the dispersion follows from.
+A ray takes both from the refractive index model of the medium, at its own wavelength: its optical path length grows by $n\,s$, its time by $n_g\,s/c$. The derivative $\mathrm{d}n/\mathrm{d}\lambda$ is not a difference between neighboring rays but the exact derivative of the formula of the model.
 
 An ideal lens (see [Paraxial surface](../nodes/paraxial_surface.md)) has no dispersion, so it changes the phase and the group delay alike. A ray that crosses it at the distance $r$ from the axis loses $\sqrt{r^2 + f^2} - |f|$ of path, exactly what a ray from the focal point gains by running to that height instead of along the axis. Rays from the focal point therefore arrive at a plane behind the lens all at the same time.
+
+## The dispersion of glass
+
+The group index itself depends on the wavelength, so glass delays the wavelengths of a pulse by different times. Per length, this is the **group velocity dispersion**,
+
+$$\mathrm{GVD} = \frac{1}{c}\,\frac{\mathrm{d}n_g}{\mathrm{d}\omega} = \frac{\lambda^3}{2\pi c^2}\,\frac{\mathrm{d}^2 n}{\mathrm{d}\lambda^2} , \qquad \mathrm{GDD} = \mathrm{GVD}\cdot s .$$
+
+The second form follows from $\mathrm{d}n_g/\mathrm{d}\lambda = -\lambda\,\mathrm{d}^2n/\mathrm{d}\lambda^2$ and $\mathrm{d}\lambda/\mathrm{d}\omega = -\lambda^2/(2\pi c)$. For N-BK7:
+
+| Wavelength | $n$ | $n_g$ | $(n_g - n)/c$ | GVD |
+|---|---|---|---|---|
+| 800 nm | 1.51078 | 1.52665 | 53 fs/mm | 44.65 fs²/mm |
+| 1053 nm | 1.50678 | 1.52077 | 47 fs/mm | 23.26 fs²/mm |
+
+The fourth column is how far the pulse falls behind its wave crests. It shifts the pulse as a whole; the GVD changes its shape. In the visible and near infrared, up to about 1.3 µm, glass has a positive GVD: the long wavelengths run ahead.
+
+A pulse with the Fourier limit $\tau_0$ (FWHM) leaves the glass with $\tau_0\sqrt{1 + (4\ln 2\;\mathrm{GDD}/\tau_0^2)^2}$. The shorter it is, the more it suffers: 20 mm of N-BK7 stretch 30 fs at 800 nm to 88 fs but leave 163 fs at 1053 nm as they are, to 0.2 fs. Tests in the code find the GVD at 800 nm from the times of rays of neighboring wavelengths behind a block of N-BK7, to the four digits given here.
 
 ## Why the grating phase is left out
 
@@ -41,7 +58,7 @@ The optical path length of a ray includes this term (it decides, for example, th
 1. At a fixed hit point, the term does not depend on the frequency, so its derivative is zero.
 2. The hit point does depend on the frequency, but the path a ray takes is the one where the phase is stationary against moving the hit point: that is exactly what the grating equation says. Moving $x$ a little changes $\varphi$ only to second order, so it adds nothing to $\mathrm{d}\varphi/\mathrm{d}\omega$ either.
 
-So the group delay is the geometric path over the speed of light, $\tau = P_\mathrm{geo}/c$, summed with the refractive index on the way. This is what a ray in OPOSSUM adds up. Taken as a delay, the optical path length would give a wrong dispersion: a test in the code checks that it misses the result below.
+So in empty space, the group delay is the geometric path over the speed of light, $\tau = P_\mathrm{geo}/c$; a stretch in a medium counts $n_g$ times. This is what a ray in OPOSSUM adds up. Taken as a delay, the optical path length would give a wrong dispersion: a test in the code checks that it misses the result below.
 
 ## A grating pair
 
@@ -65,6 +82,6 @@ This is the dispersion of a grating compressor (Treacy, 1969), here for one pass
 
 ## Limits
 
-- **Group index.** Inside glass, $n$ stands in for $n_g$ in the times, see above.
+- **The group index is as good as the index model.** It follows from the slope of $n(\lambda)$, and a formula fitted to $n$ can miss the slope. The default values of the Conrady model, for example, give the $n$ of fused silica to 0.0003 but its $n_g$ only to 0.003. A material with a constant refractive index has no dispersion at all.
 - **One time per ray.** A ray carries one wavelength and one time. A pulse is many rays, whose wavelengths and times together describe it. The times alone do not tell the shape of a pulse near its shortest possible duration. That needs the phase, which a ray carries in its optical path length; [Pulse profile](./pulse_profile.md) shows how the field of the pulse is rebuilt from it.
 - **No phase from coatings and gain media.** A reflection, a beam splitter and an amplifier add nothing to the optical path length or to the time.

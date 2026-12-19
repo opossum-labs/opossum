@@ -97,7 +97,9 @@ How far `Incoherent` is off follows from the RMS duration of the true pulse. For
 
 $$\sigma_t^2 = \sigma_\tau^2 + \int \left(\frac{\mathrm{d}A}{\mathrm{d}\omega}\right)^2 \mathrm{d}\omega , \qquad A = \sqrt{S(\omega)/\textstyle\int S\,\mathrm{d}\omega} .$$
 
-The first term is the spread of the arrival times, weighted by energy: the `rms duration` of the report, and all that `Incoherent` knows. The second is the duration of the Fourier limit and depends on the spectrum alone. For a Gaussian spectrum it is $1/(2\sigma_\omega)^2$, the smallest value it can have.
+The first term is the spread of the arrival times, weighted by energy, and all that `Incoherent` knows. The second is the duration of the Fourier limit and depends on the spectrum alone. For a Gaussian spectrum it is $1/(2\sigma_\omega)^2$, the smallest value it can have.
+
+The `rms duration` of the report is the RMS duration of the profile, so with `Coherent` it holds both terms. The second one needs a spectrum that ends smoothly. Where it is cut off at some power, $A$ jumps, and the integral has no finite value: the power of the pulse then falls off only as $1/t^2$, and its RMS duration grows with the window it is taken over. For a Gaussian spectrum without a phase, cut where its power is $10^{-4}$ of the peak, this adds 0.02 % to the RMS duration; cut at $10^{-2}$, it adds 2 %.
 
 With the *stretch* $s = 2\,\sigma_\tau\,\sigma_\omega$, a Gaussian spectrum gives
 
@@ -122,10 +124,12 @@ Tests in the code compare the profile with results that are known exactly:
 - A Gaussian spectrum without a phase gives a pulse with the time-bandwidth product $2\ln 2/\pi = 0.441$, to 0.5 fs.
 - With a GDD, it lasts $\tau_0\sqrt{1 + (4\ln 2\;\mathrm{GDD}/\tau_0^2)^2}$, to 0.2 %.
 - Both hold the energy of the rays to $10^{-6}$.
+- The RMS duration of a Gaussian spectrum is $\sqrt{(\mathrm{GDD}\,\sigma_\omega)^2 + 1/(2\sigma_\omega)^2}$, to 0.15 %, without a GDD and with one that makes both terms about equal.
 - Behind a four-grating compressor, the center of $|E(t)|^2$ lies at the mean arrival time of the rays, to 1 fs. This ties the phase, with the part a grating adds, to the group delay, which leaves it out.
+- The same holds for 163 fs behind 20 mm and 50 mm of N-BK7, and the profile holds all the energy. This ties the phase, which follows from $n$, to the group delay, which follows from $n_g$.
+- Behind 2 m of N-BK7 at 800 nm, a pulse of 10 nm lasts 2.63 ps by both methods, to 0.2 %.
 
 ## Limits
 
 - **One place.** The fields of a beamlet are added as if all its rays arrived at the same point. Where its wavelengths lie side by side, as behind a single pair of gratings, or its paths cross at an angle, the true field differs from place to place.
 - **Phases that are not tracked.** Coatings, beam splitters and gain media add no phase. The two outputs of an interferometer differ by just that phase.
-- **The group index.** The arrival times use $n$ in place of $n_g$ (see [Group delay](./group_delay.md)), so in glass they are too early by $(n_g - n)\,s/c$, for N-BK7 at 1053 nm by 47 fs per millimeter. The tubes inherit this error. The field itself is right, as its phase contains the dispersion of the glass, but its window follows the arrival times. If the error is larger than the margin of the window, $4/\sigma_\omega$, the pulse lies outside it and is missing from the profile, without a note. For a Fourier limit of 163 fs the margin is 0.55 ps: behind 10 mm of N-BK7 the profile holds 92 % of the energy, behind 20 mm nothing.

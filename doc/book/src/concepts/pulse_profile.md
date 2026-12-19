@@ -129,11 +129,6 @@ figure needs about 300 at a GDD of 200 000 fs², `Incoherent` about 40 for an er
   energy of the light but not its phase. Where light is split and joined again, `Coherent` shows the
   interference of the arms, but without the phase of the splitter it may divide the energy wrongly between
   the two outputs.
-- **The group index.** In glass, the arrival times are computed with the refractive index in place of the
-  group index (see [Group delay](../reference/derivations/group_delay.md)). This affects `Incoherent`.
-  `Coherent` takes the shape of the pulse from the phase, which knows the dispersion of the glass, but behind
-  more than a few millimeters of glass it can miss a short pulse altogether (see
-  [Limits](../reference/pulse_profile_methods.md#limits)).
 
 ## Key Takeaways
 

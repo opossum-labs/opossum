@@ -21,7 +21,8 @@ Ghost focus
 : Shows nothing: as in an energy analysis, the report says so.
 
 A ray starts with the delay its source gives it (see
-[Spectral phase](../source_distributions/spectral_phase.md)) and adds the time it is under way.
+[Spectral phase](../source_distributions/spectral_phase.md)) and adds the time it is under way, in glass with
+the group index (see [Group delay](../derivations/group_delay.md)).
 
 ## Report
 
@@ -36,12 +37,12 @@ A ray starts with the delay its source gives it (see
 : The full width at half maximum of the profile, as the `profile display` shows it. If the profile has several
   pulses, it reaches from the first to the last time the power crosses half the maximum.
 
+`rms duration`
+: The RMS duration of the profile: how far its power spreads around its center in time. It does not depend on the
+  `profile display`. Weak tails count strongly (see [Limits](../pulse_profile_methods.md#limits)).
+
 `time centroid`
 : The energy-weighted mean arrival time, counted from time zero at the source.
-
-`rms duration`
-: The energy-weighted RMS spread of the arrival times. It comes from the rays, not from the profile: a pulse
-  without any chirp has an `rms duration` of zero, although its profile has a width.
 
 `total energy`
 : The energy of the recorded rays.
@@ -49,6 +50,8 @@ A ray starts with the delay its source gives it (see
 `Pulse samples`
 : The arrival time of every ray over its wavelength, counted from the first arrival. It shows the chirp: a
   slope for a GDD, a curve for a TOD.
+
+Without a profile, there is no `fwhm duration` and no `rms duration` either.
 
 Notes tell which light a method could not use, and why (see
 [Notes in the report](../pulse_profile_methods.md#notes-in-the-report)). If the `optic shape` cut the light, a

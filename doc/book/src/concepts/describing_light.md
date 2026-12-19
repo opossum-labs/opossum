@@ -91,10 +91,14 @@ continuous quantity such as the energy per area is the subject of
 
 A ray also carries the time its share of the light has been under way: its **group delay**, the
 time a pulse needs, not the time its wave crests need. It starts with the delay the source gave the
-ray (see [When does the light start?](#when-does-the-light-start)). Every stretch of the way adds the optical path length over the speed of light, in glass $n$ times
-the geometric length.
+ray (see [When does the light start?](#when-does-the-light-start)). Every stretch of the way adds its length over the speed of light. In a medium, that counts $n_g$ times,
+with the *group index* $n_g$ of the medium at the wavelength of the ray. It is a little larger than the
+refractive index $n$, which sets the optical path length: for N-BK7 at 800 nm, 1.527 against 1.511.
 
-A grating is the exception. It adds a phase to the light that depends on where the grating is hit,
+The group index also differs from one wavelength to the next. That is how glass stretches a pulse: the
+longer wavelengths usually run ahead of the shorter ones.
+
+A grating is different. It adds a phase to the light that depends on where the grating is hit,
 and that phase is part of the optical path length of the ray but not of its time. What a grating
 does to the time comes from the geometry alone: it sends each wavelength along a path of its own
 length.
@@ -105,9 +109,8 @@ length.
 later than the blue light.*
 
 This is how a grating stretcher or compressor works, and OPOSSUM gets its dispersion from the
-layout of the gratings without being told. Inside glass, OPOSSUM still uses the refractive index
-where the group index belongs, which delays all light in the glass by about the same small amount
-too little. [Group delay](../reference/derivations/group_delay.md) derives all of this.
+layout of the gratings without being told. [Group delay](../reference/derivations/group_delay.md)
+derives all of this.
 
 A [pulse monitor](../reference/nodes/pulse_monitor.md) reads these times off in a ray trace and rebuilds the pulse from its rays; how that
 works is the subject of [Pulse profile](./pulse_profile.md).

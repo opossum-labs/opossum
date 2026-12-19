@@ -29,15 +29,18 @@ length, from which a pulse monitor rebuilds the field.
 
 ## How long the pulse becomes
 
-With a GDD alone, the start times spread in proportion to the spectrum. Their RMS duration is
+With a GDD alone, the start times spread in proportion to the spectrum. Their RMS spread is
 
-$$\sigma_t = |\mathrm{GDD}|\,\sigma_\omega ,$$
+$$\sigma_\tau = |\mathrm{GDD}|\,\sigma_\omega ,$$
 
-with the RMS width $\sigma_\omega$ of the spectrum. This is the `rms duration` a pulse monitor tells when
-nothing but empty space lies in between. It is zero without a phase, as it knows only the start times.
+with the RMS width $\sigma_\omega$ of the spectrum. Without a phase, it is zero.
 
-The pulse itself never gets shorter than its Fourier limit. A Gaussian pulse with a Fourier limit
-$\tau_0$ (FWHM) lasts
+The pulse itself never gets shorter than its Fourier limit. The RMS duration of a Gaussian pulse, which a
+pulse monitor reports as `rms duration`, is
+
+$$\sigma_t = \sqrt{\sigma_\tau^2 + \left(\frac{1}{2\,\sigma_\omega}\right)^2} ,$$
+
+and with the Fourier limit $\tau_0$ (FWHM), its FWHM is
 
 $$\tau = \tau_0\,\sqrt{1 + \left(\frac{4\ln 2\;\mathrm{GDD}}{\tau_0^2}\right)^2} .$$
 
