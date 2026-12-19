@@ -2183,7 +2183,7 @@
       ]
     },
     "ConradyCoefficients": {
-      "description": "Coefficients for the Conrady dispersion formula.",
+      "description": "Coefficients for the Conrady dispersion formula n = n0 + A/λ + B/λ^3.5, with the wavelength λ in µm.",
       "type": "object",
       "properties": {
         "n0": {
@@ -2192,12 +2192,12 @@
           "format": "double"
         },
         "a": {
-          "description": "Coefficient A",
+          "description": "Coefficient A in µm",
           "type": "number",
           "format": "double"
         },
         "b": {
-          "description": "Coefficient B",
+          "description": "Coefficient B in µm^3.5",
           "type": "number",
           "format": "double"
         }

@@ -16,14 +16,14 @@ use super::{
     bounded_model::{BoundedFormula, DispersionFormula},
 };
 
-/// Coefficients for the Conrady dispersion formula.
+/// Coefficients for the Conrady dispersion formula n = n0 + A/λ + B/λ^3.5, with the wavelength λ in µm.
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, JsonSchema)]
 pub struct ConradyCoefficients {
     /// Base refractive index n0
     pub n0: f64,
-    /// Coefficient A
+    /// Coefficient A in µm
     pub a: f64,
-    /// Coefficient B
+    /// Coefficient B in µm^3.5
     pub b: f64,
 }
 
@@ -38,13 +38,16 @@ impl DispersionFormula for ConradyCoefficients {
 pub type RefrIndexConrady = BoundedFormula<ConradyCoefficients>;
 
 impl Default for RefrIndexConrady {
-    //SiO2
+    /// Returns the model of fused silica between 1000 nm and 1100 nm.
+    ///
+    /// The coefficients are a least-squares fit from 400 nm to 1100 nm to the Sellmeier equation of
+    /// I. H. Malitson, J. Opt. Soc. Am. 55, 1205 (1965). The index deviates from it by at most 2.8e-4.
     fn default() -> Self {
         Self {
             coefficients: ConradyCoefficients {
-                n0: 1.427,
-                a: 11.1,
-                b: 5.13e6,
+                n0: 1.440_153,
+                a: 0.010_122_5,
+                b: 1.797_04e-4,
             },
             wvl_range: nanometer!(1000.)..nanometer!(1100.),
         }
@@ -113,8 +116,11 @@ impl From<RefrIndexConrady> for RefractiveIndexType {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{nanometer, refractive_index::RefractiveIndex};
-    use approx::assert_relative_eq;
+    use crate::{
+        nanometer,
+        refractive_index::{RefrIndexSellmeier1, RefractiveIndex},
+    };
+    use approx::{assert_abs_diff_eq, assert_relative_eq};
     #[test]
     fn new_wrong() {
         let valid_wvl = nanometer!(500.0)..nanometer!(2000.0);
@@ -157,14 +163,38 @@ mod test {
         assert_eq!(r.b(), 3.0);
         Ok(())
     }
+    /// The default model reproduces the refractive index of fused silica from 400 nm to 1100 nm.
+    ///
+    /// The reference is the Sellmeier equation of I. H. Malitson, J. Opt. Soc. Am. 55, 1205 (1965).
+    ///
+    /// The tolerance follows from the formula: With its three terms, the least-squares fit to the reference deviates
+    /// by up to 2.804e-4 (at 1100 nm). 2.9e-4 leaves room for the rounding of the coefficients only.
     #[test]
-    fn test_default_sio2() {
-        let sio2 = RefrIndexConrady::default();
-        // Verify SiO2 default coefficients
-        assert_eq!(sio2.n0(), 1.427);
-        assert_eq!(sio2.a(), 11.1);
-        assert_eq!(sio2.b(), 5.13e6);
-        assert_eq!(sio2.wavelength_range().start, nanometer!(1000.0));
+    fn default_is_fused_silica() -> OpmResult<()> {
+        let malitson = RefrIndexSellmeier1::new(
+            0.696_166_3,
+            0.407_942_6,
+            0.897_479_4,
+            0.068_404_3_f64.powi(2),
+            0.116_241_4_f64.powi(2),
+            9.896_161_f64.powi(2),
+            nanometer!(210.0)..nanometer!(3710.0),
+        )?;
+        let mut conrady = RefrIndexConrady::default();
+        assert_eq!(
+            conrady.wavelength_range(),
+            &(nanometer!(1000.0)..nanometer!(1100.0))
+        );
+        // The fit covers more than the default range, whose end is exclusive.
+        conrady.set_wavelength_range(nanometer!(400.0)..nanometer!(1101.0));
+        for wavelength in (400..=1100).step_by(50).map(|nm| nanometer!(f64::from(nm))) {
+            assert_abs_diff_eq!(
+                conrady.get_refractive_index(wavelength)?,
+                malitson.get_refractive_index(wavelength)?,
+                epsilon = 2.9e-4
+            );
+        }
+        Ok(())
     }
 
     #[test]
