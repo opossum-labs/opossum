@@ -12,6 +12,7 @@
   - [Amplification](./concepts/amplification.md)
   - [What is measured?](./concepts/measuring.md)
   - [Fluence calculations](./concepts/fluence.md)
+  - [Pulse profile](./concepts/pulse_profile.md)
   - [Optimization](./concepts/optimization.md)
 - [Tutorial](./tutorial/tutorial.md)
   - [Installation](./tutorial/installation.md)

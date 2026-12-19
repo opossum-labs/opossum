@@ -10,6 +10,7 @@ edition = "2024"
 
 [output.html]
 additional-css = ["screenshots.css"]
+additional-js = ["plots.js"]
 
 [preprocessor.katex]
 after = ["links"]

@@ -1,5 +1,6 @@
 //! Computes the example pulses of the handbook chapters on the pulse profile: temporal profiles of
-//! OPOSSUM's two profile methods, written as SVG into `doc/book/src/images`. Run it from the
+//! OPOSSUM's two profile methods, written as SVG into `doc/book/src/images` and, for the
+//! interactive ones, as Plotly JSON into `doc/book/src/plots`. Run it from the
 //! workspace root:
 //!
 //! `cargo run -p opossum_reporter --example pulse_profile_examples`
@@ -31,7 +32,8 @@ use plotters::{
         text_anchor::{HPos, Pos, VPos},
     },
 };
-use std::{f64::consts::PI, fmt::Display};
+use serde_json::json;
+use std::{f64::consts::PI, fmt::Display, fs};
 use treacy_compressor::treacy_compressor;
 use uom::si::{
     energy::joule as joule_unit,
@@ -43,6 +45,8 @@ use uom::si::{
 
 /// Where the figures go, seen from the workspace root.
 const IMAGES: &str = "./doc/book/src/images/";
+/// Where the interactive figures go, seen from the workspace root.
+const PLOTS: &str = "./doc/book/src/plots/";
 /// A line drawn thin over the others: the pulse they are compared with.
 const REFERENCE: ShapeStyle = line(RGBAColor(26, 32, 44, 1.0), 1);
 /// The line of the coherent method, wide enough to show under one that covers it.
@@ -84,6 +88,7 @@ struct Panel {
 
 fn main() -> ReporterResult<()> {
     chirp_series()?;
+    chirp_slider()?;
     chirp_limits()?;
     samples_needed()?;
     displays()?;
@@ -136,6 +141,100 @@ fn chirp_series() -> ReporterResult<()> {
     })
     .collect::<ReporterResult<Vec<_>>>()?;
     draw("pulse_profile_chirp_series", 2, &panels)
+}
+
+/// The pulse of [`chirp_series`] as an interactive figure with a slider for the GDD, written as
+/// Plotly JSON into `doc/book/src/plots`. The legend tells the FWHM and the peak of both methods.
+fn chirp_slider() -> ReporterResult<()> {
+    // three digits tell the curve and keep the file small
+    let short = |value: f64| format!("{value:.2e}").parse::<f64>().unwrap_or(value);
+    let names = ["Coherent", "Incoherent"];
+    let mut steps = Vec::new();
+    for gdd in [
+        200_000_u32,
+        150_000,
+        100_000,
+        70_000,
+        50_000,
+        30_000,
+        20_000,
+        15_000,
+        10_000,
+        7_000,
+        5_000,
+        3_000,
+        2_000,
+        1_500,
+        1_000,
+    ] {
+        let pulse = chirped_pulse(SAMPLES, f64::from(gdd) * 1e-6, 0.0)?;
+        let curves = [ProfileMethod::Coherent, ProfileMethod::Incoherent]
+            .into_iter()
+            .map(|method| Ok(curve(&profile(method, &pulse)?)))
+            .collect::<ReporterResult<Vec<_>>>()?;
+        let side = 1.6 * fwhm(&curves[0]);
+        let highest = curves.iter().map(peak).fold(0.0, f64::max);
+        let (mut times, mut powers, mut labels) = (Vec::new(), Vec::new(), Vec::new());
+        for (curve, name) in curves.iter().zip(names) {
+            let shown: Vec<_> = curve.iter().filter(|(t, _)| t.abs() <= side).collect();
+            let shown: Vec<_> = shown.iter().step_by(shown.len() / 120 + 1).collect();
+            times.push(shown.iter().map(|p| short(p.0)).collect::<Vec<_>>());
+            powers.push(shown.iter().map(|p| short(p.1)).collect::<Vec<_>>());
+            labels.push(format!(
+                "{name}: {:.0} fs, {:.2} GW",
+                fwhm(curve) * 1e3,
+                peak(curve)
+            ));
+        }
+        steps.push(json!({
+            "label": format!("{} {:03}", gdd / 1000, gdd % 1000),
+            "method": "update",
+            "args": [
+                { "x": times, "y": powers, "name": labels },
+                {
+                    "xaxis.range": [short(-side), short(side)],
+                    "yaxis.range": [0.0, short(1.15 * highest)],
+                },
+            ],
+        }));
+    }
+    let first = &steps[0]["args"];
+    let traces: Vec<_> = [COHERENT, INCOHERENT]
+        .iter()
+        .enumerate()
+        .map(|(index, style)| {
+            let RGBAColor(r, g, b, _) = style.color;
+            json!({
+                "type": "scatter",
+                "mode": "lines",
+                "x": first[0]["x"][index],
+                "y": first[0]["y"][index],
+                "name": first[0]["name"][index],
+                "line": { "color": format!("rgb({r},{g},{b})"), "width": style.stroke_width, "simplify": false },
+            })
+        })
+        .collect();
+    let figure = json!({
+        "data": traces,
+        "layout": {
+            "xaxis": { "title": { "text": "time in ps", "standoff": 8 }, "range": first[1]["xaxis.range"] },
+            "yaxis": { "title": { "text": "power in GW" }, "range": first[1]["yaxis.range"] },
+            "legend": { "orientation": "h", "x": 0.0, "y": 1.12 },
+            "margin": { "l": 60, "r": 20, "t": 50, "b": 50 },
+            "sliders": [{
+                "active": 0,
+                "currentvalue": { "prefix": "GDD ", "suffix": " fs²" },
+                "pad": { "t": 45 },
+                "steps": steps,
+            }],
+        },
+    });
+    fs::create_dir_all(PLOTS)?;
+    fs::write(
+        format!("{PLOTS}pulse_profile_chirp_series.json"),
+        format!("{figure}\n"),
+    )?;
+    Ok(())
 }
 
 /// The duration and the peak power of the pulse of [`chirp_series`] over its GDD: the coherent
