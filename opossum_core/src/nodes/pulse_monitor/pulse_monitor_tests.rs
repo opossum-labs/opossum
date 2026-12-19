@@ -909,6 +909,10 @@ fn the_outputs_of_a_mach_zehnder_share_the_energy() -> OpmResult<()> {
 /// keep all of it. The start points, up to 0.5 mm apart, give the variance of the beam to 2e-7, and
 /// the profile holds the energy to 1e-6: 2e-6 in all. Across the fringes, at least 1 mm wide, the
 /// points lie h = 0.25 mm apart: their sum errs by exp(−(2π/h − k·sin α)²·w²/8) < 1e-19.
+///
+/// The rays at the edge of the beam are so weak that some of their wavelengths fall below the least
+/// energy of a ray. What is left of their spectra gives no profile, but holds less than 1e-9 of the
+/// energy, so there is no note on it.
 #[test]
 fn a_tilted_arm_shares_the_light_between_both_outputs() -> OpmResult<()> {
     let length = millimeter!(200.0);
@@ -931,7 +935,7 @@ fn a_tilted_arm_shares_the_light_between_both_outputs() -> OpmResult<()> {
                 degree!(0.0),
                 false,
             )?,
-            &Grid::new(millimeter!(6.0, 6.0), Point2::new(25, 13))?,
+            &Grid::new(millimeter!(8.0, 8.0), Point2::new(33, 17))?,
         )?;
         let offset = length * f64::tan(tilt);
         let interference: f64 = rays
@@ -958,6 +962,7 @@ fn a_tilted_arm_shares_the_light_between_both_outputs() -> OpmResult<()> {
             assert_abs_diff_eq!(shown, expected, epsilon = 2e-6);
             let energy = value_in(report, "total energy").expect("the energy is always known");
             assert_abs_diff_eq!(energy, expected, epsilon = 2e-6);
+            assert!(report.notes().is_empty(), "{:?}", report.notes());
         }
     }
     Ok(())

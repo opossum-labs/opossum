@@ -34,9 +34,9 @@ use uuid::Uuid;
 /// The stretch, the product 2·σ_t·σ_ω of a beamlet, below which its ray tubes are not valid: the
 /// stretch is 1 for a Fourier-limited Gaussian pulse.
 const MIN_STRETCH: f64 = 10.0;
-/// The share of the energy of all tubes that may arrive together with light of the same beamlet
-/// over another path, before a note says that its interference is missing.
-const MAX_OVERLAP: f64 = 0.01;
+/// The share of the energy that may be missing in the profile, or be wrong in it, before a note says
+/// so. Weak rays at the edge of a beam, of whose spectra only a part is left, stay far below it.
+const MAX_UNNOTED_SHARE: f64 = 0.01;
 
 /// The power of a pulse over time, as points joined by straight lines.
 ///
@@ -415,6 +415,9 @@ impl TimeProfile {
     /// stretched far beyond its Fourier limit, and for a narrowband pulse. Near the Fourier limit
     /// they fail: the tubes collapse, and a note says so.
     ///
+    /// The notes on light that interferes, has no width or collapsed come only if it is more than
+    /// 1 % of the energy.
+    ///
     /// # Arguments
     ///
     /// * `rays` - the rays the monitor recorded.
@@ -427,19 +430,17 @@ impl TimeProfile {
     pub fn from_ray_tubes(rays: &Rays) -> ProfileResult {
         let (beamlets, untagged) = collect_beamlets(rays);
         let mut notes: Vec<String> = untagged_note(untagged).into_iter().collect();
+        let total = energy_of_samples(beamlets.iter().flatten());
         let mut pieces = Vec::new();
-        let mut overlap = Energy::zero();
-        let (mut collapsed, mut broadband) = (0_usize, 0_usize);
+        let (mut overlap, mut collapsed) = (Energy::zero(), Energy::zero());
         for beamlet in &beamlets {
             overlap += add_tubes_of_paths(beamlet, &mut pieces);
-            if let Some(least) = chains(beamlet).filter_map(stretch).reduce(f64::min) {
-                broadband += 1;
-                if least < MIN_STRETCH {
-                    collapsed += 1;
-                }
-            }
+            collapsed += chains(beamlet)
+                .filter(|chain| stretch(chain).is_some_and(|stretch| stretch < MIN_STRETCH))
+                .map(energy_of_samples)
+                .sum::<Energy>();
         }
-        if is_relevant_overlap(overlap, &pieces) {
+        if noted_share(overlap, total).is_some() {
             notes.push(
                 "Light of one beamlet arrives over several paths at the same time. The profile \
                  method 'Incoherent' adds up its power and leaves out its interference, which the \
@@ -447,15 +448,15 @@ impl TimeProfile {
                     .into(),
             );
         }
-        if collapsed > 0 {
-            notes.push(format!(
-                "In {collapsed} of {broadband} beamlets the pulse is stretched less than \
-                 {MIN_STRETCH} times its Fourier limit (2·σ_t·σ_ω). The profile method \
-                 'Incoherent' does not hold there."
-            ));
-        }
+        notes.extend(noted_share(collapsed, total).map(|share| {
+            format!(
+                "{share:.1} % of the energy belongs to pulses stretched less than {MIN_STRETCH} \
+                 times their Fourier limit (2·σ_t·σ_ω). The profile method 'Incoherent' does not \
+                 hold there."
+            )
+        }));
         let profile = step_profile(&pieces);
-        notes.extend(instant_note(&pieces, profile.is_some()));
+        notes.extend(instant_note(&pieces, total, profile.is_some()));
         ProfileResult { profile, notes }
     }
     /// Builds the temporal profile from the coherent field of each beamlet.
@@ -495,7 +496,8 @@ impl TimeProfile {
     /// # Returns
     ///
     /// The profile, sampled on one time grid, and notes on it. If all beamlets are narrowband, it
-    /// is the steps of their tubes instead. A beamlet is left out with a note
+    /// is the steps of their tubes instead. A beamlet is left out, with a note if light left out for
+    /// the same reason is more than 1 % of the energy,
     ///
     /// - if its samples do not lie on one frequency grid, as laser lines do not,
     /// - if its spectrum is narrower than its sampling, as behind a filter that passes one sample, or
@@ -507,14 +509,15 @@ impl TimeProfile {
     pub fn from_coherent_field(rays: &Rays) -> ProfileResult {
         let (beamlets, untagged) = collect_beamlets(rays);
         let footprints = Footprints::from(rays);
+        let total = energy_of_samples(beamlets.iter().flatten());
         let mut notes: Vec<String> = untagged_note(untagged).into_iter().collect();
         let mut pieces = Vec::new();
         let mut fields = Vec::new();
         let mut overlap = Energy::zero();
         // the energy of the rays in the fields, and what their interference adds to it
         let (mut of_rays, mut interference) = (Energy::zero(), Energy::zero());
-        let (mut off_grid, mut unresolved) = (0_usize, 0_usize);
-        let (mut aliased, mut needed, mut aliased_paths) = (0_usize, 0, false);
+        let (mut off_grid, mut unresolved) = (Energy::zero(), Energy::zero());
+        let (mut aliased, mut needed, mut aliased_paths) = (Energy::zero(), 0, false);
         for beamlet in &beamlets {
             if beamlet.iter().all(|s| s.energy <= Energy::zero()) {
                 continue;
@@ -524,50 +527,51 @@ impl TimeProfile {
                 continue;
             }
             for paths in overlapping_paths(beamlet, &footprints) {
+                let energy = energy_of_samples(paths.iter().copied().flatten());
                 match CoherentBeamlet::new(&paths, &footprints) {
                     Ok(field) => {
-                        of_rays += paths.iter().copied().flatten().map(|s| s.energy).sum();
+                        of_rays += energy;
                         interference += interference_of_paths(&paths, &footprints);
                         fields.push(field);
                     }
-                    Err(Unfit::OffGrid) => off_grid += 1,
-                    Err(Unfit::Unresolved) => unresolved += 1,
+                    Err(Unfit::OffGrid) => off_grid += energy,
+                    Err(Unfit::Unresolved) => unresolved += energy,
                     Err(Unfit::Aliased(samples)) => {
-                        aliased += 1;
+                        aliased += energy;
                         needed = needed.max(samples);
                         aliased_paths |= paths.len() > 1;
                     }
                 }
             }
         }
-        if off_grid > 0 {
-            notes.push(format!(
-                "{off_grid} beamlets are not sampled on one equidistant frequency grid, as laser \
-                 lines are not, and are left out of the coherent profile."
-            ));
-        }
-        if unresolved > 0 {
-            notes.push(format!(
-                "{unresolved} beamlets carry nearly all their energy in one spectral sample, so the \
-                 duration of their pulse is unknown. They are left out of the coherent profile; \
-                 they need a finer sampled spectrum."
-            ));
-        }
-        if aliased > 0 {
+        notes.extend(noted_share(off_grid, total).map(|share| {
+            format!(
+                "{share:.1} % of the energy is not sampled on one equidistant frequency grid, as \
+                 laser lines are not, and is left out of the coherent profile."
+            )
+        }));
+        notes.extend(noted_share(unresolved, total).map(|share| {
+            format!(
+                "{share:.1} % of the energy belongs to pulses with nearly all their light in one \
+                 spectral sample, so their duration is unknown. It is left out of the coherent \
+                 profile; it needs a finer sampled spectrum."
+            )
+        }));
+        notes.extend(noted_share(aliased, total).map(|share| {
             let of_energy = if aliased_paths {
-                " Some arrive over several paths, whose interference may be sampled too coarsely as \
-                 well, so the total energy may be wrong."
+                " Some of it arrives over several paths, whose interference may be sampled too \
+                 coarsely as well, so the total energy may be wrong."
             } else {
                 ""
             };
-            notes.push(format!(
-                "{aliased} beamlets are chirped too strongly for their spectral sampling: the pulse \
-                 is longer than the period 2π/δω of the frequency grid. They are left out of the \
-                 coherent profile; they need at least {needed} spectral samples, or the profile \
+            format!(
+                "{share:.1} % of the energy is chirped too strongly for its spectral sampling: the \
+                 pulse is longer than the period 2π/δω of the frequency grid. It is left out of the \
+                 coherent profile; it needs at least {needed} spectral samples, or the profile \
                  method 'Incoherent'.{of_energy}"
-            ));
-        }
-        if is_relevant_overlap(overlap, &pieces) {
+            )
+        }));
+        if noted_share(overlap, total).is_some() {
             notes.push(
                 "Narrowband light of one beamlet arrives over several paths at the same time. Its \
                  power is added up and its interference left out."
@@ -589,7 +593,7 @@ impl TimeProfile {
         if fields.is_empty() {
             profile = step_profile(&pieces);
         }
-        notes.extend(instant_note(&pieces, profile.is_some()));
+        notes.extend(instant_note(&pieces, total, profile.is_some()));
         ProfileResult { profile, notes }
     }
 }
@@ -792,7 +796,7 @@ fn interference_of_paths(paths: &[&[BeamletSample]], footprints: &Footprints) ->
 fn common_point(paths: &[&[BeamletSample]]) -> Point3<Length> {
     let mut sum = Vector3::<Length>::zeros();
     for path in paths {
-        let total: Energy = path.iter().map(|s| s.energy).sum();
+        let total = energy_of_samples(*path);
         for sample in *path {
             let weight = (sample.energy / total).value / to_f64(paths.len());
             sum += sample.position.coords.map(|coordinate| coordinate * weight);
@@ -855,26 +859,35 @@ fn untagged_note(untagged: usize) -> Option<String> {
     })
 }
 
+/// Returns the energy of the given rays.
+fn energy_of_samples<'a>(samples: impl IntoIterator<Item = &'a BeamletSample>) -> Energy {
+    samples.into_iter().map(|sample| sample.energy).sum()
+}
+
+/// Returns the share of `part` in the energy `total` in percent, if it is large enough for a note (see
+/// [`MAX_UNNOTED_SHARE`]).
+fn noted_share(part: Energy, total: Energy) -> Option<f64> {
+    (part > MAX_UNNOTED_SHARE * total).then(|| (part / total).get::<percent>())
+}
+
 /// Returns the note on energy left out because it arrives at single instants: all of it, if
-/// there is no profile, or its share.
-fn instant_note(pieces: &[TubePiece], has_profile: bool) -> Option<String> {
+/// there is no profile, or its share in the energy `total` of all light.
+fn instant_note(pieces: &[TubePiece], total: Energy, has_profile: bool) -> Option<String> {
     if pieces.is_empty() {
         return None;
     }
     if !has_profile {
         return Some("All light arrives at single instants, so the pulse has no profile.".into());
     }
-    let total: Energy = pieces.iter().map(|p| p.energy).sum();
     let instant: Energy = pieces
         .iter()
         .filter(|p| p.length() <= Time::zero())
         .map(|p| p.energy)
         .sum();
-    (instant > Energy::zero()).then(|| {
+    noted_share(instant, total).map(|share| {
         format!(
-            "{:.1} % of the energy arrives at single instants, so it has no duration, and is left \
-             out of the profile.",
-            (instant / total).get::<percent>()
+            "{share:.1} % of the energy arrives at single instants, so it has no duration, and is \
+             left out of the profile."
         )
     })
 }
@@ -916,12 +929,6 @@ fn add_tubes_of_paths(beamlet: &[BeamletSample], pieces: &mut Vec<TubePiece>) ->
         pieces.append(&mut tubes);
     }
     overlap
-}
-
-/// Returns whether the energy `overlap`, which arrives together over two paths, is a relevant
-/// share of the energy of all `pieces` (see [`MAX_OVERLAP`]).
-fn is_relevant_overlap(overlap: Energy, pieces: &[TubePiece]) -> bool {
-    overlap > MAX_OVERLAP * pieces.iter().map(|p| p.energy).sum::<Energy>()
 }
 
 /// Adds the tubes of a chain of neighboring samples, with half a tube beyond each end. A single
@@ -1342,7 +1349,8 @@ mod test {
         // σ_ω ≈ 7.2e12 rad/s: a GDD of 0.05 ps² stretches 2·GDD·σ_ω² ≈ 5 times, 5 ps² ≈ 500.
         let slight = TimeProfile::from_ray_tubes(&one_beamlet(&spectrum, &chirp(0.05)?)?);
         assert!(slight.profile.is_some());
-        assert!(slight.notes.iter().any(|n| n.contains("1 of 1 beamlets")));
+        assert_eq!(slight.notes.len(), 1, "{:?}", slight.notes);
+        assert!(slight.notes[0].starts_with("100.0 %"), "{:?}", slight.notes);
 
         let strong = TimeProfile::from_ray_tubes(&one_beamlet(&spectrum, &chirp(5.0)?)?);
         assert!(strong.profile.is_some());
@@ -1462,24 +1470,97 @@ mod test {
         }
         Ok(())
     }
-    /// The collapsed tubes are counted by beamlet, not by path: an unchirped beamlet over two paths
-    /// is one of one.
+    /// Only the light in collapsed tubes counts for their note, not all light of its beamlet: of two
+    /// arms with 0.5 J each, one is unchirped and one stretched about 500 times.
     #[test]
-    fn a_collapsed_beamlet_over_two_paths_counts_once() -> OpmResult<()> {
+    fn only_the_collapsed_path_of_a_beamlet_is_noted() -> OpmResult<()> {
         let mut rays = Vec::new();
-        for ray in one_beamlet(&spectrum_of(61)?, &SpectralPhase::default())?.iter() {
-            for outcome in [SurfaceOutcome::Transmitted, SurfaceOutcome::Reflected] {
+        for (gdd, outcome) in [
+            (0.0, SurfaceOutcome::Transmitted),
+            (5.0, SurfaceOutcome::Reflected),
+        ] {
+            for ray in one_beamlet(&spectrum_of(61)?, &chirp(gdd)?)?.iter() {
                 let mut part = ray.clone();
+                let tag = SourceSample {
+                    bundle: Uuid::nil(),
+                    ..part.source_sample().unwrap()
+                };
+                part.set_start(part.time(), part.path_length(), tag);
+                part.scale_energy(0.5)?;
                 part.record_surface_outcome(outcome);
                 rays.push(part);
             }
         }
         let result = TimeProfile::from_ray_tubes(&rays_of(rays));
+        let collapsed = result.notes.iter().find(|n| n.contains("stretched"));
         assert!(
-            result.notes.iter().any(|n| n.contains("1 of 1 beamlets")),
+            collapsed.is_some_and(|n| n.starts_with("50.0 %")),
             "{:?}",
             result.notes
         );
+        Ok(())
+    }
+    /// A note on light the profile lacks or shows wrongly comes only if that light holds more than
+    /// 1 % of the energy, however many beamlets it is. Beside a pulse that suits the method, 100
+    /// beamlets that do not share 0.99 % of the energy, or 1.01 %. Unchirped light in ray tubes is
+    /// both collapsed and without duration, so it gets two notes.
+    #[test]
+    fn notes_go_by_the_share_of_the_energy() -> OpmResult<()> {
+        let lines = LaserLines::new(vec![
+            (nanometer!(1050.0), 1.0),
+            (nanometer!(1054.0), 1.0),
+            (nanometer!(1060.0), 1.0),
+        ])?;
+        let unchirped = one_beamlet(&spectrum_of(121)?, &chirp(0.0)?)?;
+        let chirped = one_beamlet(&spectrum_of(121)?, &chirp(5.0)?)?;
+        let coherent = ProfileMethod::Coherent;
+        for (method, good, bad, expected) in [
+            (
+                coherent,
+                &unchirped,
+                one_beamlet(&lines, &chirp(1.0)?)?,
+                &["equidistant"][..],
+            ),
+            (
+                coherent,
+                &unchirped,
+                beamlet_lit_in_the_middle(&[1.0])?,
+                &["one spectral sample"],
+            ),
+            (coherent, &unchirped, chirped.clone(), &["at least"]),
+            (
+                ProfileMethod::Incoherent,
+                &chirped,
+                unchirped.clone(),
+                &["stretched", "single instants"],
+            ),
+        ] {
+            for (share, noted) in [(0.0099, false), (0.0101, true)] {
+                let mut rays = Vec::new();
+                for ray in good.iter() {
+                    let mut ray = ray.clone();
+                    ray.scale_energy(1.0 - share)?;
+                    rays.push(ray);
+                }
+                for beamlet in 0..100 {
+                    for ray in bad.iter() {
+                        let mut ray = ray.clone();
+                        let sample = ray.source_sample().unwrap().sample as usize;
+                        let tag = SourceSample::new(Uuid::from_u128(7), beamlet, sample)?;
+                        ray.set_start(ray.time(), ray.path_length(), tag);
+                        ray.scale_energy(share / 100.0)?;
+                        rays.push(ray);
+                    }
+                }
+                let result = method.profile(&rays_of(rays));
+                assert!(result.profile.is_some());
+                let expected = if noted { expected } else { &[] };
+                assert_eq!(result.notes.len(), expected.len(), "{:?}", result.notes);
+                for (note, words) in result.notes.iter().zip(expected) {
+                    assert!(note.starts_with("1.0 %") && note.contains(words), "{note}");
+                }
+            }
+        }
         Ok(())
     }
     /// Rays that do not know their place in a source are left out with a note: alone they give
