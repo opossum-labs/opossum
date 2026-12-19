@@ -18,6 +18,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uom::si::{
     f64::{Length, Pressure, ThermodynamicTemperature},
+    length::micrometer,
     pressure::{bar, pascal},
     thermodynamic_temperature::{degree_celsius, kelvin},
 };
@@ -330,6 +331,17 @@ impl RefractiveIndex for RefrIndexAir {
             self.water_vapor_factor * WATER_VAPOR_CONST_C.mul_add(-s, WATER_VAPOR_CONST_B);
 
         Ok(n_tp - correction)
+    }
+    /// Returns n − λ·dn/dλ, with the derivative of the Edlén formula. It is taken over s = 1/λ², the
+    /// variable the formula is written in: λ·dn/dλ = −2s·dn/ds.
+    fn get_group_index(&self, wavelength: Length) -> OpmResult<f64> {
+        let n = self.get_refractive_index(wavelength)?;
+        let s = wavelength.get::<micrometer>().powi(-2);
+        let dry_air = 1.0E-8
+            * self.dry_air_factor
+            * (B / (COEFF_B_DENOM - s).powi(2) + C / (COEFF_C_DENOM - s).powi(2));
+        let dn_ds = WATER_VAPOR_CONST_C.mul_add(self.water_vapor_factor, dry_air);
+        Ok((2.0 * s).mul_add(dn_ds, n))
     }
 }
 

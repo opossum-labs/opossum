@@ -25,6 +25,14 @@ pub trait DispersionFormula:
     ///
     /// The input wavelength is guaranteed to be within the valid range defined in the wrapper.
     fn calculate(&self, wavelength: Length) -> f64;
+    /// Returns λ·dn/dλ, which the group index n − λ·dn/dλ needs besides the refractive index n.
+    ///
+    /// Since λ·dn/dλ = dn/d(ln λ), this is the slope of n plotted over ln λ.
+    ///
+    /// # Arguments
+    ///
+    /// * `wavelength` - the wavelength λ, within the valid range defined in the wrapper.
+    fn slope_over_log_wavelength(&self, wavelength: Length) -> f64;
 }
 
 /// A generic wrapper that adds wavelength range validation to any [`DispersionFormula`].
@@ -117,5 +125,11 @@ impl<T: DispersionFormula> RefractiveIndex for BoundedFormula<T> {
         }
 
         Ok(n)
+    }
+    /// Returns n − λ·dn/dλ. The range and the value of n are checked here for every formula, so a
+    /// formula only has to give its slope (see [`DispersionFormula::slope_over_log_wavelength`]).
+    fn get_group_index(&self, wavelength: Length) -> OpmResult<f64> {
+        Ok(self.get_refractive_index(wavelength)?
+            - self.coefficients.slope_over_log_wavelength(wavelength))
     }
 }

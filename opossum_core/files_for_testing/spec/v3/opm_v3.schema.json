@@ -927,7 +927,7 @@
           ]
         },
         "time": {
-          "description": "Group delay since the ray started: the time its share of a pulse arrives. Unlike the\noptical path length it leaves out the phase a grating adds across its lines, which does\nnot depend on the frequency at a fixed hit point. For now it uses the refractive index in\nplace of the group index.",
+          "description": "Group delay since the ray started: the time its share of a pulse arrives. Unlike the\noptical path length it grows with the group index of the medium, and it leaves out the phase\na grating adds across its lines, which does not depend on the frequency at a fixed hit point.",
           "default": 0.0,
           "allOf": [
             {

@@ -47,6 +47,15 @@ impl DispersionFormula for SchottCoefficients {
             ),
         )
     }
+    fn slope_over_log_wavelength(&self, wavelength: Length) -> f64 {
+        let l_sq = wavelength.get::<micrometer>().powi(2);
+        let s = 1.0 / l_sq;
+        let inverse_powers = s * s.mul_add(
+            s.mul_add(s.mul_add(4.0 * self.a5, 3.0 * self.a4), 2.0 * self.a3),
+            self.a2,
+        );
+        self.a1.mul_add(l_sq, -inverse_powers) / self.calculate(wavelength)
+    }
 }
 
 /// Refractive index model following the Schott equation.

@@ -40,6 +40,12 @@ impl DispersionFormula for Sellmeier1Coefficients {
                 + self.k3 * l_sq / (l_sq - self.l3),
         )
     }
+    fn slope_over_log_wavelength(&self, wavelength: Length) -> f64 {
+        let l_sq = wavelength.get::<micrometer>().powi(2);
+        let term = |k: f64, l: f64| k * l / (l_sq - l).powi(2);
+        let sum = term(self.k1, self.l1) + term(self.k2, self.l2) + term(self.k3, self.l3);
+        -l_sq * sum / self.calculate(wavelength)
+    }
 }
 
 /// Sellmeier (1) model for calculation of a refractive index.

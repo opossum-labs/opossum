@@ -3,7 +3,7 @@
 use std::{f64::consts::PI, fmt::Display};
 
 use nalgebra::{MatrixXx3, Point3, Rotation3, Unit, Vector3, vector};
-use num_traits::{ToPrimitive, Zero};
+use num_traits::{One, ToPrimitive, Zero};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uom::si::{
@@ -60,14 +60,17 @@ pub struct Ray {
     #[schemars(with = "SiScalarSchema")]
     path_length: Length,
     /// Group delay since the ray started: the time its share of a pulse arrives. Unlike the
-    /// optical path length it leaves out the phase a grating adds across its lines, which does
-    /// not depend on the frequency at a fixed hit point. For now it uses the refractive index in
-    /// place of the group index.
+    /// optical path length it grows with the group index of the medium, and it leaves out the phase
+    /// a grating adds across its lines, which does not depend on the frequency at a fixed hit point.
     #[serde(default = "Time::zero")]
     #[schemars(with = "SiScalarSchema")]
     time: Time,
     /// Refractive index of the medium in which the ray is propagating.
     refractive_index: f64,
+    /// Group index of the medium in which the ray is propagating, always set along with
+    /// `refractive_index`. Not written to file: a source sets both when it sends out its rays.
+    #[serde(skip, default = "f64::one")]
+    group_index: f64,
     /// Where this ray stands in the ray tubes of its source, if a fluence map follows them (see
     /// [`RayMesh`](crate::light::RayMesh)). Not written to file.
     #[serde(skip)]
@@ -148,6 +151,7 @@ impl Ray {
             path_length: Length::zero(),
             time: Time::zero(),
             refractive_index: 1.0,
+            group_index: 1.0,
             number_of_bounces: 0,
             valid: true,
             source: None,
@@ -391,8 +395,8 @@ impl Ray {
     pub const fn refractive_index(&self) -> f64 {
         self.refractive_index
     }
-    /// Puts this [`Ray`] into a medium: it takes the refractive index the medium has at its
-    /// wavelength.
+    /// Puts this [`Ray`] into a medium: it takes the refractive index and the group index the medium
+    /// has at its wavelength.
     ///
     /// # Arguments
     ///
@@ -400,11 +404,27 @@ impl Ray {
     ///
     /// # Errors
     ///
-    /// This function returns an error if the model gives no valid refractive index at the wavelength
-    /// of the ray (see [`RefractiveIndexType::get_refractive_index`]). The ray stays unchanged then.
+    /// This function returns an error if the model gives no valid index at the wavelength of the ray
+    /// (see [`RefractiveIndexType::get_group_index`]). The ray stays unchanged then.
     pub fn set_refractive_index(&mut self, medium: &RefractiveIndexType) -> OpmResult<()> {
-        self.refractive_index = medium.get_refractive_index(self.wvl)?;
+        (self.refractive_index, self.group_index) = self.indices_in(medium)?;
         Ok(())
+    }
+    /// Returns the refractive index and the group index of a medium at the wavelength of this ray.
+    ///
+    /// # Arguments
+    ///
+    /// * `medium` - the refractive index model of the medium.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the model gives no valid index at this wavelength (see
+    /// [`RefractiveIndexType::get_group_index`]).
+    fn indices_in(&self, medium: &RefractiveIndexType) -> OpmResult<(f64, f64)> {
+        Ok((
+            medium.get_refractive_index(self.wvl)?,
+            medium.get_group_index(self.wvl)?,
+        ))
     }
     /// Propagate a ray freely along its direction by the given length.
     ///
@@ -431,20 +451,18 @@ impl Ray {
             length * self.dir.y,
             length * self.dir.z
         ];
-        self.add_optical_path(length * self.refractive_index * self.dir.norm());
+        self.add_path(length * self.dir.norm());
         Ok(())
     }
-    /// Adds an optical path to this ray: to its optical path length and, over the speed of light,
-    /// to its time. Both grow alike wherever the medium has no dispersion to tell phase and group
-    /// delay apart; the phase a grating adds across its lines is not such a path.
+    /// Adds a path through the medium of this ray: its optical path length grows with the
+    /// refractive index, its time with the group index.
     ///
     /// # Arguments
     ///
-    /// * `optical_length` - the optical path, the refractive index times the geometric length; it
-    ///   is negative where an ideal lens shortens the path.
-    fn add_optical_path(&mut self, optical_length: Length) {
-        self.path_length += optical_length;
-        self.time += optical_length / speed_of_light_in_vacuum();
+    /// * `length` - the geometric length of the path.
+    fn add_path(&mut self, length: Length) {
+        self.path_length += self.refractive_index * length;
+        self.time += self.group_index * length / speed_of_light_in_vacuum();
     }
     /// Let this ray start anew at a point, such as on a line parallel to its own: it forgets the
     /// positions it passed, so its drawn path begins there. Its direction, its up direction, its
@@ -522,14 +540,16 @@ impl Ray {
         dir.x -= (optical_power * self.pos.x).value;
         dir.y -= (optical_power * self.pos.y).value;
 
-        // correct path length
+        // correct path length and time alike: an ideal lens has no dispersion
         let r_square = self
             .pos
             .x
             .value
             .mul_add(self.pos.x.value, self.pos.y.value * self.pos.y.value);
         let f_square = (focal_length * focal_length).value;
-        self.add_optical_path(focal_length.abs() - meter!((r_square + f_square).sqrt()));
+        let correction = focal_length.abs() - meter!((r_square + f_square).sqrt());
+        self.path_length += correction;
+        self.time += correction / speed_of_light_in_vacuum();
         //back to original position
         self.pos = iso.transform_point(&self.pos);
         self.turn_to(iso.transform_vector_f64(&dir).normalize());
@@ -599,7 +619,7 @@ impl Ray {
         let k_perp_norm_out = k0_n.mul_add(k0_n, -k_para_out.norm().powi(2)).sqrt();
 
         //first add gemometrical path length
-        self.add_optical_path(self.refractive_index * distance_3d_point(&self.pos, &hit.point()));
+        self.add_path(distance_3d_point(&self.pos, &hit.point()));
         //then add additional phase shift due to lateral displacement from the grating origin; it
         //does not depend on the frequency at this hit, so it adds no group delay
         let dist_from_origin = hit.local_point().x.value;
@@ -646,18 +666,19 @@ impl Ray {
     ///
     /// # Errors
     ///
-    /// This function returns an error if the medium behind the surface has no valid refractive index
-    /// at the wavelength of the ray (see [`RefractiveIndexType::get_refractive_index`]), or if the
-    /// coating states no reflectivity for the ray.
+    /// This function returns an error if the medium behind the surface has no valid index at the
+    /// wavelength of the ray (see [`RefractiveIndexType::get_group_index`]), or if the coating
+    /// states no reflectivity for the ray.
     pub fn refract_at(
         &mut self,
         hit: &SurfaceHit,
         coating: &dyn Coating,
         medium_behind: Option<&RefractiveIndexType>,
     ) -> OpmResult<(Option<Self>, Option<HitPoint>)> {
-        let n_refri_2 = medium_behind.map_or(Ok(self.refractive_index), |medium| {
-            medium.get_refractive_index(self.wvl)
-        })?;
+        let (n_refri_2, group_index_2) = medium_behind.map_or_else(
+            || Ok((self.refractive_index, self.group_index)),
+            |medium| self.indices_in(medium),
+        )?;
         // Snell's law in vector form (src: https://www.starkeffects.com/snells-law-vector.shtml)
         // mu=n_1 / n_2
         // s1: incoming direction (normalized??)
@@ -670,7 +691,7 @@ impl Ray {
         let n = hit.normal();
         let dis = (mu * mu).mul_add(-n.cross(&s1).dot(&n.cross(&s1)), 1.0);
         let reflected_dir = s1 - 2.0 * (s1.dot(&n)) * n;
-        self.add_optical_path(self.refractive_index * distance_3d_point(&self.pos, &hit.point()));
+        self.add_path(distance_3d_point(&self.pos, &hit.point()));
         self.pos_hist.push(self.pos);
         self.pos = hit.point();
         // check, if total reflection
@@ -691,6 +712,7 @@ impl Ray {
         reflected_ray.e = input_energy * reflectivity;
         reflected_ray.number_of_bounces += 1;
         self.refractive_index = n_refri_2;
+        self.group_index = group_index_2;
         Ok((Some(reflected_ray), hit.recorded_hit_point(input_energy)?))
     }
     /// Attenuate a ray's energy by a given filter.
@@ -1921,6 +1943,86 @@ mod test {
             epsilon = 0.0,
             max_relative = 1e-14
         );
+        Ok(())
+    }
+    /// Sends a ray at `wavelength` through a block of N-BK7 with its front face at the start of the
+    /// ray, and returns the ray behind it, back in vacuum.
+    fn through_bk7(wavelength: Length, thickness: Length) -> OpmResult<Ray> {
+        let mut ray = Ray::origin_along_z(wavelength, joule!(1.0))?;
+        ray.set_refractive_index(&RefrIndexSellmeier1::default().into())?;
+        refract_on_plane(
+            &mut ray,
+            Isometry::new_along_z(thickness)?,
+            &IdealAR,
+            Some(1.0),
+        )?;
+        Ok(ray)
+    }
+    /// Glass with dispersion delays the phase by n and the pulse by the group index: 20 mm of N-BK7
+    /// at 800 nm have the optical path 20 mm · 1.51078 and the time 20 mm · 1.52665 / c, the
+    /// indices rounded to five digits.
+    ///
+    /// Behind the glass, the ray is back in vacuum: 10 mm more add 10 mm to both.
+    #[test]
+    fn dispersive_glass_delays_the_time_by_its_group_index() -> OpmResult<()> {
+        let mut ray = through_bk7(nanometer!(800.0), millimeter!(20.0))?;
+        for vacuum in [0.0, 10.0] {
+            ray.propagate(millimeter!(vacuum))?;
+            let millimeters_of_light = (ray.time * speed_of_light_in_vacuum()).get::<millimeter>();
+            assert_abs_diff_eq!(
+                ray.path_length.get::<millimeter>(),
+                20.0f64.mul_add(1.51078, vacuum),
+                epsilon = 20.0 * 5e-6
+            );
+            assert_abs_diff_eq!(
+                millimeters_of_light,
+                20.0f64.mul_add(1.52665, vacuum),
+                epsilon = 20.0 * 5e-6
+            );
+        }
+        Ok(())
+    }
+    /// The times behind 100 mm of N-BK7 hold the group velocity dispersion of the glass, 44.65
+    /// fs²/mm at 800 nm (λ³/(2πc²)·d²n/dλ², rounded to four digits). With n in place of the group
+    /// index it would be 22.5 fs²/mm.
+    #[test]
+    fn the_time_through_glass_has_its_group_velocity_dispersion() -> OpmResult<()> {
+        let gdd = derivative_over_omega(|w| Ok(through_bk7(w, millimeter!(100.0))?.time.value))?;
+        assert_abs_diff_eq!(gdd / 1e-30 / 100.0, 44.65, epsilon = 5e-3);
+        Ok(())
+    }
+    /// A ray reflected inside glass stays in the glass, after a partial or a total reflection alike:
+    /// 10 mm further on, its optical path and its time have grown by the two indices of N-BK7 at
+    /// 800 nm, 1.51078 and 1.52665 rounded to five digits.
+    #[test]
+    fn a_ray_reflected_in_glass_keeps_both_indices() -> OpmResult<()> {
+        let inside = || -> OpmResult<Ray> {
+            let mut ray = Ray::origin_along_z(nanometer!(800.0), joule!(1.0))?;
+            ray.set_refractive_index(&RefrIndexSellmeier1::default().into())?;
+            Ok(ray)
+        };
+        let mut ray = inside()?;
+        let half_mirror = CoatingConstantR::new(percent!(50.0))?;
+        let face = Isometry::new_along_z(millimeter!(10.0))?;
+        let (reflected, _) = refract_on_plane(&mut ray, face, &half_mirror, Some(1.0))?;
+        let partially = reflected.ok_or_else(|| OpossumError::Other("no reflected ray".into()))?;
+
+        let mut totally = inside()?;
+        let tilted = Isometry::new(millimeter!(0.0, 0.0, 10.0), degree!(60.0, 0.0, 0.0))?;
+        let (split_off, _) = refract_on_plane(&mut totally, tilted, &IdealAR, Some(1.0))?;
+        assert!(split_off.is_none(), "the ray should be totally reflected");
+
+        for mut reflected in [partially, totally] {
+            let (time, path_length) = (reflected.time, reflected.path_length);
+            reflected.propagate(millimeter!(10.0))?;
+            let grown = (reflected.time - time) * speed_of_light_in_vacuum();
+            assert_abs_diff_eq!(
+                (reflected.path_length - path_length).get::<millimeter>(),
+                15.1078,
+                epsilon = 10.0 * 5e-6
+            );
+            assert_abs_diff_eq!(grown.get::<millimeter>(), 15.2665, epsilon = 10.0 * 5e-6);
+        }
         Ok(())
     }
     /// A reflected ray leaves the hit with the time the ray had there, after a partial or a total

@@ -21,9 +21,10 @@ use crate::{
         spectrum_helper::create_he_ne_spec,
     },
     meter, millimeter, nanometer,
-    nodes::{NodeGroup, ReflectiveGrating, SourcePort, test_helper::helper::*},
+    nodes::{NodeGroup, ReflectiveGrating, SourcePort, Wedge, test_helper::helper::*},
     num_per_mm,
     opm_document::OpmDocument,
+    refractive_index::RefrIndexSellmeier1,
     utils::physical_constants::speed_of_light_in_vacuum,
 };
 use approx::{assert_abs_diff_eq, assert_relative_eq};
@@ -509,5 +510,98 @@ fn the_coherent_pulse_behind_a_treacy_compressor_centers_on_its_group_delay() ->
         pulse.centroid().unwrap().value,
         epsilon = 1e-15
     );
+    Ok(())
+}
+
+/// A block of N-BK7 with plane, parallel faces.
+fn glass_block(thickness: Length) -> OpmResult<NodeGroup> {
+    let mut group = NodeGroup::new("glass block");
+    let glass = RefrIndexSellmeier1::default();
+    let block = group.add_node(Wedge::new("block", thickness, degree!(0.0), glass)?)?;
+    group.map_input_port(block, "input_1", "input_1")?;
+    group.map_output_port(block, "output_1", "output_1")?;
+    Ok(group)
+}
+/// One beamlet with 1 J and no spectral phase: a Gaussian spectrum of 10 nm FWHM about `center`
+/// in nm, sampled 400 times up to `half_span` nm on both sides.
+fn unchirped_beamlet(center: f64, half_span: f64) -> OpmResult<Rays> {
+    Rays::new_collimated_with_spectrum(
+        &Gaussian::new(
+            (
+                nanometer!(center - half_span),
+                nanometer!(center + half_span),
+            ),
+            400,
+            nanometer!(center),
+            nanometer!(10.0),
+            1.0,
+        )?,
+        &SpectralPhase::default(),
+        &UniformDist::new(joule!(1.0))?,
+        &Hexapolar::new(millimeter!(1.0), 0)?,
+    )
+}
+/// A pulse of 163 fs keeps its energy behind glass, and its field arrives when its rays do: the
+/// centroid of |E|², which follows from the phase and so from n, is the mean arrival time of the
+/// rays, which follows from the group index. With n for both, the rays would be 47 fs/mm early and
+/// the field would leave its window of ±550 fs behind 20 mm of N-BK7.
+///
+/// The field is sampled finely enough to be integrated exactly. What is missing are the tails
+/// outside the window; they stem from the cut of the spectrum, 2.8 FWHM off its center, where
+/// e^(−4·ln2·2.8²) = 4e-10 of the peak is left. They hold less than 1e-9 of the energy and, within
+/// the period of 26 ps, shift the centroid by less than 1e-9·26 ps = 2.6e-20 s.
+#[test]
+fn a_short_pulse_behind_glass_arrives_with_its_rays() -> OpmResult<()> {
+    for thickness in [20.0, 50.0] {
+        let report = report_at_monitor(
+            unchirped_beamlet(1053.0, 28.0)?,
+            Some(glass_block(millimeter!(thickness))?),
+            millimeter!(50.0),
+            PulseMonitor::default(),
+        )?;
+        let Proptype::TimeProfile(profile) = report.properties().get("Time profile")? else {
+            panic!("the monitor reports a profile");
+        };
+        let points = profile.displayed();
+        let (mut energy, mut moment) = (0.0, 0.0);
+        for pair in points.windows(2) {
+            let step = (pair[1].0 - pair[0].0).value;
+            for (time, power) in pair {
+                energy += 0.5 * power.value * step;
+                moment += 0.5 * power.value * step * time.value;
+            }
+        }
+        assert_relative_eq!(energy, 1.0, epsilon = 0.0, max_relative = 1e-9);
+        let Proptype::Time(arrival) = report.properties().get("time centroid")? else {
+            panic!("the monitor reports a centroid");
+        };
+        assert_abs_diff_eq!(moment / energy, arrival.value, epsilon = 2.6e-20);
+    }
+    Ok(())
+}
+/// 2 m of N-BK7 at 800 nm stretch a pulse of 10 nm FWHM to GDD·Δω: 2000 mm · 44.65 fs²/mm ·
+/// 2πc·10 nm/(800 nm)² = 2.628 ps. Both methods agree on it, though `Coherent` takes it from the
+/// phase, so from n, and `Incoherent` from the arrival times, so from the group index.
+///
+/// The formula leaves out the Fourier limit (0.06 %), the third order of the glass, which shears the
+/// delay by 1 % and changes the width by its square (0.01 %), and that the spectrum is Gaussian over
+/// the wavelength, (Δλ/λ)² = 0.02 %. `Incoherent` also joins steps of 1 % of the width by straight
+/// lines (0.01 %). 0.2 % covers them; with n, `Incoherent` gives half the width.
+#[test]
+fn glass_stretches_a_pulse_alike_in_both_methods() -> OpmResult<()> {
+    for method in [ProfileMethod::Coherent, ProfileMethod::Incoherent] {
+        let mut monitor = PulseMonitor::default();
+        monitor.set_profile_method(method)?;
+        let report = report_at_monitor(
+            unchirped_beamlet(800.0, 20.0)?,
+            Some(glass_block(millimeter!(2000.0))?),
+            millimeter!(50.0),
+            monitor,
+        )?;
+        let Proptype::Time(fwhm) = report.properties().get("fwhm duration")? else {
+            panic!("the monitor reports a duration");
+        };
+        assert_relative_eq!(fwhm.get::<picosecond>(), 2.628, max_relative = 2e-3);
+    }
     Ok(())
 }

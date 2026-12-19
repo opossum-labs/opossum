@@ -32,6 +32,10 @@ impl DispersionFormula for ConradyCoefficients {
         let lambda = wavelength.get::<micrometer>();
         self.n0 + (self.a / lambda) + (self.b / lambda.pow(3.5))
     }
+    fn slope_over_log_wavelength(&self, wavelength: Length) -> f64 {
+        let lambda = wavelength.get::<micrometer>();
+        -(self.a / lambda) - (3.5 * self.b / lambda.pow(3.5))
+    }
 }
 
 /// Refractive index model following the Conrady formula.

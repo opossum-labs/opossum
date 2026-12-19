@@ -58,25 +58,47 @@ impl RefractiveIndexType {
     ///   - the given wavelength is outside defined limits.
     ///   - the model would calculate a value below 1.0, NaN or infinity
     pub fn get_refractive_index(&self, wavelength: Length) -> OpmResult<f64> {
-        let refr_index = match self {
-            Self::Const(refr_index_const) => refr_index_const.get_refractive_index(wavelength)?,
-            Self::Sellmeier1(refr_index_sellmeier1) => {
-                refr_index_sellmeier1.get_refractive_index(wavelength)?
-            }
-            Self::Schott(refr_index_schott) => {
-                refr_index_schott.get_refractive_index(wavelength)?
-            }
-            Self::Conrady(refr_index_conrady) => {
-                refr_index_conrady.get_refractive_index(wavelength)?
-            }
-            Self::Air(refr_index_air) => refr_index_air.get_refractive_index(wavelength)?,
-        };
+        let refr_index = self.model().get_refractive_index(wavelength)?;
         if refr_index < 1.0 || !refr_index.is_finite() {
             return Err(OpossumError::Other(
                 "refractive index calculated by model is <1.0 or not finite".into(),
             ));
         }
         Ok(refr_index)
+    }
+    /// Returns the group index n − λ·dn/dλ for the given wavelength λ: light needs the group index
+    /// over the speed of light per length for the envelope of a pulse, and the refractive index n
+    /// for its phase.
+    ///
+    /// Unlike n it may be below 1, close to an absorption.
+    ///
+    /// # Arguments
+    ///
+    /// * `wavelength` - the wavelength in vacuum.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the model gives no valid refractive index at this
+    /// wavelength (see [`get_refractive_index`](Self::get_refractive_index)) or if the group index
+    /// is not finite.
+    pub fn get_group_index(&self, wavelength: Length) -> OpmResult<f64> {
+        let group_index = self.model().get_group_index(wavelength)?;
+        if !group_index.is_finite() {
+            return Err(OpossumError::Other(
+                "group index calculated by model is not finite".into(),
+            ));
+        }
+        Ok(group_index)
+    }
+    /// Returns the model this type holds.
+    fn model(&self) -> &dyn RefractiveIndex {
+        match self {
+            Self::Const(model) => model,
+            Self::Sellmeier1(model) => model,
+            Self::Schott(model) => model,
+            Self::Conrady(model) => model,
+            Self::Air(model) => model,
+        }
     }
 }
 
@@ -107,6 +129,16 @@ pub trait RefractiveIndex {
     ///   - the given wavelength is outside defined limits.
     ///   - the model would calculate a value below 1.0, NaN or infinity
     fn get_refractive_index(&self, wavelength: Length) -> OpmResult<f64>;
+    /// Returns the group index n − λ·dn/dλ of the current model for the given wavelength λ.
+    ///
+    /// # Arguments
+    ///
+    /// * `wavelength` - the wavelength in vacuum.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the model gives no refractive index at this wavelength.
+    fn get_group_index(&self, wavelength: Length) -> OpmResult<f64>;
 }
 
 impl From<&RefrIndexConst> for RefractiveIndexType {
@@ -142,6 +174,8 @@ impl From<&RefrIndexAir> for RefractiveIndexType {
 mod test {
     use super::*;
     use crate::nanometer;
+    use approx::assert_abs_diff_eq;
+    use strum::IntoEnumIterator;
 
     #[test]
     fn test_default_is_sellmeier() {
@@ -215,6 +249,69 @@ mod test {
         if let Err(OpossumError::Other(msg)) = result {
             assert!(msg.contains("<1.0 or not finite"));
         }
+        Ok(())
+    }
+
+    /// The group index of every model is n − λ·dn/dλ, here with a central difference of n over
+    /// ±h = ±3e-5·λ.
+    ///
+    /// The difference is off by h²·λ·|n‴|/6 = (3e-5)²·|λ³·n‴|/6. That is largest for the Schott
+    /// model at 1010 nm, with λ³·n‴ = −0.40: 6e-11. Rounding n ≈ 1.8 to 2e-16 adds
+    /// 2e-16/(2·3e-5) = 4e-12 for each of the few rounding steps. The smallest term of a formula,
+    /// the water vapor in air, contributes 8e-9, well above the tolerance of 1e-10.
+    #[test]
+    fn the_group_index_follows_from_the_slope_of_the_refractive_index() -> OpmResult<()> {
+        let h = 3e-5;
+        for model in RefractiveIndexType::iter() {
+            for wavelength in [1010.0, 1050.0, 1090.0] {
+                let n =
+                    |relative: f64| model.get_refractive_index(nanometer!(wavelength * relative));
+                let slope = (n(1.0 + h)? - n(1.0 - h)?) / (2.0 * h);
+                assert_abs_diff_eq!(
+                    model.get_group_index(nanometer!(wavelength))?,
+                    n(1.0)? - slope,
+                    epsilon = 1e-10
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// N-BK7 has a group index of 1.526650 at 800 nm, rounded to six digits. The value was computed
+    /// outside of this code from Schott's Sellmeier coefficients, with dn/dλ as a contour integral.
+    #[test]
+    fn bk7_has_its_known_group_index_at_800_nm() -> OpmResult<()> {
+        let bk7 = RefractiveIndexType::default();
+        assert_abs_diff_eq!(
+            bk7.get_group_index(nanometer!(800.0))?,
+            1.526_650,
+            epsilon = 5e-7
+        );
+        Ok(())
+    }
+
+    /// There is no group index outside the wavelength range of a model, nor where it is not finite.
+    /// The latter needs a resonance at L1 = 1.1025 µm² less 1e-10 µm², next to λ² at 1050 nm: with
+    /// K1 = 1e290, n² = K1·λ²/(λ² − L1) stays finite, while its slope K1·L1/(λ² − L1)² does not.
+    #[test]
+    fn an_undefined_group_index_is_an_error() -> OpmResult<()> {
+        for (model, wavelength) in [
+            (RefractiveIndexType::default(), 2500.0),
+            (RefrIndexAir::default().into(), 1701.0),
+        ] {
+            assert!(model.get_group_index(nanometer!(wavelength)).is_err());
+        }
+        let resonant = RefractiveIndexType::from(RefrIndexSellmeier1::new(
+            1e290,
+            0.0,
+            0.0,
+            1.1025 - 1e-10,
+            0.02,
+            103.0,
+            nanometer!(1000.0)..nanometer!(1100.0),
+        )?);
+        assert!(resonant.get_refractive_index(nanometer!(1050.0)).is_ok());
+        assert!(resonant.get_group_index(nanometer!(1050.0)).is_err());
         Ok(())
     }
 

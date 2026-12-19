@@ -100,6 +100,10 @@ impl RefractiveIndex for RefrIndexConst {
     fn get_refractive_index(&self, _wavelength: uom::si::f64::Length) -> OpmResult<f64> {
         Ok(self.refractive_index())
     }
+    /// Returns the refractive index itself: without dispersion, dn/dλ is zero and both are equal.
+    fn get_group_index(&self, _wavelength: uom::si::f64::Length) -> OpmResult<f64> {
+        Ok(self.refractive_index())
+    }
 }
 impl From<RefrIndexConst> for RefractiveIndexType {
     fn from(i: RefrIndexConst) -> Self {
