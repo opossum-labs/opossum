@@ -17,7 +17,7 @@ use crate::{
     },
     joule,
     light::{
-        LightResult, Rays, lightdata::ray_data_source::RayDataSource,
+        LightResult, Rays, SurfaceOutcome, lightdata::ray_data_source::RayDataSource,
         spectrum_helper::create_he_ne_spec,
     },
     material::Material,
@@ -694,10 +694,11 @@ fn a_short_pulse_behind_glass_arrives_with_its_rays() -> OpmResult<()> {
             }
         }
         assert_relative_eq!(energy, 1.0, epsilon = 0.0, max_relative = 1e-9);
-        let Proptype::Time(arrival) = report.properties().get("time centroid")? else {
-            panic!("the monitor reports a centroid");
+        let Proptype::PulseData(pulse) = report.properties().get("Pulse samples")? else {
+            panic!("the monitor reports its rays");
         };
-        assert_abs_diff_eq!(moment / energy, arrival.value, epsilon = 2.6e-20);
+        let arrival = pulse.centroid().expect("the rays bring energy").value;
+        assert_abs_diff_eq!(moment / energy, arrival, epsilon = 2.6e-20);
     }
     Ok(())
 }
@@ -740,14 +741,14 @@ fn glass_stretches_a_pulse_alike_in_both_methods() -> OpmResult<()> {
 ///
 /// # Returns
 ///
-/// The time profile and the notes at output 1 and at output 2. The light of an empty arm runs
-/// 3·100 + 50 mm to the dummies and 50 mm on to the monitors.
-fn profiles_behind_a_mach_zehnder(
+/// The reports at output 1 and at output 2. The light of an empty arm runs 3·100 + 50 mm to the
+/// dummies and 50 mm on to the monitors.
+fn reports_behind_a_mach_zehnder(
     interferometer: (NodeGroup, [uuid::Uuid; 7]),
     block: Option<(NodeGroup, Length)>,
     method: ProfileMethod,
     rays: Rays,
-) -> OpmResult<[(TimeProfile, Vec<String>); 2]> {
+) -> OpmResult<[NodeReport; 2]> {
     let (mut scenery, [source, _, _, aside, combiner, out_1, out_2]) = interferometer;
     if let Some((block, thickness)) = block {
         scenery.disconnect_nodes(aside, "output_1")?;
@@ -765,14 +766,7 @@ fn profiles_behind_a_mach_zehnder(
         Ok(monitor)
     };
     let monitors = [monitor_behind(out_1)?, monitor_behind(out_2)?];
-    let reports = reports_of(monitors, scenery, source, rays)?;
-    Ok(reports.map(|report| {
-        let Ok(Proptype::TimeProfile(profile)) = report.properties().get("Time profile") else {
-            panic!("the monitor reports a profile");
-        };
-        let notes = report.notes().iter().map(|n| n.message.clone()).collect();
-        (profile.clone(), notes)
-    }))
+    reports_of(monitors, scenery, source, rays)
 }
 /// A Mach-Zehnder interferometer splits a narrowband pulse of 1 J, a flat top of 30 ps, into two
 /// arms. At each output both arms arrive with a quarter of the energy, so with 0.25 J / 30 ps:
@@ -804,8 +798,8 @@ fn both_arms_of_a_mach_zehnder_arrive_at_each_output() -> OpmResult<()> {
         )?;
         let method = ProfileMethod::Incoherent;
         let interferometer = mach_zehnder(percent!(50.0))?;
-        for (profile, notes) in profiles_behind_a_mach_zehnder(interferometer, block, method, rays)?
-        {
+        for report in reports_behind_a_mach_zehnder(interferometer, block, method, rays)? {
+            let profile = profile_in(&report).expect("the monitor reports a profile");
             let in_arm = |ps: f64| if ps.abs() < 15.0 { 0.25 / 30e-12 } else { 0.0 };
             for after in [
                 -16.0, -14.0, 0.0, 14.0, 16.0, 50.0, 71.0, 73.0, 87.0, 101.0, 103.0,
@@ -819,8 +813,9 @@ fn both_arms_of_a_mach_zehnder_arrive_at_each_output() -> OpmResult<()> {
                     .map_or(0.0, |pair| pair[0].1.value);
                 assert_abs_diff_eq!(power, expected, epsilon = 1e-9 * in_arm(0.0));
             }
+            let notes = report.notes();
             assert_eq!(notes.len(), usize::from(equal_arms));
-            assert!(notes.iter().all(|n| n.contains("interference")));
+            assert!(notes.iter().all(|n| n.message.contains("interference")));
         }
     }
     Ok(())
@@ -875,14 +870,20 @@ fn the_outputs_of_a_mach_zehnder_share_the_energy() -> OpmResult<()> {
                 Ok((block_of(RefrIndexConst::new(1.5)?, thickness)?, thickness))
             })
             .transpose()?;
-        let outputs = profiles_behind_a_mach_zehnder(
+        let outputs = reports_behind_a_mach_zehnder(
             mach_zehnder(percent!(100.0 * transmission))?,
             block,
             ProfileMethod::Coherent,
             rays,
         )?;
-        for ((profile, notes), expected) in outputs.iter().zip(expected) {
-            assert!(notes.is_empty(), "{notes:?}");
+        for (report, expected) in outputs.iter().zip(expected) {
+            let energy = value_in(report, "total energy").expect("the energy is always known");
+            assert_abs_diff_eq!(energy, expected, epsilon = 1e-8);
+            let Some(profile) = profile_in(report) else {
+                assert!(expected < 1e-12, "only a dark output has no profile");
+                continue;
+            };
+            assert!(report.notes().is_empty(), "{:?}", report.notes());
             assert_abs_diff_eq!(energy_of(&profile.samples), expected, epsilon = 1e-8);
             if shift > millimeter!(1.0) {
                 let middle = (millimeter!(400.0) + shift / 2.0) / c;
@@ -950,11 +951,168 @@ fn a_tilted_arm_shares_the_light_between_both_outputs() -> OpmResult<()> {
         let alignment = Isometry::new(millimeter!(0.0, 0.0, 0.0), turned)?;
         scenery.with_node_attr_mut(nodes[3], |attr| attr.set_alignment(alignment))?;
         let method = ProfileMethod::Coherent;
-        let [(dark, _), (bright, _)] =
-            profiles_behind_a_mach_zehnder((scenery, nodes), None, method, rays)?;
-        let (dark, bright) = (energy_of(&dark.samples), energy_of(&bright.samples));
-        assert_abs_diff_eq!(dark, 0.5 - 0.5 * interference, epsilon = 2e-6);
-        assert_abs_diff_eq!(bright, 0.5 + 0.5 * interference, epsilon = 2e-6);
+        let reports = reports_behind_a_mach_zehnder((scenery, nodes), None, method, rays)?;
+        let expected = [0.5 - 0.5 * interference, 0.5 + 0.5 * interference];
+        for (report, expected) in reports.iter().zip(expected) {
+            let shown = profile_in(report).map_or(0.0, |profile| energy_of(&profile.samples));
+            assert_abs_diff_eq!(shown, expected, epsilon = 2e-6);
+            let energy = value_in(report, "total energy").expect("the energy is always known");
+            assert_abs_diff_eq!(energy, expected, epsilon = 2e-6);
+        }
+    }
+    Ok(())
+}
+/// The value of a time or an energy a report shows, in SI units, if it shows it.
+fn value_in(report: &NodeReport, name: &str) -> Option<f64> {
+    match report.properties().get(name) {
+        Ok(Proptype::Time(time)) => Some(time.value),
+        Ok(Proptype::Energy(energy)) => Some(energy.value),
+        _ => None,
+    }
+}
+/// The time profile a report shows, if it shows one.
+fn profile_in(report: &NodeReport) -> Option<TimeProfile> {
+    match report.properties().get("Time profile") {
+        Ok(Proptype::TimeProfile(profile)) => Some(profile.clone()),
+        _ => None,
+    }
+}
+/// A beamlet of 1 J split into two arms of 0.5 J, the second later by `waves` wavelengths.
+fn two_arms(beamlet: &Rays, waves: f64) -> OpmResult<Rays> {
+    let mut rays = Rays::default();
+    for ray in beamlet.iter() {
+        for (outcome, waves) in [
+            (SurfaceOutcome::Transmitted, 0.0),
+            (SurfaceOutcome::Reflected, waves),
+        ] {
+            let mut part = ray.clone();
+            part.scale_energy(0.5)?;
+            let tag = part
+                .source_sample()
+                .ok_or_else(|| OpossumError::Other("a ray without a place in its source".into()))?;
+            let path = part.path_length() + part.wavelength() * waves;
+            part.set_start(part.time(), path, tag);
+            part.record_surface_outcome(outcome);
+            rays.add_ray(part);
+        }
+    }
+    Ok(rays)
+}
+/// All values of a monitor follow its method, in the report and as observables. Two arms of 0.5 J
+/// bring a pulse stretched to a few ps by a GDD of 0.2 ps², so that both methods can show it.
+///
+/// - `Incoherent` adds up their power: 1 J, however they lie to each other.
+/// - `Coherent` adds up their fields: in phase they hold 2 J. Half a wave apart they cancel at
+///   every wavelength. No light arrives then, so there is no profile, no centroid and no duration,
+///   and a note says why.
+///
+/// The total energy is the energy of the profile, which lacks less than 1e-9 outside its window.
+#[test]
+fn all_values_follow_the_profile_method() -> OpmResult<()> {
+    let ps = Time::new::<picosecond>(1.0);
+    let chirp = SpectralPhase::new(ps * ps * 0.2, ps * ps * ps * 0.0)?;
+    let beamlet = chirped_beamlet(1054.0, 28.0, &chirp)?;
+    for (method, waves, energy) in [
+        (ProfileMethod::Incoherent, 0.0, 1.0),
+        (ProfileMethod::Incoherent, 0.5, 1.0),
+        (ProfileMethod::Coherent, 0.0, 2.0),
+        (ProfileMethod::Coherent, 0.5, 0.0),
+    ] {
+        let mut monitor = PulseMonitor::default();
+        monitor.set_profile_method(method)?;
+        monitor.set_light_data(Some(LightData::Geometric(two_arms(&beamlet, waves)?)));
+        let NodeReportResult::Report(report) = monitor.node_report("", AnalyzerKind::RayTrace)?
+        else {
+            panic!("a ray trace gives a report");
+        };
+        let case = format!("{method}, {waves} waves");
+        let profile = profile_in(&report);
+        let shown = profile.as_ref().map_or(0.0, |p| energy_of(&p.samples));
+        assert_abs_diff_eq!(shown, energy, epsilon = 2e-9);
+        assert_abs_diff_eq!(
+            value_in(&report, "total energy").expect("the energy is always known"),
+            energy,
+            epsilon = 2e-9
+        );
+        for name in ["time centroid", "rms duration", "fwhm duration"] {
+            assert_eq!(
+                value_in(&report, name).is_some(),
+                energy > 0.0,
+                "{case}: {name}"
+            );
+        }
+        for name in [
+            "time centroid",
+            "rms duration",
+            "fwhm duration",
+            "total energy",
+        ] {
+            assert_eq!(
+                monitor.read_observable(name),
+                value_in(&report, name),
+                "{case}: {name}"
+            );
+        }
+        assert_eq!(profile.is_some(), energy > 0.0, "{case}");
+        let cancels = report.notes().iter().any(|n| n.message.contains("cancels"));
+        assert_eq!(cancels, energy < 1.0, "{case}");
+    }
+    Ok(())
+}
+/// Over a single path both methods agree on the energy and on when the pulse arrives, though
+/// `Coherent` takes it from the field and `Incoherent` from the rays. The tails of the field outside
+/// its window hold less than 1e-9 of the energy and shift the centroid by less than 1e-9 of the
+/// period of 26 ps, 2.6e-20 s (see [`a_short_pulse_behind_glass_arrives_with_its_rays`]).
+#[test]
+fn both_methods_agree_on_a_single_path() -> OpmResult<()> {
+    let mut values = Vec::new();
+    for method in [ProfileMethod::Coherent, ProfileMethod::Incoherent] {
+        let mut monitor = PulseMonitor::default();
+        monitor.set_profile_method(method)?;
+        let report = report_at_monitor(
+            unchirped_beamlet(1053.0, 28.0)?,
+            Some(glass_block(millimeter!(20.0))?),
+            millimeter!(50.0),
+            monitor,
+        )?;
+        let value = |name| value_in(&report, name).expect("the value is known");
+        values.push((value("total energy"), value("time centroid")));
+    }
+    let [(energy, arrival), (ray_energy, ray_arrival)] = values[..] else {
+        panic!("one report for each method");
+    };
+    assert_eq!(energy, ray_energy);
+    assert_abs_diff_eq!(arrival, ray_arrival, epsilon = 2.6e-20);
+    Ok(())
+}
+/// A pulse chirped too strongly for its sampling has no coherent profile. Over a single path its
+/// rays still tell when it arrives and with how much energy. Over two paths they do not: the
+/// interference decides when most light arrives, so there is no centroid, and the interference
+/// itself may be sampled too coarsely, so the note warns of the total energy.
+#[test]
+fn without_a_coherent_profile_the_rays_tell_what_they_can() -> OpmResult<()> {
+    let ps = Time::new::<picosecond>(1.0);
+    let chirp = SpectralPhase::new(ps * ps * 0.5, ps * ps * ps * 0.0)?;
+    let beamlet = chirped_beamlet(1054.0, 28.0, &chirp)?;
+    for (rays, paths) in [(beamlet.clone(), 1), (two_arms(&beamlet, 0.0)?, 2)] {
+        let mut monitor = PulseMonitor::default();
+        monitor.set_light_data(Some(LightData::Geometric(rays)));
+        let NodeReportResult::Report(report) = monitor.node_report("", AnalyzerKind::RayTrace)?
+        else {
+            panic!("a ray trace gives a report");
+        };
+        assert!(profile_in(&report).is_none());
+        assert_eq!(value_in(&report, "time centroid").is_some(), paths == 1);
+        assert_relative_eq!(
+            value_in(&report, "total energy").expect("the energy is always known"),
+            f64::from(paths),
+            max_relative = 1e-12
+        );
+        let [note] = report.notes() else {
+            panic!("one note: {:?}", report.notes());
+        };
+        assert!(note.message.contains("spectral samples"));
+        assert_eq!(note.message.contains("total energy"), paths == 2);
     }
     Ok(())
 }

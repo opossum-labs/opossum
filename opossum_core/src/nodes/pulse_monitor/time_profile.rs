@@ -15,7 +15,7 @@ use crate::{
         physical_constants::speed_of_light_in_vacuum, to_f64,
     },
 };
-use itertools::Itertools;
+use itertools::{EitherOrBoth, Itertools};
 use nalgebra::{Complex, Point3, Vector3};
 use num_traits::Zero;
 use schemars::JsonSchema;
@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use strum::EnumIter;
 use uom::si::{
     angular_velocity::radian_per_second,
+    energy::joule,
     f64::{Angle, AngularVelocity, Energy, Length, Power, Time},
     power::watt,
     ratio::percent,
@@ -111,6 +112,26 @@ impl ProfileMethod {
             Self::Coherent => TimeProfile::from_coherent_field(rays),
             Self::Incoherent => TimeProfile::from_ray_tubes(rays),
         }
+    }
+    /// Returns the energy the interference adds to that of the given rays, as this method adds up
+    /// their light. It is negative where light cancels.
+    ///
+    /// [`Incoherent`](Self::Incoherent) knows no interference. [`Coherent`](Self::Coherent) takes it
+    /// from the rays, with the overlaps and phases of its profile but without its window in time, so
+    /// it also counts beamlets that have no profile. Narrowband light adds none, as in the profile.
+    #[must_use]
+    pub fn interference(self, rays: &Rays) -> Energy {
+        if self == Self::Incoherent {
+            return Energy::zero();
+        }
+        let footprints = Footprints::from(rays);
+        let (beamlets, _) = collect_beamlets(rays);
+        beamlets
+            .iter()
+            .filter(|beamlet| !one_frequency(beamlet))
+            .flat_map(|beamlet| overlapping_paths(beamlet, &footprints))
+            .map(|paths| interference_of_paths(&paths, &footprints))
+            .sum()
     }
     /// Returns why this method gives no temporal profile for the light of `source`, as far as its
     /// definition tells, so an editor can say so before an analysis runs.
@@ -247,6 +268,10 @@ const WINDOW_MARGIN: f64 = 8.0;
 /// The overlap of two paths below which they arrive apart, as two beams side by side do. They are
 /// then evaluated each at its own place.
 const MIN_OVERLAP: f64 = 0.01;
+/// The share of the energy of the rays below which their light cancels: what is left is rounding.
+/// The phase of an optical path L errs by 2π·L/λ times 2^(−53) at each of some ten roundings, 1e-6 rad
+/// for 100 m, and the light left by its square.
+const MIN_BRIGHTNESS: f64 = 1e-12;
 /// How many time samples a coherent field gets per 2π/Δω, Δω the span of its frequency grid.
 const OVERSAMPLING: f64 = 8.0;
 
@@ -337,6 +362,23 @@ impl TimeProfile {
     /// `None` for a profile without energy.
     #[must_use]
     pub fn rms_duration(&self) -> Option<Time> {
+        let centroid = self.centroid()?.value;
+        let variance = self.mean(|t| (t - centroid).powi(2))?;
+        Some(Time::new::<second>(variance.sqrt()))
+    }
+    /// Returns the centroid of the power over time, taken from the points as they were computed,
+    /// whatever the [`ProfileDisplay`].
+    ///
+    /// # Returns
+    ///
+    /// `None` for a profile without energy.
+    #[must_use]
+    pub fn centroid(&self) -> Option<Time> {
+        self.mean(|t| t).map(Time::new::<second>)
+    }
+    /// Returns the mean of `weight`, a polynomial of at most second order in the time in seconds,
+    /// over the power, or `None` for a profile without energy.
+    fn mean(&self, weight: impl Fn(f64) -> f64) -> Option<f64> {
         // Simpson's rule is exact here: the power is linear and the weight at most quadratic.
         let integral = |weight: &dyn Fn(f64) -> f64| -> f64 {
             self.samples
@@ -350,11 +392,7 @@ impl TimeProfile {
                 .sum()
         };
         let energy = integral(&|_| 1.0);
-        (energy > 0.0).then(|| {
-            let centroid = integral(&|t| t) / energy;
-            let variance = integral(&|t| (t - centroid).powi(2)) / energy;
-            Time::new::<second>(variance.sqrt())
-        })
+        (energy > 0.0).then(|| integral(&weight) / energy)
     }
     /// Builds the temporal profile from 1D ray tubes.
     ///
@@ -463,7 +501,8 @@ impl TimeProfile {
     /// - if its spectrum is narrower than its sampling, as behind a filter that passes one sample, or
     /// - if its pulse is longer than the period 2π/δω, so that its field would overlap itself.
     ///
-    /// A beamlet without energy is left out without a note.
+    /// A beamlet without energy is left out without a note. If the light of all paths cancels, there
+    /// is no profile, but a note.
     #[must_use]
     pub fn from_coherent_field(rays: &Rays) -> ProfileResult {
         let (beamlets, untagged) = collect_beamlets(rays);
@@ -472,8 +511,10 @@ impl TimeProfile {
         let mut pieces = Vec::new();
         let mut fields = Vec::new();
         let mut overlap = Energy::zero();
+        // the energy of the rays in the fields, and what their interference adds to it
+        let (mut of_rays, mut interference) = (Energy::zero(), Energy::zero());
         let (mut off_grid, mut unresolved) = (0_usize, 0_usize);
-        let (mut aliased, mut needed) = (0_usize, 0);
+        let (mut aliased, mut needed, mut aliased_paths) = (0_usize, 0, false);
         for beamlet in &beamlets {
             if beamlet.iter().all(|s| s.energy <= Energy::zero()) {
                 continue;
@@ -484,12 +525,17 @@ impl TimeProfile {
             }
             for paths in overlapping_paths(beamlet, &footprints) {
                 match CoherentBeamlet::new(&paths, &footprints) {
-                    Ok(field) => fields.push(field),
+                    Ok(field) => {
+                        of_rays += paths.iter().copied().flatten().map(|s| s.energy).sum();
+                        interference += interference_of_paths(&paths, &footprints);
+                        fields.push(field);
+                    }
                     Err(Unfit::OffGrid) => off_grid += 1,
                     Err(Unfit::Unresolved) => unresolved += 1,
                     Err(Unfit::Aliased(samples)) => {
                         aliased += 1;
                         needed = needed.max(samples);
+                        aliased_paths |= paths.len() > 1;
                     }
                 }
             }
@@ -508,11 +554,17 @@ impl TimeProfile {
             ));
         }
         if aliased > 0 {
+            let of_energy = if aliased_paths {
+                " Some arrive over several paths, whose interference may be sampled too coarsely as \
+                 well, so the total energy may be wrong."
+            } else {
+                ""
+            };
             notes.push(format!(
                 "{aliased} beamlets are chirped too strongly for their spectral sampling: the pulse \
                  is longer than the period 2π/δω of the frequency grid. They are left out of the \
                  coherent profile; they need at least {needed} spectral samples, or the profile \
-                 method 'Incoherent'."
+                 method 'Incoherent'.{of_energy}"
             ));
         }
         if is_relevant_overlap(overlap, &pieces) {
@@ -521,6 +573,17 @@ impl TimeProfile {
                  power is added up and its interference left out."
                     .into(),
             );
+        }
+        let is_dark = of_rays + interference <= MIN_BRIGHTNESS * of_rays;
+        if is_dark && !fields.is_empty() && pieces.is_empty() {
+            notes.push(
+                "The light that arrives over several paths cancels, so the pulse has no profile."
+                    .into(),
+            );
+            return ProfileResult {
+                profile: None,
+                notes,
+            };
         }
         let mut profile = sampled_profile(&fields, &pieces);
         if fields.is_empty() {
@@ -687,6 +750,40 @@ fn overlapping_paths<'a>(
         groups.push(joined.into_iter().flatten().chain([path]).collect());
     }
     groups
+}
+
+/// Returns the energy the interference of overlapping paths of a beamlet adds to that of its rays:
+/// 2·γ·√(E_a·E_b)·cos Δφ for each pair of paths at each wavelength that arrives over both, with the
+/// overlap γ and the phase difference Δφ at the common point. Over a whole period of its field, light
+/// of different wavelengths adds up in energy alone.
+///
+/// # Arguments
+///
+/// * `paths` - the samples of each path, sorted by their place in the source (see
+///   [`overlapping_paths`]).
+/// * `footprints` - the footprints of all paths.
+fn interference_of_paths(paths: &[&[BeamletSample]], footprints: &Footprints) -> Energy {
+    let common_point = common_point(paths);
+    let of_samples = |a: &BeamletSample, b: &BeamletSample| {
+        let delay = a.phase_delay_at(&common_point) - b.phase_delay_at(&common_point);
+        let phase = (a.omega * delay).value + (a.surface_phase - b.surface_phase).value;
+        2.0 * (a.energy.value * b.energy.value).sqrt() * phase.cos()
+    };
+    let energy = paths
+        .iter()
+        .array_combinations()
+        .filter_map(|[a, b]| {
+            let overlap = footprints.overlap(&a.first()?.tag, &b.first()?.tag);
+            let complete: f64 = a
+                .iter()
+                .merge_join_by(b.iter(), |a, b| a.tag.sample.cmp(&b.tag.sample))
+                .filter_map(EitherOrBoth::both)
+                .map(|(a, b)| of_samples(a, b))
+                .sum();
+            Some(overlap * complete)
+        })
+        .sum();
+    Energy::new::<joule>(energy)
 }
 
 /// Returns the point in the middle between the paths of a beamlet, where their waves are compared:
@@ -1695,19 +1792,28 @@ mod test {
         Ok(())
     }
     /// Each ray of a Fourier-limited beamlet split into two halves over two paths. In phase their
-    /// amplitudes √(E/2) add to √(2E): twice the power of the single beamlet everywhere. Half a
-    /// wavelength apart they cancel: no power anywhere.
+    /// amplitudes √(E/2) add to √(2E): twice the power of the single beamlet everywhere.
+    ///
+    /// Half a wavelength apart they cancel. If one amplitude is smaller by the part ε, the share
+    /// ε²/2 of the energy is left. Below 1e-12, so up to ε = 1.41e-6, it counts as rounding: there is
+    /// no profile, but a note. Above it there is one.
     #[test]
     fn two_paths_interfere() -> OpmResult<()> {
         let single = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
         let reference = powers(&TimeProfile::from_coherent_field(&single).profile.unwrap());
         let peak = reference.iter().copied().fold(0.0, f64::max);
-        for shift in [0.0, 0.5] {
+        for (shift, smaller_by, is_lit) in [
+            (0.0, 0.0, true),
+            (0.5, 0.0, false),
+            (0.5, 1.3e-6, false),
+            (0.5, 1.6e-6, true),
+        ] {
             let mut rays = Vec::new();
             for ray in single.iter() {
                 let mut half = ray.clone();
                 half.scale_energy(0.5)?;
                 let mut other = half.clone();
+                other.scale_energy((1.0_f64 - smaller_by).powi(2))?;
                 let tag = other.source_sample().unwrap();
                 let path = other.path_length() + other.wavelength() * shift;
                 other.set_start(other.time(), path, tag);
@@ -1716,12 +1822,19 @@ mod test {
                 rays.extend([half, other]);
             }
             let result = TimeProfile::from_coherent_field(&rays_of(rays));
+            assert_eq!(result.profile.is_some(), is_lit, "{shift}, {smaller_by}");
+            if !is_lit {
+                assert_eq!(result.notes.len(), 1, "{:?}", result.notes);
+                assert!(result.notes[0].contains("cancels"), "{:?}", result.notes);
+                continue;
+            }
             assert!(result.notes.is_empty(), "{:?}", result.notes);
             let profile = powers(&result.profile.unwrap());
             assert_eq!(profile.len(), reference.len());
             for (power, single) in profile.iter().zip(&reference) {
                 let expected = if shift > 0.0 { 0.0 } else { 2.0 * single };
-                assert_abs_diff_eq!(*power, expected, epsilon = 1e-12 * peak);
+                // the light left of 1.6e-6 adds 1.28e-12 of the peak
+                assert_abs_diff_eq!(*power, expected, epsilon = 2e-12 * peak);
             }
         }
         Ok(())
@@ -1802,7 +1915,8 @@ mod test {
         }
     }
     /// The coherent profile of up to three arms with 0.5 J each, which must come without a note. The
-    /// monitor takes their paths in the order given.
+    /// monitor takes their paths in the order given. The energy of the profile must be that of the
+    /// rays with their interference, to the 1e-6 of the arms that the profile may lack.
     fn profile_of_arms(points: &[(f64, f64, f64)], arms: &[&Arm]) -> OpmResult<TimeProfile> {
         let outcomes = [
             SurfaceOutcome::Passed,
@@ -1813,9 +1927,17 @@ mod test {
         for (arm, outcome) in arms.iter().zip(outcomes) {
             rays.extend(arm.rays(points, outcome)?);
         }
-        let result = TimeProfile::from_coherent_field(&rays_of(rays));
+        let rays = rays_of(rays);
+        let result = TimeProfile::from_coherent_field(&rays);
         assert!(result.notes.is_empty(), "{:?}", result.notes);
-        Ok(result.profile.unwrap())
+        let profile = result.profile.unwrap();
+        let of_rays = rays.total_energy() + ProfileMethod::Coherent.interference(&rays);
+        assert_abs_diff_eq!(
+            energy_of(&profile),
+            of_rays.value,
+            epsilon = 1e-6 * to_f64(arms.len())
+        );
+        Ok(profile)
     }
     /// The energy-weighted mean of cos(ω·ΔL/c) over the test spectrum, ΔL given in nm: the
     /// interference of two arms of 0.5 J that overlap completely.
@@ -2064,10 +2186,10 @@ mod test {
         }
     }
     /// The variance of a step of length 6 ps is 6²/12 ps², that of a triangle of half-width 3 ps is
-    /// 3²/6 ps², wherever they lie. It is the same in either display, though the step is shown as
-    /// a triangle by its midpoint.
+    /// 3²/6 ps², wherever they lie. Both have their centroid in their middle, at 8 ps. It is the same
+    /// in either display, though the step is shown as a triangle by its midpoint.
     #[test]
-    fn the_rms_duration_follows_from_the_profile() {
+    fn the_centroid_and_the_rms_duration_follow_from_the_profile() {
         let step = [(5.0, 0.0), (5.0, 2.0), (11.0, 2.0), (11.0, 0.0)];
         let triangle = [(5.0, 0.0), (8.0, 2.0), (11.0, 0.0)];
         for (points, variance) in [(&step[..], 3.0_f64), (&triangle[..], 1.5)] {
@@ -2085,6 +2207,11 @@ mod test {
                     variance.sqrt(),
                     max_relative = 1e-12
                 );
+                assert_relative_eq!(
+                    profile.centroid().unwrap().get::<picosecond>(),
+                    8.0,
+                    max_relative = 1e-12
+                );
             }
         }
         assert!(TimeProfile::default().rms_duration().is_none());
@@ -2095,6 +2222,7 @@ mod test {
             ..TimeProfile::default()
         };
         assert!(dark.rms_duration().is_none());
+        assert!(dark.centroid().is_none());
     }
     /// The RMS duration holds the Fourier limit: σ_t² = σ₀² + (GDD·σ_ω)², with σ₀ = 1/(2·σ_ω) the
     /// limit of a Gaussian, τ₀/√(8·ln2) ≈ 69 fs, and GDD·σ_ω the spread of the arrival times. The

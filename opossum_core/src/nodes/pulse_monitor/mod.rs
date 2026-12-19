@@ -30,7 +30,9 @@ use crate::{
         report_note::{ReportLevel, ReportNote},
     },
 };
+use num_traits::Zero;
 use opm_macros_lib::OpmNode;
+use uom::si::f64::{Energy, Time};
 
 /// Name of the property holding how the temporal profile is built.
 const PROFILE_METHOD: &str = "profile method";
@@ -197,6 +199,53 @@ impl PulseMonitor {
         }
         Ok(Some(result))
     }
+    /// Returns the energy of the light recorded in a ray trace, as the method of this monitor adds it
+    /// up: that of all rays, with their interference for [`ProfileMethod::Coherent`].
+    ///
+    /// It comes from the rays, so it is also known where the profile is not, or only in part.
+    ///
+    /// # Returns
+    ///
+    /// `None` if no ray-trace light has been recorded.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the method cannot be read.
+    pub fn total_energy(&self) -> OpmResult<Option<Energy>> {
+        let Some(LightData::Geometric(rays)) = &self.light_data else {
+            return Ok(None);
+        };
+        let interference = self.profile_method()?.interference(rays);
+        Ok(Some(rays.total_energy() + interference))
+    }
+    /// Returns the mean arrival time of the light recorded in a ray trace, as the method of this
+    /// monitor adds it up: that of the rays, weighted by their energy, for
+    /// [`ProfileMethod::Incoherent`], and the centroid of the profile for
+    /// [`ProfileMethod::Coherent`]. Without a coherent profile the rays still tell it, as long as
+    /// they do not interfere.
+    ///
+    /// # Arguments
+    ///
+    /// * `profile` - the profile of this monitor (see [`time_profile`](Self::time_profile)).
+    ///
+    /// # Returns
+    ///
+    /// `None` if it is not known or no light arrives.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the method cannot be read.
+    fn time_centroid(&self, profile: Option<&TimeProfile>) -> OpmResult<Option<Time>> {
+        let Some(LightData::Geometric(rays)) = &self.light_data else {
+            return Ok(None);
+        };
+        let method = self.profile_method()?;
+        Ok(match (method, profile) {
+            (ProfileMethod::Coherent, Some(profile)) => profile.centroid(),
+            _ if method.interference(rays).is_zero() => PulseData::from(rays).centroid(),
+            _ => None,
+        })
+    }
     /// Returns the pulse recorded in a ray trace.
     ///
     /// Returns `None` if no ray-trace light has been recorded.
@@ -246,6 +295,13 @@ impl OpticNode for PulseMonitor {
                 "how the temporal profile is built from the rays",
                 self.profile_method()?.into(),
             )?;
+            if let Some(centroid) = self.time_centroid(result.profile.as_ref())? {
+                props.create(
+                    "time centroid",
+                    "energy-weighted mean arrival time",
+                    centroid.into(),
+                )?;
+            }
             if let Some(profile) = result.profile {
                 if let Some(fwhm) = profile.fwhm() {
                     props.create("fwhm duration", "FWHM of the temporal profile", fwhm.into())?;
@@ -261,22 +317,17 @@ impl OpticNode for PulseMonitor {
             }
             notes = result.notes;
         }
-        if let Some(pulse) = self.pulse() {
-            if let Some(centroid) = pulse.centroid() {
-                props.create(
-                    "time centroid",
-                    "energy-weighted mean arrival time",
-                    centroid.into(),
-                )?;
-            }
+        if let Some(energy) = self.total_energy()? {
             props.create(
                 "total energy",
-                "energy of the recorded rays",
-                pulse.total_energy().into(),
+                "energy of the recorded light, with its interference for the method 'Coherent'",
+                energy.into(),
             )?;
+        }
+        if let Some(pulse) = self.pulse() {
             props.create(
                 "Pulse samples",
-                "arrival time over wavelength of every ray",
+                "arrival time over wavelength of every ray, before any interference",
                 pulse.into(),
             )?;
         }
@@ -313,7 +364,7 @@ impl OpticNode for PulseMonitor {
                 .with_default_target(0.0),
                 ObservableDescriptor::new(
                     "total energy",
-                    "Energy of the recorded rays",
+                    "Energy of the recorded light, as the profile method adds it up",
                     MetricDimension::Energy,
                 )
                 .with_default_target(0.0),
@@ -323,15 +374,15 @@ impl OpticNode for PulseMonitor {
     }
 
     fn read_observable(&self, metric_name: &str) -> Option<f64> {
-        let pulse = self.pulse()?;
+        let profile = || self.time_profile().ok()??.profile;
         match metric_name {
-            "time centroid" => pulse.centroid().map(|t| t.value),
-            "rms duration" => {
-                let profile = self.time_profile().ok()??.profile?;
-                profile.rms_duration().map(|t| t.value)
+            "time centroid" => {
+                let centroid = self.time_centroid(profile().as_ref()).ok()?;
+                centroid.map(|t| t.value)
             }
-            "fwhm duration" => self.time_profile().ok()??.profile?.fwhm().map(|t| t.value),
-            "total energy" => Some(pulse.total_energy().value),
+            "rms duration" => profile()?.rms_duration().map(|t| t.value),
+            "fwhm duration" => profile()?.fwhm().map(|t| t.value),
+            "total energy" => self.total_energy().ok()?.map(|e| e.value),
             _ => None,
         }
     }
