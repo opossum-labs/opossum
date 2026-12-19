@@ -20,11 +20,13 @@ use crate::{
         LightResult, Rays, lightdata::ray_data_source::RayDataSource,
         spectrum_helper::create_he_ne_spec,
     },
+    material::Material,
     meter, millimeter, nanometer,
     nodes::{NodeGroup, ReflectiveGrating, SourcePort, Wedge, test_helper::helper::*},
     num_per_mm,
     opm_document::OpmDocument,
-    refractive_index::{RefrIndexSellmeier1, RefractiveIndexType},
+    percent,
+    refractive_index::{RefrIndexConst, RefrIndexSellmeier1, RefractiveIndexType},
     utils::physical_constants::speed_of_light_in_vacuum,
 };
 use approx::{assert_abs_diff_eq, assert_relative_eq};
@@ -32,7 +34,7 @@ use nalgebra::{Matrix3, Vector3};
 use num_traits::Zero;
 use std::f64::consts::PI;
 use uom::si::{
-    f64::{Length, Time},
+    f64::{Length, Power, Ratio, Time},
     time::{picosecond, second},
 };
 
@@ -561,8 +563,11 @@ fn the_coherent_pulse_behind_a_treacy_compressor_centers_on_its_group_delay() ->
 
 /// A block of N-BK7 with plane, parallel faces.
 fn glass_block(thickness: Length) -> OpmResult<NodeGroup> {
+    block_of(RefrIndexSellmeier1::default(), thickness)
+}
+/// A block of the given material with plane, parallel faces.
+fn block_of(glass: impl Into<Material>, thickness: Length) -> OpmResult<NodeGroup> {
     let mut group = NodeGroup::new("glass block");
-    let glass = RefrIndexSellmeier1::default();
     let block = group.add_node(Wedge::new("block", thickness, degree!(0.0), glass)?)?;
     group.map_input_port(block, "input_1", "input_1")?;
     group.map_output_port(block, "output_1", "output_1")?;
@@ -651,6 +656,53 @@ fn glass_stretches_a_pulse_alike_in_both_methods() -> OpmResult<()> {
     }
     Ok(())
 }
+/// A ray trace of `rays` through a Mach-Zehnder interferometer (see [`mach_zehnder`]) to a pulse
+/// monitor behind each output, opened to record all light.
+///
+/// # Arguments
+///
+/// * `transmission` - the share of the energy each splitter transmits.
+/// * `block` - what stands in the middle of the last leg of the arm the first splitter reflects,
+///   if anything, and its thickness.
+/// * `method` - the profile method of the monitors.
+/// * `rays` - the light of the source.
+///
+/// # Returns
+///
+/// The time profile and the notes at output 1 and at output 2. The light of an empty arm runs
+/// 3·100 + 50 mm to the dummies and 50 mm on to the monitors.
+fn profiles_behind_a_mach_zehnder(
+    transmission: Ratio,
+    block: Option<(NodeGroup, Length)>,
+    method: ProfileMethod,
+    rays: Rays,
+) -> OpmResult<[(TimeProfile, Vec<String>); 2]> {
+    let (mut scenery, [source, _, _, aside, combiner, out_1, out_2]) = mach_zehnder(transmission)?;
+    if let Some((block, thickness)) = block {
+        scenery.disconnect_nodes(aside, "output_1")?;
+        let block = scenery.add_node(block)?;
+        let gap = (millimeter!(100.0) - thickness) / 2.0;
+        scenery.connect_nodes(aside, "output_1", block, "input_1", gap)?;
+        scenery.connect_nodes(block, "output_1", combiner, "input_2", gap)?;
+    }
+    let mut monitor_behind = |output| -> OpmResult<uuid::Uuid> {
+        let mut monitor = PulseMonitor::default();
+        monitor.set_optic_shape(OpticShape::Open)?;
+        monitor.set_profile_method(method)?;
+        let monitor = scenery.add_node(monitor)?;
+        scenery.connect_nodes(output, "output_1", monitor, "input_1", millimeter!(50.0))?;
+        Ok(monitor)
+    };
+    let monitors = [monitor_behind(out_1)?, monitor_behind(out_2)?];
+    let reports = reports_of(monitors, scenery, source, rays)?;
+    Ok(reports.map(|report| {
+        let Ok(Proptype::TimeProfile(profile)) = report.properties().get("Time profile") else {
+            panic!("the monitor reports a profile");
+        };
+        let notes = report.notes().iter().map(|n| n.message.clone()).collect();
+        (profile.clone(), notes)
+    }))
+}
 /// A Mach-Zehnder interferometer splits a narrowband pulse of 1 J, a flat top of 30 ps, into two
 /// arms. At each output both arms arrive with a quarter of the energy, so with 0.25 J / 30 ps:
 ///
@@ -658,8 +710,6 @@ fn glass_stretches_a_pulse_alike_in_both_methods() -> OpmResult<()> {
 ///   between them.
 /// - With equal arms, which meet equally many surfaces, they arrive together. Their power adds up,
 ///   and a note says that their interference is missing.
-///
-/// The light of an empty arm runs 3·100 + 50 mm to the dummies and 50 mm on to the monitors.
 #[test]
 fn both_arms_of_a_mach_zehnder_arrive_at_each_output() -> OpmResult<()> {
     let wavelength = nanometer!(1054.0);
@@ -670,35 +720,20 @@ fn both_arms_of_a_mach_zehnder_arrive_at_each_output() -> OpmResult<()> {
     let glass = RefractiveIndexType::from(RefrIndexSellmeier1::default());
     let delay = (thickness * (glass.get_group_index(wavelength)? - 1.0) / c).get::<picosecond>();
     let arrival = (millimeter!(400.0) / c).get::<picosecond>();
-    for (block, delay) in [(Some(glass_block(thickness)?), delay), (None, 0.0)] {
+    for (block, delay) in [
+        (Some((glass_block(thickness)?, thickness)), delay),
+        (None, 0.0),
+    ] {
         let equal_arms = block.is_none();
-        let (mut scenery, [source, _, _, aside, combiner, outputs @ ..]) = mach_zehnder()?;
-        if let Some(block) = block {
-            scenery.disconnect_nodes(aside, "output_1")?;
-            let block = scenery.add_node(block)?;
-            let gap = millimeter!(25.0);
-            scenery.connect_nodes(aside, "output_1", block, "input_1", gap)?;
-            scenery.connect_nodes(block, "output_1", combiner, "input_2", gap)?;
-        }
-        let mut monitors = Vec::new();
-        for output in outputs {
-            let mut monitor = PulseMonitor::default();
-            monitor.set_optic_shape(OpticShape::Open)?;
-            monitor.set_profile_method(ProfileMethod::Incoherent)?;
-            let monitor = scenery.add_node(monitor)?;
-            scenery.connect_nodes(output, "output_1", monitor, "input_1", millimeter!(50.0))?;
-            monitors.push(monitor);
-        }
         let rays = Rays::new_collimated_with_spectrum(
             &pulse,
             &SpectralPhase::default(),
             &UniformDist::new(joule!(1.0))?,
             &Hexapolar::new(millimeter!(1.0), 0)?,
         )?;
-        for report in reports_of([monitors[0], monitors[1]], scenery, source, rays)? {
-            let Proptype::TimeProfile(profile) = report.properties().get("Time profile")? else {
-                panic!("the monitor reports a profile");
-            };
+        let method = ProfileMethod::Incoherent;
+        for (profile, notes) in profiles_behind_a_mach_zehnder(percent!(50.0), block, method, rays)?
+        {
             let in_arm = |ps: f64| if ps.abs() < 15.0 { 0.25 / 30e-12 } else { 0.0 };
             for after in [
                 -16.0, -14.0, 0.0, 14.0, 16.0, 50.0, 71.0, 73.0, 87.0, 101.0, 103.0,
@@ -712,13 +747,77 @@ fn both_arms_of_a_mach_zehnder_arrive_at_each_output() -> OpmResult<()> {
                     .map_or(0.0, |pair| pair[0].1.value);
                 assert_abs_diff_eq!(power, expected, epsilon = 1e-9 * in_arm(0.0));
             }
-            assert_eq!(report.notes().len(), usize::from(equal_arms));
-            assert!(
-                report
-                    .notes()
-                    .iter()
-                    .all(|n| n.message.contains("interference"))
-            );
+            assert_eq!(notes.len(), usize::from(equal_arms));
+            assert!(notes.iter().all(|n| n.contains("interference")));
+        }
+    }
+    Ok(())
+}
+/// A Fourier-limited pulse of 1 J and 163 fs behind a Mach-Zehnder interferometer whose splitters
+/// transmit the share T and reflect R = 1 − T. Each reflection at a splitter turns the phase by
+/// π/2, and both arms have one mirror. With φ = ω·ΔL/c the phase the block adds to one arm, the
+/// outputs carry |T − R·e^(iφ)|² = T² + R² − 2TR·cos φ and |√(TR)·(1 + e^(iφ))|² = 2TR·(1 + cos φ)
+/// of the energy at ω: together all of it, whatever T and φ are.
+///
+/// - Equal arms and T = 1/2: all light leaves through output 2. With T = 0.3 the outputs carry
+///   (R − T)² = 0.16 and 4TR = 0.84.
+/// - A block of n = 1.5, as thick as the wavelength, makes one arm λ/2 = 527 nm longer: the light
+///   leaves through output 1, but for 4e-5, since φ = π holds only at the central wavelength.
+/// - A block of 6 mm makes it 3 mm longer, 10 ps: the pulses do not meet, and each output shows two
+///   of a quarter of the energy.
+///
+/// The energies are right to 1e-8. Less than 1e-9 of the light lies outside the window of the field.
+/// The phase ω·L/c after 0.4 m is 2.4e6 rad, summed over five segments and compared with ω·t: a
+/// rounding of each to 2^(−53) adds up to at most 4e-9 rad, and the energy changes by at most
+/// half of that.
+#[test]
+fn the_outputs_of_a_mach_zehnder_share_the_energy() -> OpmResult<()> {
+    let wavelength = nanometer!(1054.0);
+    let c = speed_of_light_in_vacuum();
+    let energy_of = |points: &[(Time, Power)]| -> f64 {
+        points
+            .windows(2)
+            .map(|pair| (0.5 * (pair[0].1 + pair[1].1) * (pair[1].0 - pair[0].0)).value)
+            .sum()
+    };
+    for (transmission, longer_by) in [
+        (0.5, None),
+        (0.3, None),
+        (0.5, Some(wavelength / 2.0)),
+        (0.3, Some(wavelength / 2.0)),
+        (0.5, Some(millimeter!(3.0))),
+    ] {
+        let rays = unchirped_beamlet(1054.0, 28.0)?;
+        let shift = longer_by.unwrap_or_else(Length::zero);
+        let cosine: f64 = rays
+            .iter()
+            .map(|ray| ray.energy().value * (2.0 * PI * (shift / ray.wavelength()).value).cos())
+            .sum();
+        let reflection = 1.0 - transmission;
+        let both = 2.0 * transmission * reflection;
+        let expected = [1.0 - both - both * cosine, both + both * cosine];
+        let block = longer_by
+            .map(|longer_by| -> OpmResult<(NodeGroup, Length)> {
+                let thickness = longer_by / 0.5;
+                Ok((block_of(RefrIndexConst::new(1.5)?, thickness)?, thickness))
+            })
+            .transpose()?;
+        let outputs = profiles_behind_a_mach_zehnder(
+            percent!(100.0 * transmission),
+            block,
+            ProfileMethod::Coherent,
+            rays,
+        )?;
+        for ((profile, notes), expected) in outputs.iter().zip(expected) {
+            assert!(notes.is_empty(), "{notes:?}");
+            assert_abs_diff_eq!(energy_of(&profile.samples), expected, epsilon = 1e-8);
+            if shift > millimeter!(1.0) {
+                let middle = (millimeter!(400.0) + shift / 2.0) / c;
+                let split = profile.samples.partition_point(|(time, _)| *time < middle);
+                let (early, late) = profile.samples.split_at(split);
+                assert_abs_diff_eq!(energy_of(early), 0.25, epsilon = 1e-8);
+                assert_abs_diff_eq!(energy_of(late), 0.25, epsilon = 1e-8);
+            }
         }
     }
     Ok(())

@@ -38,7 +38,11 @@ pub mod helper {
     };
     use approx::assert_abs_diff_eq;
     use nalgebra::{Point2, Point3, Vector3};
-    use uom::si::{energy::joule, f64::Length, length::millimeter};
+    use uom::si::{
+        energy::joule,
+        f64::{Length, Ratio},
+        length::millimeter,
+    };
     use uuid::Uuid;
     /// Assert that a node can be inverted and that reverting the inversion restores its ports.
     ///
@@ -1517,6 +1521,10 @@ pub mod helper {
     /// and reflects it along −x to a mirror that turns it to +z. Both arms meet at the second
     /// splitter at (−100, 0, 200) mm: the first through `input_1`, the second through `input_2`.
     ///
+    /// # Arguments
+    ///
+    /// * `transmission` - the share of the energy each splitter transmits.
+    ///
     /// # Returns
     ///
     /// The scenery and the source, the first splitter, the mirrors along and aside, the second
@@ -1525,16 +1533,16 @@ pub mod helper {
     /// # Errors
     ///
     /// Returns an error if a node cannot be built or connected.
-    pub fn mach_zehnder() -> OpmResult<(NodeGroup, [Uuid; 7])> {
+    pub fn mach_zehnder(transmission: Ratio) -> OpmResult<(NodeGroup, [Uuid; 7])> {
         let mut scenery = NodeGroup::default();
         let src = scenery.add_node(SourcePort::default())?;
-        let half = SplittingConfigBuilder::FixedRatio(percent!(50.0));
-        let mut first = BeamSplitter::new("first", &half)?;
+        let splitting = SplittingConfigBuilder::FixedRatio(transmission);
+        let mut first = BeamSplitter::new("first", &splitting)?;
         first.set_alignment(millimeter!(0., 0., 0.), degree!(0., 45., 0.))?;
         let first = scenery.add_node(first)?;
         let along = scenery.add_node(ThinMirror::new("along").with_tilt(degree!(0., 45., 0.))?)?;
         let aside = scenery.add_node(ThinMirror::new("aside").with_tilt(degree!(0., -45., 0.))?)?;
-        let mut second = BeamSplitter::new("second", &half)?;
+        let mut second = BeamSplitter::new("second", &splitting)?;
         second.set_alignment(millimeter!(0., 0., 0.), degree!(0., -45., 0.))?;
         let second = scenery.add_node(second)?;
         let out_1 = scenery.add_node(Dummy::new("out 1"))?;

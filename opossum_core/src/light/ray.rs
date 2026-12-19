@@ -1,6 +1,9 @@
 #![warn(missing_docs)]
 //! Module for handling optical rays
-use std::{f64::consts::PI, fmt::Display};
+use std::{
+    f64::consts::{FRAC_PI_2, PI},
+    fmt::Display,
+};
 
 use nalgebra::{MatrixXx3, Point3, Rotation3, Unit, Vector3, vector};
 use num_traits::{One, ToPrimitive, Zero};
@@ -8,7 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uom::si::{
     energy::joule,
-    f64::{Energy, Length, Time},
+    f64::{Angle, Energy, Length, Time},
     length::{meter, nanometer},
 };
 use uuid::Uuid;
@@ -22,7 +25,7 @@ use crate::{
     light::{LightPath, RaySource, SurfaceOutcome},
     meter,
     nodes::FilterType,
-    percent,
+    percent, radian,
     refractive_index::RefractiveIndexType,
     types::{SiScalarSchema, Vector3Schema},
     utils::{
@@ -65,6 +68,10 @@ pub struct Ray {
     #[serde(default = "Time::zero")]
     #[schemars(with = "SiScalarSchema")]
     time: Time,
+    /// Phase the surfaces added that no path length describes, the same at every wavelength (see
+    /// [`refract_at`](Self::refract_at)). Not written to file: every ray starts without one.
+    #[serde(skip)]
+    surface_phase: Angle,
     /// Refractive index of the medium in which the ray is propagating.
     refractive_index: f64,
     /// Group index of the medium in which the ray is propagating, always set along with
@@ -154,6 +161,7 @@ impl Ray {
             wvl: wave_length,
             path_length: Length::zero(),
             time: Time::zero(),
+            surface_phase: Angle::zero(),
             refractive_index: 1.0,
             group_index: 1.0,
             number_of_bounces: 0,
@@ -506,6 +514,11 @@ impl Ray {
     pub const fn time(&self) -> Time {
         self.time
     }
+    /// Returns the phase the surfaces added to this ray, beside that of its optical path.
+    #[must_use]
+    pub const fn surface_phase(&self) -> Angle {
+        self.surface_phase
+    }
     /// Create an [`Isometry`] from this [`Ray`].
     ///
     /// This function creates an [`Isometry`] with its position based on the ray position and the
@@ -659,6 +672,12 @@ impl Ray {
     /// if the ray is totally reflected instead, it is turned into the reflected direction and no
     /// further ray is split off.
     ///
+    /// A reflected ray that is split off gains a surface phase of π/2, so an interferometer keeps
+    /// the energy: at a lossless surface the reflections from both sides are together π ahead of
+    /// the transmissions, whatever share is reflected. It is not the phase of a real coating. A
+    /// totally reflected ray gains none: its phase depends on its polarization, which a ray does
+    /// not know.
+    ///
     /// # Arguments
     ///
     /// * `hit` - where the ray meets the surface (see
@@ -718,6 +737,7 @@ impl Ray {
         self.e = input_energy * (percent!(100.0) - reflectivity);
         reflected_ray.turn_to(reflected_dir);
         reflected_ray.e = input_energy * reflectivity;
+        reflected_ray.surface_phase += radian!(FRAC_PI_2);
         reflected_ray.number_of_bounces += 1;
         self.refractive_index = n_refri_2;
         self.group_index = group_index_2;
@@ -1997,6 +2017,38 @@ mod test {
     fn the_time_through_glass_has_its_group_velocity_dispersion() -> OpmResult<()> {
         let gdd = derivative_over_omega(|w| Ok(through_bk7(w, millimeter!(100.0))?.time.value))?;
         assert_abs_diff_eq!(gdd / 1e-30 / 100.0, 44.65, epsilon = 5e-3);
+        Ok(())
+    }
+    /// Each reflection that splits the light adds π/2 to the surface phase of the reflected part,
+    /// also where the coating reflects all of it, as a mirror does. The transmitted part and a
+    /// totally reflected ray keep theirs. The phase is kept apart from the optical path and the
+    /// time, which are the same for both parts.
+    #[test]
+    fn a_reflection_adds_a_quarter_wave_to_the_surface_phase() -> OpmResult<()> {
+        let quarter = radian!(FRAC_PI_2);
+        let face = Isometry::new_along_z(millimeter!(10.0))?;
+        for reflectivity in [0.0, 50.0, 100.0] {
+            let coating = CoatingConstantR::new(percent!(reflectivity))?;
+            let mut transmitted = Ray::origin_along_z(nanometer!(1054.0), joule!(1.0))?;
+            transmitted.surface_phase = quarter;
+            let (reflected, _) = refract_on_plane(&mut transmitted, face, &coating, Some(1.5))?;
+            let reflected =
+                reflected.ok_or_else(|| OpossumError::Other("no reflected ray".into()))?;
+            assert_eq!(transmitted.surface_phase(), quarter);
+            assert_eq!(reflected.surface_phase(), 2.0 * quarter);
+            for ray in [&transmitted, &reflected] {
+                assert_eq!(ray.path_length(), millimeter!(10.0));
+                assert_eq!(ray.time(), millimeter!(10.0) / speed_of_light_in_vacuum());
+            }
+        }
+
+        let mut totally = Ray::origin_along_z(nanometer!(1054.0), joule!(1.0))?;
+        totally.set_refractive_index(&RefrIndexConst::new(1.5)?.into())?;
+        totally.surface_phase = quarter;
+        let tilted = Isometry::new(millimeter!(0.0, 0.0, 10.0), degree!(60.0, 0.0, 0.0))?;
+        let (split_off, _) = refract_on_plane(&mut totally, tilted, &IdealAR, Some(1.0))?;
+        assert!(split_off.is_none(), "the ray should be totally reflected");
+        assert_eq!(totally.surface_phase(), quarter);
         Ok(())
     }
     /// A ray reflected inside glass stays in the glass, after a partial or a total reflection alike:

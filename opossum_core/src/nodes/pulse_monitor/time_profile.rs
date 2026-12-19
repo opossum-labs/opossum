@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use strum::EnumIter;
 use uom::si::{
     angular_velocity::radian_per_second,
-    f64::{AngularVelocity, Energy, Power, Time},
+    f64::{Angle, AngularVelocity, Energy, Power, Time},
     power::watt,
     ratio::percent,
     time::second,
@@ -165,6 +165,8 @@ struct BeamletSample {
     time: Time,
     /// Optical path over the speed of light.
     phase_delay: Time,
+    /// Phase the surfaces added beside the optical path.
+    surface_phase: Angle,
     energy: Energy,
     /// Angular frequency.
     omega: AngularVelocity,
@@ -183,6 +185,8 @@ struct FieldTerm {
     omega: AngularVelocity,
     /// Optical path over the speed of light.
     phase_delay: Time,
+    /// Phase the surfaces added beside the optical path.
+    surface_phase: Angle,
     /// Amplitude in √W, a unit `uom` cannot express.
     amplitude: f64,
 }
@@ -397,8 +401,10 @@ impl TimeProfile {
     ///
     /// The rays of a beamlet are samples of its spectrum on one equidistant grid of angular
     /// frequency ω_j, spaced δω. Each carries the amplitude √(E_j·δω/2π) and the phase
-    /// φ_j = ω_j·L_j/c of its optical path L_j. The field is E(t) = Σ_j √(E_j·δω/2π)·e^{iφ_j}·
-    /// e^{−iω_j·t}, and its power |E(t)|² holds the energy Σ_j E_j over one period 2π/δω.
+    /// φ_j = ω_j·L_j/c + ψ_j of its optical path L_j and of the surfaces that reflected it (see
+    /// [`Ray::surface_phase`](crate::light::Ray::surface_phase)). The field is
+    /// E(t) = Σ_j √(E_j·δω/2π)·e^{iφ_j}·e^{−iω_j·t}, and its power |E(t)|² holds the energy Σ_j E_j
+    /// over one period 2π/δω, if each sample arrives once.
     /// Rays of one sample that arrive over several paths add up with their phases and interfere.
     /// Beamlets of different positions or sources add up in power. Their stationary points, where
     /// the phase does not change with ω, are the arrival times of the rays, so the field lies
@@ -538,6 +544,7 @@ impl CoherentBeamlet {
                 .map(|s| FieldTerm {
                     omega: s.omega,
                     phase_delay: s.phase_delay,
+                    surface_phase: s.surface_phase,
                     amplitude: (s.energy.value * d_omega.value / (2.0 * PI)).sqrt(),
                 })
                 .collect(),
@@ -552,7 +559,8 @@ impl CoherentBeamlet {
             return Power::zero();
         }
         let (re, im) = self.terms.iter().fold((0.0, 0.0), |(re, im), term| {
-            let (sin, cos) = (term.omega * (term.phase_delay - t)).value.sin_cos();
+            let phase = (term.omega * (term.phase_delay - t)).value + term.surface_phase.value;
+            let (sin, cos) = phase.sin_cos();
             (
                 term.amplitude.mul_add(cos, re),
                 term.amplitude.mul_add(sin, im),
@@ -591,6 +599,7 @@ fn collect_beamlets(rays: &Rays) -> (Vec<Vec<BeamletSample>>, usize) {
                 sample: tag.sample,
                 time: ray.time(),
                 phase_delay: ray.path_length() / c,
+                surface_phase: ray.surface_phase(),
                 energy: ray.energy(),
                 omega: AngularVelocity::new::<radian_per_second>(
                     2.0 * PI * (c / ray.wavelength()).value,

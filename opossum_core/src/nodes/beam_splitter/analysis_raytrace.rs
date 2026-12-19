@@ -764,7 +764,8 @@ mod test {
     /// first input, the second arm agrees with it, and each output goes on along both arms alike.
     #[test]
     fn a_mach_zehnder_is_placed_by_the_first_input_of_its_second_splitter() -> OpmResult<()> {
-        let (mut scenery, [src, first, along, aside, second, out_1, out_2]) = mach_zehnder()?;
+        let (mut scenery, [src, first, along, aside, second, out_1, out_2]) =
+            mach_zehnder(percent!(50.0))?;
 
         testing_logger::setup();
         position(&mut scenery, src)?;
@@ -795,7 +796,7 @@ mod test {
     /// splitter passes on what arrives at its second input as well, not only what places it.
     #[test]
     fn the_axis_of_both_arms_of_a_mach_zehnder_leaves_it() -> OpmResult<()> {
-        let (scenery, [src, _, _, aside, ..]) = mach_zehnder()?;
+        let (scenery, [src, _, _, aside, ..]) = mach_zehnder(percent!(50.0))?;
         let mut document = OpmDocument::new(scenery);
         let mut config = RayTraceConfig::default();
         config.map_source(
