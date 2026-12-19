@@ -32,7 +32,7 @@ use plotters::{
         text_anchor::{HPos, Pos, VPos},
     },
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{f64::consts::PI, fmt::Display, fs};
 use treacy_compressor::treacy_compressor;
 use uom::si::{
@@ -56,7 +56,7 @@ const INCOHERENT: ShapeStyle = line(RGBAColor(214, 48, 49, 1.0), 2);
 /// The steps of a profile as they are.
 const EXACT: ShapeStyle = line(RGBAColor(240, 165, 60, 1.0), 3);
 /// The middles of the steps joined.
-const MIDPOINTS: ShapeStyle = line(RGBAColor(120, 70, 170, 1.0), 2);
+const MIDPOINTS: ShapeStyle = line(RGBAColor(155, 95, 205, 1.0), 2);
 /// The number of spectral samples of every pulse but those that show what the number does: enough
 /// for the coherent method up to the strongest chirp drawn with it, 200 000 fs².
 const SAMPLES: usize = 400;
@@ -140,14 +140,13 @@ fn chirp_series() -> ReporterResult<()> {
         })
     })
     .collect::<ReporterResult<Vec<_>>>()?;
-    draw("pulse_profile_chirp_series", 2, &panels)
+    draw_svg("pulse_profile_chirp_series", 2, &panels)
 }
 
 /// The pulse of [`chirp_series`] as an interactive figure with a slider for the GDD, written as
 /// Plotly JSON into `doc/book/src/plots`. The legend tells the FWHM and the peak of both methods.
 fn chirp_slider() -> ReporterResult<()> {
-    // three digits tell the curve and keep the file small
-    let short = |value: f64| format!("{value:.2e}").parse::<f64>().unwrap_or(value);
+    let short = |value| rounded(value, 2);
     let names = ["Coherent", "Incoherent"];
     let mut steps = Vec::new();
     for gdd in [
@@ -203,14 +202,13 @@ fn chirp_slider() -> ReporterResult<()> {
         .iter()
         .enumerate()
         .map(|(index, style)| {
-            let RGBAColor(r, g, b, _) = style.color;
             json!({
                 "type": "scatter",
                 "mode": "lines",
                 "x": first[0]["x"][index],
                 "y": first[0]["y"][index],
                 "name": first[0]["name"][index],
-                "line": { "color": format!("rgb({r},{g},{b})"), "width": style.stroke_width, "simplify": false },
+                "line": plotly_line(style),
             })
         })
         .collect();
@@ -229,12 +227,7 @@ fn chirp_slider() -> ReporterResult<()> {
             }],
         },
     });
-    fs::create_dir_all(PLOTS)?;
-    fs::write(
-        format!("{PLOTS}pulse_profile_chirp_series.json"),
-        format!("{figure}\n"),
-    )?;
-    Ok(())
+    write_plot("pulse_profile_chirp_series", &figure)
 }
 
 /// The duration and the peak power of the pulse of [`chirp_series`] over its GDD: the coherent
@@ -679,6 +672,21 @@ impl Axis {
             log: true,
         }
     }
+    /// This axis as Plotly describes it.
+    fn interactive(&self) -> Value {
+        let mut axis = json!({
+            "title": { "text": self.label, "standoff": 8 },
+            "range": [self.place(self.from), self.place(self.to)],
+        });
+        if self.log {
+            axis["type"] = json!("log");
+            // a tick at each power of ten, written out
+            axis["dtick"] = json!(1);
+            axis["exponentformat"] = json!("none");
+            axis["separatethousands"] = json!(true);
+        }
+        axis
+    }
     /// Where a value lies on this axis: itself, or its exponent on a logarithmic one.
     fn place(&self, value: f64) -> f64 {
         if self.log { value.log10() } else { value }
@@ -701,9 +709,109 @@ impl Axis {
     }
 }
 
+/// Draws the given panels, `columns` side by side, as `name`.svg and as an interactive figure,
+/// which replaces the image in a browser.
+fn draw(name: &str, columns: usize, panels: &[Panel]) -> ReporterResult<()> {
+    draw_svg(name, columns, panels)?;
+    write_plot(name, &interactive(columns, panels))
+}
+/// Writes a Plotly figure into `name`.json among the interactive figures of the handbook.
+fn write_plot(name: &str, figure: &Value) -> ReporterResult<()> {
+    fs::create_dir_all(PLOTS)?;
+    fs::write(format!("{PLOTS}{name}.json"), format!("{figure}\n"))?;
+    Ok(())
+}
+/// The given value with `decimals` digits behind its first one, to keep a figure small.
+fn rounded(value: f64, decimals: usize) -> f64 {
+    format!("{value:.decimals$e}").parse().unwrap_or(value)
+}
+/// A Plotly line of the given style. The reference gets no color: the book draws it in that of its
+/// text, as it would vanish on a dark theme.
+fn plotly_line(style: &ShapeStyle) -> Value {
+    let mut line = json!({ "width": style.stroke_width, "simplify": false });
+    if style.color != REFERENCE.color {
+        let RGBAColor(r, g, b, _) = style.color;
+        line["color"] = json!(format!("rgb({r},{g},{b})"));
+    }
+    line
+}
+/// The given panels, `columns` side by side, as a Plotly figure. Lines of one name share their
+/// entry in the legend, and panels below each other their x axis.
+fn interactive(columns: usize, panels: &[Panel]) -> Value {
+    let rows = panels.len().div_ceil(columns);
+    let (mut traces, mut shapes, mut annotations) = (Vec::new(), Vec::new(), Vec::new());
+    let mut named = Vec::new();
+    let mut layout = json!({
+        "height": if rows == 1 { 420 } else { 320 * rows },
+        "margin": { "l": 70, "r": 20, "t": 80, "b": 55 },
+        "legend": { "orientation": "h", "x": 0.0, "yanchor": "bottom", "y": 1.0 + 0.11 / rows as f64 },
+        // a point for the decimals, a space for the thousands
+        "separators": ". ",
+        "grid": {
+            "rows": rows,
+            "columns": columns,
+            "pattern": "independent",
+            "xgap": 0.22,
+            "ygap": 0.35,
+        },
+    });
+    for (index, panel) in panels.iter().enumerate() {
+        // Plotly calls its axes x, x2, x3, ...
+        let number = if index == 0 {
+            String::new()
+        } else {
+            (index + 1).to_string()
+        };
+        let (x, y) = (format!("x{number}"), format!("y{number}"));
+        layout[format!("xaxis{number}")] = panel.x.interactive();
+        layout[format!("yaxis{number}")] = panel.y.interactive();
+        if columns == 1 && index > 0 {
+            layout[format!("xaxis{number}")]["matches"] = json!("x");
+        }
+        annotations.push(json!({
+            "text": panel.title, "showarrow": false, "font": { "size": 14 }, "yshift": 3,
+            "xref": format!("{x} domain"), "x": 0.5,
+            "yref": format!("{y} domain"), "y": 1.0, "yanchor": "bottom",
+        }));
+        if let Some((from, to, text)) = panel.missing {
+            shapes.push(json!({
+                "type": "rect", "layer": "below", "line": { "width": 0 },
+                "fillcolor": "rgba(128,128,128,0.2)",
+                "xref": x, "x0": from, "x1": to,
+                "yref": format!("{y} domain"), "y0": 0, "y1": 1,
+            }));
+            annotations.push(json!({
+                "text": text.replace(": ", ":<br>"), "showarrow": false,
+                "xref": x, "x": f64::midpoint(panel.x.place(from), panel.x.place(to)),
+                "yref": format!("{y} domain"), "y": 0.58,
+            }));
+        }
+        for (points, style, name) in &panel.lines {
+            let shown: Vec<_> = points
+                .iter()
+                .filter(|(at, _)| (panel.x.from..=panel.x.to).contains(at))
+                .collect();
+            let shown: Vec<_> = shown.iter().step_by(shown.len() / 300 + 1).collect();
+            let first = !name.is_empty() && !named.contains(name);
+            named.push(*name);
+            traces.push(json!({
+                "type": "scatter", "mode": "lines",
+                "x": shown.iter().map(|p| rounded(p.0, 4)).collect::<Vec<_>>(),
+                "y": shown.iter().map(|p| rounded(p.1, 4)).collect::<Vec<_>>(),
+                "xaxis": x, "yaxis": y,
+                "name": name, "legendgroup": name, "showlegend": first,
+                "line": plotly_line(style),
+            }));
+        }
+    }
+    layout["shapes"] = json!(shapes);
+    layout["annotations"] = json!(annotations);
+    json!({ "data": traces, "layout": layout })
+}
+
 /// Draws the given panels, `columns` side by side, into `name`.svg among the images of the
 /// handbook. A line is cut off at the sides of its panel and runs along the top where it leaves it.
-fn draw(name: &str, columns: usize, panels: &[Panel]) -> ReporterResult<()> {
+fn draw_svg(name: &str, columns: usize, panels: &[Panel]) -> ReporterResult<()> {
     let plot_error = |e: &dyn Display| ReporterError::Plot(format!("{name}: {e}"));
     let rows = panels.len().div_ceil(columns);
     let size = (
