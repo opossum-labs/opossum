@@ -130,8 +130,10 @@ figure needs about 300 at a GDD of 200 000 fs², `Incoherent` about 40 for an er
   interference of the arms, but without the phase of the splitter it may divide the energy wrongly between
   the two outputs.
 - **The group index.** In glass, the arrival times are computed with the refractive index in place of the
-  group index (see [Group delay](../reference/derivations/group_delay.md)). This affects `Incoherent`;
-  `Coherent` takes the shape of the pulse from the phase, which knows the dispersion of the glass.
+  group index (see [Group delay](../reference/derivations/group_delay.md)). This affects `Incoherent`.
+  `Coherent` takes the shape of the pulse from the phase, which knows the dispersion of the glass, but behind
+  more than a few millimeters of glass it can miss a short pulse altogether (see
+  [Limits](../reference/pulse_profile_methods.md#limits)).
 
 ## Key Takeaways
 
@@ -149,6 +151,8 @@ figure needs about 300 at a GDD of 200 000 fs², `Incoherent` about 40 for an er
 * The settings of a pulse monitor and its report: [Pulse monitor](../reference/nodes/pulse_monitor.md).
 * The spectrum and the phase of a source:
   [Describing light](./describing_light.md#when-does-the-light-start).
+* Why both methods work, and where they stop:
+  [Pulse profile, derived](../reference/derivations/pulse_profile.md).
 * Where the arrival times come from:
   [Group delay](../reference/derivations/group_delay.md).
 

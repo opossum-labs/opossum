@@ -2,7 +2,8 @@
 
 How a [pulse monitor](./nodes/pulse_monitor.md) turns rays into the power of a pulse over time, and how far
 the result can be trusted. Why the profile has to be reconstructed at all, and which method suits which
-pulse, is explained in [Pulse profile](../concepts/pulse_profile.md).
+pulse, is explained in [Pulse profile](../concepts/pulse_profile.md); the mathematics behind both is derived in
+[Pulse profile](./derivations/pulse_profile.md).
 
 ## What both methods share
 
@@ -151,5 +152,8 @@ single laser line with either method, and several laser lines with `Coherent`.
   where split light is joined again, `Coherent` shows the interference, but the energy may be divided wrongly
   between the two outputs.
 - **Glass.** The arrival times use the refractive index in place of the group index (see
-  [Group delay](./derivations/group_delay.md)). `Incoherent` and the arrival times in the report are affected, the
-  shape of a `Coherent` profile is not.
+  [Group delay](./derivations/group_delay.md)). `Incoherent` and the arrival times in the report are affected.
+  `Coherent` takes the shape of the pulse from the phase, which is right, but looks for it around the arrival
+  times. Behind thick glass it can miss a short pulse: one of 163 fs loses 8 % of its energy behind 10 mm of N-BK7
+  and is gone behind 20 mm. The report does not warn about it; a peak power far too low for the `total energy` gives
+  it away.

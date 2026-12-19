@@ -4,7 +4,7 @@ This page explains what the time a ray carries is (see [Describing light](../../
 
 ## In short
 
-- A ray carries its **group delay**: the time its share of a pulse needs from the source to where the ray is. The rays a source generates start at zero.
+- A ray carries its **group delay**: the time its share of a pulse needs from the source to where the ray is. It starts with the delay the source gives the ray, zero without a [spectral phase](../source_distributions/spectral_phase.md).
 - In a medium without dispersion, the group delay is the optical path length over the speed of light, $t = \sum n\,s/c$.
 - A grating adds a phase that depends on where it is hit. The optical path length of a ray includes it; the group delay does not. At the hit point the ray actually takes, that phase does not change the group delay.
 - That is why a grating pair delays the wavelengths by different times without anything else being modeled: the dispersion of a stretcher or compressor follows from the geometry.
@@ -26,7 +26,7 @@ In a medium with refractive index $n$, $P = n\,s$ over a distance $s$. If $n$ do
 
 $$\tau = \frac{s}{c}\left(n + \omega\frac{\mathrm{d}n}{\mathrm{d}\omega}\right) = \frac{s}{c}\left(n - \lambda\frac{\mathrm{d}n}{\mathrm{d}\lambda}\right) = \frac{n_g\,s}{c} .$$
 
-OPOSSUM uses $n$ in place of $n_g$ for now. For a pulse that crosses a piece of glass this is a constant offset of the order $(n_g - n)\,s/c$ for all its light. The spread of the delays over the wavelengths, which is what the glass contributes to the dispersion, is not modeled.
+OPOSSUM uses $n$ in place of $n_g$ for now. For a pulse that crosses a piece of glass, the delay is too small by $(n_g - n)\,s/c$, nearly the same for all its light. The small differences between the wavelengths are what the glass contributes to the dispersion, and the times get them wrong. The optical path length gets them right: it uses the $n$ of each wavelength, and the phase $\omega P/c$ is all that the dispersion follows from.
 
 An ideal lens (see [Paraxial surface](../nodes/paraxial_surface.md)) has no dispersion, so it changes the phase and the group delay alike. A ray that crosses it at the distance $r$ from the axis loses $\sqrt{r^2 + f^2} - |f|$ of path, exactly what a ray from the focal point gains by running to that height instead of along the axis. Rays from the focal point therefore arrive at a plane behind the lens all at the same time.
 
@@ -65,5 +65,6 @@ This is the dispersion of a grating compressor (Treacy, 1969), here for one pass
 
 ## Limits
 
-- **Group index.** Inside glass, $n$ stands in for $n_g$, see above.
-- **One time per ray.** A ray carries one wavelength and one time. A pulse is many rays, whose wavelengths and times together describe it. The phase of a ray beyond its group delay is not tracked; effects that need the full phase of a pulse, such as its exact shape near the shortest possible duration, are outside this description.
+- **Group index.** Inside glass, $n$ stands in for $n_g$ in the times, see above.
+- **One time per ray.** A ray carries one wavelength and one time. A pulse is many rays, whose wavelengths and times together describe it. The times alone do not tell the shape of a pulse near its shortest possible duration. That needs the phase, which a ray carries in its optical path length; [Pulse profile](./pulse_profile.md) shows how the field of the pulse is rebuilt from it.
+- **No phase from coatings and gain media.** A reflection, a beam splitter and an amplifier add nothing to the optical path length or to the time.
