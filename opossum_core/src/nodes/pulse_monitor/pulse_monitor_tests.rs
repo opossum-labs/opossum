@@ -112,13 +112,13 @@ fn energy_analysis_passes_the_light_and_reports_incompatible() -> OpmResult<()> 
 /// - Each tube carries 1 J, each end half 0.5 J over half a tube, so the profile spans −2 to
 ///   16 ps: 2 J/ps from 6 to 8 ps, 0.5 J/ps from 4 to 6 and from 8 to 10 ps, and 0.25 J/ps
 ///   outside.
-/// - Half maximum 1 J/ps. As steps the power jumps across it at 6 and at 8 ps: 2 ps.
+/// - Half maximum 1 J/ps. With midpoints, the default display: the steps [4, 6] and [6, 6.5] ps
+///   give the points (5 ps, 0.5) and (6.25 ps, 2), which cross 1 J/ps at 5 + 1.25/3 ps; [7.5, 8]
+///   and [8, 10] ps give (7.75 ps, 2) and (9 ps, 0.5), which cross at 7.75 + 2.5/3 ps. The FWHM
+///   is 2.25 + 1.25/3 = 19/6 ps.
+/// - With the exact display the power jumps across half maximum at 6 and at 8 ps: 2 ps.
 /// - The rays have one frequency, so the coherent method, the default, takes the field as their
-///   envelope, the steps of the tubes, shown as they are: 2 ps.
-/// - The ray tubes with midpoints, their default display: the steps [4, 6] and [6, 6.5] ps give
-///   the points (5 ps, 0.5) and (6.25 ps, 2), which cross 1 J/ps at 5 + 1.25/3 ps; [7.5, 8] and
-///   [8, 10] ps give (7.75 ps, 2) and (9 ps, 0.5), which cross at 7.75 + 2.5/3 ps. The FWHM is
-///   2.25 + 1.25/3 = 19/6 ps. With the exact display it is again 2 ps.
+///   envelope, the steps of the tubes: both methods give the same widths.
 #[test]
 fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
     let mut node = PulseMonitor::default();
@@ -171,14 +171,20 @@ fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
         (118.5_f64 / 9.0).sqrt(),
         max_relative = 1e-12
     );
-    assert_relative_eq!(ps("fwhm duration"), 2.0, max_relative = 1e-9);
+    assert_relative_eq!(ps("fwhm duration"), 19.0 / 6.0, max_relative = 1e-9);
     assert_relative_eq!(node.read_observable("total energy").unwrap(), 9.0);
     assert!(node.read_observable("unknown").is_none());
-    let fwhm_ps = |node: &PulseMonitor| node.read_observable("fwhm duration").unwrap() / 1e-12;
-    node.set_profile_method(ProfileMethod::RayTubes)?;
-    assert_relative_eq!(fwhm_ps(&node), 19.0 / 6.0, max_relative = 1e-9);
-    node.set_profile_display(ProfileDisplay::Exact)?;
-    assert_relative_eq!(fwhm_ps(&node), 2.0, max_relative = 1e-9);
+    for method in [ProfileMethod::Coherent, ProfileMethod::RayTubes] {
+        node.set_profile_method(method)?;
+        for (display, expected) in [
+            (ProfileDisplay::Midpoints, 19.0 / 6.0),
+            (ProfileDisplay::Exact, 2.0),
+        ] {
+            node.set_profile_display(display)?;
+            let fwhm = node.read_observable("fwhm duration").unwrap() / 1e-12;
+            assert_relative_eq!(fwhm, expected, max_relative = 1e-9);
+        }
+    }
     Ok(())
 }
 

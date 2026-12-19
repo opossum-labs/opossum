@@ -51,6 +51,7 @@ pub struct TimeProfile {
 pub enum ProfileDisplay {
     /// The middles of the steps joined by straight lines, from zero at the start to zero at the
     /// end. Smoother, and closer to a smooth pulse; a sharp edge spreads over about one step.
+    /// The samples of a coherent field form no steps and are joined as they are.
     #[default]
     Midpoints,
     /// The points as they were computed: the steps of the ray tubes, or the samples of a
@@ -167,6 +168,8 @@ struct CoherentBeamlet {
 enum Unfit {
     /// Its samples do not lie on one equidistant frequency grid.
     OffGrid,
+    /// Its spectrum is narrower than the spacing of its frequency grid can resolve.
+    Unresolved,
     /// Its pulse is longer than the period of its frequency grid; it needs this many samples.
     Aliased(usize),
 }
@@ -174,6 +177,10 @@ enum Unfit {
 /// The spread of a frequency grid, a relative deviation of a sample from its grid frequency
 /// beyond which the samples are not on one grid.
 const GRID_TOLERANCE: f64 = 1e-6;
+/// The RMS width σ_ω of a spectrum, in spacings δω of its grid, below which it is not resolved. A
+/// sample that holds the share p of the energy leaves σ_ω² ≥ p·(1 − p)·δω², so below a quarter
+/// one sample holds more than 93 %, and σ_ω says nothing about the duration of the pulse.
+const MIN_SPECTRAL_WIDTH: f64 = 0.25;
 /// How many Fourier-limited RMS durations, 1/(2·σ_ω), the window of a coherent field reaches
 /// beyond the earliest and the latest ray: a Gaussian pulse keeps all but e^(−32) of its energy.
 const WINDOW_MARGIN: f64 = 8.0;
@@ -183,27 +190,29 @@ const OVERSAMPLING: f64 = 8.0;
 impl TimeProfile {
     /// Returns the points of the profile as its [`ProfileDisplay`] shows them.
     ///
-    /// For [`ProfileDisplay::Midpoints`] these are the first point, the middle of every step, a
-    /// stretch of constant power between two points of different times, and the last point.
+    /// For [`ProfileDisplay::Midpoints`] the middle of every step, a stretch of constant power
+    /// between two points of different times, replaces its two ends. The first and the last point
+    /// stay, and so do points that bound no step, as the samples of a field.
     #[must_use]
     pub fn displayed(&self) -> Vec<(Time, Power)> {
-        match self.display {
-            ProfileDisplay::Exact => self.samples.clone(),
-            ProfileDisplay::Midpoints => {
-                let middles = self
-                    .samples
-                    .windows(2)
-                    .filter(|pair| pair[0].0 < pair[1].0)
-                    .map(|pair| ((pair[0].0 + pair[1].0) / 2.0, pair[0].1));
-                self.samples
-                    .first()
-                    .copied()
-                    .into_iter()
-                    .chain(middles)
-                    .chain(self.samples.last().copied())
-                    .collect()
-            }
+        if self.display == ProfileDisplay::Exact {
+            return self.samples.clone();
         }
+        let mut shown = Vec::with_capacity(self.samples.len());
+        let mut ends_step = false;
+        for (index, &(time, power)) in self.samples.iter().enumerate() {
+            let next = self.samples.get(index + 1);
+            let step_end = next.filter(|(t, p)| time < *t && power == *p);
+            let is_outer = index == 0 || next.is_none();
+            if is_outer || !(ends_step || step_end.is_some()) {
+                shown.push((time, power));
+            }
+            if let Some((end, _)) = step_end {
+                shown.push(((time + *end) / 2.0, power));
+            }
+            ends_step = step_end.is_some();
+        }
+        shown
     }
     /// Returns the full width at half maximum of the profile as its [`ProfileDisplay`] shows it
     /// (see [`displayed`](Self::displayed)).
@@ -305,18 +314,27 @@ impl TimeProfile {
     ///
     /// # Returns
     ///
-    /// The profile, sampled on one time grid, and notes on it. A beamlet is left out with a note
-    /// if its samples do not lie on one frequency grid, as laser lines do not, if its pulse is
-    /// longer than the period 2π/δω, so that its field would overlap itself, or if it is
-    /// narrowband and arrives over several paths.
+    /// The profile, sampled on one time grid, and notes on it. If all beamlets are narrowband, it
+    /// is the steps of their tubes instead. A beamlet is left out with a note
+    ///
+    /// - if its samples do not lie on one frequency grid, as laser lines do not,
+    /// - if its spectrum is narrower than its sampling, as behind a filter that passes one sample,
+    /// - if its pulse is longer than the period 2π/δω, so that its field would overlap itself, or
+    /// - if it is narrowband and arrives over several paths.
+    ///
+    /// A beamlet without energy is left out without a note.
     #[must_use]
     pub fn from_coherent_field(rays: &Rays) -> ProfileResult {
         let (beamlets, untagged) = collect_beamlets(rays);
         let mut notes: Vec<String> = untagged_note(untagged).into_iter().collect();
         let mut pieces = Vec::new();
         let mut fields = Vec::new();
-        let (mut off_grid, mut aliased, mut repeated, mut needed) = (0_usize, 0_usize, 0_usize, 0);
+        let (mut off_grid, mut unresolved, mut repeated) = (0_usize, 0_usize, 0_usize);
+        let (mut aliased, mut needed) = (0_usize, 0);
         for beamlet in &beamlets {
+            if beamlet.iter().all(|s| s.energy <= Energy::zero()) {
+                continue;
+            }
             if one_frequency(beamlet) {
                 if has_repeated_sample(beamlet) {
                     repeated += 1;
@@ -328,6 +346,7 @@ impl TimeProfile {
             match CoherentBeamlet::new(beamlet) {
                 Ok(field) => fields.push(field),
                 Err(Unfit::OffGrid) => off_grid += 1,
+                Err(Unfit::Unresolved) => unresolved += 1,
                 Err(Unfit::Aliased(samples)) => {
                     aliased += 1;
                     needed = needed.max(samples);
@@ -338,6 +357,13 @@ impl TimeProfile {
             notes.push(format!(
                 "{off_grid} beamlets are not sampled on one equidistant frequency grid, as laser \
                  lines are not, and are left out of the coherent profile."
+            ));
+        }
+        if unresolved > 0 {
+            notes.push(format!(
+                "{unresolved} beamlets carry nearly all their energy in one spectral sample, so the \
+                 duration of their pulse is unknown. They are left out of the coherent profile; \
+                 they need a finer sampled spectrum."
             ));
         }
         if aliased > 0 {
@@ -358,9 +384,6 @@ impl TimeProfile {
             profile = step_profile(&pieces);
         }
         notes.extend(instant_note(&pieces, profile.is_some()));
-        if let Some(profile) = &mut profile {
-            profile.display = ProfileDisplay::Exact;
-        }
         ProfileResult { profile, notes }
     }
 }
@@ -372,6 +395,7 @@ impl CoherentBeamlet {
     /// # Errors
     ///
     /// [`Unfit::OffGrid`] if the samples are not on one equidistant frequency grid,
+    /// [`Unfit::Unresolved`] if the spectrum is narrower than that grid resolves, or
     /// [`Unfit::Aliased`] if the pulse is longer than the period of that grid.
     fn new(beamlet: &[BeamletSample]) -> Result<Self, Unfit> {
         let (Some(first), Some(last)) = (beamlet.first(), beamlet.last()) else {
@@ -394,14 +418,17 @@ impl CoherentBeamlet {
         };
         let omega_0 = mean(&|s| s.omega.value);
         let sigma_omega = mean(&|s| (s.omega.value - omega_0).powi(2)).sqrt();
+        if sigma_omega < MIN_SPECTRAL_WIDTH * d_omega.value {
+            return Err(Unfit::Unresolved);
+        }
         let margin = Time::new::<second>(WINDOW_MARGIN / (2.0 * sigma_omega));
         let times = beamlet.iter().map(|s| s.time);
         let from = times.clone().fold(first.time, Time::min) - margin;
         let to = times.fold(first.time, Time::max) + margin;
         if !(to - from < Time::new::<second>(2.0 * PI / d_omega.value)) {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let samples = (((to - from) * bandwidth).value / (2.0 * PI)).ceil() as usize + 1;
-            return Err(Unfit::Aliased(samples));
+            let cells = (((to - from) * bandwidth).value / (2.0 * PI)).ceil() as usize;
+            return Err(Unfit::Aliased(cells.saturating_add(1)));
         }
         Ok(Self {
             terms: beamlet
@@ -649,7 +676,7 @@ fn sampled_profile(fields: &[CoherentBeamlet], pieces: &[TubePiece]) -> Option<T
         .collect();
     Some(TimeProfile {
         samples,
-        display: ProfileDisplay::Exact,
+        display: ProfileDisplay::default(),
     })
 }
 
@@ -1076,7 +1103,6 @@ mod test {
         let result = TimeProfile::from_coherent_field(&rays);
         assert!(result.notes.is_empty(), "{:?}", result.notes);
         let profile = result.profile.unwrap();
-        assert_eq!(profile.display, ProfileDisplay::Exact);
         assert_abs_diff_eq!(
             profile.fwhm().unwrap().value,
             fourier_limit(),
@@ -1142,8 +1168,73 @@ mod test {
         );
         Ok(())
     }
-    /// A narrowband pulse has no spectral samples: its coherent profile is its envelope, the exact
-    /// steps of its ray tubes.
+    /// The test spectrum over 121 samples, its energies replaced by `energies` in J from the 60th
+    /// sample on and by zero elsewhere.
+    fn beamlet_lit_in_the_middle(energies: &[f64]) -> OpmResult<Rays> {
+        let mut rays = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
+        for (sample, ray) in rays.iter_mut().enumerate() {
+            let energy = sample
+                .checked_sub(60)
+                .and_then(|i| energies.get(i))
+                .unwrap_or(&0.0);
+            ray.scale_energy(energy / ray.energy().value)?;
+        }
+        Ok(rays)
+    }
+    /// A spectrum narrower than its sampling has no pulse width to rebuild: the beamlet is left out
+    /// with a note that asks for a finer sampling, not for one against too strong a chirp.
+    ///
+    /// - One of 121 samples carries all the energy, as behind a narrow filter: σ_ω is zero.
+    /// - A Gaussian of 0.1 nm FWHM sampled 1 nm apart: the neighbors of the peak carry
+    ///   e^(−4·ln2·100) of its energy, and the window would be about 1e60 periods long.
+    /// - Two neighboring samples share the energy as p to 1 − p, so σ_ω = √(p·(1 − p))·δω. The
+    ///   limit of δω/4 lies at p = 0.933: 0.94 is left out as unresolved. At 0.92 the spectrum
+    ///   counts as resolved, but its pulse is longer than the period, which its own note says.
+    #[test]
+    fn a_spectrum_narrower_than_its_sampling_is_noted() -> OpmResult<()> {
+        let narrow = Gaussian::new(
+            (nanometer!(1044.0), nanometer!(1064.0)),
+            21,
+            nanometer!(1054.0),
+            nanometer!(0.1),
+            1.0,
+        )?;
+        for (rays, expected) in [
+            (beamlet_lit_in_the_middle(&[1.0])?, "one spectral sample"),
+            (
+                one_beamlet(&narrow, &SpectralPhase::default())?,
+                "one spectral sample",
+            ),
+            (
+                beamlet_lit_in_the_middle(&[0.94, 0.06])?,
+                "one spectral sample",
+            ),
+            (beamlet_lit_in_the_middle(&[0.92, 0.08])?, "at least"),
+        ] {
+            let result = TimeProfile::from_coherent_field(&rays);
+            assert!(result.profile.is_none());
+            assert_eq!(result.notes.len(), 1, "{:?}", result.notes);
+            assert!(result.notes[0].contains(expected), "{:?}", result.notes);
+        }
+        Ok(())
+    }
+    /// A beamlet without energy, as behind a filter that blocks it all, adds nothing to the
+    /// profile and is no reason for a note.
+    #[test]
+    fn a_dark_beamlet_is_left_out_without_a_note() -> OpmResult<()> {
+        let dark = beamlet_lit_in_the_middle(&[])?;
+        let alone = TimeProfile::from_coherent_field(&dark);
+        assert_eq!(alone, ProfileResult::default());
+
+        let lit = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
+        let expected = TimeProfile::from_coherent_field(&lit);
+        assert!(expected.profile.is_some());
+        let both = rays_of(lit.iter().chain(dark.iter()).cloned().collect());
+        assert_eq!(TimeProfile::from_coherent_field(&both), expected);
+        Ok(())
+    }
+    /// A narrowband pulse has no spectral samples: its coherent profile is its envelope, the steps
+    /// of its ray tubes, and its display is as open to choice as theirs.
     #[test]
     fn a_narrowband_pulse_is_its_envelope() -> OpmResult<()> {
         let envelope = TempFlatTop::new(Time::new::<picosecond>(300.0), 6)?;
@@ -1151,9 +1242,7 @@ mod test {
         let rays = one_beamlet(&pulse, &SpectralPhase::default())?;
         let coherent = TimeProfile::from_coherent_field(&rays);
         assert!(coherent.notes.is_empty(), "{:?}", coherent.notes);
-        let mut tubes = TimeProfile::from_ray_tubes(&rays).profile.unwrap();
-        tubes.display = ProfileDisplay::Exact;
-        assert_eq!(coherent.profile.unwrap(), tubes);
+        assert_eq!(coherent, TimeProfile::from_ray_tubes(&rays));
         Ok(())
     }
     /// Each ray of a Fourier-limited beamlet split into two halves over two paths. In phase their
@@ -1270,6 +1359,22 @@ mod test {
             assert_relative_eq!(power.value, p.value);
         }
         assert_eq!(profile.displayed().len(), expected.len());
+    }
+    /// The samples of a smooth field form no steps: they are shown as they are in either display.
+    /// Their middles would cut the peak of 4 W down to 3 W.
+    #[test]
+    fn the_midpoints_keep_the_samples_of_a_smooth_curve() {
+        let mut profile = TimeProfile {
+            samples: [(0.0, 0.0), (1.0, 1.0), (2.0, 4.0), (3.0, 2.0), (4.0, 0.0)]
+                .into_iter()
+                .map(|(ps, w)| (Time::new::<picosecond>(ps), Power::new::<watt>(w)))
+                .collect(),
+            display: ProfileDisplay::Exact,
+        };
+        for display in [ProfileDisplay::Exact, ProfileDisplay::Midpoints] {
+            profile.display = display;
+            assert_eq!(profile.displayed(), profile.samples);
+        }
     }
     /// Half maximum 1 W: the points 1, 2, 1 W at 1, 3, 5 ps are at half maximum on both outer
     /// points, so the width is 4 ps in either display.

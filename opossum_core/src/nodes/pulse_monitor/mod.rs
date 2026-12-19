@@ -58,8 +58,8 @@ inventory::submit! {
 ///   - `name`
 ///   - `profile method`: how the temporal profile is built, from the coherent field by default
 ///     (see [`ProfileMethod`])
-///   - `profile display`: how the profile of the ray tubes is shown and its FWHM measured, the
-///     middles of its steps joined by default (see [`ProfileDisplay`])
+///   - `profile display`: how the profile is shown and its FWHM measured, the middles of its steps
+///     joined by default (see [`ProfileDisplay`])
 ///   - `optic shape`: the window the light is recorded within, a 25 mm square by default; light
 ///     outside it passes unrecorded
 ///
@@ -173,10 +173,8 @@ impl PulseMonitor {
         self.node_attr.set_property(PROFILE_METHOD, method.into())
     }
     /// Returns the temporal profile of the pulse recorded in a ray trace, built by the method of
-    /// this monitor, with notes on it (see [`ProfileMethod`]).
-    ///
-    /// The display of this monitor applies to the profile of the ray tubes; a coherent profile,
-    /// the samples of a field, is shown as it is.
+    /// this monitor, with notes on it (see [`ProfileMethod`]), and shown as its
+    /// [`ProfileDisplay`] says.
     ///
     /// # Returns
     ///
@@ -189,9 +187,8 @@ impl PulseMonitor {
         let Some(LightData::Geometric(rays)) = &self.light_data else {
             return Ok(None);
         };
-        let method = self.profile_method()?;
-        let mut result = method.profile(rays);
-        if let (ProfileMethod::RayTubes, Some(profile)) = (method, &mut result.profile) {
+        let mut result = self.profile_method()?.profile(rays);
+        if let Some(profile) = &mut result.profile {
             profile.display = self.profile_display()?;
         }
         Ok(Some(result))

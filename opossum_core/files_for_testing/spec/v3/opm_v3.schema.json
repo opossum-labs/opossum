@@ -3679,7 +3679,7 @@
       "description": "How a temporal profile is shown and its width measured.",
       "oneOf": [
         {
-          "description": "The middles of the steps joined by straight lines, from zero at the start to zero at the\nend. Smoother, and closer to a smooth pulse; a sharp edge spreads over about one step.",
+          "description": "The middles of the steps joined by straight lines, from zero at the start to zero at the\nend. Smoother, and closer to a smooth pulse; a sharp edge spreads over about one step.\nThe samples of a coherent field form no steps and are joined as they are.",
           "type": "string",
           "const": "Midpoints"
         },
