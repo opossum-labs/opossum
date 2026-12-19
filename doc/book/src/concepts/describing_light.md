@@ -109,7 +109,7 @@ layout of the gratings without being told. Inside glass, OPOSSUM still uses the 
 where the group index belongs, which delays all light in the glass by about the same small amount
 too little. [Group delay](../reference/derivations/group_delay.md) derives all of this.
 
-A pulse monitor reads these times off in a ray trace and rebuilds the pulse from its rays; how that
+A [pulse monitor](../reference/nodes/pulse_monitor.md) reads these times off in a ray trace and rebuilds the pulse from its rays; how that
 works is the subject of [Pulse profile](./pulse_profile.md).
 
 ## Further reading

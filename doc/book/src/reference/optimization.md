@@ -87,6 +87,7 @@ Each metric is divided by a physical normalization scale $s_i$ before squaring s
 | Macroscopic lengths & thicknesses | `1 mm` ($10^{-3}\ \text{m}$) |
 | Angles & energies | `1 mrad` / `1 mJ` ($10^{-3}$) |
 | Fluence | `1 J/cm²` ($10^{4}\ \text{J/m}^2$) |
+| Times | `1 ps` ($10^{-12}\ \text{s}$) |
 | Dimensionless quantities | `1.0` |
 
 ## Solver & Progress

@@ -7,6 +7,7 @@ What each detector measures, and in which analysis, is explained in
 
 - [Energy meter](./energy_meter.md)
 - [Fluence detector](./fluence_detector.md)
+- [Pulse monitor](./pulse_monitor.md)
 - [Ray propagation](./beam_propagation_visualizer.md)
 - [Spectrometer](./spectrometer.md)
 - [Spot diagram](./spot_diagram.md)

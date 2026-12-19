@@ -51,7 +51,7 @@ A Gaussian or super-Gaussian spectrum, sampled at a number of wavelengths within
 The samples lie at equal steps of the **frequency**, not of the wavelength, with the first and the last
 one on the ends of the range. The steps in wavelength are therefore a little wider at the long end. A
 field can only be rebuilt from its samples on such a regular frequency grid, which a pulse monitor
-relies on (see [Pulse profile](../../concepts/pulse_profile.md)).
+relies on (see [Coherent](../pulse_profile_methods.md#coherent)).
 
 The spectrum, with its center and its FWHM, is an energy per wavelength. Each sample stands for a piece
 of equal width in frequency, which is wider in wavelength the longer the wavelength is. Its share is
@@ -68,7 +68,8 @@ FWHM. That is enough to see the colors of a spectrum, but not its pulse.
   dropped to 0.002 % of its peak.
 - A pulse profile needs more samples the longer the pulse and the wider the range is. With a strong
   chirp, half the range needs only a quarter of the samples for the method `Coherent`. If there are too
-  few, the report of the pulse monitor names the number needed.
+  few, the report of the pulse monitor names the number needed (see
+  [How many wavelengths](../pulse_profile_methods.md#how-many-wavelengths)).
 
 ## Narrowband pulse
 

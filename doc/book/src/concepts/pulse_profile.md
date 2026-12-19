@@ -1,7 +1,8 @@
 # Pulse Profile
 
 The temporal profile of a pulse is its power over time, in W. It shows how a stretcher, a compressor
-or a filter changes a pulse, and a pulse monitor computes it in a ray trace. A ray, however, carries
+or a filter changes a pulse, and a [pulse monitor](../reference/nodes/pulse_monitor.md) computes it in a
+ray trace. A ray, however, carries
 an energy and arrives at a single instant (see
 [Describing light](./describing_light.md#every-ray-carries-a-time)). As with the
 [fluence](./fluence.md), the profile therefore has to be reconstructed from the rays. This chapter
@@ -143,6 +144,9 @@ figure needs about 300 at a GDD of 200 000 fs², `Incoherent` about 40 for an er
 
 ## Further Reading
 
+* The rules of both methods, the samples they need and what their notes mean:
+  [Pulse profile methods](../reference/pulse_profile_methods.md).
+* The settings of a pulse monitor and its report: [Pulse monitor](../reference/nodes/pulse_monitor.md).
 * The spectrum and the phase of a source:
   [Describing light](./describing_light.md#when-does-the-light-start).
 * Where the arrival times come from:

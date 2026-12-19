@@ -53,8 +53,8 @@ last closed.
 
 Every component that **encloses a volume** — lenses, wedges, cylindric lenses — and every component
 that is **one optical surface** — mirrors (flat and parabolic), gratings, beam splitters, filters,
-paraxial surfaces, and the detectors (energy meter, fluence detector, spot diagram, wavefront
-monitor, spectrometer). Components with no shape of their own are still left out: a source port is
+paraxial surfaces, and the detectors (energy meter, fluence detector, pulse monitor, spot
+diagram, wavefront monitor, spectrometer). Components with no shape of their own are still left out: a source port is
 where light begins rather than a thing, and a reference node is the same component passed through a
 second time rather than a second component. The count in the view's status line tells you how many are
 drawn.

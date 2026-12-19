@@ -72,7 +72,7 @@ not drawn at all.
 | | beam splitter | `plane` | mirror |
 | | grating | `plane` | iridescent |
 | | ideal filter, paraxial surface | `plane` | transmissive |
-| | energy meter, fluence detector, spectrometer, spot diagram, wavefront monitor | `detector` | detector |
+| | energy meter, fluence detector, pulse monitor, spectrometer, spot diagram, wavefront monitor | `detector` | detector |
 | Traced, not drawn | source, dummy, ray propagation visualizer | `plane` | none |
 | No shape of its own | group, reference | none | none |
 

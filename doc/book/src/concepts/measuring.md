@@ -39,6 +39,7 @@ rays:
 | [Spot diagram](../reference/nodes/spot_diagram.md) | where the rays hit, their centroid and the beam radius | ray tracing |
 | [Wavefront monitor](../reference/nodes/wavefront_monitor.md) | the wavefront and its deviation from a flat one | ray tracing |
 | [Fluence detector](../reference/nodes/fluence_detector.md) | the energy per area — the fluence map — and its peak | rays |
+| [Pulse monitor](../reference/nodes/pulse_monitor.md) | when the light arrives: the power of a pulse over time, and the arrival time of each wavelength | ray tracing |
 | [Ray propagation](../reference/nodes/beam_propagation_visualizer.md) | the paths of the rays up to it, projected onto a plane | ray tracing |
 
 ## Ghost focus measures every surface
@@ -86,7 +87,8 @@ fall into it.
 ![Rays hit a surface as points: counting their energy in a square gives a fluence that depends on the square](../images/measuring_fluence_needs_area.svg)
 
 The fluence therefore has to be reconstructed from where the rays land and what they carry. How OPOSSUM does that, and how far the result can be trusted, is the subject of
-[Fluence calculations](./fluence.md).
+[Fluence calculations](./fluence.md). The power of a pulse over time shares the same difficulty, as a
+ray arrives at a single instant; [Pulse profile](./pulse_profile.md) explains how it is rebuilt.
 
 ## Further reading
 
