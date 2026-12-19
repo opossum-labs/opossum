@@ -15,9 +15,10 @@ The light is not part of the model but of the analyzer: each analyzer defines th
 at every source port (see [Placement belongs to the model](./geometry.md#placement-belongs-to-the-model)).
 The same model can therefore be analyzed with different light, without changing a single component.
 
-## Three questions describe a source
+## Four questions describe a source
 
-To describe the light a source sends out, OPOSSUM asks three independent questions:
+To describe the light a source sends out, OPOSSUM asks four questions. The first three are
+independent of each other:
 
 - **Where?** The *position distribution* decides where across the beam the rays start.
 - **How much, where?** The *energy distribution* decides how the energy is spread across the beam
@@ -32,13 +33,46 @@ rays start from the pixels of a picture.
 
 ![A source described by where the rays start, how the energy is spread and which wavelengths they carry](../images/describing_light_source.svg)
 
-*The three answers, and the rays they make together. The same ray positions can carry a flat or a
-Gaussian energy profile, and a single laser line or a broad spectrum: each answer changes on its
+*The first three answers, and the rays they make together. The same ray positions can carry a flat or
+a Gaussian energy profile, and a single laser line or a broad spectrum: each answer changes on its
 own.*
 
-An energy analysis needs only the spectrum and the energy of a source; it has no positions or
-directions to place. A ray trace, and with it the ghost-focus analysis, needs all three answers and
+The fourth question, **when?**, is different: its answer is tied to the spectrum.
+
+An energy analysis needs only the spectrum and the energy of a source; it has no positions,
+directions or times. A ray trace, and with it the ghost-focus analysis, needs all four answers and
 the ray type.
+
+## When does the light start?
+
+A source does not ask for the shape of a pulse. A pulse is the sum of its wavelengths, so its shape
+follows from two things: the spectrum, and the *spectral phase*, which tells when each wavelength
+starts. If the pulse shape could be chosen freely as well, it could contradict them: a spectrum of
+0.1 nm, for example, cannot make a pulse of 100 fs at 1 µm.
+
+Without a spectral phase, all wavelengths start at once, at time zero. This is the shortest pulse the
+spectrum can make, its *Fourier limit*. The phase is given by two numbers, around the central
+wavelength of the spectrum:
+
+- The **group delay dispersion**, GDD, delays each wavelength in proportion to its distance in
+  frequency from the center. The pulse becomes longer and changes its color as it passes: it is
+  *chirped*. With a positive GDD, the long wavelengths come first. A strongly chirped pulse lasts about
+  $|\mathrm{GDD}| \cdot \Delta\omega$, with the width $\Delta\omega$ of the spectrum: a spectrum of
+  10 nm at 1053 nm and a GDD of 200 000 fs² give 3.4 ps.
+- The **third-order dispersion**, TOD, adds a delay that grows with the square of that distance. It
+  acts on both sides of the center alike and makes the pulse asymmetric.
+
+One kind of pulse has no such spectrum: a nanosecond pulse of a single laser line, whose bandwidth is
+far too narrow to sample. For this *narrowband pulse*, the source takes one wavelength and an
+*envelope in time*, and sends out a ray for each step of the envelope.
+
+![When each wavelength starts, for a spectrum without a phase, a spectrum with a GDD and a narrowband pulse](../images/describing_light_when.svg)
+
+*Wavelength over time at the source: each dot is a ray, its size the energy. At the right of each the
+spectrum, below it the pulse. The phase changes the pulse but not the spectrum.*
+
+Collimated beams and point sources take a spectral phase. The rays of an image all start at time zero,
+and raw rays keep the times they were given.
 
 ## Few rays for a continuous beam
 
@@ -56,8 +90,8 @@ continuous quantity such as the energy per area is the subject of
 ## Every ray carries a time
 
 A ray also carries the time its share of the light has been under way: its **group delay**, the
-time a pulse needs, not the time its wave crests need. The rays a source generates start at zero.
-Every stretch of the way adds the optical path length over the speed of light, in glass $n$ times
+time a pulse needs, not the time its wave crests need. It starts with the delay the source gave the
+ray (see [When does the light start?](#when-does-the-light-start)). Every stretch of the way adds the optical path length over the speed of light, in glass $n$ times
 the geometric length.
 
 A grating is the exception. It adds a phase to the light that depends on where the grating is hit,
@@ -73,8 +107,10 @@ later than the blue light.*
 This is how a grating stretcher or compressor works, and OPOSSUM gets its dispersion from the
 layout of the gratings without being told. Inside glass, OPOSSUM still uses the refractive index
 where the group index belongs, which delays all light in the glass by about the same small amount
-too little. No analysis shows the time yet.
-[Group delay](../reference/derivations/group_delay.md) derives all of this.
+too little. [Group delay](../reference/derivations/group_delay.md) derives all of this.
+
+A pulse monitor reads these times off in a ray trace and rebuilds the pulse from its rays; how that
+works is the subject of [Pulse profile](./pulse_profile.md).
 
 ## Further reading
 

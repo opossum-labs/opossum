@@ -81,5 +81,5 @@ by the number of rays rather than by the light.
 * How the uncertainty of the peak is derived:
   [Fluence uncertainty](../reference/derivations/fluence_uncertainty.md).
 
-*Next: the [Tutorial](../tutorial/tutorial.md) puts these concepts to work: it installs OPOSSUM,
-builds a first model in the GUI and analyzes it.*
+*Next: [Pulse profile](./pulse_profile.md) shows how OPOSSUM reconstructs the power of a pulse over time
+from the same rays.*

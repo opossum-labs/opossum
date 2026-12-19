@@ -144,6 +144,6 @@
     <path d="M206 255 L194 250.00 V260.00 Z" fill="#D9342B" stroke="none"/>
     </g>
     <text x="16" y="282" font-size="13" fill="#6F8098">each ray: position, direction,</text>
-    <text x="16" y="299" font-size="13" fill="#6F8098">wavelength and energy</text>
+    <text x="16" y="299" font-size="13" fill="#6F8098">wavelength (color), energy (width)</text>
   </g>
 </svg>
