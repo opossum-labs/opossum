@@ -142,6 +142,7 @@ type ValidatedTemperature = validated_type!(
 
 /// Refractive index model for air using the Edlén formula.
 #[derive(Clone, Deserialize, Serialize, Debug, PartialEq, EnsureValidated, JsonSchema)]
+#[serde(from = "AirConditions")]
 pub struct RefrIndexAir {
     #[schemars(with = "SiScalarSchema")]
     temperature: ValidatedTemperature,
@@ -160,6 +161,32 @@ pub struct RefrIndexAir {
     water_vapor_factor: f64,
 }
 
+/// The conditions of a [`RefrIndexAir`] as a file states them.
+#[derive(Deserialize, JsonSchema)]
+struct AirConditions {
+    #[schemars(with = "SiScalarSchema")]
+    temperature: ValidatedTemperature,
+    #[schemars(with = "SiScalarSchema")]
+    pressure: ValidatedPressure,
+    #[schemars(with = "SiScalarSchema")]
+    humidity: ValidatedRelativeHumidity,
+}
+
+impl From<AirConditions> for RefrIndexAir {
+    fn from(conditions: AirConditions) -> Self {
+        let mut air = Self {
+            temperature: conditions.temperature,
+            pressure: conditions.pressure,
+            humidity: conditions.humidity,
+            // Initialized with dummy values, updated immediately below
+            dry_air_factor: 0.0,
+            water_vapor_factor: 0.0,
+        };
+        air.update_cache();
+        air
+    }
+}
+
 impl Default for RefrIndexAir {
     /// Creates a default instance representing "Standard Air".
     ///
@@ -167,7 +194,7 @@ impl Default for RefrIndexAir {
     /// * Pressure: 1013.25 hPa
     /// * Humidity: 50%
     fn default() -> Self {
-        let mut instance = Self {
+        Self::from(AirConditions {
             temperature: validated!(
                 degree_celsius!(20.0),
                 AllFinite
@@ -184,12 +211,7 @@ impl Default for RefrIndexAir {
                 AllFinite && StaticInRange::<f64, HumidityBounds>::default()
             )
             .unwrap(),
-            // Initialized with dummy values, updated immediately below
-            dry_air_factor: 0.0,
-            water_vapor_factor: 0.0,
-        };
-        instance.update_cache();
-        instance
+        })
     }
 }
 
@@ -423,6 +445,23 @@ mod test {
         // Check internal cache state (sanity check)
         assert!(n_air.dry_air_factor > 0.0);
         assert!(n_air.water_vapor_factor > 0.0);
+        Ok(())
+    }
+
+    /// Only temperature, pressure and humidity are written to a file. Air read from it refracts like
+    /// the air that was written: the same n, to the last bit, not that of vacuum.
+    #[test]
+    fn air_read_from_a_file_refracts_like_the_air_written() -> OpmResult<()> {
+        let air = RefrIndexAir::new(degree_celsius!(25.0), hectopascal!(990.0), 60.0)?;
+        let written = ron::to_string(&air).map_err(|e| OpossumError::Other(e.to_string()))?;
+        let read: RefrIndexAir =
+            ron::from_str(&written).map_err(|e| OpossumError::Other(e.to_string()))?;
+        let wavelength = nanometer!(633.0);
+        assert_eq!(
+            read.get_refractive_index(wavelength)?,
+            air.get_refractive_index(wavelength)?
+        );
+        assert_eq!(read, air);
         Ok(())
     }
 
