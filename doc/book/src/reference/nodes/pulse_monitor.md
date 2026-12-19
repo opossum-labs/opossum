@@ -1,6 +1,6 @@
 # Pulse monitor
 
-![Pulse monitor icon](../images/icons/node_unknown.svg)
+![Pulse monitor icon](../images/icons/node_pulse_monitor.svg)
 
 A pulse monitor: it records when the light reaching it within its window arrives, shows the power of the
 pulse over time, and passes all light on. How the profile is rebuilt from the rays is explained in
