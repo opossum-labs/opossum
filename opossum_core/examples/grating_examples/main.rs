@@ -51,7 +51,8 @@ fn main() -> OpmResult<()> {
 
     let i_src =
         scenery.add_node(SourcePort::default().with_alignment_wavelength(alignment_wvl)?)?;
-    let compressor_node = scenery.add_node(treacy_compressor(alignment_wvl)?)?;
+    let compressor_node =
+        scenery.add_node(treacy_compressor(alignment_wvl, millimeter!(1000.0))?)?;
 
     let detectors = scenery.add_node(detector_group()?)?;
 
