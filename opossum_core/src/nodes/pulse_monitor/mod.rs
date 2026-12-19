@@ -249,6 +249,13 @@ impl OpticNode for PulseMonitor {
                 if let Some(fwhm) = profile.fwhm() {
                     props.create("fwhm duration", "FWHM of the temporal profile", fwhm.into())?;
                 }
+                if let Some(rms) = profile.rms_duration() {
+                    props.create(
+                        "rms duration",
+                        "RMS duration of the temporal profile",
+                        rms.into(),
+                    )?;
+                }
                 props.create("Time profile", "power over arrival time", profile.into())?;
             }
             notes = result.notes;
@@ -259,13 +266,6 @@ impl OpticNode for PulseMonitor {
                     "time centroid",
                     "energy-weighted mean arrival time",
                     centroid.into(),
-                )?;
-            }
-            if let Some(rms) = pulse.rms_duration() {
-                props.create(
-                    "rms duration",
-                    "energy-weighted rms spread of the arrival times",
-                    rms.into(),
                 )?;
             }
             props.create(
@@ -325,7 +325,10 @@ impl OpticNode for PulseMonitor {
         let pulse = self.pulse()?;
         match metric_name {
             "time centroid" => pulse.centroid().map(|t| t.value),
-            "rms duration" => pulse.rms_duration().map(|t| t.value),
+            "rms duration" => {
+                let profile = self.time_profile().ok()??.profile?;
+                profile.rms_duration().map(|t| t.value)
+            }
             "fwhm duration" => self.time_profile().ok()??.profile?.fwhm().map(|t| t.value),
             "total energy" => Some(pulse.total_energy().value),
             _ => None,

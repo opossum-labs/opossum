@@ -108,11 +108,13 @@ fn energy_analysis_passes_the_light_and_reports_incompatible() -> OpmResult<()> 
 /// 14 ps: dense in the middle, sparse outside. The report and the observables carry the values of
 /// this hand calculation.
 ///
-/// - Centroid: the mean time, 63/9 = 7 ps. RMS duration: √(118.5/9) ps from the deviations
-///   ±7, ±3, ±1, ±0.5 and 0 ps.
+/// - Centroid: the mean time, 63/9 = 7 ps.
 /// - Each tube carries 1 J, each end half 0.5 J over half a tube, so the profile spans −2 to
 ///   16 ps: 2 J/ps from 6 to 8 ps, 0.5 J/ps from 4 to 6 and from 8 to 10 ps, and 0.25 J/ps
 ///   outside.
+/// - RMS duration of the profile, with u the time from 7 ps: 2·(2·∫₀¹u²du + 0.5·∫₁³u²du +
+///   0.25·∫₃⁹u²du) = 2·(2/3 + 13/3 + 58.5) = 127 J·ps² over 9 J give √(127/9) ps, in either display.
+///   The arrival times alone would give √(118.5/9) ps.
 /// - Half maximum 1 J/ps. With midpoints, the default display: the steps [4, 6] and [6, 6.5] ps
 ///   give the points (5 ps, 0.5) and (6.25 ps, 2), which cross 1 J/ps at 5 + 1.25/3 ps; [7.5, 8]
 ///   and [8, 10] ps give (7.75 ps, 2) and (9 ps, 0.5), which cross at 7.75 + 2.5/3 ps. The FWHM
@@ -168,11 +170,6 @@ fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
     );
     let ps = |name: &str| node.read_observable(name).unwrap() / 1e-12;
     assert_relative_eq!(ps("time centroid"), 7.0, max_relative = 1e-12);
-    assert_relative_eq!(
-        ps("rms duration"),
-        (118.5_f64 / 9.0).sqrt(),
-        max_relative = 1e-12
-    );
     assert_relative_eq!(ps("fwhm duration"), 19.0 / 6.0, max_relative = 1e-9);
     assert_relative_eq!(node.read_observable("total energy").unwrap(), 9.0);
     assert!(node.read_observable("unknown").is_none());
@@ -185,6 +182,8 @@ fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
             node.set_profile_display(display)?;
             let fwhm = node.read_observable("fwhm duration").unwrap() / 1e-12;
             assert_relative_eq!(fwhm, expected, max_relative = 1e-9);
+            let rms = node.read_observable("rms duration").unwrap() / 1e-12;
+            assert_relative_eq!(rms, (127.0_f64 / 9.0).sqrt(), max_relative = 1e-12);
         }
         let NodeReportResult::Report(report) = node.node_report("", AnalyzerKind::RayTrace)? else {
             panic!("a ray trace gives a report");
@@ -197,6 +196,35 @@ fn report_and_observables_of_a_ray_trace() -> OpmResult<()> {
     Ok(())
 }
 
+/// A ray that does not know its place in a source gives no profile, so there are no durations, in
+/// the report or as observables. When it arrives is still known.
+#[test]
+fn without_a_profile_there_are_no_durations() -> OpmResult<()> {
+    let ray = crate::light::Ray::origin_along_z(nanometer!(800.0), joule!(1.0))?;
+    let mut node = PulseMonitor::default();
+    node.set_light_data(Some(LightData::Geometric(Rays::from(ray))));
+    let NodeReportResult::Report(report) = node.node_report("", AnalyzerKind::RayTrace)? else {
+        panic!("a ray trace gives a report");
+    };
+    for duration in ["rms duration", "fwhm duration"] {
+        assert!(!report.properties().contains(duration), "{duration}");
+        assert!(node.read_observable(duration).is_none(), "{duration}");
+    }
+    assert!(report.properties().contains("time centroid"));
+    Ok(())
+}
+
+/// The energy-weighted RMS spread of the arrival times about their centroid, in seconds.
+fn spread_of_arrivals(pulse: &PulseData) -> f64 {
+    let centroid = pulse.centroid().expect("the pulse has energy");
+    let total = pulse.total_energy();
+    let variance: f64 = pulse
+        .samples
+        .iter()
+        .map(|s| (s.time - centroid).value.powi(2) * (s.energy / total).value)
+        .sum();
+    variance.sqrt()
+}
 /// A ray trace of `rays` from a source port through `between` (if any) to a pulse monitor
 /// `distance` behind it. Returns the pulse the monitor records.
 fn pulse_at_monitor(
@@ -268,8 +296,8 @@ fn a_narrowband_pulse_through_vacuum_is_only_delayed() -> OpmResult<()> {
         max_relative = 1e-12
     );
     assert_relative_eq!(
-        arrived.rms_duration().unwrap().value,
-        start.rms_duration().unwrap().value,
+        spread_of_arrivals(&arrived),
+        spread_of_arrivals(&start),
         epsilon = 0.0,
         max_relative = 1e-9
     );
@@ -426,8 +454,8 @@ fn a_prechirped_pulse_leaves_a_treacy_compressor_compressed() -> OpmResult<()> {
         Some(treacy_compressor()?),
         millimeter!(400.0),
     )?;
-    let before = stretched.rms_duration().unwrap().value;
-    let after = compressed.rms_duration().unwrap().value;
+    let before = spread_of_arrivals(&stretched);
+    let after = spread_of_arrivals(&compressed);
     assert!(
         after < before * 1e-2,
         "stretched {before:e} s, compressed {after:e} s"

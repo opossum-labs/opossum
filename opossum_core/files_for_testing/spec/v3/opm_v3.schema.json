@@ -3641,7 +3641,7 @@
       ]
     },
     "TimeProfile": {
-      "description": "The power of a pulse over time, as points joined by straight lines.\n\nA jump in power is two points at one time, so a profile of steps, as the ray tubes give it,\nis kept exactly. How it is shown, and measured, is its [`ProfileDisplay`].",
+      "description": "The power of a pulse over time, as points joined by straight lines.\n\nA jump in power is two points at one time, so a profile of steps, as the ray tubes give it,\nis kept exactly. How it is shown, and its FWHM measured, is its [`ProfileDisplay`].",
       "type": "object",
       "properties": {
         "samples": {
@@ -3662,7 +3662,7 @@
           }
         },
         "display": {
-          "description": "How the profile is shown and its width measured.",
+          "description": "How the profile is shown and its FWHM measured.",
           "default": "Midpoints",
           "allOf": [
             {
@@ -3685,7 +3685,7 @@
       ]
     },
     "ProfileDisplay": {
-      "description": "How a temporal profile is shown and its width measured.",
+      "description": "How a temporal profile is shown and its FWHM measured.",
       "oneOf": [
         {
           "description": "The middles of the steps joined by straight lines, from zero at the start to zero at the\nend. Smoother, and closer to a smooth pulse; a sharp edge spreads over about one step.\nThe samples of a coherent field form no steps and are joined as they are.",

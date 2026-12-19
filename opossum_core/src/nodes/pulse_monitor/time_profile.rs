@@ -34,13 +34,13 @@ const MIN_STRETCH: f64 = 10.0;
 /// The power of a pulse over time, as points joined by straight lines.
 ///
 /// A jump in power is two points at one time, so a profile of steps, as the ray tubes give it,
-/// is kept exactly. How it is shown, and measured, is its [`ProfileDisplay`].
+/// is kept exactly. How it is shown, and its FWHM measured, is its [`ProfileDisplay`].
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, JsonSchema)]
 pub struct TimeProfile {
     /// The time and the power of each point, in ascending time.
     #[schemars(with = "Vec<(SiScalarSchema, SiScalarSchema)>")]
     pub samples: Vec<(Time, Power)>,
-    /// How the profile is shown and its width measured.
+    /// How the profile is shown and its FWHM measured.
     #[serde(default)]
     pub display: ProfileDisplay,
     /// When the first ray arrives, which a plot counts the time from. The profile begins a little
@@ -50,7 +50,7 @@ pub struct TimeProfile {
     pub first_arrival: Time,
 }
 
-/// How a temporal profile is shown and its width measured.
+/// How a temporal profile is shown and its FWHM measured.
 #[derive(
     Default, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, EnumIter, JsonSchema,
 )]
@@ -260,6 +260,38 @@ impl TimeProfile {
             .map(|(time, power)| (time.value, power.value))
             .collect();
         full_width_at_half_maximum(&data).map(Time::new::<second>)
+    }
+    /// Returns the RMS duration of the profile: the spread of its power over time about the
+    /// centroid of the power. Near the Fourier limit it is longer than the spread of the arrival
+    /// times of the rays, which is zero for a pulse without chirp.
+    ///
+    /// It is taken from the points as they were computed, whatever the [`ProfileDisplay`], since
+    /// the midpoints do not keep the energy of each step. Weak tails count strongly: a spectrum cut
+    /// off at high power gives the pulse tails that reach over the whole profile.
+    ///
+    /// # Returns
+    ///
+    /// `None` for a profile without energy.
+    #[must_use]
+    pub fn rms_duration(&self) -> Option<Time> {
+        // Simpson's rule is exact here: the power is linear and the weight at most quadratic.
+        let integral = |weight: &dyn Fn(f64) -> f64| -> f64 {
+            self.samples
+                .iter()
+                .zip(self.samples.iter().skip(1))
+                .map(|((from, p_from), (to, p_to))| {
+                    let (from, p_from, to, p_to) = (from.value, p_from.value, to.value, p_to.value);
+                    let middle = 2.0 * (p_from + p_to) * weight(0.5 * (from + to));
+                    (to - from) / 6.0 * (p_from * weight(from) + middle + p_to * weight(to))
+                })
+                .sum()
+        };
+        let energy = integral(&|_| 1.0);
+        (energy > 0.0).then(|| {
+            let centroid = integral(&|t| t) / energy;
+            let variance = integral(&|t| (t - centroid).powi(2)) / energy;
+            Time::new::<second>(variance.sqrt())
+        })
     }
     /// Builds the temporal profile from 1D ray tubes.
     ///
@@ -1473,6 +1505,61 @@ mod test {
             profile.display = display;
             assert_eq!(profile.displayed(), profile.samples);
         }
+    }
+    /// The variance of a step of length 6 ps is 6²/12 ps², that of a triangle of half-width 3 ps is
+    /// 3²/6 ps², wherever they lie. It is the same in either display, though the step is shown as
+    /// a triangle by its midpoint.
+    #[test]
+    fn the_rms_duration_follows_from_the_profile() {
+        let step = [(5.0, 0.0), (5.0, 2.0), (11.0, 2.0), (11.0, 0.0)];
+        let triangle = [(5.0, 0.0), (8.0, 2.0), (11.0, 0.0)];
+        for (points, variance) in [(&step[..], 3.0_f64), (&triangle[..], 1.5)] {
+            for display in [ProfileDisplay::Exact, ProfileDisplay::Midpoints] {
+                let profile = TimeProfile {
+                    samples: points
+                        .iter()
+                        .map(|&(ps, w)| (Time::new::<picosecond>(ps), Power::new::<watt>(w)))
+                        .collect(),
+                    display,
+                    ..TimeProfile::default()
+                };
+                assert_relative_eq!(
+                    profile.rms_duration().unwrap().get::<picosecond>(),
+                    variance.sqrt(),
+                    max_relative = 1e-12
+                );
+            }
+        }
+        assert!(TimeProfile::default().rms_duration().is_none());
+        let dark = TimeProfile {
+            samples: [0.0, 1.0]
+                .map(|ps| (Time::new::<picosecond>(ps), Power::zero()))
+                .to_vec(),
+            ..TimeProfile::default()
+        };
+        assert!(dark.rms_duration().is_none());
+    }
+    /// The RMS duration holds the Fourier limit: σ_t² = σ₀² + (GDD·σ_ω)², with σ₀ = 1/(2·σ_ω) the
+    /// limit of a Gaussian, τ₀/√(8·ln2) ≈ 69 fs, and GDD·σ_ω the spread of the arrival times. The
+    /// spread is 0 without a chirp and 72 fs, about the limit, with 0.01 ps².
+    ///
+    /// Joining the samples, Δt ≈ 7.6 fs apart, by straight lines adds Δt²/6 to σ_t², 0.1 % of σ_t
+    /// at the limit. The λ² weight changes the width by order 1e-4. 0.15 % covers both.
+    #[test]
+    fn the_rms_duration_holds_the_fourier_limit() -> OpmResult<()> {
+        let limit = fourier_limit() / (8.0 * f64::ln(2.0)).sqrt();
+        for gdd in [0.0, 0.01] {
+            let rays = one_beamlet(&spectrum_of(121)?, &chirp(gdd)?)?;
+            let profile = TimeProfile::from_coherent_field(&rays).profile.unwrap();
+            let spread = gdd * 1e-24 / (2.0 * limit);
+            assert_relative_eq!(
+                profile.rms_duration().unwrap().value,
+                limit.hypot(spread),
+                epsilon = 0.0,
+                max_relative = 1.5e-3
+            );
+        }
+        Ok(())
     }
     /// Half maximum 1 W: the points 1, 2, 1 W at 1, 3, 5 ps are at half maximum on both outer
     /// points, so the width is 4 ps in either display.

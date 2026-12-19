@@ -54,22 +54,6 @@ impl PulseData {
                 .sum()
         })
     }
-    /// Returns the energy-weighted RMS spread of the arrival times around their centroid.
-    ///
-    /// # Returns
-    ///
-    /// `None` if the samples carry no positive energy.
-    #[must_use]
-    pub fn rms_duration(&self) -> Option<Time> {
-        let centroid = self.centroid()?;
-        let total = self.total_energy();
-        let variance: f64 = self
-            .samples
-            .iter()
-            .map(|s| (s.time - centroid).value.powi(2) * (s.energy / total).value)
-            .sum();
-        Some(Time::new::<uom::si::time::second>(variance.sqrt()))
-    }
 }
 
 impl From<&Rays> for PulseData {
@@ -115,21 +99,16 @@ mod test {
             samples: vec![sample(0.0, 1.0), sample(3.0, 2.0), sample(6.0, 1.0)],
         }
     }
-    /// Energy 4 J, centroid 3 ps, variance (9 + 0 + 9)/4 ps², so the RMS duration is √4.5 ps.
+    /// Energy 4 J, centroid 3 ps.
     #[test]
     fn metrics_match_a_hand_calculation() {
         let pulse = three_samples();
         assert_relative_eq!(pulse.total_energy().value, 4.0);
         assert_relative_eq!(pulse.centroid().unwrap().get::<picosecond>(), 3.0);
-        assert_relative_eq!(
-            pulse.rms_duration().unwrap().get::<picosecond>(),
-            4.5_f64.sqrt()
-        );
     }
     #[test]
-    fn a_pulse_without_energy_has_no_centroid_or_duration() {
+    fn a_pulse_without_energy_has_no_centroid() {
         assert!(PulseData::default().centroid().is_none());
-        assert!(PulseData::default().rms_duration().is_none());
         let dark = PulseData {
             samples: vec![sample(1.0, 0.0)],
         };
