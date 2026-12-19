@@ -9,12 +9,13 @@ pub mod helper {
             raytrace::AnalysisRayTrace,
         },
         apertures::{CircleShape, OpticShape},
-        coatings::{CoatingConstantR, CoatingType},
+        coatings::{CoatingConstantR, CoatingType, SplittingConfigBuilder},
         core_optics::{
-            NodeAttr, NodeAttrExt, OpticNode, OpticNodeExt, OpticPorts, OpticRef, PortType,
-            node_attr::NodePositioning, optic_node::APERTURE_LIMIT_NOTE,
+            Alignable, NodeAttr, NodeAttrExt, OpticNode, OpticNodeExt, OpticPorts, OpticRef,
+            PortType, node_attr::NodePositioning, optic_node::APERTURE_LIMIT_NOTE,
             optic_surface::OpticSurface,
         },
+        degree,
         error::{OpmResult, OpossumError},
         geometry::{
             Face, FaceIndex, Geometry, SurfaceGeometry,
@@ -24,8 +25,8 @@ pub mod helper {
         light::{LightData, LightRays, LightResult, Ray, Rays, spectrum_helper::create_he_ne_spec},
         millimeter, nanometer,
         nodes::{
-            EnergyMeter, NodeGroup, SourcePort, ThinMirror, fluence_detector::Fluence,
-            round_collimated_ray_builder,
+            BeamSplitter, Dummy, EnergyMeter, NodeGroup, SourcePort, ThinMirror,
+            fluence_detector::Fluence, round_collimated_ray_builder,
         },
         percent,
         properties::Proptype,
@@ -1507,6 +1508,47 @@ pub mod helper {
             rounded(vector.y),
             rounded(vector.z)
         )
+    }
+
+    /// A Mach-Zehnder interferometer in the x-z plane, every leg 100 mm and a dummy 50 mm behind
+    /// each output of the second splitter.
+    ///
+    /// The first splitter at z = 100 mm passes the axis on along +z to a mirror that turns it to −x,
+    /// and reflects it along −x to a mirror that turns it to +z. Both arms meet at the second
+    /// splitter at (−100, 0, 200) mm: the first through `input_1`, the second through `input_2`.
+    ///
+    /// # Returns
+    ///
+    /// The scenery and the source, the first splitter, the mirrors along and aside, the second
+    /// splitter and the dummies, in the order the light meets them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a node cannot be built or connected.
+    pub fn mach_zehnder() -> OpmResult<(NodeGroup, [Uuid; 7])> {
+        let mut scenery = NodeGroup::default();
+        let src = scenery.add_node(SourcePort::default())?;
+        let half = SplittingConfigBuilder::FixedRatio(percent!(50.0));
+        let mut first = BeamSplitter::new("first", &half)?;
+        first.set_alignment(millimeter!(0., 0., 0.), degree!(0., 45., 0.))?;
+        let first = scenery.add_node(first)?;
+        let along = scenery.add_node(ThinMirror::new("along").with_tilt(degree!(0., 45., 0.))?)?;
+        let aside = scenery.add_node(ThinMirror::new("aside").with_tilt(degree!(0., -45., 0.))?)?;
+        let mut second = BeamSplitter::new("second", &half)?;
+        second.set_alignment(millimeter!(0., 0., 0.), degree!(0., -45., 0.))?;
+        let second = scenery.add_node(second)?;
+        let out_1 = scenery.add_node(Dummy::new("out 1"))?;
+        let out_2 = scenery.add_node(Dummy::new("out 2"))?;
+        let leg = millimeter!(100.0);
+        scenery.connect_nodes(src, "output_1", first, "input_1", leg)?;
+        scenery.connect_nodes(first, "out1_trans1_refl2", along, "input_1", leg)?;
+        scenery.connect_nodes(first, "out2_trans2_refl1", aside, "input_1", leg)?;
+        scenery.connect_nodes(along, "output_1", second, "input_1", leg)?;
+        scenery.connect_nodes(aside, "output_1", second, "input_2", leg)?;
+        let behind = millimeter!(50.0);
+        scenery.connect_nodes(second, "out1_trans1_refl2", out_1, "input_1", behind)?;
+        scenery.connect_nodes(second, "out2_trans2_refl1", out_2, "input_1", behind)?;
+        Ok((scenery, [src, first, along, aside, second, out_1, out_2]))
     }
 
     pub fn test_analyze_geometric_no_isometry<T: Default + AnalysisRayTrace>(

@@ -1,4 +1,5 @@
 pub mod light_flow;
+pub mod light_path;
 pub mod light_result;
 pub mod lightdata;
 pub mod lost_light;
@@ -9,6 +10,7 @@ pub mod spectrum;
 pub mod spectrum_helper;
 
 pub use light_flow::LightFlow;
+pub use light_path::{LightPath, SurfaceOutcome};
 pub use light_result::{LightRays, LightResult};
 pub use lightdata::LightData;
 pub use lost_light::{LightAmount, LossCause, LostLight};

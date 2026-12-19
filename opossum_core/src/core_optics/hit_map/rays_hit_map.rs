@@ -6,7 +6,7 @@ use crate::{
     error::{OpmResult, OpossumError},
     joule,
     kde::Kde,
-    light::{RayMesh, RaySource, ray_mesh::RayVertex},
+    light::{LightPath, RayMesh, RaySource, ray_mesh::RayVertex},
     micrometer,
     nodes::fluence_detector::{Fluence, fluence_data::FluenceData, fluence_grid::FluenceGrid},
     types::{SiScalarSchema, schema_helper_types::Point3Schema},
@@ -78,7 +78,7 @@ pub struct RaysHitMap {
     /// ray took (see [`RaySource::path`]). It holds an entry for every hit or none at all, the
     /// latter as soon as a hit stands in no ray tubes.
     #[serde(skip)]
-    vertices: Vec<(u32, u32, u64)>,
+    vertices: Vec<(u32, u32, LightPath)>,
 }
 impl RaysHitMap {
     /// Creates a new [`RaysHitMap`] of the given hits, which follow no ray tubes.
@@ -247,11 +247,10 @@ impl RaysHitMap {
     /// arrived here and the fluence they show.
     ///
     /// A corner arrived if all its rays hit here. It arrived where its first ray hit and brought
-    /// the energy of all its rays together. A ray that hits again, as both arms of an
-    /// interferometer do where they meet, arrives in another copy of its sheet: the k-th hit of
-    /// each ray belongs to the k-th copy. A ray that took another path than its neighbors, as
-    /// light beside a lens does next to light through it, arrives in a copy of its own path, so
-    /// no tube joins light of two paths (see [`RaySource::path`]).
+    /// the energy of all its rays together. Each path has its own copy of the sheets, so no tube
+    /// joins light of two paths (see [`RaySource::path`]): light beside a lens and light through
+    /// it, or the two arms of an interferometer where they meet. A ray that hits again on one path
+    /// arrives in another copy: the k-th hit of each ray belongs to the k-th copy.
     ///
     /// # Errors
     ///
@@ -273,7 +272,7 @@ impl RaysHitMap {
         }
         // per mesh and path, in the order they first hit: how often each ray hit so far, and the
         // copies of its sheets they arrived in
-        let mut tables = IndexMap::<(u32, u64), (Vec<usize>, Vec<Vec<Option<usize>>>)>::new();
+        let mut tables = IndexMap::<(u32, LightPath), (Vec<usize>, Vec<Vec<Option<usize>>>)>::new();
         for (hit, (slot, ray, path)) in self.vertices.iter().enumerate() {
             let Some(mesh) = self.meshes.get(*slot as usize) else {
                 continue;
@@ -930,7 +929,7 @@ mod test_ray_tubes {
         distributions::position::Grid,
         error::OpmResult,
         joule,
-        light::{Ray, Rays},
+        light::{Ray, Rays, SurfaceOutcome},
         millimeter, nanometer,
         nodes::fluence_detector::fluence_data::FluenceData,
         utils::test_helper::helper::{assert_warned, check_logs, fluence_near, hexapolar_bundle},
@@ -1117,6 +1116,45 @@ mod test_ray_tubes {
         assert_relative_eq!(map.total_energy().value, 2.0, max_relative = 0.03);
         Ok(())
     }
+    /// Two arms of an interferometer add up where they meet, even if one lost rays on its way: the
+    /// map of both is the sum of their maps. The transmitted arm lost the rays within 2.2 mm of the
+    /// axis, the reflected one arrives magnified. If the rays of the reflected arm took the places
+    /// of the lost ones, tubes would join light of both arms.
+    ///
+    /// The corners and their fluences are the same in both maps, so they agree up to rounding.
+    #[test]
+    fn an_arm_that_lost_rays_adds_to_the_other_arm() -> OpmResult<()> {
+        let source = bundle_in_tubes(10)?;
+        let arm_of = |outcome: SurfaceOutcome| {
+            let mut rays = source.clone();
+            for ray in &mut rays {
+                ray.record_surface_outcome(outcome);
+            }
+            rays
+        };
+        let transmitted = arm_of(SurfaceOutcome::Transmitted);
+        let reflected = arm_of(SurfaceOutcome::Reflected);
+        let mut both = hits_of(&transmitted, 1.0, 2.2)?;
+        add_hits(&mut both, &reflected, 1.2, 0.0)?;
+        let both = map_of(&both, 7.0)?;
+        let alone = [
+            map_of(&hits_of(&transmitted, 1.0, 2.2)?, 7.0)?,
+            map_of(&hits_of(&reflected, 1.2, 0.0)?, 7.0)?,
+        ];
+        let peak = both.peak().value;
+        for (index, fluence) in both.interp_distribution().iter().enumerate() {
+            let sum: f64 = alone
+                .iter()
+                .map(|map| map.interp_distribution()[index].value)
+                .sum();
+            assert!(
+                (fluence.value - sum).abs() < 1e-12 * peak,
+                "{} J/m² instead of {sum} J/m²",
+                fluence.value
+            );
+        }
+        Ok(())
+    }
     /// Without a given range a map reaches as far as the light it draws: the margins beyond the
     /// outermost rays included, so it holds all of the energy.
     #[test]
@@ -1281,8 +1319,11 @@ mod test_ray_tubes {
     fn light_of_two_paths_overlaps_without_folding() -> OpmResult<()> {
         let mut rays = bundle_in_tubes(10)?;
         for ray in &mut rays {
-            let on_the_right = ray.position().x.value.is_sign_positive();
-            ray.record_surface_outcome(on_the_right);
+            ray.record_surface_outcome(if ray.position().x.value.is_sign_positive() {
+                SurfaceOutcome::Transmitted
+            } else {
+                SurfaceOutcome::Passed
+            });
         }
         testing_logger::setup();
         let map = map_of(&hits_folded(&rays, |x, _| x.abs())?, 6.0)?;

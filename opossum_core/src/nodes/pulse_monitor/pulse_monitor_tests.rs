@@ -12,7 +12,7 @@ use crate::{
         position::Hexapolar,
         spectral::{
             Gaussian, NarrowbandPulse, SpectralDistribution, SpectralPhase, central_wavelength,
-            temporal_envelope::{TempGaussian, TemporalEnvelope},
+            temporal_envelope::{TempFlatTop, TempGaussian, TemporalEnvelope},
         },
     },
     joule,
@@ -24,7 +24,7 @@ use crate::{
     nodes::{NodeGroup, ReflectiveGrating, SourcePort, Wedge, test_helper::helper::*},
     num_per_mm,
     opm_document::OpmDocument,
-    refractive_index::RefrIndexSellmeier1,
+    refractive_index::{RefrIndexSellmeier1, RefractiveIndexType},
     utils::physical_constants::speed_of_light_in_vacuum,
 };
 use approx::{assert_abs_diff_eq, assert_relative_eq};
@@ -258,17 +258,35 @@ fn report_at_monitor(
     } else {
         scenery.connect_nodes(source, "output_1", monitor, "input_1", distance)?;
     }
+    let [report] = reports_of([monitor], scenery, source, rays)?;
+    Ok(report)
+}
+/// A ray trace of `rays` from the source port `source` of `scenery`. Returns the reports of the
+/// nodes `monitors`.
+fn reports_of<const N: usize>(
+    monitors: [uuid::Uuid; N],
+    scenery: NodeGroup,
+    source: uuid::Uuid,
+    rays: Rays,
+) -> OpmResult<[NodeReport; N]> {
     let mut config = RayTraceConfig::default();
     config.map_source(source, RayDataSource::Raw(rays).into());
     let mut document = OpmDocument::new(scenery);
     document.add_analyzer(AnalyzerType::RayTrace(config));
     let reports = document.analyze()?;
-    reports
+    let found: Vec<NodeReport> = monitors
         .iter()
-        .flat_map(|report| report.node_reports())
-        .find(|node_report| node_report.uuid() == monitor.simple().to_string())
-        .cloned()
-        .ok_or_else(|| OpossumError::Other("the monitor gave no report".into()))
+        .filter_map(|monitor| {
+            reports
+                .iter()
+                .flat_map(|report| report.node_reports())
+                .find(|node_report| node_report.uuid() == monitor.simple().to_string())
+                .cloned()
+        })
+        .collect();
+    found
+        .try_into()
+        .map_err(|_| OpossumError::Other("a monitor gave no report".into()))
 }
 fn seven_positions() -> OpmResult<Hexapolar> {
     Hexapolar::new(millimeter!(1.0), 1)
@@ -630,6 +648,78 @@ fn glass_stretches_a_pulse_alike_in_both_methods() -> OpmResult<()> {
             panic!("the monitor reports a duration");
         };
         assert_relative_eq!(fwhm.get::<picosecond>(), 2.628, max_relative = 2e-3);
+    }
+    Ok(())
+}
+/// A Mach-Zehnder interferometer splits a narrowband pulse of 1 J, a flat top of 30 ps, into two
+/// arms. At each output both arms arrive with a quarter of the energy, so with 0.25 J / 30 ps:
+///
+/// - With 50 mm of N-BK7 in one arm they arrive L·(n_g − 1)/c ≈ 87 ps apart, and it is dark
+///   between them.
+/// - With equal arms, which meet equally many surfaces, they arrive together. Their power adds up,
+///   and a note says that their interference is missing.
+///
+/// The light of an empty arm runs 3·100 + 50 mm to the dummies and 50 mm on to the monitors.
+#[test]
+fn both_arms_of_a_mach_zehnder_arrive_at_each_output() -> OpmResult<()> {
+    let wavelength = nanometer!(1054.0);
+    let envelope = TempFlatTop::new(Time::new::<picosecond>(30.0), 6)?;
+    let pulse = NarrowbandPulse::new(wavelength, TemporalEnvelope::from(envelope))?;
+    let c = speed_of_light_in_vacuum();
+    let thickness = millimeter!(50.0);
+    let glass = RefractiveIndexType::from(RefrIndexSellmeier1::default());
+    let delay = (thickness * (glass.get_group_index(wavelength)? - 1.0) / c).get::<picosecond>();
+    let arrival = (millimeter!(400.0) / c).get::<picosecond>();
+    for (block, delay) in [(Some(glass_block(thickness)?), delay), (None, 0.0)] {
+        let equal_arms = block.is_none();
+        let (mut scenery, [source, _, _, aside, combiner, outputs @ ..]) = mach_zehnder()?;
+        if let Some(block) = block {
+            scenery.disconnect_nodes(aside, "output_1")?;
+            let block = scenery.add_node(block)?;
+            let gap = millimeter!(25.0);
+            scenery.connect_nodes(aside, "output_1", block, "input_1", gap)?;
+            scenery.connect_nodes(block, "output_1", combiner, "input_2", gap)?;
+        }
+        let mut monitors = Vec::new();
+        for output in outputs {
+            let mut monitor = PulseMonitor::default();
+            monitor.set_optic_shape(OpticShape::Open)?;
+            monitor.set_profile_method(ProfileMethod::Incoherent)?;
+            let monitor = scenery.add_node(monitor)?;
+            scenery.connect_nodes(output, "output_1", monitor, "input_1", millimeter!(50.0))?;
+            monitors.push(monitor);
+        }
+        let rays = Rays::new_collimated_with_spectrum(
+            &pulse,
+            &SpectralPhase::default(),
+            &UniformDist::new(joule!(1.0))?,
+            &Hexapolar::new(millimeter!(1.0), 0)?,
+        )?;
+        for report in reports_of([monitors[0], monitors[1]], scenery, source, rays)? {
+            let Proptype::TimeProfile(profile) = report.properties().get("Time profile")? else {
+                panic!("the monitor reports a profile");
+            };
+            let in_arm = |ps: f64| if ps.abs() < 15.0 { 0.25 / 30e-12 } else { 0.0 };
+            for after in [
+                -16.0, -14.0, 0.0, 14.0, 16.0, 50.0, 71.0, 73.0, 87.0, 101.0, 103.0,
+            ] {
+                let expected = in_arm(after) + in_arm(after - delay);
+                let time = Time::new::<picosecond>(arrival + after);
+                let power = profile
+                    .samples
+                    .windows(2)
+                    .find(|pair| pair[0].0 <= time && time < pair[1].0)
+                    .map_or(0.0, |pair| pair[0].1.value);
+                assert_abs_diff_eq!(power, expected, epsilon = 1e-9 * in_arm(0.0));
+            }
+            assert_eq!(report.notes().len(), usize::from(equal_arms));
+            assert!(
+                report
+                    .notes()
+                    .iter()
+                    .all(|n| n.message.contains("interference"))
+            );
+        }
     }
     Ok(())
 }

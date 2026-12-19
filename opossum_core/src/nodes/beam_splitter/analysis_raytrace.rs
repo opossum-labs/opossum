@@ -65,7 +65,7 @@ mod test {
     use crate::{
         analyzers::{RayTraceConfig, raytrace::AnalysisRayTrace},
         coatings::SplittingConfigBuilder,
-        core_optics::{Alignable, OpticNode, OpticNodeExt, node_attr::NodePositioning},
+        core_optics::{OpticNode, OpticNodeExt, node_attr::NodePositioning},
         degree,
         error::OpmResult,
         joule,
@@ -73,7 +73,7 @@ mod test {
         millimeter, nanometer,
         nodes::{
             BeamSplitter, Dummy, NodeGroup, NodeReference, SourcePort, ThinMirror,
-            round_collimated_ray_builder,
+            round_collimated_ray_builder, test_helper::helper::mach_zehnder,
         },
         percent,
         prelude::{AnalyzerType, OpmDocument},
@@ -759,43 +759,6 @@ mod test {
         assert_abs_diff_eq!(back_pos, mm(0., 0., 50.), epsilon = 1e-9);
         assert_abs_diff_eq!(back_dir, -Vector3::z(), epsilon = 1e-9);
         Ok(())
-    }
-    /// A Mach-Zehnder interferometer in the x-z plane, every leg 100 mm and a dummy 50 mm behind
-    /// each output of the second splitter.
-    ///
-    /// The first splitter at z = 100 mm passes the axis on along +z to a mirror that turns it to −x,
-    /// and reflects it along −x to a mirror that turns it to +z. Both arms meet at the second
-    /// splitter at (−100, 0, 200) mm: the first through `input_1`, the second through `input_2`.
-    ///
-    /// Returns the scenery and the source, the splitters, the mirrors and the dummies, in the order
-    /// the light meets them.
-    fn mach_zehnder() -> OpmResult<(NodeGroup, [uuid::Uuid; 7])> {
-        let mut scenery = NodeGroup::default();
-        let src = scenery.add_node(SourcePort::default())?;
-        let mut first =
-            BeamSplitter::new("first", &SplittingConfigBuilder::FixedRatio(percent!(50.0)))?;
-        first.set_alignment(millimeter!(0., 0., 0.), degree!(0., 45., 0.))?;
-        let first = scenery.add_node(first)?;
-        let along = scenery.add_node(ThinMirror::new("along").with_tilt(degree!(0., 45., 0.))?)?;
-        let aside = scenery.add_node(ThinMirror::new("aside").with_tilt(degree!(0., -45., 0.))?)?;
-        let mut second = BeamSplitter::new(
-            "second",
-            &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
-        )?;
-        second.set_alignment(millimeter!(0., 0., 0.), degree!(0., -45., 0.))?;
-        let second = scenery.add_node(second)?;
-        let out_1 = scenery.add_node(Dummy::new("out 1"))?;
-        let out_2 = scenery.add_node(Dummy::new("out 2"))?;
-        let leg = millimeter!(100.0);
-        scenery.connect_nodes(src, "output_1", first, "input_1", leg)?;
-        scenery.connect_nodes(first, "out1_trans1_refl2", along, "input_1", leg)?;
-        scenery.connect_nodes(first, "out2_trans2_refl1", aside, "input_1", leg)?;
-        scenery.connect_nodes(along, "output_1", second, "input_1", leg)?;
-        scenery.connect_nodes(aside, "output_1", second, "input_2", leg)?;
-        let behind = millimeter!(50.0);
-        scenery.connect_nodes(second, "out1_trans1_refl2", out_1, "input_1", behind)?;
-        scenery.connect_nodes(second, "out2_trans2_refl1", out_2, "input_1", behind)?;
-        Ok((scenery, [src, first, along, aside, second, out_1, out_2]))
     }
     /// Pins the placement of a Mach-Zehnder interferometer: the second splitter is placed by its
     /// first input, the second arm agrees with it, and each output goes on along both arms alike.

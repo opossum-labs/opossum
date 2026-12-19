@@ -19,7 +19,7 @@ use crate::{
     error::{OpmResult, OpossumError},
     geometry::SurfaceHit,
     joule,
-    light::RaySource,
+    light::{LightPath, RaySource, SurfaceOutcome},
     meter,
     nodes::FilterType,
     percent,
@@ -82,12 +82,13 @@ pub struct Ray {
 }
 
 /// Where a ray stands among the samples of its source: the bundle the source sent out, the
-/// beamlet, the rays of that bundle that start at one position, and the sample in that beamlet.
+/// beamlet, the rays of that bundle that start at one position, the sample in that beamlet, and
+/// the path the ray took since.
 ///
 /// A sample is a wavelength of the spectrum or, for a narrowband pulse, a moment of its envelope.
 /// Neighboring samples of a beamlet are neighbors in frequency or in time, so a pulse monitor
 /// can rebuild the pulse of each beamlet from its rays. The bundle keeps apart the beamlets of
-/// two sources whose light meets.
+/// two sources whose light meets, the path the arms one beamlet arrives over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SourceSample {
     /// The bundle of rays the source built the ray in.
@@ -97,9 +98,11 @@ pub struct SourceSample {
     /// The index of the sample in its beamlet: of its wavelength, or of its moment in the
     /// envelope of a narrowband pulse.
     pub sample: u32,
+    /// The path the ray took since its source.
+    pub path: LightPath,
 }
 impl SourceSample {
-    /// Creates a new [`SourceSample`].
+    /// Creates a new [`SourceSample`] of a ray that has met no surface yet.
     ///
     /// # Errors
     ///
@@ -112,6 +115,7 @@ impl SourceSample {
             bundle,
             beamlet: index(beamlet)?,
             sample: index(sample)?,
+            path: LightPath::default(),
         })
     }
 }
@@ -173,15 +177,19 @@ impl Ray {
     pub(crate) fn set_source(&mut self, source: RaySource) {
         self.source = Some(source);
     }
-    /// Adds a surface this [`Ray`] met to the path it took in the ray tubes of its source, if it
-    /// stands in them (see [`RaySource::record_surface_outcome`]).
+    /// Adds a surface this [`Ray`] met to the path it took since its source, if it knows its place
+    /// there (see [`LightPath`]). A surface calls it for every ray it meets and every part it
+    /// splits off.
     ///
     /// # Arguments
     ///
-    /// * `acted_on` - whether the surface acted on the ray.
-    pub(crate) const fn record_surface_outcome(&mut self, acted_on: bool) {
+    /// * `outcome` - what became of the ray there.
+    pub(crate) const fn record_surface_outcome(&mut self, outcome: SurfaceOutcome) {
         if let Some(source) = &mut self.source {
-            source.record_surface_outcome(acted_on);
+            source.record_surface_outcome(outcome);
+        }
+        if let Some(sample) = &mut self.source_sample {
+            sample.path.record_surface_outcome(outcome);
         }
     }
 

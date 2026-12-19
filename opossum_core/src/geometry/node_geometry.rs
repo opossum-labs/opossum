@@ -30,7 +30,7 @@ use crate::{
     geometry::{
         Assembly, Extruded, Face, FaceIndex, ParametricSolid, Rim, Side, SurfaceShape, body::Body,
     },
-    light::{LightAmount, LossCause, LostLight, Ray, Rays, rays::ReflectedPart},
+    light::{LightAmount, LossCause, LostLight, Ray, Rays, SurfaceOutcome, rays::ReflectedPart},
     material::Material,
     properties::proptype::AssetRef,
     utils::geom_transformation::Isometry,
@@ -349,8 +349,8 @@ impl Geometry {
     /// parts is the intended beam is recorded on both (see [`ReflectedPart`]). The coating of the
     /// surface is built once for the whole bundle. A ray in a bore passes untouched, whatever the
     /// missed surface strategy, unless the effect acts there as well (see
-    /// [`SurfaceEffect::acts_in_bores`]). Each ray adds to its path whether the surface acted on
-    /// it (see [`RaySource::path`](crate::light::RaySource::path)).
+    /// [`SurfaceEffect::acts_in_bores`]). Each ray and each reflected part adds to its path what
+    /// became of it here (see [`SurfaceOutcome`]).
     ///
     /// # Arguments
     ///
@@ -393,23 +393,28 @@ impl Geometry {
         for ray in rays.iter_mut().filter(|ray| ray.valid()) {
             let arriving = LightAmount::in_beam(ray);
             lost.add_arrived(arriving);
-            let surface_hit = self.intersect(face, ray);
-            // before acting, so the reflected part inherits it
-            ray.record_surface_outcome(surface_hit.is_some_and(|hit| hit.is_acted_on_by(effect)));
-            let Some(surface_hit) = surface_hit else {
+            let Some(surface_hit) = self.intersect(face, ray) else {
+                ray.record_surface_outcome(SurfaceOutcome::Passed);
                 missed.apply_to(ray);
                 lost.add_lost(LossCause::Missed, arriving);
                 part.record_stop(ray, &mut reflected_rays);
                 continue;
             };
             if !surface_hit.is_acted_on_by(effect) {
+                ray.record_surface_outcome(SurfaceOutcome::Passed);
                 continue;
             }
+            // a hit stands in the tubes the light arrived in, before this surface parts them
+            let source = ray.source().cloned();
             let (reflected, hit_point) = effect.act_at(ray, &surface_hit, coating.as_ref())?;
             if let Some(mut reflected) = reflected {
+                ray.record_surface_outcome(SurfaceOutcome::Transmitted);
+                reflected.record_surface_outcome(SurfaceOutcome::Reflected);
                 part.record_split(ray, &mut reflected);
                 reflected_rays.add_ray(reflected);
             } else {
+                // total reflection sends back the ray itself
+                ray.record_surface_outcome(SurfaceOutcome::Reflected);
                 let cause = if ray.valid() {
                     LossCause::TotallyReflected
                 } else {
@@ -419,7 +424,7 @@ impl Geometry {
                 part.record_stop(ray, &mut reflected_rays);
             }
             if let Some(hit_point) = hit_point {
-                hit_points.push((hit_point, ray.number_of_bounces(), ray.source().cloned()));
+                hit_points.push((hit_point, ray.number_of_bounces(), source));
             }
         }
         let surface = self.surface_of_mut(face)?;
@@ -769,7 +774,9 @@ mod test {
         distributions::position::Hexapolar,
         gain::Inversion,
         geometry::{Parabola, Part, Side, Sphere},
-        joule, meter, millimeter, nanometer,
+        joule,
+        light::{LightPath, RaySource, SourceSample},
+        meter, millimeter, nanometer,
         nodes::ideal_filter::{EdgeFilter, EdgeFilterType, SpectralFilterBuilder},
         percent,
         refractive_index::{RefrIndexConst, RefractiveIndexType, refr_index_vaccuum},
@@ -778,7 +785,11 @@ mod test {
     use approx::assert_abs_diff_eq;
     use nalgebra::Vector3;
     use nalgebra::vector;
-    use uom::si::{energy::joule, f64::Energy, length::millimeter};
+    use uom::si::{
+        energy::joule,
+        f64::{Energy, Time},
+        length::millimeter,
+    };
 
     fn circle() -> OpmResult<Outline> {
         Outline::new(CircleShape::new(millimeter!(12.5))?, None)
@@ -1318,8 +1329,7 @@ mod test {
         )
     }
     /// Both parts of a ray split at a surface keep its place in the ray tubes of its source,
-    /// whichever part the node intends, and both take its path on with the surface that acted on
-    /// it.
+    /// whichever part the node intends, and each takes its path on with what became of it.
     #[test]
     fn both_parts_of_a_split_ray_keep_its_source() -> OpmResult<()> {
         for part in [
@@ -1334,17 +1344,19 @@ mod test {
             )?
             .transformed_by_iso(&Isometry::new_along_z(millimeter!(-10.0))?);
             rays.attach_mesh()?;
-            let sources = rays
-                .iter()
-                .map(|ray| {
-                    let mut source = ray.source().cloned();
-                    // the open plane acts on every ray
-                    if let Some(source) = &mut source {
-                        source.record_surface_outcome(true);
-                    }
-                    source
-                })
-                .collect::<Vec<_>>();
+            let sources_after = |outcome| {
+                rays.iter()
+                    .map(|ray| {
+                        let mut source = ray.source().cloned();
+                        if let Some(source) = &mut source {
+                            source.record_surface_outcome(outcome);
+                        }
+                        source
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let transmitted_sources = sources_after(SurfaceOutcome::Transmitted);
+            let reflected_sources = sources_after(SurfaceOutcome::Reflected);
             let mut plane = coated(Geometry::plane(None), twenty_percent()?)?;
             let (reflected, _) = plane.interact_with_rays(
                 FaceIndex::new(0),
@@ -1353,7 +1365,10 @@ mod test {
                 part,
                 MissedSurfaceStrategy::Stop,
             )?;
-            for parts in [&rays, &reflected] {
+            for (parts, sources) in [
+                (&rays, transmitted_sources),
+                (&reflected, reflected_sources),
+            ] {
                 let kept = parts
                     .iter()
                     .map(|ray| ray.source().cloned())
@@ -1861,7 +1876,7 @@ mod test {
     }
     /// A surface that acts on some rays and lets others pass parts their paths: the rays on the
     /// material take one path, those through the bore and beside the edge, which the surface lets
-    /// pass, another. The part the surface reflects keeps the path of its ray.
+    /// pass, another. The parts the surface reflects take a third.
     #[test]
     fn a_surface_acting_on_some_rays_only_parts_their_paths() -> OpmResult<()> {
         let mut ring = coated(ring_plane()?, CoatingConstantR::new(percent!(50.0))?.into())?;
@@ -1886,7 +1901,40 @@ mod test {
         assert_ne!(material, bore);
         assert_eq!(paths, [bore, material, bore, material]);
         let reflected = reflected.iter().map(path).collect::<Vec<_>>();
-        assert_eq!(reflected, [material; 2]);
+        assert_eq!(reflected, [reflected[0]; 2]);
+        assert!(!paths.contains(&reflected[0]), "{reflected:?}");
+        Ok(())
+    }
+    /// Total reflection counts as a reflection, though the surface splits nothing off. Leaving glass
+    /// of n = 1.5 a ray is totally reflected beyond 41.8° to the surface normal: at 45° it is, at
+    /// 35° it is not. Both the place in the ray tubes and that among the samples of the source
+    /// record it.
+    #[test]
+    fn a_totally_reflected_ray_takes_the_path_of_a_reflection() -> OpmResult<()> {
+        let glass = RefractiveIndexType::from(RefrIndexConst::new(1.5)?);
+        let at_angle = |degrees: f64| -> OpmResult<Ray> {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let mut ray = Ray::new(
+                millimeter!(0.0, 0.0, -10.0),
+                vector![0.0, sin, cos],
+                nanometer!(1000.0),
+                joule!(1.0),
+            )?;
+            ray.set_refractive_index(&glass)?;
+            let sample = SourceSample::new(Uuid::nil(), 0, 0)?;
+            ray.set_start(Time::zero(), Length::zero(), sample);
+            Ok(ray)
+        };
+        let mut rays = Rays::from(vec![at_angle(45.0)?, at_angle(35.0)?]);
+        rays.attach_mesh()?;
+        refract(&mut Geometry::plane(None), &mut rays)?;
+        let mut expected = [LightPath::default(); 2];
+        expected[0].record_surface_outcome(SurfaceOutcome::Reflected);
+        expected[1].record_surface_outcome(SurfaceOutcome::Transmitted);
+        for (ray, expected) in rays.iter().zip(expected) {
+            assert_eq!(ray.source().map(RaySource::path), Some(expected));
+            assert_eq!(ray.source_sample().map(|tag| tag.path), Some(expected));
+        }
         Ok(())
     }
     /// Light through the bore of a body passes both faces unbent, even where the strategy stops
