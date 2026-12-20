@@ -1,6 +1,6 @@
 # Materials
 
-A material describes what an optical component is made of. It bundles an **asset header** (UUID, version number, name, optional manufacturer, and description) with a set of **optical properties** — a refractive index model and an absorption model — as well as optional thermal and mechanical data. Materials are stored independently of any node so the same definition can be reused across components and models. A component that encloses a volume (a lens, a wedge, or a cylindric lens) refers to a material for both its refraction and, when defined, its absorption.
+A material describes what an optical component is made of. It bundles an **asset header** (UUID, version number, name, optional manufacturer, and description) with a set of **optical properties** — a refractive index model and an absorption model — as well as optional thermal, mechanical, and [spectroscopic](#spectroscopic-properties) data. Materials are stored independently of any node so the same definition can be reused across components and models. A component that encloses a volume (a lens, a wedge, or a cylindric lens) refers to a material for both its refraction and, when defined, its absorption.
 
 For details on catalog management, Git synchronization, and conflict resolution workflows, see [Material Catalog & Asset Management](./material_catalogue.md). Why materials are kept in catalogs is explained in [Materials](../concepts/materials.md). How absorption acts along a ray is explained in [Absorption](../concepts/absorption.md), how it combines with gain in [Amplification → Absorption and gain together](../concepts/amplification.md#absorption-and-gain-together).
 
@@ -43,3 +43,67 @@ Notes on the individual models:
 * **Extinction coefficient** derives the Beer–Lambert coefficient from the imaginary part of the complex refractive index, `α = 4π·k / λ`.
 
 A wavelength or path length outside a model's valid range (for instance a wavelength not covered by a spectrum) is reported as an error rather than silently extrapolated.
+
+## Spectroscopic properties
+
+A laser medium needs more than a refractive index and an absorption model: how strongly its active ions emit and absorb light of each wavelength, and how many of them there are. These spectroscopic properties are an optional section of a material. A material without them, such as a glass, stays as it is. No analysis reads them yet; they are the data a saturating, spectral gain model will compute its gain from (see [Amplification → What comes next](../concepts/amplification.md#what-comes-next)).
+
+They are set under **Spectroscopic properties** in the Material Editor:
+
+`Emission cross section (CSV)`, `Absorption cross section (CSV)`
+: The cross sections $\sigma_e(\lambda)$ and $\sigma_a(\lambda)$, each a table over the wavelength read from a CSV file (see [The CSV format](#the-csv-format)). Between two points the value is interpolated linearly; a wavelength outside a table is an error, not an extrapolation. The two tables may cover different ranges. A medium that does not reabsorb at its laser wavelengths has an absorption cross section of zero there.
+
+`Dopant density`
+: The density $N_\mathrm{tot}$ of the active ions, in cm⁻³ (see [Dopant density and absorption](#dopant-density-and-absorption)).
+
+`Fluorescence lifetime (shown only)`
+: The lifetime $\tau_f$ of the upper laser level. It is stored and shown, but no model reads it: the inversion is taken not to decay during a pulse or between two passes, which holds while $\tau_f$ is far longer than both. For Ti:sapphire it is 3.15 µs.
+
+The section is saved once both tables are loaded and both values are set; until then, the entries stay in the editor only. **Remove spectroscopic properties** takes the section off the material. Below the inputs, the editor shows the peak of the emission cross section, its wavelength, and the saturation fluence there.
+
+### From cross sections to gain
+
+With $N_2$ of the $N_\mathrm{tot}$ ions per volume excited, light of the wavelength $\lambda$ gains per length
+
+$$g(\lambda) = \sigma_e(\lambda)\,N_2 - \sigma_a(\lambda)\,(N_\mathrm{tot} - N_2) .$$
+
+The first term is the stimulated emission of the excited ions, the second the absorption by those in the ground state. The medium is transparent where both cancel, at $N_2/N_\mathrm{tot} = \sigma_a/(\sigma_e + \sigma_a)$.
+
+A pulse that passes through the medium uses up the inversion it is amplified by. After the fluence $F$ has passed a point, the inversion there is closer to transparency: its distance from it has fallen by the factor $\exp(-F/F_\mathrm{sat})$, with the **saturation fluence**
+
+$$F_\mathrm{sat}(\lambda) = \frac{h\nu}{\sigma_e(\lambda) + \sigma_a(\lambda)} = \frac{hc}{\lambda\,\bigl(\sigma_e(\lambda) + \sigma_a(\lambda)\bigr)} .$$
+
+A pulse much weaker than $F_\mathrm{sat}$ leaves the inversion almost unchanged; one of several $F_\mathrm{sat}$ extracts nearly all it can. For Ti:sapphire, with $\sigma_e = 3.9 \cdot 10^{-19}$ cm² at the peak of 794 nm and no reabsorption there, $F_\mathrm{sat}$ is 0.64 J/cm².
+
+![Absorption and emission cross sections of Ti:sapphire for π and σ polarization](../images/ti_sapphire_cross_sections.svg)
+
+<script type="application/json" class="book-plot">
+{{#include ../plots/ti_sapphire_cross_sections.json}}
+</script>
+
+*Cross sections of Ti:sapphire at room temperature, measured by Moulton (J. Opt. Soc. Am. B 3, 125, 1986) and plotted by Sorokin (Topics Appl. Phys. 95, 3, 2004, Fig. 6), read from that figure and averaged over ±5 nm. Note the different scales of absorption and emission. The dopant density on this scale is 3.3·10¹⁹ cm⁻³ for 0.1 wt% Ti₂O₃.*
+
+### Dopant density and absorption
+
+What can be measured on a crystal is its absorption coefficient $\alpha_p$ at a pump wavelength $\lambda_p$. With the absorption cross section of the same table, the dopant density follows as
+
+$$N_\mathrm{tot} = \frac{\alpha_p}{\sigma_a(\lambda_p)} .$$
+
+Cross section and density must come from the same calibration, because only their product is measured directly. Moulton determined the density of his samples by x-ray fluorescence, which counts all titanium ions, also those that do not absorb; he therefore calls his absorption cross sections a lower bound. Aggarwal et al. (Appl. Phys. Lett. 48, 1345, 1986) counted only the Ti³⁺ ions and found about 40 % more at 490 nm. Either pair describes the same crystal; the cross sections of one with the density of the other describe a crystal that absorbs differently from the one measured. For an accurate simulation, measure the crystal you use and enter it as a material of its own.
+
+### One polarization
+
+Rays carry no polarization, so a material holds one set of cross sections. In a birefringent crystal they depend on the polarization: in Ti:sapphire, light polarized along the optical axis c (π, E ∥ c) is absorbed and amplified far more strongly than light polarized across it (σ, E ⊥ c), as the figure shows. Enter the cross sections of the polarization the light has in the crystal: those for π if it is polarized along c.
+
+### The CSV format
+
+A cross section file holds two columns: the wavelength in nm and the cross section in cm², the units tables in the literature use. The columns may be separated by commas, semicolons, tabs, or spaces. Empty lines and lines starting with `#`, such as a note on the source of the data, are skipped. A table needs at least two lines, its wavelengths must rise strictly, and no cross section may be negative:
+
+```text
+# Ti:sapphire, emission, pi polarization, 300 K
+700, 1.71e-19
+750, 3.36e-19
+794, 3.89e-19
+```
+
+A file that breaks one of these rules is not loaded; the log says why.

@@ -6,7 +6,7 @@ chapter explains the role of the material in OPOSSUM, and why materials are kept
 ## What a material decides
 
 A material describes what a component is made of: above all a **refractive index** and an
-**absorption** model, plus optional thermal and mechanical data. Every component that encloses a
+**absorption** model, plus optional thermal, mechanical and spectroscopic data. Every component that encloses a
 volume — a lens, a cylindric lens, a wedge — refers to a material, and the material then decides much
 of what happens to the light inside it:
 

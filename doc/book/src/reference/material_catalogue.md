@@ -44,7 +44,7 @@ The **Material Catalog** dialog lists all indexed materials from both the `offic
 
 ### Creating a New Material
 
-Pressing **New Material** opens the **Material Editor** with an unpublished draft (`v0`) and a newly generated UUID. After configuring the general metadata (name, manufacturer, description) and physical properties (dispersion/refractive index, absorption, thermal, and mechanical properties), pressing **Publish to User Catalog** writes the material as **`v1`** into the user catalog.
+Pressing **New Material** opens the **Material Editor** with an unpublished draft (`v0`) and a newly generated UUID. After configuring the general metadata (name, manufacturer, description) and physical properties (dispersion/refractive index, absorption, thermal, mechanical, and, for a laser medium, [spectroscopic properties](./materials.md#spectroscopic-properties)), pressing **Publish to User Catalog** writes the material as **`v1`** into the user catalog.
 
 ### Editing an Official Material (Automatic Fork)
 

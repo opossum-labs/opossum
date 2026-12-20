@@ -149,7 +149,8 @@ The monochromatic small signal model has two idealizations: the signal is too we
 medium, and the gain does not depend on wavelength. Later models lift one at a time.
 
 Spectral gain first: a real gain medium amplifies some wavelengths more than others. This is
-manifested in the spectroscopic properties of a material.
+manifested in the
+[spectroscopic properties](../reference/materials.md#spectroscopic-properties) of a material.
 
 Saturation second: a strong pulse changes the inversion as it passes through. The first part of the
 pulse sees more gain than the last, because the population inversion the front extracted is no
