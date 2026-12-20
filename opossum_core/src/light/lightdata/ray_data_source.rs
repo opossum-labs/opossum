@@ -193,6 +193,15 @@ impl CollimatedSrc {
     pub fn set_spect_dist(&mut self, spect_dist: SpecDistType) {
         self.spect_dist = spect_dist;
     }
+
+    /// Sets the spectral phase, which tells when each wavelength starts.
+    ///
+    /// # Parameters
+    ///
+    /// * `spectral_phase` - New spectral phase.
+    pub const fn set_spectral_phase(&mut self, spectral_phase: SpectralPhase) {
+        self.spectral_phase = spectral_phase;
+    }
 }
 
 /// Represents a point source for ray tracing,
@@ -892,6 +901,27 @@ mod tests {
     use approx::assert_relative_eq;
     use uom::si::{f64::Time, length::nanometer, time::picosecond};
 
+    /// A spectral phase set on a collimated source reaches its rays: each starts with the group
+    /// delay of its wavelength.
+    #[test]
+    fn a_collimated_source_sends_out_its_spectral_phase() -> OpmResult<()> {
+        let lines = LaserLines::new(vec![(nanometer!(1050.0), 1.0), (nanometer!(1058.0), 1.0)])?;
+        let mut source = CollimatedSrc::default();
+        source.set_spect_dist(lines.into());
+        let ps = Time::new::<picosecond>(1.0);
+        let phase = SpectralPhase::new(ps * ps * 0.5, ps * ps * ps * 0.0)?;
+        source.set_spectral_phase(phase.clone());
+        let source = RayDataSource::from(source);
+        let reference = source.central_wavelength()?;
+        let rays = source.build()?;
+        assert!(rays.nr_of_rays(true) > 0);
+        for ray in rays.iter() {
+            let delay = phase.group_delay(ray.wavelength(), reference);
+            assert!(delay.value != 0.0);
+            assert_eq!(ray.time(), delay);
+        }
+        Ok(())
+    }
     fn get_length(src: &PointSrc) -> Length {
         *src.reference_length()
     }
