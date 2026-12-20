@@ -299,6 +299,10 @@ const WINDOW_MARGIN: f64 = 8.0;
 /// The phase of an optical path L errs by 2π·L/λ times 2^(−53) at each of some ten roundings, 1e-6 rad
 /// for 100 m, and the light left by its square.
 const MIN_BRIGHTNESS: f64 = 1e-12;
+/// The share of their arrival time by which rays that arrive together may differ: each rounding errs
+/// by up to 2^(−53) ≈ 1.1e-16 of the time, and some ten of them at each of a hundred surfaces add
+/// up to 1e-13. After a path of 100 m this is 3e-20 s, the time light takes for 0.01 nm.
+const TIME_ROUNDING: f64 = 1e-13;
 /// How many time samples a coherent field gets per 2π/Δω, Δω the span of its frequency grid.
 const OVERSAMPLING: f64 = 8.0;
 
@@ -1015,9 +1019,10 @@ fn instant_note(pieces: &[TubePiece], total: Energy, has_profile: bool) -> Optio
     if !has_profile {
         return Some("All light arrives at single instants, so the pulse has no profile.".into());
     }
+    let rounding = rounding_of_times(pieces);
     let instant: Energy = pieces
         .iter()
-        .filter(|p| p.length() <= Time::zero())
+        .filter(|p| p.length() <= rounding)
         .map(|p| p.energy)
         .sum();
     noted_share(instant, total).map(|share| {
@@ -1130,18 +1135,33 @@ fn stretch(chain: &[BeamletSample]) -> Option<f64> {
     Some(2.0 * sigma_t * sigma_w)
 }
 
+/// Returns how far the times of the pieces may lie apart by rounding alone (see [`TIME_ROUNDING`]).
+fn rounding_of_times(pieces: &[TubePiece]) -> Time {
+    let latest = pieces
+        .iter()
+        .flat_map(|piece| [piece.from.abs(), piece.to.abs()])
+        .fold(Time::zero(), Time::max);
+    TIME_ROUNDING * latest
+}
+
 /// Sums the pieces into steps of power: each piece adds its energy over its length from its
-/// earlier to its later end. A point pair marks each time where the power changes. Pieces of no
-/// length carry no power. Where no piece lies, the power is exactly zero.
+/// earlier to its later end. A point pair marks each time where the power changes. Where no piece
+/// lies, the power is exactly zero.
+///
+/// Times that differ only by rounding (see [`rounding_of_times`]) count as one: rays that arrive
+/// together would otherwise split an edge into steps of no real length, whose middles
+/// [`displayed`](TimeProfile::displayed) would show. Likewise a piece no longer than that carries no
+/// power.
 ///
 /// # Returns
 ///
 /// `None` if no piece has a length.
 fn step_profile(pieces: &[TubePiece]) -> Option<TimeProfile> {
+    let rounding = rounding_of_times(pieces);
     // the time, the change of the power, and that of the number of pieces
     let mut changes: Vec<(Time, Power, i64)> = pieces
         .iter()
-        .filter(|piece| piece.length() > Time::zero())
+        .filter(|piece| piece.length() > rounding)
         .flat_map(|piece| {
             let power = piece.energy / piece.length();
             let (from, to) = (piece.from.min(piece.to), piece.from.max(piece.to));
@@ -1154,10 +1174,11 @@ fn step_profile(pieces: &[TubePiece]) -> Option<TimeProfile> {
     changes.sort_by(|a, b| a.0.value.total_cmp(&b.0.value));
     let mut samples = Vec::with_capacity(changes.len());
     let (mut power, mut count) = (Power::zero(), 0);
-    for group in changes.chunk_by(|a, b| a.0.value.total_cmp(&b.0.value).is_eq()) {
-        let Some(&(time, _, _)) = group.first() else {
-            continue;
-        };
+    let mut rest = changes.as_slice();
+    while let Some(&(time, _, _)) = rest.first() {
+        // measured from the first time, so that many close times do not chain up to a long group
+        let (group, later) = rest.split_at(rest.partition_point(|(t, _, _)| *t - time <= rounding));
+        rest = later;
         let before = power;
         power += group.iter().map(|(_, change, _)| *change).sum::<Power>();
         count += group.iter().map(|(_, _, change)| change).sum::<i64>();
@@ -1199,6 +1220,7 @@ fn sampled_profile(fields: &[CoherentBeamlet], pieces: &[TubePiece]) -> Option<S
     let end = ends.reduce(Time::max)?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let count = ((end - start) / step).value.ceil() as usize + 1;
+    let rounding = rounding_of_times(pieces);
     let (mut estimated, mut unmeasured) = (Power::zero(), Power::zero());
     let samples = (0..count)
         .map(|n| {
@@ -1212,9 +1234,7 @@ fn sampled_profile(fields: &[CoherentBeamlet], pieces: &[TubePiece]) -> Option<S
             }
             let tubes: Power = pieces
                 .iter()
-                .filter(|p| {
-                    p.length() > Time::zero() && p.from.min(p.to) <= t && t < p.from.max(p.to)
-                })
+                .filter(|p| p.length() > rounding && p.from.min(p.to) <= t && t < p.from.max(p.to))
                 .map(|p| p.energy / p.length())
                 .sum();
             (t, power + tubes)
@@ -1362,6 +1382,84 @@ mod test {
             profile.fwhm().unwrap().get::<picosecond>(),
             300.0,
             max_relative = 1e-9
+        );
+        Ok(())
+    }
+    /// The light of one sample per 50 ps around 2.5 ns, 6 samples of 1 J from each start point, as a
+    /// flat top of 300 ps sends it.
+    ///
+    /// # Arguments
+    ///
+    /// * `delays` - how much later than the first one each start point arrives.
+    fn flat_top_arriving(delays: &[Time]) -> OpmResult<Rays> {
+        let mut rays = Vec::new();
+        for (beamlet, delay) in delays.iter().enumerate() {
+            for sample in 0..6 {
+                let mut ray = Ray::origin_along_z(nanometer!(800.0), joule!(1.0))?;
+                let time = Time::new::<picosecond>(2500.0 + 50.0 * to_f64(sample)) + *delay;
+                let tag = SourceSample::new(Uuid::nil(), beamlet, sample)?;
+                ray.set_start(time, Length::zero(), tag);
+                rays.push(ray);
+            }
+        }
+        Ok(rays_of(rays))
+    }
+    /// The spacing of two neighboring `f64` at 2.5 ns, 2^(−81) s.
+    fn last_digit() -> Time {
+        Time::new::<second>(2.0_f64.powi(-81))
+    }
+    /// Light that arrives from seven start points at one time but for the last digits shows the same
+    /// pulse as light from one of them: 287.5 ps as in [`a_narrowband_flat_top_is_rebuilt_exactly`].
+    /// The edges move by two units of the last digit, 1e-24 s, and the tubes of 25 ps change their
+    /// length by as much, 4e-14 of it, so 1e-12 holds for the width and for the energy.
+    #[test]
+    fn rounded_arrival_times_make_no_steps() -> OpmResult<()> {
+        let delays = [0.0, 1.0, 0.0, 2.0, 1.0, 2.0, 0.0].map(|digits| digits * last_digit());
+        for method in [ProfileMethod::Incoherent, ProfileMethod::Coherent] {
+            for count in [1, delays.len()] {
+                let rays = flat_top_arriving(delays.get(..count).unwrap())?;
+                let profile = method.profile(&rays).profile.unwrap();
+                assert_relative_eq!(
+                    profile.fwhm().unwrap().get::<picosecond>(),
+                    287.5,
+                    max_relative = 1e-12
+                );
+                let energy = 6.0 * to_f64(count);
+                assert_relative_eq!(energy_of(&profile), energy, max_relative = 1e-12);
+                // the two ends of each of the 7 tubes, and zero before and behind them
+                assert_eq!(profile.samples.len(), 16, "{method}, {count} start points");
+            }
+        }
+        Ok(())
+    }
+    /// A path longer by 1 nm delays its light by 3.3e-18 s, far more than rounding does: both start
+    /// points keep their own steps.
+    #[test]
+    fn a_real_delay_keeps_its_steps() -> OpmResult<()> {
+        let delay = nanometer!(1.0) / speed_of_light_in_vacuum();
+        let rays = flat_top_arriving(&[Time::zero(), delay])?;
+        let profile = TimeProfile::from_ray_tubes(&rays).profile.unwrap();
+        assert_eq!(profile.samples.len(), 32);
+        Ok(())
+    }
+    /// Three wavelengths that arrive at one time but for the last digit arrive at one instant: their
+    /// tubes have no length, and the pulse no profile.
+    #[test]
+    fn wavelengths_apart_by_rounding_arrive_at_one_instant() -> OpmResult<()> {
+        let mut rays = Vec::new();
+        for (sample, digits) in [0.0, 1.0, 2.0].into_iter().enumerate() {
+            let mut ray = tagged(2500.0, 1.0, sample, 800.0 + to_f64(sample))?;
+            let time = ray.time() + digits * last_digit();
+            let tag = ray.source_sample().unwrap();
+            ray.set_start(time, Length::zero(), tag);
+            rays.push(ray);
+        }
+        let result = TimeProfile::from_ray_tubes(&rays_of(rays));
+        assert!(result.profile.is_none());
+        assert!(
+            result.notes.iter().any(|note| note.contains("All light")),
+            "{:?}",
+            result.notes
         );
         Ok(())
     }
