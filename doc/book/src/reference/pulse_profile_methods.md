@@ -33,8 +33,8 @@ The waves are added up, and the square of the sum is the power.
   its steps in time as in `Incoherent`.
 
 The sum needs all wavelengths of a beamlet on one regular frequency grid. A
-[Gaussian](./source_distributions/spectral_distributions.md#how-it-is-sampled) spectrum has one, several laser
-lines do not.
+[continuous spectrum](./source_distributions/spectral_distributions.md#how-it-is-sampled) is sampled on one;
+laser lines in general are not.
 
 The spacing $\delta\omega$ of that grid limits how long a pulse can be. A sum of waves at regular
 frequencies repeats itself after the time $2\pi/\delta\omega$. A pulse longer than that would overlap with
@@ -61,6 +61,11 @@ wavelength arrives at a time of its own. Near the Fourier limit the tubes become
 high; without any chirp, all rays arrive at one instant and there is no profile. Where the arrival times turn
 around, the power has a spike whose height depends on the number of wavelengths, not on the light. The peak
 and the FWHM of such a profile mean nothing, and the report does not warn about it.
+
+The method also takes neighboring wavelengths for samples of one spectrum.
+[Laser lines](./source_distributions/spectral_distributions.md#laser-lines) are not. Behind glass or a grating,
+they arrive at different times, and the tubes spread their energy over the time in between, where there is no
+light. `Incoherent` then shows a profile, but it is an artifact, and the report does not always warn about it.
 
 ## Light over several paths
 
@@ -136,19 +141,23 @@ If a method cannot show a part of the light, it leaves that part out and the rep
 says where a result is only estimated. A note on a part of the light comes once that part holds more than 1 % of
 the energy. Weak rays at the edge of a beam therefore cause none.
 
+Laser lines can cause several of these notes. As they form no pulse, neither more lines nor the other method
+helps: use a [continuous spectrum](./source_distributions/spectral_distributions.md#continuous-spectrum) or a
+[narrowband pulse](./source_distributions/spectral_distributions.md#narrowband-pulse) instead.
+
 With either method:
 
 | Note | What to do |
 |---|---|
 | *… rays do not know their place in a source, as raw rays do …* | Use a collimated beam or a point source instead of raw rays or an image. |
-| *All light arrives at single instants, so the pulse has no profile.* | With `Incoherent`, the light has no chirp: use `Coherent`. With a single laser line, use a narrowband pulse. |
+| *All light arrives at single instants, so the pulse has no profile.* | With `Incoherent`, the light has no chirp: use `Coherent`. |
 | *… % of the energy arrives at single instants …* | Single wavelengths are left over between gaps, for example behind a filter. Use more wavelengths. |
 
 With `Coherent`:
 
 | Note | What to do |
 |---|---|
-| *… % of the energy is not sampled on one equidistant frequency grid …* | Use a Gaussian spectrum instead of laser lines, or `Incoherent`. |
+| *… % of the energy is not sampled on one equidistant frequency grid …* | The source has laser lines: use a continuous spectrum or a narrowband pulse instead. |
 | *… % of the energy belongs to pulses with nearly all their light in one spectral sample …* | The spectrum is narrower than the distance of its wavelengths, for example behind a narrow filter. Use more wavelengths or a smaller range. |
 | *… % of the energy is chirped too strongly for its spectral sampling …* | Use at least as many wavelengths as the note names, or `Incoherent`. Over several paths, the `total energy` may be wrong until then. |
 | *… % of the energy arrives with its wavelengths side by side …* | The profile is shown, but its duration is only an estimate. Place the monitor where all wavelengths meet again, for example behind the second pair of gratings. |
@@ -160,14 +169,15 @@ With `Incoherent`:
 
 | Note | What to do |
 |---|---|
-| *Light of one beamlet arrives over several paths at the same time …* | Use `Coherent`, unless the source has several laser lines. |
+| *Light of one beamlet arrives over several paths at the same time …* | Use `Coherent`. |
 | *… % of the energy belongs to pulses stretched less than 10 times their Fourier limit …* | The profile is shown, but too short and too high. Use `Coherent`. |
 
 The stretch in the last note is $2\,\sigma_t\,\sigma_\omega$, from the RMS widths of the arrival times and of
 the spectrum. At a stretch of ten, the FWHM of a chirped Gaussian pulse is off by 0.5 %.
 
-Some sources can never give a profile. The GUI says so in its log before an analysis runs: raw rays, images and a
-single laser line with either method, and several laser lines with `Coherent`.
+Some sources can never give a meaningful profile, whichever the method: raw rays, images and laser lines. If the
+light of one can reach a pulse monitor in a ray tracing analysis, the GUI says so in its log before the analysis
+runs.
 
 ## Limits
 

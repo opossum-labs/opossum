@@ -143,6 +143,9 @@ by with a few tens of wavelengths at any length, but needs a strong and steady c
 | strongly and steadily chirped, as behind a stretcher | either; `Incoherent` needs far fewer rays |
 | narrowband, over one path | either, they do the same |
 
+Separate laser lines form no pulse, so neither method suits them (see
+[Describing light](./describing_light.md#when-does-the-light-start)).
+
 With too few wavelengths, `Coherent` shows no profile but names the number it needs. The pulse of the first
 figure needs about 300 at a GDD of 200 000 fs², `Incoherent` about 40 for an error below 2 %.
 

@@ -71,8 +71,10 @@ far too narrow to sample. For this *narrowband pulse*, the source takes one wave
 *Wavelength over time at the source: each dot is a ray, its size the energy. At the right of each the
 spectrum, below it the pulse. The phase changes the pulse but not the spectrum.*
 
-Collimated beams and point sources take a spectral phase. The rays of an image all start at time zero,
-and raw rays keep the times they were given.
+Only a continuous spectrum has a spectral phase, as only its wavelengths belong together. Laser lines are
+separate wavelengths: they all start at time zero and form no pulse, so measuring a duration makes no
+sense for them. To describe a pulse, use a continuous spectrum or a narrowband pulse. The rays of an
+image also all start at time zero, and raw rays keep the times they were given.
 
 ## Few rays for a continuous beam
 

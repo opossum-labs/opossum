@@ -4,7 +4,7 @@ This page explains what the time a ray carries is (see [Describing light](../../
 
 ## In short
 
-- A ray carries its **group delay**: the time its share of a pulse needs from the source to where the ray is. It starts with the delay the source gives the ray, zero without a [spectral phase](../source_distributions/spectral_phase.md).
+- A ray carries its **group delay**: the time its share of a pulse needs from the source to where the ray is. It starts with the delay the source gives the ray, by a [spectral phase](../source_distributions/spectral_phase.md) or the envelope of a [narrowband pulse](../source_distributions/spectral_distributions.md#narrowband-pulse); without either, it starts at zero.
 - In a medium, the group delay grows with the **group index** $n_g$, not with the refractive index $n$: $t = \sum n_g\,s/c$. The optical path length grows with $n$. Without dispersion, both are the same.
 - The group index differs from one wavelength to the next, so glass stretches a pulse: 20 mm of N-BK7 turn a pulse of 30 fs at 800 nm into one of 88 fs.
 - A grating adds a phase that depends on where it is hit. The optical path length of a ray includes it; the group delay does not. At the hit point the ray actually takes, that phase does not change the group delay.

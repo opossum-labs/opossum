@@ -7,24 +7,21 @@ number of positions times the number of wavelengths.
 
 The following spectral distributions are available, chosen under `Rays Spectral Distribution`:
 
-- `Laser Lines`: single wavelengths
-- `Gaussian`: a continuous spectrum
+- `Continuous spectrum`: a broad spectrum, sampled at many wavelengths, with a spectral phase
+- `Laser Lines`: separate wavelengths
 - `Narrowband pulse`: one wavelength with an envelope in time
 
-When the wavelengths of the first two start is set by the [spectral phase](./spectral_phase.md) of the
-source. [Describing light](../../concepts/describing_light.md#when-does-the-light-start) explains why
-only the third has an envelope of its own.
+Only the first and the last describe a pulse.
+[Describing light](../../concepts/describing_light.md#when-does-the-light-start) explains why a continuous
+spectrum has a phase and a narrowband pulse an envelope.
 
-## Laser Lines
+## Continuous spectrum
 
-One or more single wavelengths, each with a relative intensity. The intensities need not add up to 1;
-OPOSSUM divides them by their sum. No two lines may have the same wavelength.
+A spectrum whose wavelengths belong together, as those of a short pulse. It has a shape, chosen under
+`Spectral shape`, and a [spectral phase](./spectral_phase.md), which sets when each wavelength starts. The
+only shape so far is `Gaussian`.
 
-Laser lines have no duration: between them there is no light, and a single line has no bandwidth. A
-pulse monitor with the profile method `Coherent` therefore shows no profile for them. For a pulse of a
-single wavelength, use a [narrowband pulse](#narrowband-pulse).
-
-## Gaussian
+### Gaussian
 
 A Gaussian or super-Gaussian spectrum, sampled at a number of wavelengths within a range.
 
@@ -70,6 +67,20 @@ FWHM. That is enough to see the colors of a spectrum, but not its pulse.
   chirp, half the range needs only a quarter of the samples for the method `Coherent`. If there are too
   few, the report of the pulse monitor names the number needed (see
   [How many wavelengths](../pulse_profile_methods.md#how-many-wavelengths)).
+
+## Laser Lines
+
+One or more separate wavelengths, each with a relative intensity. The intensities need not add up to 1;
+OPOSSUM divides them by their sum. No two lines may have the same wavelength. All lines start at time zero.
+
+Laser lines form no pulse: between them there is no light, and a single line has no bandwidth. Measuring
+their duration with a [pulse monitor](../nodes/pulse_monitor.md) therefore makes no sense, whichever profile
+method it uses. The GUI warns about it in its log before an analysis runs. For a pulse, use a
+[continuous spectrum](#continuous-spectrum) or, for a single wavelength, a
+[narrowband pulse](#narrowband-pulse).
+
+What a pulse monitor does show for laser lines is when each of them arrives, in the plot `Pulse samples`.
+That tells, for example, how far glass or a grating delays one line against another.
 
 ## Narrowband pulse
 

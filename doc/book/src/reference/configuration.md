@@ -44,7 +44,7 @@ Configures global optical defaults applied when creating components, sources, an
 * **Validation Rules**: Wavelengths must be strictly positive and finite[cite: 2]. Non-numeric values, negative numbers, zero, and infinite values trigger an inline validation error and prevent saving[cite: 2, 16].
 * **Analyzer Instantiation**: Newly created analyzers adopt this default wavelength and initialise their spectral distributions and laser line definitions accordingly[cite: 1, 12].
 * **Source Port Mapping**: When a new optical `SourcePort` node is added to the optical graph, analyzers map the source port using this default wavelength[cite: 13, 14].
-* **Distribution Editors**: Switching spectral distribution types in the node editor (e.g. from Gaussian to Laser Lines) seeds new entries with this value[cite: 1].
+* **Distribution Editors**: Switching spectral distribution types in the node editor (e.g. from Continuous spectrum to Laser Lines) seeds new entries with this value[cite: 1].
 
 ---
 

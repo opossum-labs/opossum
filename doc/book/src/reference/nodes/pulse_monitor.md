@@ -20,9 +20,12 @@ Ray tracing
 Ghost focus
 : Shows nothing: as in an energy analysis, the report says so.
 
-A ray starts with the delay its source gives it (see
-[Spectral phase](../source_distributions/spectral_phase.md)) and adds the time it is under way, in glass with
-the group index (see [Group delay](../derivations/group_delay.md)).
+A ray starts with the delay its source gives it, by the
+[spectral phase](../source_distributions/spectral_phase.md) of a continuous spectrum or the envelope of a
+[narrowband pulse](../source_distributions/spectral_distributions.md#narrowband-pulse). It adds the time it is
+under way, in glass with the group index (see [Group delay](../derivations/group_delay.md)). Laser lines form no
+pulse: for them, only the arrival times in `Pulse samples` are of use (see
+[Laser Lines](../source_distributions/spectral_distributions.md#laser-lines)).
 
 ## Report
 

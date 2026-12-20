@@ -1,10 +1,11 @@
 # Spectral Phase
 
-The spectral phase of a source defines when each of its wavelengths starts. Together with the spectrum,
-it sets the shape of the pulse (see
-[Describing light](../../concepts/describing_light.md#when-does-the-light-start)). Collimated beams and
-point sources have one, whatever their [spectral distribution](./spectral_distributions.md). Without it,
-all wavelengths start at time zero.
+The spectral phase defines when each wavelength of a spectrum starts. Together with the spectrum, it sets
+the shape of the pulse (see
+[Describing light](../../concepts/describing_light.md#when-does-the-light-start)). It belongs to the
+[continuous spectrum](./spectral_distributions.md#continuous-spectrum): only there do neighboring
+wavelengths form one pulse. Laser lines and a narrowband pulse have no spectral phase. With a phase of
+zero, the default, all wavelengths start at time zero.
 
 ## Group delay dispersion and third-order dispersion
 
@@ -14,15 +15,13 @@ wavelength with the angular frequency $\omega$ starts at its group delay
 $$\tau(\omega) = \mathrm{GDD}\cdot\Delta\omega + \frac{\mathrm{TOD}}{2}\,\Delta\omega^2 ,
 \qquad \Delta\omega = \omega - \omega_0 .$$
 
-The reference $\omega_0$ belongs to the central wavelength of the source: the mean of its wavelengths,
-weighted by their shares. This wavelength starts at time zero.
+The reference $\omega_0$ belongs to the central wavelength of the spectrum: the mean of its sampled
+wavelengths, weighted by their shares. This wavelength starts at time zero.
 
 | | Positive | Negative |
 |---|---|---|
 | GDD | long wavelengths start first | short wavelengths start first |
 | TOD | both ends of the spectrum start later than without it | both ends start earlier |
-
-On a source with a single wavelength, also a narrowband pulse, the phase does nothing.
 
 The phase adds no rays. Each ray gets a start time, and with it the matching phase in its optical path
 length, from which a pulse monitor rebuilds the field.
@@ -65,29 +64,17 @@ gratings, [Group delay](../derivations/group_delay.md#a-grating-pair) gives the 
 
 ## Setting the phase
 
-The GUI has no input for the spectral phase yet. It can be set in the `.opm` file: close the model, open
-the file in a text editor and add `spectral_phase` to the source in the `source_map` of the analyzer,
-next to its `spect_dist`:
+Choose `Continuous spectrum` under `Rays Spectral Distribution`. Below the values of the spectrum, there
+are two inputs:
 
-```text
-source: Collimated(
-    pos_dist: ...,
-    energy_dist: ...,
-    spect_dist: Gaussian(...),
-    spectral_phase: (
-        gdd: 2.0e-25,
-        tod: 0.0,
-    ),
-)
-```
+`Group delay dispersion (GDD)`
+: In fs², 0 by default.
 
-Both values are needed, in SI units: the GDD in s² and the TOD in s³.
+`Third-order dispersion (TOD)`
+: In fs³, 0 by default.
 
-| | in fs | in SI units |
-|---|---|---|
-| GDD | 1 fs² | 1e-30 s² |
-| TOD | 1 fs³ | 1e-45 s³ |
+Either value can also be typed with another unit: `0.2 ps²` is the same as `200000 fs²`. A number without a
+unit counts in fs² or fs³.
 
-The example is a GDD of 200 000 fs². The GUI keeps the phase when it opens and saves the model, also when
-you change a distribution of the source. Choosing another `Rays Type` starts with a new source and drops
-it.
+The phase stays when you change the values of the spectrum or another distribution of the source. If you
+choose another `Rays Spectral Distribution` or another `Rays Type`, it starts again at zero.
