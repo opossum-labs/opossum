@@ -3624,12 +3624,12 @@
       "description": "A cross section over the wavelength, tabulated and interpolated linearly between its points.\n\nThe cross sections hold for one polarization of the light, as rays carry none; for Ti:sapphire\nthat is π. A wavelength outside the table is an error, not an extrapolation.",
       "type": "object",
       "properties": {
-        "data": {
-          "$ref": "#/definitions/Tuple2Schema"
+        "table": {
+          "$ref": "#/definitions/Spectrum"
         }
       },
       "required": [
-        "data"
+        "table"
       ]
     },
     "SurfaceConfig": {

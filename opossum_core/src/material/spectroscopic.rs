@@ -5,9 +5,9 @@ use opm_macros_lib::EnsureValidated;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uom::si::{
-    area::square_meter,
+    area::{square_centimeter, square_meter},
     f64::{Area, Length, RadiantExposure, Time, VolumetricNumberDensity},
-    length::nanometer,
+    length::{micrometer, nanometer},
 };
 
 use crate::{
@@ -24,10 +24,68 @@ use crate::{
 /// The cross sections hold for one polarization of the light, as rays carry none; for Ti:sapphire
 /// that is π. A wavelength outside the table is an error, not an extrapolation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, EnsureValidated, JsonSchema)]
-#[serde(try_from = "Spectrum", into = "Spectrum")]
-pub struct CrossSection(Spectrum);
+#[serde(try_from = "CrossSectionFields")]
+pub struct CrossSection {
+    /// The wavelengths in µm and the cross sections in m².
+    table: Spectrum,
+}
+
+/// The fields of a [`CrossSection`] as a file states them, before they are checked.
+#[derive(Deserialize, JsonSchema)]
+struct CrossSectionFields {
+    table: Spectrum,
+}
+
+impl TryFrom<CrossSectionFields> for CrossSection {
+    type Error = OpossumError;
+    fn try_from(fields: CrossSectionFields) -> OpmResult<Self> {
+        Self::checked(fields.table)
+    }
+}
 
 impl CrossSection {
+    /// Creates a cross section from its points.
+    ///
+    /// # Arguments
+    ///
+    /// * `points` - the wavelengths and the cross sections there, by rising wavelength.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if there are fewer than two points, the wavelengths do not
+    /// rise strictly or are not positive and finite, or a cross section is negative or not finite.
+    pub fn new(points: &[(Length, Area)]) -> OpmResult<Self> {
+        let mut table = Spectrum::default();
+        table.set_data(
+            points
+                .iter()
+                .map(|(wavelength, sigma)| {
+                    (wavelength.get::<micrometer>(), sigma.get::<square_meter>())
+                })
+                .collect(),
+        )?;
+        Self::checked(table)
+    }
+    /// Takes a table of wavelengths in µm and cross sections in m², if it forms a cross section.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the table has fewer than two points or its wavelengths
+    /// do not rise strictly. A [`Spectrum`] already refuses negative or non-finite values.
+    fn checked(table: Spectrum) -> OpmResult<Self> {
+        let wavelengths = table.lambda_vec();
+        if wavelengths.len() < 2 {
+            return Err(OpossumError::Other(
+                "a cross section needs at least two wavelengths".into(),
+            ));
+        }
+        if wavelengths.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(OpossumError::Other(
+                "the wavelengths of a cross section must rise strictly".into(),
+            ));
+        }
+        Ok(Self { table })
+    }
     /// Reads a cross section from a text file with two columns: the wavelength in nm and the
     /// cross section in cm², the units tables in the literature use.
     ///
@@ -41,15 +99,18 @@ impl CrossSection {
     /// # Errors
     ///
     /// This function returns an error if the file cannot be read, or if its values do not form a
-    /// cross section (see [`TryFrom<Spectrum>`](#impl-TryFrom<Spectrum>-for-CrossSection)).
+    /// cross section (see [`CrossSection::new`]).
     pub fn from_csv(path: &Path) -> OpmResult<Self> {
-        let pairs = read_two_columns(path)?
+        let points: Vec<(Length, Area)> = read_two_columns(path)?
             .into_iter()
-            .map(|(nm, square_centimeters)| (nm * 1e-3, square_centimeters * 1e-4))
+            .map(|(nm, cm2)| {
+                (
+                    Length::new::<nanometer>(nm),
+                    Area::new::<square_centimeter>(cm2),
+                )
+            })
             .collect();
-        let mut spectrum = Spectrum::default();
-        spectrum.set_data(pairs)?;
-        Self::try_from(spectrum)
+        Self::new(&points)
     }
     /// Returns the cross section at a wavelength.
     ///
@@ -61,11 +122,11 @@ impl CrossSection {
     ///
     /// This function returns an error if the wavelength lies outside the table.
     pub fn at(&self, wavelength: Length) -> OpmResult<Area> {
-        self.0
+        self.table
             .get_value(&wavelength)
             .map(Area::new::<square_meter>)
             .ok_or_else(|| {
-                let range = self.0.range();
+                let range = self.table.range();
                 OpossumError::Other(format!(
                     "the cross section is tabulated from {:.1} nm to {:.1} nm, not at {:.1} nm",
                     range.start.get::<nanometer>(),
@@ -79,44 +140,14 @@ impl CrossSection {
     /// An amplifier model takes it as the reference wavelength unless told otherwise.
     #[must_use]
     pub fn peak_wavelength(&self) -> Option<Length> {
-        self.0.peak_wavelength()
-    }
-}
-
-impl TryFrom<Spectrum> for CrossSection {
-    type Error = OpossumError;
-    /// Takes a table of wavelengths and cross sections in m².
-    ///
-    /// # Errors
-    ///
-    /// This function returns an error if the table has fewer than two points or its wavelengths
-    /// do not rise strictly. A [`Spectrum`] already refuses negative or non-finite values.
-    fn try_from(spectrum: Spectrum) -> OpmResult<Self> {
-        let wavelengths = spectrum.lambda_vec();
-        if wavelengths.len() < 2 {
-            return Err(OpossumError::Other(
-                "a cross section needs at least two wavelengths".into(),
-            ));
-        }
-        if wavelengths.windows(2).any(|pair| pair[0] >= pair[1]) {
-            return Err(OpossumError::Other(
-                "the wavelengths of a cross section must rise strictly".into(),
-            ));
-        }
-        Ok(Self(spectrum))
-    }
-}
-
-impl From<CrossSection> for Spectrum {
-    fn from(cross_section: CrossSection) -> Self {
-        cross_section.0
+        self.table.peak_wavelength()
     }
 }
 
 impl AsRef<Spectrum> for CrossSection {
     /// The table as a [`Spectrum`] of wavelengths in µm and cross sections in m².
     fn as_ref(&self) -> &Spectrum {
-        &self.0
+        &self.table
     }
 }
 
@@ -212,7 +243,7 @@ impl SpectroscopicProperties {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{micrometer, nanometer};
+    use crate::nanometer;
     use approx::assert_relative_eq;
     use uom::si::{
         radiant_exposure::joule_per_square_meter, time::microsecond,
@@ -221,9 +252,15 @@ mod test {
 
     /// A table of the given wavelengths in nm and cross sections in m².
     fn table(points: &[(f64, f64)]) -> OpmResult<CrossSection> {
-        let mut spectrum = Spectrum::default();
-        spectrum.set_data(points.iter().map(|(nm, m2)| (nm * 1e-3, *m2)).collect())?;
-        CrossSection::try_from(spectrum)
+        let points: Vec<(Length, Area)> = points
+            .iter()
+            .map(|(nm, m2)| (nanometer!(*nm), Area::new::<square_meter>(*m2)))
+            .collect();
+        CrossSection::new(&points)
+    }
+    /// The peak wavelength in nm; it passes through m and µm, a few units in the last place off.
+    fn peak_in_nm(sigma: &CrossSection) -> Option<f64> {
+        sigma.peak_wavelength().map(|w| w.get::<nanometer>())
     }
     fn constant(m2: f64) -> OpmResult<CrossSection> {
         table(&[(700.0, m2), (900.0, m2)])
@@ -281,7 +318,7 @@ mod test {
     #[test]
     fn the_peak_is_the_largest_cross_section() -> OpmResult<()> {
         let sigma = table(&[(700.0, 1e-23), (795.0, 4e-23), (900.0, 2e-23)])?;
-        assert_eq!(sigma.peak_wavelength(), Some(micrometer!(795.0 * 1e-3)));
+        assert_relative_eq!(peak_in_nm(&sigma).unwrap(), 795.0, max_relative = 1e-14);
         assert_eq!(constant(0.0)?.peak_wavelength(), None);
         Ok(())
     }
@@ -300,7 +337,7 @@ mod test {
             4.1e-23,
             max_relative = 1e-14
         );
-        assert_eq!(sigma.peak_wavelength(), Some(micrometer!(795.0 * 1e-3)));
+        assert_relative_eq!(peak_in_nm(&sigma).unwrap(), 795.0, max_relative = 1e-14);
         Ok(())
     }
 

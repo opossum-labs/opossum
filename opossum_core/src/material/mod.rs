@@ -587,13 +587,15 @@ mod tests {
     fn spectroscopic_properties_survive_a_roundtrip_and_are_left_out_when_missing() -> OpmResult<()>
     {
         use uom::si::{
-            f64::{Time, VolumetricNumberDensity},
+            area::square_meter,
+            f64::{Area, Time, VolumetricNumberDensity},
             time::microsecond,
             volumetric_number_density::per_cubic_meter,
         };
-        let mut spectrum = Spectrum::default();
-        spectrum.set_data(vec![(0.7, 1e-23), (0.9, 2e-23)])?;
-        let sigma = CrossSection::try_from(spectrum)?;
+        let sigma = CrossSection::new(&[
+            (nanometer!(700.0), Area::new::<square_meter>(1e-23)),
+            (nanometer!(900.0), Area::new::<square_meter>(2e-23)),
+        ])?;
         let material = Material {
             spectroscopic: Some(SpectroscopicProperties::new(
                 sigma.clone(),
