@@ -22,6 +22,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
 use uom::si::{
+    angle::radian,
     angular_velocity::radian_per_second,
     energy::joule,
     f64::{Angle, AngularVelocity, Energy, Length, Power, Time},
@@ -118,7 +119,8 @@ impl ProfileMethod {
     ///
     /// [`Incoherent`](Self::Incoherent) knows no interference. [`Coherent`](Self::Coherent) takes it
     /// from the rays, with the overlaps and phases of its profile but without its window in time, so
-    /// it also counts beamlets that have no profile. Narrowband light adds none, as in the profile.
+    /// it also counts beamlets that have no profile. Narrowband light interferes while its envelopes
+    /// arrive together; light that arrives at a single instant has none and adds nothing.
     #[must_use]
     pub fn interference(self, rays: &Rays) -> Energy {
         if self == Self::Incoherent {
@@ -126,12 +128,18 @@ impl ProfileMethod {
         }
         let (beamlets, _) = collect_beamlets(rays);
         let footprints = Footprints::from(&beamlets[..]);
-        beamlets
-            .iter()
-            .filter(|beamlet| !one_frequency(beamlet))
-            .flat_map(|beamlet| overlapping_paths(beamlet, &footprints))
-            .map(|paths| interference_of_paths(&paths, &footprints))
-            .sum()
+        let mut interference = Energy::zero();
+        for beamlet in &beamlets {
+            for paths in overlapping_paths(beamlet, &footprints) {
+                interference += if one_frequency(beamlet) {
+                    let pairs = interfering_envelopes(&paths, &footprints);
+                    pairs.iter().map(InterferingPair::energy).sum()
+                } else {
+                    interference_of_paths(&paths, &footprints)
+                };
+            }
+        }
+        interference
     }
     /// Returns why this method gives no temporal profile for the light of `source`, as far as its
     /// definition tells, so an editor can say so before an analysis runs.
@@ -207,9 +215,32 @@ impl BeamletSample {
         let path = aside.x * direction.x + aside.y * direction.y + aside.z * direction.z;
         self.phase_delay + path / speed_of_light_in_vacuum()
     }
+    /// Returns the phase of this ray against another one of the same frequency, at a point near both.
+    fn phase_against(&self, other: &Self, point: &Point3<Length>) -> Angle {
+        let delay = self.phase_delay_at(point) - other.phase_delay_at(point);
+        let of_paths = Angle::new::<radian>((self.omega * delay).value);
+        of_paths + self.surface_phase - other.surface_phase
+    }
 }
 
-/// A piece of energy spread evenly between two times.
+/// The interference of two paths of a narrowband beamlet.
+struct InterferingPair {
+    /// What the interference adds to the power of both paths, and where it takes light away.
+    pieces: Vec<TubePiece>,
+    /// The energy that arrives together over both paths: the integral of the lower power over time.
+    shared: Energy,
+    /// Why the overlap of both paths is not certain, if it is not.
+    doubt: Option<Doubt>,
+}
+impl InterferingPair {
+    /// Returns the energy the interference adds. It is negative where light cancels.
+    fn energy(&self) -> Energy {
+        self.pieces.iter().map(|piece| piece.energy).sum()
+    }
+}
+
+/// A piece of energy spread evenly between two times. Interference that takes light away has a
+/// negative energy.
 struct TubePiece {
     from: Time,
     to: Time,
@@ -307,20 +338,20 @@ impl TimeProfile {
             .filter(|((from, _), (to, _))| from < to)
             .map(|((from, power), (to, _))| (*from, *to, *power))
     }
-    /// Returns the energy two profiles of steps have in common: the integral of the lower of both
-    /// powers over time.
+    /// Returns the stretches of time over which two profiles of steps both have a constant power: the
+    /// start, the end and both powers of each, in ascending time.
     ///
     /// # Arguments
     ///
     /// * `other` - the other profile of steps.
-    fn shared_energy(&self, other: &Self) -> Energy {
+    fn common_steps(&self, other: &Self) -> Vec<(Time, Time, Power, Power)> {
         let (mut steps, mut other_steps) = (self.steps(), other.steps());
         let (mut a, mut b) = (steps.next(), other_steps.next());
-        let mut shared = Energy::zero();
+        let mut common = Vec::new();
         while let (Some((from_a, to_a, power_a)), Some((from_b, to_b, power_b))) = (a, b) {
-            let length = to_a.min(to_b) - from_a.max(from_b);
-            if length > Time::zero() {
-                shared += power_a.min(power_b) * length;
+            let (from, to) = (from_a.max(from_b), to_a.min(to_b));
+            if from < to {
+                common.push((from, to, power_a, power_b));
             }
             if to_a < to_b {
                 a = steps.next();
@@ -328,7 +359,19 @@ impl TimeProfile {
                 b = other_steps.next();
             }
         }
-        shared
+        common
+    }
+    /// Returns the energy two profiles of steps have in common: the integral of the lower of both
+    /// powers over time.
+    ///
+    /// # Arguments
+    ///
+    /// * `other` - the other profile of steps.
+    fn shared_energy(&self, other: &Self) -> Energy {
+        self.common_steps(other)
+            .into_iter()
+            .map(|(from, to, power, other)| power.min(other) * (to - from))
+            .sum()
     }
     /// Returns the full width at half maximum of the profile as its [`ProfileDisplay`] shows it
     /// (see [`displayed`](Self::displayed)).
@@ -441,7 +484,7 @@ impl TimeProfile {
             notes.push(
                 "Light of one beamlet arrives over several paths at the same time. The profile \
                  method 'Incoherent' adds up its power and leaves out its interference, which the \
-                 method 'Coherent' computes for a continuous spectrum."
+                 method 'Coherent' computes for a continuous spectrum or a narrowband pulse."
                     .into(),
             );
         }
@@ -485,10 +528,11 @@ impl TimeProfile {
     /// the arrival time of the rays where the direction depends on the wavelength, as behind a
     /// grating, whose pulse front is tilted.
     ///
-    /// A beamlet of one frequency, a narrowband pulse, has no spectral samples: its field is its
-    /// envelope, which its ray tubes rebuild exactly (see [`from_ray_tubes`](Self::from_ray_tubes)).
-    /// Its paths add up in power, without interference; a note says so where they arrive at the
-    /// same time.
+    /// A beamlet of one frequency, a narrowband pulse, has no spectral samples: its power over each
+    /// path is its envelope P_k, which its ray tubes rebuild exactly (see
+    /// [`from_ray_tubes`](Self::from_ray_tubes)). Its field √P_k·e^{iφ_k} has one phase φ_k over the
+    /// whole pulse, that of its optical path at the common point. The paths interfere as above, and
+    /// the result is again a profile of steps. The envelopes keep the arrival times of the rays.
     ///
     /// # Arguments
     ///
@@ -514,21 +558,30 @@ impl TimeProfile {
         let mut notes: Vec<String> = untagged_note(untagged).into_iter().collect();
         let mut pieces = Vec::new();
         let mut fields = Vec::new();
-        let (mut overlap, mut colors_apart) = (Energy::zero(), Energy::zero());
-        // the energy of the rays in the fields, and what their interference adds to it
+        let mut colors_apart = Energy::zero();
+        // the energy that arrives together over two paths whose overlap is in doubt
+        let (mut estimated, mut unmeasured) = (Energy::zero(), Energy::zero());
+        // the energy of the rays in the profile, and what their interference adds to it
         let (mut of_rays, mut interference) = (Energy::zero(), Energy::zero());
         let (mut off_grid, mut unresolved) = (Energy::zero(), Energy::zero());
         let (mut aliased, mut needed, mut aliased_paths) = (Energy::zero(), 0, false);
         for beamlet in &beamlets {
-            if beamlet.iter().all(|s| s.energy <= Energy::zero()) {
-                continue;
-            }
-            if one_frequency(beamlet) {
-                overlap += add_tubes_of_paths(beamlet, &footprints, &mut pieces);
-                continue;
-            }
             for paths in overlapping_paths(beamlet, &footprints) {
                 let energy = energy_of_samples(paths.iter().copied().flatten());
+                if one_frequency(beamlet) {
+                    of_rays += energy;
+                    pieces.extend(paths.iter().flat_map(|path| tubes_of_path(path)));
+                    for pair in interfering_envelopes(&paths, &footprints) {
+                        interference += pair.energy();
+                        match pair.doubt {
+                            Some(Doubt::Estimated) => estimated += pair.shared,
+                            Some(Doubt::Unmeasured) => unmeasured += pair.shared,
+                            None => {}
+                        }
+                        pieces.extend(pair.pieces);
+                    }
+                    continue;
+                }
                 match CoherentBeamlet::new(&paths, &footprints) {
                     Ok(field) => {
                         of_rays += energy;
@@ -578,13 +631,6 @@ impl TimeProfile {
                  method 'Incoherent'.{of_energy}"
             )
         }));
-        if noted_share(overlap, total).is_some() {
-            notes.push(
-                "Narrowband light of one beamlet arrives over several paths at the same time. Its \
-                 power is added up and its interference left out."
-                    .into(),
-            );
-        }
         notes.extend(noted_share(colors_apart, total).map(|share| {
             format!(
                 "{share:.1} % of the energy arrives with its wavelengths side by side, as behind a \
@@ -593,28 +639,30 @@ impl TimeProfile {
             )
         }));
         let profile = if let Some(sampled) = sampled_profile(&fields, &pieces) {
-            if noted_share(sampled.estimated, total).is_some() {
-                notes.push(
-                    "The beams of several paths overlap only in part, or bring the light of one \
-                     start point to different places. How far they interfere is only estimated, as \
-                     for Gaussian beams."
-                        .into(),
-                );
-            }
-            if noted_share(sampled.unmeasured, total).is_some() {
-                notes.push(
-                    "The beams of several paths arrive offset in a direction in which the start \
-                     points of the source have no extent, so their overlap is unknown and counts as \
-                     complete. More start points in that direction tell how far they interfere."
-                        .into(),
-                );
-            }
+            estimated += sampled.estimated;
+            unmeasured += sampled.unmeasured;
             Some(sampled.profile)
         } else {
             step_profile(&pieces)
         };
+        if noted_share(estimated, total).is_some() {
+            notes.push(
+                "The beams of several paths overlap only in part, or bring the light of one start \
+                 point to different places. How far they interfere is only estimated, as for \
+                 Gaussian beams."
+                    .into(),
+            );
+        }
+        if noted_share(unmeasured, total).is_some() {
+            notes.push(
+                "The beams of several paths arrive offset in a direction in which the start points \
+                 of the source have no extent, so their overlap is unknown and counts as complete. \
+                 More start points in that direction tell how far they interfere."
+                    .into(),
+            );
+        }
         let is_dark = of_rays + interference <= MIN_BRIGHTNESS * of_rays;
-        if is_dark && !fields.is_empty() && pieces.is_empty() {
+        if is_dark && of_rays > Energy::zero() {
             notes.push(
                 "The light that arrives over several paths cancels, so the pulse has no profile."
                     .into(),
@@ -815,9 +863,8 @@ fn overlapping_paths<'a>(
 fn interference_of_paths(paths: &[&[BeamletSample]], footprints: &Footprints) -> Energy {
     let common_point = common_point(paths);
     let of_samples = |a: &BeamletSample, b: &BeamletSample| {
-        let delay = a.phase_delay_at(&common_point) - b.phase_delay_at(&common_point);
-        let phase = (a.omega * delay).value + (a.surface_phase - b.surface_phase).value;
-        2.0 * (a.energy.value * b.energy.value).sqrt() * phase.cos()
+        let cosine = a.phase_against(b, &common_point).cos().value;
+        2.0 * (a.energy.value * b.energy.value).sqrt() * cosine
     };
     let energy = paths
         .iter()
@@ -834,6 +881,49 @@ fn interference_of_paths(paths: &[&[BeamletSample]], footprints: &Footprints) ->
         })
         .sum();
     Energy::new::<joule>(energy)
+}
+
+/// Returns the interference of each pair of overlapping paths of a narrowband beamlet. While both
+/// arrive, with the powers P_a and P_b of their envelopes, it adds the power 2·γ·√(P_a·P_b)·cos Δφ,
+/// with the overlap γ and the phase difference Δφ at the common point, which is the same over the
+/// whole pulse.
+///
+/// # Arguments
+///
+/// * `paths` - the samples of each path, sorted by their place in the source (see
+///   [`overlapping_paths`]).
+/// * `footprints` - the footprints of all paths.
+fn interfering_envelopes(
+    paths: &[&[BeamletSample]],
+    footprints: &Footprints,
+) -> Vec<InterferingPair> {
+    let common_point = common_point(paths);
+    let envelopes: Vec<(&BeamletSample, TimeProfile)> = paths
+        .iter()
+        .filter_map(|path| path.first().zip(step_profile(&tubes_of_path(path))))
+        .collect();
+    envelopes
+        .iter()
+        .array_combinations()
+        .map(|[(a, of_a), (b, of_b)]| {
+            let overlap = footprints.overlap(&a.tag, &b.tag);
+            let part = 2.0 * overlap.factor * a.phase_against(b, &common_point).cos().value;
+            let pieces = of_a
+                .common_steps(of_b)
+                .into_iter()
+                .map(|(from, to, power_a, power_b)| TubePiece {
+                    from,
+                    to,
+                    energy: part * (power_a * power_b).sqrt() * (to - from),
+                })
+                .collect();
+            InterferingPair {
+                pieces,
+                shared: of_a.shared_energy(of_b),
+                doubt: overlap.doubt,
+            }
+        })
+        .collect()
 }
 
 /// Returns the point in the middle between the paths of a beamlet, where their waves are compared:
@@ -953,6 +1043,13 @@ fn chains(beamlet: &[BeamletSample]) -> impl Iterator<Item = &[BeamletSample]> {
     })
 }
 
+/// Returns the tubes of one path of a beamlet, sorted by sample.
+fn tubes_of_path(path: &[BeamletSample]) -> Vec<TubePiece> {
+    let mut tubes = Vec::new();
+    chains(path).for_each(|chain| add_tube_pieces(chain, &mut tubes));
+    tubes
+}
+
 /// Adds the tubes of a beamlet, sorted by path and sample, each path with tubes of its own.
 ///
 /// # Returns
@@ -967,8 +1064,7 @@ fn add_tubes_of_paths(
     let mut overlap = Energy::zero();
     let mut profiles: Vec<(SourceSample, TimeProfile)> = Vec::new();
     for path in beamlet.chunk_by(|a, b| a.tag.path == b.tag.path) {
-        let mut tubes = Vec::new();
-        chains(path).for_each(|chain| add_tube_pieces(chain, &mut tubes));
+        let mut tubes = tubes_of_path(path);
         if let (Some(ray), Some(profile)) = (path.first(), step_profile(&tubes)) {
             overlap += profiles
                 .iter()
@@ -1036,19 +1132,20 @@ fn stretch(chain: &[BeamletSample]) -> Option<f64> {
 
 /// Sums the pieces into steps of power: each piece adds its energy over its length from its
 /// earlier to its later end. A point pair marks each time where the power changes. Pieces of no
-/// length carry no power.
+/// length carry no power. Where no piece lies, the power is exactly zero.
 ///
 /// # Returns
 ///
 /// `None` if no piece has a length.
 fn step_profile(pieces: &[TubePiece]) -> Option<TimeProfile> {
-    let mut changes: Vec<(Time, Power)> = pieces
+    // the time, the change of the power, and that of the number of pieces
+    let mut changes: Vec<(Time, Power, i64)> = pieces
         .iter()
         .filter(|piece| piece.length() > Time::zero())
         .flat_map(|piece| {
             let power = piece.energy / piece.length();
             let (from, to) = (piece.from.min(piece.to), piece.from.max(piece.to));
-            [(from, power), (to, -power)]
+            [(from, power, 1), (to, -power, -1)]
         })
         .collect();
     if changes.is_empty() {
@@ -1056,13 +1153,17 @@ fn step_profile(pieces: &[TubePiece]) -> Option<TimeProfile> {
     }
     changes.sort_by(|a, b| a.0.value.total_cmp(&b.0.value));
     let mut samples = Vec::with_capacity(changes.len());
-    let mut power = Power::zero();
+    let (mut power, mut count) = (Power::zero(), 0);
     for group in changes.chunk_by(|a, b| a.0.value.total_cmp(&b.0.value).is_eq()) {
-        let Some(&(time, _)) = group.first() else {
+        let Some(&(time, _, _)) = group.first() else {
             continue;
         };
         let before = power;
-        power += group.iter().map(|(_, change)| *change).sum::<Power>();
+        power += group.iter().map(|(_, change, _)| *change).sum::<Power>();
+        count += group.iter().map(|(_, _, change)| change).sum::<i64>();
+        if count == 0 {
+            power = Power::zero();
+        }
         samples.push((time, before));
         samples.push((time, power));
     }
@@ -1443,7 +1544,8 @@ mod test {
             .collect()
     }
     /// A beamlet over two paths gives the sum of what each path gives alone: no tube joins rays of
-    /// different paths. The samples of one arm arrive 10 ps apart.
+    /// different paths. `Incoherent` adds up their powers, `Coherent` the amplitudes of the one
+    /// wavelength they have, here in phase. The samples of one arm arrive 10 ps apart.
     ///
     /// - The other arm arrives 1 ns later.
     /// - It lost its samples 2 and 3, so it arrives as two chains. Taken as one beamlet, the
@@ -1474,32 +1576,33 @@ mod test {
                     .profile
                     .unwrap()
             });
-            let count = one.len() + other.len();
             let both = rays_of(one.into_iter().chain(other).collect());
             for method in [ProfileMethod::Incoherent, ProfileMethod::Coherent] {
                 let profile = method.profile(&both).profile.unwrap();
                 // Every 5 ps, between the ends of the tubes, which lie at multiples of 5 ps.
                 for n in 0..220 {
                     let ps = f64::from(n).mul_add(5.0, -17.5);
-                    let expected: f64 = alone.iter().map(|profile| power_at(profile, ps)).sum();
+                    let [one, other] = [&alone[0], &alone[1]].map(|profile| power_at(profile, ps));
+                    let expected = match method {
+                        ProfileMethod::Incoherent => one + other,
+                        ProfileMethod::Coherent => (one.sqrt() + other.sqrt()).powi(2),
+                    };
                     assert_abs_diff_eq!(power_at(&profile, ps), expected, epsilon = 1e-3);
                 }
                 assert!(power_at(&profile, 502.5).abs() < 1e-3, "{case}: {method}");
-                assert_relative_eq!(
-                    energy_of(&profile),
-                    0.1 * to_f64(count),
-                    max_relative = 1e-12
-                );
+                let of_rays = both.total_energy() + method.interference(&both);
+                assert_relative_eq!(energy_of(&profile), of_rays.value, max_relative = 1e-12);
             }
         }
         Ok(())
     }
     /// Two arms of 0.5 J each, flat tops of 300 ps the second of which arrives `delay` ps later,
-    /// share 0.5 J·(1 − delay/300 ps) of their 1 J. A note says that their interference is missing
-    /// while that is more than 1 %, so up to a delay of 294 ps. Both methods take the tubes of a
-    /// narrowband pulse. The same light from two sources never interferes and gets no note.
+    /// share 0.5 J·(1 − delay/300 ps) of their 1 J. `Incoherent` notes that their interference is
+    /// missing while that is more than 1 %, so up to a delay of 294 ps. `Coherent` adds it, and the
+    /// arms, in phase, gain twice what they share. The same light from two sources never interferes
+    /// and gets no note.
     #[test]
-    fn paths_that_arrive_together_are_noted() -> OpmResult<()> {
+    fn paths_that_arrive_together_interfere_or_are_noted() -> OpmResult<()> {
         let envelope = TempFlatTop::new(Time::new::<picosecond>(300.0), 6)?;
         let pulse = NarrowbandPulse::new(nanometer!(1064.0), TemporalEnvelope::FlatTop(envelope))?;
         let single = one_beamlet(&pulse, &SpectralPhase::default())?;
@@ -1525,11 +1628,15 @@ mod test {
                 rays.extend([transmitted, reflected]);
             }
             let rays = rays_of(rays);
-            for method in [ProfileMethod::Incoherent, ProfileMethod::Coherent] {
+            let gain = if one_source { 1.0 - delay / 300.0 } else { 0.0 };
+            for (method, energy, noted) in [
+                (ProfileMethod::Incoherent, 1.0, noted),
+                (ProfileMethod::Coherent, 1.0 + gain, false),
+            ] {
                 let result = method.profile(&rays);
                 assert_relative_eq!(
                     energy_of(&result.profile.unwrap()),
-                    1.0,
+                    energy,
                     max_relative = 1e-9
                 );
                 assert_eq!(
@@ -1539,6 +1646,67 @@ mod test {
                     result.notes
                 );
                 assert!(result.notes.iter().all(|n| n.contains("interference")));
+            }
+        }
+        Ok(())
+    }
+    /// Light of one wavelength interferes over the whole time both arms share. Two flat tops of
+    /// 300 ps and 0.5 J, each with the power P, arrive `delay` ps apart, the second with the phase φ
+    /// of its longer path. Together they have the power 2P·(1 + cos φ) while both arrive, and P
+    /// while one does. They hold 1 J + 1 J·cos φ·(1 − delay/300 ps), in the profile and by the rays.
+    ///
+    /// Half a wave apart and at the same time they cancel, so there is no profile, but a note.
+    #[test]
+    fn narrowband_arms_interfere_while_both_arrive() -> OpmResult<()> {
+        let envelope = TempFlatTop::new(Time::new::<picosecond>(300.0), 6)?;
+        let pulse = NarrowbandPulse::new(nanometer!(1064.0), TemporalEnvelope::FlatTop(envelope))?;
+        let single = one_beamlet(&pulse, &SpectralPhase::default())?;
+        let alone = 0.5 / 300e-12;
+        for delay in [0.0, 100.0, 400.0] {
+            for waves in [0.0, 0.25, 0.5, 0.9] {
+                let mut rays = Vec::new();
+                for ray in single.iter() {
+                    let mut transmitted = ray.clone();
+                    transmitted.scale_energy(0.5)?;
+                    let mut reflected = transmitted.clone();
+                    let tag = reflected.source_sample().unwrap();
+                    let time = reflected.time() + Time::new::<picosecond>(delay);
+                    let path = reflected.path_length() + reflected.wavelength() * waves;
+                    reflected.set_start(time, path, tag);
+                    transmitted.record_surface_outcome(SurfaceOutcome::Transmitted);
+                    reflected.record_surface_outcome(SurfaceOutcome::Reflected);
+                    rays.extend([transmitted, reflected]);
+                }
+                let rays = rays_of(rays);
+                let cosine = (2.0 * PI * waves).cos();
+                let energy = (1.0 - delay / 300.0).max(0.0).mul_add(cosine, 1.0);
+                let of_rays = rays.total_energy() + ProfileMethod::Coherent.interference(&rays);
+                assert_abs_diff_eq!(of_rays.value, energy, epsilon = 1e-12);
+
+                let result = TimeProfile::from_coherent_field(&rays);
+                let is_dark = energy < 1e-12;
+                assert_eq!(
+                    result.notes.len(),
+                    usize::from(is_dark),
+                    "{:?}",
+                    result.notes
+                );
+                assert!(result.notes.iter().all(|n| n.contains("cancels")));
+                assert_eq!(result.profile.is_none(), is_dark);
+                let Some(profile) = result.profile else {
+                    continue;
+                };
+                assert_abs_diff_eq!(energy_of(&profile), energy, epsilon = 1e-12);
+                // every 10 ps, between the steps at multiples of 50 ps
+                for n in 0..60 {
+                    let ps = f64::from(n).mul_add(10.0, -165.0);
+                    let expected = match (ps.abs() < 150.0, (ps - delay).abs() < 150.0) {
+                        (true, true) => 2.0 * alone * (1.0 + cosine),
+                        (false, false) => 0.0,
+                        _ => alone,
+                    };
+                    assert_abs_diff_eq!(power_at(&profile, ps), expected, epsilon = 1e-12 * alone);
+                }
             }
         }
         Ok(())
@@ -2304,21 +2472,36 @@ mod test {
         }
         Ok(())
     }
-    /// Light that is added up in power lacks no interference if its paths arrive side by side. Two
-    /// arms of a narrowband pulse offset by δ overlap by exp(−δ²/(2w²)), 1 % at 3.035·w. Below that
-    /// neither method notes a missing interference, though both arrive at the same time.
+    /// Two arms of a narrowband pulse, in phase and offset by δ, interfere as far as they overlap,
+    /// by γ = exp(−δ²/(2w²)), which is 1 % at 3.035·w. Below that they arrive side by side, and
+    /// neither method has anything to note, though both arrive at the same time.
+    ///
+    /// - `Incoherent` notes the missing interference.
+    /// - `Coherent` adds γ times the energy of both arms, to 1e-6, and notes that a partial overlap
+    ///   is only estimated. A single start point tells nothing of the overlap, so it counts as
+    ///   complete, and a note asks for more of them.
     #[test]
-    fn arms_side_by_side_lack_no_interference() -> OpmResult<()> {
+    fn narrowband_arms_interfere_as_far_as_they_overlap() -> OpmResult<()> {
         let envelope = TempFlatTop::new(Time::new::<picosecond>(300.0), 6)?;
         let pulse = NarrowbandPulse::new(nanometer!(1064.0), TemporalEnvelope::FlatTop(envelope))?;
         let single = one_beamlet(&pulse, &SpectralPhase::default())?;
-        for (offset, noted) in [(0.0, true), (3.03, true), (3.04, false)] {
+        let missing = Some("leaves out its interference");
+        let beam = &beam_points(false)[..];
+        let point = &[(0.0, 0.0, 1.0)][..];
+        let at_low_overlap = f64::exp(-0.5 * 3.03 * 3.03);
+        for (points, offset, overlap, incoherent, coherent) in [
+            (beam, 0.0, 1.0, missing, None),
+            (beam, 1.0, f64::exp(-0.5), missing, Some(ESTIMATED)),
+            (beam, 3.03, at_low_overlap, missing, Some(ESTIMATED)),
+            (beam, 3.04, 0.0, None, None),
+            (point, 1.0, 1.0, missing, Some(UNMEASURED)),
+        ] {
             let mut rays = Vec::new();
             for (x, outcome) in [
                 (0.0, SurfaceOutcome::Transmitted),
                 (offset, SurfaceOutcome::Reflected),
             ] {
-                for (beamlet, (px, py, area)) in beam_points(false).iter().enumerate() {
+                for (beamlet, (px, py, area)) in points.iter().enumerate() {
                     let share = area * f64::exp(-2.0 * px.mul_add(*px, py * py));
                     for (sample, line) in single.iter().enumerate() {
                         let position = millimeter!(px + x, *py, 0.0);
@@ -2332,12 +2515,20 @@ mod test {
                 }
             }
             let rays = rays_of(rays);
-            for method in [ProfileMethod::Incoherent, ProfileMethod::Coherent] {
-                let notes = method.profile(&rays).notes;
-                assert_eq!(
-                    notes.len(),
-                    usize::from(noted),
-                    "{method}, {offset}: {notes:?}"
+            for (method, overlap, note) in [
+                (ProfileMethod::Incoherent, 0.0, incoherent),
+                (ProfileMethod::Coherent, overlap, coherent),
+            ] {
+                let ProfileResult { profile, notes } = method.profile(&rays);
+                assert_eq!(notes.len(), usize::from(note.is_some()), "{notes:?}");
+                assert!(
+                    notes.iter().zip(note).all(|(n, words)| n.contains(words)),
+                    "{notes:?}"
+                );
+                assert_relative_eq!(
+                    energy_of(&profile.unwrap()),
+                    rays.total_energy().value * (1.0 + overlap),
+                    max_relative = 1e-6
                 );
             }
         }

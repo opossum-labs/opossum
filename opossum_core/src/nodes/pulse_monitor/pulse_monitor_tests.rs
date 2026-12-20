@@ -901,6 +901,66 @@ fn the_outputs_of_a_mach_zehnder_share_the_energy() -> OpmResult<()> {
     }
     Ok(())
 }
+/// A narrowband pulse of 1 J, a flat top of 1 ns, leaves a Mach-Zehnder interferometer as the short
+/// pulse of [`the_outputs_of_a_mach_zehnder_share_the_energy`] does, but interferes for as long as
+/// both arms arrive. One arm longer by ΔL comes later by ΔL/c, so they share the part
+/// s = 1 − ΔL/(c·1 ns) of the pulse, and the outputs hold T² + R² − 2TR·s·cos φ and
+/// 2TR·(1 + s·cos φ), φ = 2π·ΔL/λ. Even 3 mm leave s = 99 %, where the short pulse shows two pulses
+/// of a quarter of the energy.
+///
+/// The phase is right to 4e-9 rad, as it is there, and so the energy to 1e-8.
+#[test]
+fn a_narrowband_pulse_interferes_behind_a_mach_zehnder() -> OpmResult<()> {
+    let wavelength = nanometer!(1054.0);
+    let duration = Time::new::<picosecond>(1000.0);
+    let pulse = NarrowbandPulse::new(
+        wavelength,
+        TemporalEnvelope::from(TempFlatTop::new(duration, 6)?),
+    )?;
+    for (transmission, longer_by) in [
+        (0.5, None),
+        (0.3, None),
+        (0.5, Some(wavelength / 2.0)),
+        (0.3, Some(wavelength / 2.0)),
+        (0.5, Some(millimeter!(3.0))),
+    ] {
+        let rays = Rays::new_collimated_with_spectrum(
+            &pulse,
+            &SpectralPhase::default(),
+            &UniformDist::new(joule!(1.0))?,
+            &Hexapolar::new(millimeter!(1.0), 0)?,
+        )?;
+        let shift = longer_by.unwrap_or_else(Length::zero);
+        let shared = 1.0 - (shift / speed_of_light_in_vacuum() / duration).value;
+        let cosine = shared * (2.0 * PI * (shift / wavelength).value).cos();
+        let reflection = 1.0 - transmission;
+        let both = 2.0 * transmission * reflection;
+        let expected = [1.0 - both - both * cosine, both + both * cosine];
+        let block = longer_by
+            .map(|longer_by| -> OpmResult<(NodeGroup, Length)> {
+                let thickness = longer_by / 0.5;
+                Ok((block_of(RefrIndexConst::new(1.5)?, thickness)?, thickness))
+            })
+            .transpose()?;
+        let outputs = reports_behind_a_mach_zehnder(
+            mach_zehnder(percent!(100.0 * transmission))?,
+            block,
+            ProfileMethod::Coherent,
+            rays,
+        )?;
+        for (report, expected) in outputs.iter().zip(expected) {
+            let energy = value_in(report, "total energy").expect("the energy is always known");
+            assert_abs_diff_eq!(energy, expected, epsilon = 1e-8);
+            let Some(profile) = profile_in(report) else {
+                assert!(expected < 1e-12, "only a dark output has no profile");
+                continue;
+            };
+            assert!(report.notes().is_empty(), "{:?}", report.notes());
+            assert_abs_diff_eq!(energy_of(&profile.samples), expected, epsilon = 1e-8);
+        }
+    }
+    Ok(())
+}
 /// Turning the mirror of one arm by half of α tilts this arm against the other by α. The beams are
 /// Gaussian with w = 1 mm, so both outputs are the sum over the plane of the monitor of two waves
 /// with the amplitude of the beam, one moved by δ = L·tan α, L = 200 mm from the mirror, and with
