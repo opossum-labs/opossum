@@ -4,7 +4,10 @@
 
 use std::{collections::HashMap, f64::consts::PI, fmt::Display};
 
-use super::footprint::{Doubt, Footprints, MIN_OVERLAP, Overlap};
+use super::{
+    chirp_z::ChirpZTransform,
+    footprint::{Doubt, Footprints, MIN_OVERLAP, Overlap},
+};
 use crate::{
     distributions::spectral::SpecDistType,
     light::{Rays, SourceSample, lightdata::ray_data_source::RayDataSource},
@@ -18,6 +21,7 @@ use crate::{
 use itertools::{EitherOrBoth, Itertools};
 use nalgebra::{Complex, Point3, Vector3};
 use num_traits::Zero;
+use rustfft::FftPlanner;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
@@ -249,6 +253,8 @@ struct TubePiece {
 
 /// The part of one ray in the field of its beamlet.
 struct FieldTerm {
+    /// Its place on the frequency grid of the beamlet.
+    place: usize,
     /// Angular frequency.
     omega: AngularVelocity,
     /// Optical path to the common point of the beamlet over the speed of light.
@@ -266,6 +272,10 @@ struct CoherentBeamlet {
     paths: Vec<Vec<FieldTerm>>,
     /// For each pair of paths, by their index, how far their beams overlap.
     overlaps: Vec<(usize, usize, Overlap)>,
+    /// The number of places on the frequency grid.
+    places: usize,
+    /// The spacing of the frequency grid from one place to the next, negative if the frequency falls.
+    spacing: AngularVelocity,
     /// Start of the window.
     from: Time,
     /// End of the window.
@@ -706,17 +716,18 @@ impl CoherentBeamlet {
         if first.tag.sample == last.tag.sample {
             return Err(Unfit::Unresolved);
         }
-        let spacing = f64::from(last.tag.sample - first.tag.sample);
-        let d_omega = (last.omega - first.omega) / spacing;
+        let place = |s: &BeamletSample| (s.tag.sample - first.tag.sample) as usize;
+        let spacing = (last.omega - first.omega) / to_f64(place(last));
         let on_grid = samples().all(|s| {
-            let grid = first.omega + d_omega * f64::from(s.tag.sample - first.tag.sample);
-            (s.omega - grid).abs() <= d_omega.abs() * GRID_TOLERANCE
+            let grid = first.omega + spacing * to_f64(place(s));
+            (s.omega - grid).abs() <= spacing.abs() * GRID_TOLERANCE
         });
-        if !on_grid || !d_omega.value.is_normal() {
+        if !on_grid || !spacing.value.is_normal() {
             return Err(Unfit::OffGrid);
         }
-        let d_omega = d_omega.abs();
-        let bandwidth = d_omega * (spacing + 1.0);
+        let d_omega = spacing.abs();
+        let places = place(last) + 1;
+        let bandwidth = d_omega * to_f64(places);
         let total: f64 = samples().map(|s| s.energy.value).sum();
         let mean = |f: &dyn Fn(&BeamletSample) -> f64| {
             samples().map(|s| f(s) * s.energy.value).sum::<f64>() / total
@@ -732,6 +743,7 @@ impl CoherentBeamlet {
             .map(|path| {
                 path.iter()
                     .map(|s| FieldTerm {
+                        place: place(s),
                         omega: s.omega,
                         phase_delay: s.phase_delay_at(&common_point),
                         surface_phase: s.surface_phase,
@@ -774,31 +786,62 @@ impl CoherentBeamlet {
         Ok(Self {
             paths: fields,
             overlaps,
+            places,
+            spacing,
             from,
             to,
             step: Time::new::<second>(2.0 * PI / (OVERSAMPLING * bandwidth.value)),
         })
     }
-    /// Returns the field of each path at time `t`, in √W, or none outside their window.
-    fn fields_at(&self, t: Time) -> Vec<Complex<f64>> {
-        if t < self.from || t > self.to {
-            return Vec::new();
-        }
-        self.paths
+    /// Returns the fields of all paths at the times of a grid that lie in their window: the sum
+    /// Σ_k a_k·e^(i·(ω_k·(τ_k − t) + φ_k)) over the terms of each path.
+    ///
+    /// The fields leave out the phase ω₀·t of the first frequency since the first of those times.
+    /// All paths share it, so it changes neither their power nor their interference.
+    ///
+    /// # Arguments
+    ///
+    /// * `planner` - plans the Fourier transforms.
+    /// * `start`, `step` - the first time of the grid, not after the window begins, and its spacing.
+    ///
+    /// # Returns
+    ///
+    /// The number of times of the grid before the window, and the field of each path, in √W, at the
+    /// times in it.
+    fn fields_on_grid(
+        &self,
+        planner: &mut FftPlanner<f64>,
+        start: Time,
+        step: Time,
+    ) -> (usize, Vec<Vec<Complex<f64>>>) {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (before, until) = (
+            ((self.from - start) / step).value.ceil() as usize,
+            ((self.to - start) / step).value.floor() as usize + 1,
+        );
+        let times = until.saturating_sub(before);
+        let first = start + step * to_f64(before);
+        let angle = Angle::new::<radian>((self.spacing * step).value);
+        let transform = ChirpZTransform::new(planner, self.places, times, angle);
+        let fields = self
+            .paths
             .iter()
-            .map(|terms| {
-                terms
-                    .iter()
-                    .map(|term| {
-                        let path_phase = (term.omega * (term.phase_delay - t)).value;
-                        let phase = path_phase + term.surface_phase.value;
-                        Complex::from_polar(term.amplitude, phase)
-                    })
-                    .sum()
+            .map(|path| {
+                let mut terms = vec![Complex::zero(); self.places];
+                for term in path {
+                    let path_phase = (term.omega * (term.phase_delay - first)).value;
+                    let phase = path_phase + term.surface_phase.value;
+                    if let Some(at_place) = terms.get_mut(term.place) {
+                        *at_place = Complex::from_polar(term.amplitude, phase);
+                    }
+                }
+                transform.transform(&terms)
             })
-            .collect()
+            .collect();
+        (before, fields)
     }
-    /// Returns the power of the given fields (see [`fields_at`](Self::fields_at)).
+    /// Returns the power of the given fields, one of each path at one time (see
+    /// [`fields_on_grid`](Self::fields_on_grid)).
     ///
     /// It is the power of the sum of all fields, less the interference that is lost because the
     /// beams do not overlap completely.
@@ -814,7 +857,7 @@ impl CoherentBeamlet {
         Power::new::<watt>(fields.iter().sum::<Complex<f64>>().norm_sqr() - lost)
     }
     /// Returns the power that arrives together over two paths whose overlap is in `doubt`: the lower
-    /// power of each such pair of the given fields (see [`fields_at`](Self::fields_at)).
+    /// power of each such pair of the given fields (see [`fields_on_grid`](Self::fields_on_grid)).
     fn doubtful_power(&self, fields: &[Complex<f64>], doubt: Doubt) -> Power {
         let shared = self
             .overlaps
@@ -1222,16 +1265,25 @@ fn sampled_profile(fields: &[CoherentBeamlet], pieces: &[TubePiece]) -> Option<S
     let count = ((end - start) / step).value.ceil() as usize + 1;
     let rounding = rounding_of_times(pieces);
     let (mut estimated, mut unmeasured) = (Power::zero(), Power::zero());
-    let samples = (0..count)
-        .map(|n| {
-            let t = start + step * to_f64(n);
-            let mut power = Power::zero();
-            for beamlet in fields {
-                let fields = beamlet.fields_at(t);
-                power += beamlet.power_of(&fields);
-                estimated += beamlet.doubtful_power(&fields, Doubt::Estimated);
-                unmeasured += beamlet.doubtful_power(&fields, Doubt::Unmeasured);
+    let mut powers = vec![Power::zero(); count];
+    let mut planner = FftPlanner::new();
+    for beamlet in fields {
+        let (before, of_paths) = beamlet.fields_on_grid(&mut planner, start, step);
+        for (n, power) in powers.iter_mut().skip(before).enumerate() {
+            let fields: Vec<_> = of_paths.iter().map_while(|f| f.get(n).copied()).collect();
+            if fields.is_empty() {
+                break;
             }
+            *power += beamlet.power_of(&fields);
+            estimated += beamlet.doubtful_power(&fields, Doubt::Estimated);
+            unmeasured += beamlet.doubtful_power(&fields, Doubt::Unmeasured);
+        }
+    }
+    let samples = powers
+        .into_iter()
+        .enumerate()
+        .map(|(n, power)| {
+            let t = start + step * to_f64(n);
             let tubes: Power = pieces
                 .iter()
                 .filter(|p| p.length() > rounding && p.from.min(p.to) <= t && t < p.from.max(p.to))
@@ -2683,6 +2735,71 @@ mod test {
             .unwrap();
         assert_abs_diff_eq!(peak_time.value, 100e-12, epsilon = 3.9e-15);
         assert_relative_eq!(energy_of(&profile), 1.0, max_relative = 1e-6);
+        Ok(())
+    }
+    /// The profile is that of the fields summed up directly, Σ_k √(E_k·δω/2π)·e^(i·ω_k·(L_k/c − t)), also
+    /// where no time grid suits all light: two chirped pulses with different spectra and samplings,
+    /// 3.7 ps apart, of which the first has lost two samples at its edge and one behind a gap.
+    ///
+    /// Each field ends at the window of its pulse. The light outside it, of the cut edges and of the
+    /// gap, has less than 2e-9 of the power a² of the strongest sample. The bound below is 4e-11 of the
+    /// square of all amplitudes together, some (30·a)², so twenty times as much.
+    ///
+    /// The phases reach ω·12 ps ≈ 2.2e4 rad. Some four roundings of 2^(−53) in each of both sums make
+    /// them err by 2e-11 rad, and the chirp of the transform adds less than 1e-12. The power errs by
+    /// at most twice that times the square of the sum of all amplitudes.
+    #[test]
+    fn pulses_of_different_spectra_are_summed_up_on_one_time_grid() -> OpmResult<()> {
+        let early = one_beamlet(&spectrum_of(121)?, &chirp(0.02)?)?;
+        let range = (nanometer!(1032.0), nanometer!(1068.0));
+        let spectrum = Gaussian::new(range, 90, nanometer!(1050.0), nanometer!(6.0), 1.0)?;
+        let late = one_beamlet(&spectrum, &chirp(-0.03)?)?;
+        let kept = |ray: &&Ray| ![0, 1, 6].contains(&ray.source_sample().unwrap().sample);
+        let early: Vec<Ray> = early.iter().filter(kept).cloned().collect();
+        let delay = Time::new::<picosecond>(3.7);
+        let mut late: Vec<Ray> = late.iter().cloned().collect();
+        for ray in &mut late {
+            let path = ray.path_length() + delay * speed_of_light_in_vacuum();
+            ray.set_start(ray.time() + delay, path, ray.source_sample().unwrap());
+        }
+
+        // for each pulse the amplitude, the frequency and the phase delay of each ray
+        let terms_of = |rays: &[Ray]| -> Vec<(f64, f64, f64)> {
+            let c = speed_of_light_in_vacuum();
+            let omega = |ray: &Ray| 2.0 * PI * (c / ray.wavelength()).value;
+            let sample = |ray: &Ray| f64::from(ray.source_sample().unwrap().sample);
+            let (start, end) = (rays.first().unwrap(), rays.last().unwrap());
+            let d_omega = ((omega(end) - omega(start)) / (sample(end) - sample(start))).abs();
+            rays.iter()
+                .map(|ray| {
+                    let amplitude = (ray.energy().value * d_omega / (2.0 * PI)).sqrt();
+                    (amplitude, omega(ray), (ray.path_length() / c).value)
+                })
+                .collect()
+        };
+        let pulses = [terms_of(&early), terms_of(&late)];
+        let tolerance: f64 = pulses
+            .iter()
+            .map(|terms| 2.0 * terms.iter().map(|term| term.0).sum::<f64>().powi(2) * 2.1e-11)
+            .sum();
+
+        let result = TimeProfile::from_coherent_field(&rays_of([early, late].concat()));
+        assert!(result.notes.is_empty(), "{:?}", result.notes);
+        for (time, power) in result.profile.unwrap().samples {
+            let direct: f64 = pulses
+                .iter()
+                .map(|terms| {
+                    terms
+                        .iter()
+                        .map(|(a, omega, delay)| {
+                            Complex::from_polar(*a, omega * (delay - time.value))
+                        })
+                        .sum::<Complex<f64>>()
+                        .norm_sqr()
+                })
+                .sum();
+            assert_abs_diff_eq!(power.value, direct, epsilon = tolerance);
+        }
         Ok(())
     }
     /// The same halves, half a wavelength apart, from two sources: beamlets of different sources
