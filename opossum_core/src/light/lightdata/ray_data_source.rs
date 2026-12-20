@@ -348,6 +348,15 @@ impl PointSrc {
         self.spect_dist = spect_dist;
     }
 
+    /// Sets the spectral phase.
+    ///
+    /// # Parameters
+    ///
+    /// * `spectral_phase` - New spectral phase.
+    pub const fn set_spectral_phase(&mut self, spectral_phase: SpectralPhase) {
+        self.spectral_phase = spectral_phase;
+    }
+
     /// Sets the reference length.
     ///
     /// # Parameters
@@ -769,6 +778,18 @@ impl RayDataSource {
             _ => {}
         }
     }
+    /// Sets the spectral phase of a collimated or a point source. It has no effect on other sources,
+    /// whose rays all start at once or carry their own times.
+    ///
+    /// # Parameters
+    /// - `spectral_phase`: The spectral phase to apply.
+    pub const fn set_spectral_phase(&mut self, spectral_phase: SpectralPhase) {
+        match self {
+            Self::Collimated(collimated_src) => collimated_src.set_spectral_phase(spectral_phase),
+            Self::PointSrc(point_src) => point_src.set_spectral_phase(spectral_phase),
+            _ => {}
+        }
+    }
 
     /// Get the position distribution type, if applicable.
     ///
@@ -822,6 +843,16 @@ impl RayDataSource {
         match self {
             Self::Collimated(collimated_src) => Some(collimated_src.spect_dist().clone()),
             Self::PointSrc(point_src) => Some(point_src.spect_dist().clone()),
+            Self::Raw(_) | Self::Image(_) => None,
+        }
+    }
+    /// Returns the spectral phase of a collimated or a point source, or `None` for a source
+    /// without one.
+    #[must_use]
+    pub const fn spectral_phase(&self) -> Option<&SpectralPhase> {
+        match self {
+            Self::Collimated(collimated_src) => Some(collimated_src.spectral_phase()),
+            Self::PointSrc(point_src) => Some(point_src.spectral_phase()),
             Self::Raw(_) | Self::Image(_) => None,
         }
     }
@@ -1141,6 +1172,24 @@ mod tests {
         let mut point = PointSrc::new(pos_dist, energy, spectrum.clone(), meter!(1.0))?;
         point.spectral_phase = spectral_phase.clone();
         Ok([collimated.into(), point.into()])
+    }
+    /// A collimated and a point source take a spectral phase and keep it when their spectrum changes;
+    /// an image has none.
+    #[test]
+    fn a_source_with_a_spectrum_takes_a_spectral_phase() -> OpmResult<()> {
+        let ps = Time::new::<picosecond>(1.0);
+        let phase = SpectralPhase::new(ps * ps * 0.2, ps * ps * ps * 0.01)?;
+        for mut source in sources_with(&SpecDistType::default(), &SpectralPhase::default())? {
+            assert_eq!(source.spectral_phase(), Some(&SpectralPhase::default()));
+            source.set_spectral_phase(phase.clone());
+            assert_eq!(source.spectral_phase(), Some(&phase));
+            source.set_spectral_dist(broad_spectrum()?);
+            assert_eq!(source.spectral_phase(), Some(&phase));
+        }
+        let mut image = RayDataSource::from(ImageSrc::default());
+        image.set_spectral_phase(phase);
+        assert_eq!(image.spectral_phase(), None);
+        Ok(())
     }
     /// Without a phase every ray starts at time zero and with no optical path, as before sources
     /// had a phase.

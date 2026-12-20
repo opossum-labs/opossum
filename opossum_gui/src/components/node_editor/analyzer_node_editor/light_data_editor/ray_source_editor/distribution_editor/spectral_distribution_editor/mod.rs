@@ -1,6 +1,7 @@
 mod gaussian_editor;
 mod laser_lines_editor;
 mod narrowband_pulse_editor;
+mod spectral_phase_inputs;
 
 use crate::components::node_editor::{
     accordion::AccordionItem,
@@ -15,9 +16,11 @@ use gaussian_editor::GaussianSpectrumEditor;
 use laser_lines_editor::LaserLineInput;
 use narrowband_pulse_editor::NarrowbandPulseEditor;
 use opossum_core::{
-    distributions::spectral::SpecDistType, prelude::RayDataSource,
+    distributions::spectral::{SpecDistType, SpectralPhase},
+    prelude::RayDataSource,
     utils::default_from_name::DefaultFromName,
 };
+use spectral_phase_inputs::SpectralPhaseInputs;
 
 #[component]
 pub fn RaySpectralDistributionEditor(
@@ -64,16 +67,37 @@ pub fn SpectralDistributionEditor(
         ray_data_builder.set_spectral_dist(spect_dist_type_sig.read().clone());
         on_save.call(ray_data_builder);
     });
+    // the phase belongs to its spectrum: a spectrum of another kind starts without one
+    let on_kind_change = EventHandler::new(move |new_spect_dist_type: SpecDistType| {
+        spect_dist_type_sig.set(new_spect_dist_type.clone());
+        let mut source = ray_data_builder_sig.read().clone();
+        source.set_spectral_dist(new_spect_dist_type);
+        source.set_spectral_phase(SpectralPhase::default());
+        on_save.call(source);
+    });
+    // a phase stretches a continuous spectrum into a pulse; separate lines and a narrowband pulse,
+    // which has its own envelope, take none
+    let has_phase = matches!(&*spect_dist_type_sig.read(), SpecDistType::Gaussian(_));
+    let source = ray_data_builder_sig.read().clone();
+    let spectral_phase = source.spectral_phase().cloned().unwrap_or_default();
     let accordion_item_content = rsx! {
         RaySpectralDistributionSelector {
             spect_dist_type_sig,
-            on_save: on_spect_dist_save,
+            on_save: on_kind_change,
             readonly,
         }
         RaySpectralDistributionEditor {
             spect_dist_type_sig,
             on_save: on_spect_dist_save,
             readonly,
+        }
+        if has_phase {
+            SpectralPhaseInputs {
+                spectral_phase,
+                ray_data_builder_sig,
+                on_save,
+                readonly,
+            }
         }
     };
     rsx! {

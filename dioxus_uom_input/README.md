@@ -176,6 +176,7 @@ The parser validates runtime units against an 8-component SI dimension vector (`
 - **Length (`Length`):** `m` (SI-prefixed: `fm`..`Pm`, incl. `um`/`µm`), `in`, `inch`, `"`, `″` (formatted without space, e.g. `2"`), `ft`, `Å`
 - **Mass (`Mass`):** `g` (SI-prefixed: `kg`, `mg`, `µg`, ...), `t`
 - **Time (`Time`):** `s` (SI-prefixed: `fs`, `ps`, `ns`, `µs`, `ms`, ...), `sec`, `min`, `h`, `hr`, `d`
+- **Powers of time (`TimeSquared`, `TimeCubed`):** `fs²`, `ps^2`, `fs³`, ..., for example the dispersion of a pulse
 - **Angle (`Angle`) & Solid Angle (`SolidAngle`):** `rad` (SI-prefixed: `mrad`, `µrad`), `deg`, `°`, `arcmin`, `arcsec`, `sr`
 - **Energy (`Energy`) & Power (`Power`):** `J`, `eV`, `W` (all SI-prefixed: `mJ`, `kJ`, `MeV`, `mW`, `GW`, `TW`, ...)
 - **Fluence (`RadiantExposure`) & Irradiance (`HeatFluxDensity`):** Any valid compound expression such as `J/cm²`, `mJ/mm^2`, `mJ cm⁻²`, `W/cm²`, `GW/cm^2`

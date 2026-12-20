@@ -24,8 +24,30 @@ pub trait UnitQuantity: Clone + PartialEq + 'static {
 /// // Already implemented by default, shown here for custom ISQ quantities:
 /// // impl_unit_quantity!(MyCustomQuantity, SiDimension::LENGTH, my_module::meter);
 /// ```
+///
+/// For a quantity `uom` has no name and no unit for, such as [`TimeSquared`], leave out the unit.
+/// Its value is then taken as it is stored, in SI base units.
 #[macro_export]
 macro_rules! impl_unit_quantity {
+    ($qty_type:ty, $dimension:expr) => {
+        impl $crate::UnitQuantity for $qty_type {
+            const DIMENSION: $crate::SiDimension = $dimension;
+
+            #[inline]
+            fn from_si_value(value: f64) -> Self {
+                Self {
+                    dimension: ::core::marker::PhantomData,
+                    units: ::core::marker::PhantomData,
+                    value,
+                }
+            }
+
+            #[inline]
+            fn to_si_value(&self) -> f64 {
+                self.value
+            }
+        }
+    };
     ($qty_type:ty, $dimension:expr, $si_base_unit:path) => {
         impl $crate::UnitQuantity for $qty_type {
             const DIMENSION: $crate::SiDimension = $dimension;
@@ -44,6 +66,8 @@ macro_rules! impl_unit_quantity {
 }
 
 use uom::si::f64::ReciprocalLength;
+use uom::si::{ISQ, Quantity, SI};
+use uom::typenum::{P2, P3, Z0};
 // Re-export standard `uom::si::f64` quantities for convenience.
 pub use uom::si::f64::{
     Acceleration, AmountOfSubstance, Angle, Area, Capacitance, ElectricCharge, ElectricCurrent,
@@ -53,6 +77,13 @@ pub use uom::si::f64::{
     ThermalConductivity, ThermodynamicTemperature, Time, Velocity, Volume,
 };
 
+/// A time squared (`s²`), such as the group delay dispersion of a pulse in `fs²`.
+pub type TimeSquared = Quantity<ISQ<Z0, Z0, P2, Z0, Z0, Z0, Z0>, SI<f64>, f64>;
+/// A time cubed (`s³`), such as the third-order dispersion of a pulse in `fs³`.
+pub type TimeCubed = Quantity<ISQ<Z0, Z0, P3, Z0, Z0, Z0, Z0>, SI<f64>, f64>;
+
+impl_unit_quantity!(TimeSquared, SiDimension::TIME.powi(2));
+impl_unit_quantity!(TimeCubed, SiDimension::TIME.powi(3));
 impl_unit_quantity!(Length, SiDimension::LENGTH, uom::si::length::meter);
 impl_unit_quantity!(Mass, SiDimension::MASS, uom::si::mass::kilogram);
 impl_unit_quantity!(Time, SiDimension::TIME, uom::si::time::second);
@@ -173,6 +204,7 @@ impl_unit_quantity!(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{UnitExpr, format_quantity_value, parse_quantity};
     use uom::si::energy::millijoule;
     use uom::si::length::millimeter;
     use uom::si::radiant_exposure::joule_per_square_centimeter;
@@ -189,5 +221,30 @@ mod tests {
 
         let fluence = RadiantExposure::new::<joule_per_square_centimeter>(2.5);
         assert!((fluence.to_si_value() - 25_000.0).abs() < 1e-9);
+    }
+
+    /// The dispersions of a pulse are typed in powers of fs and kept in s² and s³, where they are
+    /// as small as 1e-45. They come back as typed, with all seven digits, and neither a time nor the
+    /// other power is taken for them. Two roundings of the factor and two of the value stay below
+    /// 1e-15 of it.
+    #[test]
+    fn powers_of_time_are_typed_in_femtoseconds() {
+        fn check<Q: UnitQuantity>(unit: &str, si_per_unit: f64, wrong: &[&str]) {
+            let unit = UnitExpr::parse(unit).unwrap();
+            for (input, value) in [("-200000", -2e5), ("6121071", 6_121_071.0)] {
+                let typed = parse_quantity::<Q>(input, &unit).unwrap();
+                let si = typed.quantity.to_si_value();
+                let expected = value * si_per_unit;
+                assert!((si / expected - 1.0).abs() < 1e-15, "{si:e}");
+                let shown = format_quantity_value(si, &unit, Some(9));
+                let again = parse_quantity::<Q>(&shown, &unit).unwrap();
+                assert!((again.si_value / expected - 1.0).abs() < 1e-15, "{shown}");
+            }
+            for input in wrong {
+                assert!(parse_quantity::<Q>(input, &unit).is_err(), "{input}");
+            }
+        }
+        check::<TimeSquared>("fs²", 1e-30, &["5 fs", "5 fs³", "5 m²"]);
+        check::<TimeCubed>("fs³", 1e-45, &["5 fs", "5 fs^2"]);
     }
 }
