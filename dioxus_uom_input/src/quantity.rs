@@ -74,7 +74,7 @@ pub use uom::si::f64::{
     ElectricPotential, ElectricalResistance, Energy, Force, Frequency, HeatFluxDensity, Inductance,
     Length, LinearNumberDensity, LuminousIntensity, MagneticFlux, MagneticFluxDensity, Mass,
     MassDensity, Power, Pressure, RadiantExposure, Ratio, SolidAngle, TemperatureCoefficient,
-    ThermalConductivity, ThermodynamicTemperature, Time, Velocity, Volume,
+    ThermalConductivity, ThermodynamicTemperature, Time, Velocity, Volume, VolumetricNumberDensity,
 };
 
 /// A time squared (`s²`), such as the group delay dispersion of a pulse in `fs²`.
@@ -201,6 +201,11 @@ impl_unit_quantity!(
     SiDimension::LINEAR_NUMBER_DENSITY,
     uom::si::reciprocal_length::reciprocal_meter
 );
+impl_unit_quantity!(
+    VolumetricNumberDensity,
+    SiDimension::LENGTH.powi(-3),
+    uom::si::volumetric_number_density::per_cubic_meter
+);
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,5 +251,16 @@ mod tests {
         }
         check::<TimeSquared>("fs²", 1e-30, &["5 fs", "5 fs³", "5 m²"]);
         check::<TimeCubed>("fs³", 1e-45, &["5 fs", "5 fs^2"]);
+    }
+
+    /// The density of the ions in a laser crystal is typed in cm⁻³: 1 cm⁻³ is 10⁶ m⁻³.
+    #[test]
+    fn a_number_density_is_typed_per_cubic_centimeter() {
+        let unit = UnitExpr::parse("cm⁻³").unwrap();
+        let typed = parse_quantity::<VolumetricNumberDensity>("3.3e19", &unit).unwrap();
+        assert!((typed.quantity.to_si_value() / 3.3e25 - 1.0).abs() < 1e-15);
+        let in_si = parse_quantity::<VolumetricNumberDensity>("3.3e25 m^-3", &unit).unwrap();
+        assert!((in_si.si_value / 3.3e25 - 1.0).abs() < 1e-15);
+        assert!(parse_quantity::<VolumetricNumberDensity>("5 cm^-2", &unit).is_err());
     }
 }

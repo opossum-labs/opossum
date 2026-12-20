@@ -1,15 +1,17 @@
 //! Material management and definitions
 //!
 //! This module defines the composite [`Material`] struct as well as individual property
-//! subsets: optical, thermal, and mechanical properties.
+//! subsets: optical, thermal, mechanical, and spectroscopic properties.
 
 pub mod mechanical;
 pub mod optical;
+pub mod spectroscopic;
 pub mod thermal;
 
 pub use mechanical::MechanicalProperties;
 pub use optical::OpticalProperties;
 use schemars::JsonSchema;
+pub use spectroscopic::{CrossSection, SpectroscopicProperties};
 pub use thermal::ThermalProperties;
 
 use serde::{Deserialize, Serialize};
@@ -72,6 +74,10 @@ pub struct Material {
     /// Optional mechanical properties block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mechanical: Option<MechanicalProperties>,
+
+    /// Optional spectroscopic properties, which only a laser medium needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spectroscopic: Option<SpectroscopicProperties>,
 }
 
 impl Material {
@@ -91,6 +97,7 @@ impl Material {
             optical: OpticalProperties::new(refractive_index),
             thermal: None,
             mechanical: None,
+            spectroscopic: None,
         }
     }
 
@@ -191,6 +198,7 @@ impl Material {
                 Some(MassDensity::new::<kilogram_per_cubic_meter>(2510.0)),
                 Some(Pressure::new::<pascal>(82.0e9)),
             )),
+            spectroscopic: None,
         }
     }
     /// Creates an independent ad-hoc copy with a new random UUID and version 0.
@@ -240,6 +248,7 @@ impl Material {
             optical: OpticalProperties::new(refractive_index),
             thermal: None,
             mechanical: None,
+            spectroscopic: None,
         }
     }
 
@@ -570,5 +579,37 @@ mod tests {
         assert_eq!(bare_material, bare_deserialized);
         assert!(bare_deserialized.thermal.is_none());
         assert!(bare_deserialized.mechanical.is_none());
+    }
+
+    /// The spectroscopic section travels with the material; a material without it is written as
+    /// before, so files and catalog entries of passive materials do not change.
+    #[test]
+    fn spectroscopic_properties_survive_a_roundtrip_and_are_left_out_when_missing() -> OpmResult<()>
+    {
+        use uom::si::{
+            f64::{Time, VolumetricNumberDensity},
+            time::microsecond,
+            volumetric_number_density::per_cubic_meter,
+        };
+        let mut spectrum = Spectrum::default();
+        spectrum.set_data(vec![(0.7, 1e-23), (0.9, 2e-23)])?;
+        let sigma = CrossSection::try_from(spectrum)?;
+        let material = Material {
+            spectroscopic: Some(SpectroscopicProperties::new(
+                sigma.clone(),
+                sigma,
+                VolumetricNumberDensity::new::<per_cubic_meter>(3.3e25),
+                Time::new::<microsecond>(3.2),
+            )?),
+            ..Default::default()
+        };
+        let written = ron::to_string(&material).expect("serialization failed");
+        assert!(written.contains("spectroscopic"));
+        let read: Material = ron::from_str(&written).expect("deserialization failed");
+        assert_eq!(read, material);
+
+        let passive = ron::to_string(&Material::n_bk7()).expect("serialization failed");
+        assert!(!passive.contains("spectroscopic"), "{passive}");
+        Ok(())
     }
 }

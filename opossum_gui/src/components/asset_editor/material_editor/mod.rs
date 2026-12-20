@@ -1,5 +1,6 @@
 pub mod mechanical_properties_editor;
 pub mod optical_properties_editor;
+pub mod spectroscopic_properties_editor;
 pub mod thermal_properties_editor;
 
 use super::asset_header_editor::{
@@ -20,6 +21,9 @@ use opossum_core::material::Material;
 use optical_properties_editor::{
     OpticalPropertiesChangeAction, OpticalPropertiesChangeEvent, OpticalPropertiesEditor,
 };
+use spectroscopic_properties_editor::{
+    SpectroscopicPropertiesChangeEvent, SpectroscopicPropertiesEditor,
+};
 use thermal_properties_editor::{
     ThermalPropertiesChangeAction, ThermalPropertiesChangeEvent, ThermalPropertiesEditor,
 };
@@ -31,6 +35,7 @@ pub enum MaterialChangeAction {
     Optical(OpticalPropertiesChangeAction),
     Thermal(ThermalPropertiesChangeAction),
     Mechanical(MechanicalPropertiesChangeAction),
+    Spectroscopic(Option<opossum_core::material::SpectroscopicProperties>),
     SetVersion(u32),
 }
 
@@ -42,6 +47,7 @@ impl MaterialChangeAction {
             Self::Optical(optical_action) => optical_action.apply(&mut material.optical),
             Self::Thermal(thermal_action) => thermal_action.apply(&mut material.thermal),
             Self::Mechanical(mech_action) => mech_action.apply(&mut material.mechanical),
+            Self::Spectroscopic(spectroscopic) => material.spectroscopic = spectroscopic,
             Self::SetVersion(version) => material.header.version = version,
         }
     }
@@ -75,6 +81,7 @@ pub fn MaterialEditor(
     let optical_memo = use_memo(move || material.read().optical.clone());
     let thermal_memo = use_memo(move || material.read().thermal.clone());
     let mechanical_memo = use_memo(move || material.read().mechanical.clone());
+    let spectroscopic_memo = use_memo(move || material.read().spectroscopic.clone());
 
     let handle_header_change = use_callback(move |event: AssetHeaderChangeEvent| {
         on_change.call(MaterialChangeEvent {
@@ -96,6 +103,13 @@ pub fn MaterialEditor(
             action: MaterialChangeAction::Mechanical(event.action),
         });
     });
+
+    let handle_spectroscopic_change =
+        use_callback(move |event: SpectroscopicPropertiesChangeEvent| {
+            on_change.call(MaterialChangeEvent {
+                action: MaterialChangeAction::Spectroscopic(event.spectroscopic),
+            });
+        });
 
     let save_label_for_click = save_label.clone();
     let handle_save_click = use_callback(move |_| {
@@ -132,6 +146,7 @@ pub fn MaterialEditor(
     let optical_id = format!("{base_id}_optical");
     let thermal_id = format!("{base_id}_thermal");
     let mechanical_id = format!("{base_id}_mechanical");
+    let spectroscopic_id = format!("{base_id}_spectroscopic");
     let version_input_id = format!("{base_id}_version_input");
 
     rsx! {
@@ -172,6 +187,12 @@ pub fn MaterialEditor(
                         base_id: mechanical_id,
                         readonly,
                         on_change: handle_mechanical_change,
+                    }
+                    SpectroscopicPropertiesEditor {
+                        spectroscopic: spectroscopic_memo,
+                        base_id: spectroscopic_id,
+                        readonly,
+                        on_change: handle_spectroscopic_change,
                     }
                     details { class: "mt-4 p-3 border rounded bg-light",
                         summary {

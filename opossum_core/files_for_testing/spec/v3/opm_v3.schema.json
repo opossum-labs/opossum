@@ -3304,6 +3304,17 @@
               "type": "null"
             }
           ]
+        },
+        "spectroscopic": {
+          "description": "Optional spectroscopic properties, which only a laser medium needs.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SpectroscopicProperties"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3564,6 +3575,62 @@
           "default": null
         }
       }
+    },
+    "SpectroscopicProperties": {
+      "description": "The spectroscopic properties of a laser medium.\n\nAn amplifier model computes its gain from them as g(λ) = σ_e(λ)·N₂ − σ_a(λ)·(N_tot − N₂). A\nmedium without reabsorption has an absorption cross section of zero.",
+      "type": "object",
+      "properties": {
+        "emission_cross_section": {
+          "description": "Emission cross section σ_e.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CrossSection"
+            }
+          ]
+        },
+        "absorption_cross_section": {
+          "description": "Absorption cross section σ_a.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CrossSection"
+            }
+          ]
+        },
+        "dopant_density": {
+          "description": "Density N_tot of the active ions, set by the doping of the crystal.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "fluorescence_lifetime": {
+          "description": "Fluorescence lifetime τ_f of the upper laser level. No model reads it while the decay of the\ninversion is not modeled, which τ_f ≫ pulse and pass spacing allows.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        }
+      },
+      "required": [
+        "emission_cross_section",
+        "absorption_cross_section",
+        "dopant_density",
+        "fluorescence_lifetime"
+      ]
+    },
+    "CrossSection": {
+      "description": "A cross section over the wavelength, tabulated and interpolated linearly between its points.\n\nThe cross sections hold for one polarization of the light, as rays carry none; for Ti:sapphire\nthat is π. A wavelength outside the table is an error, not an extrapolation.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/definitions/Tuple2Schema"
+        }
+      },
+      "required": [
+        "data"
+      ]
     },
     "SurfaceConfig": {
       "description": "The coating and the laser induced damage threshold (LIDT) of one surface of a component.\n\nThe default is an ideal antireflective coating and an infinite LIDT. The coating is always\nwritten: an empty entry would not read back through the fault-tolerant\n[`Properties`](crate::properties::Properties) reader.",

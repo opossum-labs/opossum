@@ -129,65 +129,11 @@ impl Spectrum {
     /// Returns an [`OpossumError::Spectrum`] if the file cannot be opened, has malformed lines,
     /// or contains invalid floating-point values.
     pub fn from_csv(path: &Path) -> OpmResult<Self> {
-        // Open the file and wrap it in a BufReader for efficient line-by-line reading
-        let file = File::open(path).map_err(|e| OpossumError::Spectrum(e.to_string()))?;
-        let reader = BufReader::new(file);
-        let mut datas: Vec<(f64, f64)> = Vec::new();
-
-        for (index, line_result) in reader.lines().enumerate() {
-            let line = line_result.map_err(|e| OpossumError::Spectrum(e.to_string()))?;
-            // Strip leading UTF-8 BOM (if present) and surrounding whitespace
-            let line = line.trim().trim_start_matches('\u{feff}').trim();
-
-            // Gracefully skip completely empty lines
-            if line.is_empty() {
-                continue;
-            }
-
-            // Split the line using supported delimiters (comma, semicolon, tab, whitespace)
-            let tokens: Vec<&str> = line
-                .split([';', ',', '\t', ' '])
-                .filter(|s| !s.is_empty())
-                .collect();
-
-            // Enforce the strict rule of having exactly two columns
-            if tokens.len() != 2 {
-                return Err(OpossumError::Spectrum(format!(
-                    "Invalid format at line {}: expected exactly 2 columns, found {}",
-                    index + 1,
-                    tokens.len()
-                )));
-            }
-
-            // Parse the wavelength (first column)
-            let lambda = tokens[0].parse::<f64>().map_err(|e| {
-                OpossumError::Spectrum(format!(
-                    "Line {}: Failed to parse wavelength ({})",
-                    index + 1,
-                    e
-                ))
-            })?;
-
-            // Parse the data value (second column)
-            let data = tokens[1].parse::<f64>().map_err(|e| {
-                OpossumError::Spectrum(format!(
-                    "Line {}: Failed to parse data value ({})",
-                    index + 1,
-                    e
-                ))
-            })?;
-
-            // Convert units: nanometers -> micrometers, percent -> transmission (0.0 to 1.0)
-            datas.push((lambda * 1.0E-3, data * 0.01));
-        }
-
-        // Ensure valid data entries were found
-        if datas.is_empty() {
-            return Err(OpossumError::Spectrum(
-                "No valid data was found in the file".into(),
-            ));
-        }
-
+        // Convert units: nanometers -> micrometers, percent -> transmission (0.0 to 1.0)
+        let datas = read_two_columns(path)?
+            .into_iter()
+            .map(|(lambda, data)| (lambda * 1.0E-3, data * 0.01))
+            .collect();
         let mut spec = Self::default();
         spec.set_data(datas)?;
         Ok(spec)
@@ -802,6 +748,68 @@ impl Display for Spectrum {
         }
         write!(f, "\nTotal energy: {}", self.total_energy())
     }
+}
+
+/// Reads the two columns of a text-based file (CSV, TSV, or space-separated) as numbers, without
+/// any unit conversion, so that each caller converts them into the units its columns are in.
+///
+/// Columns can be separated by semicolons, commas, tabs, or spaces (even mixed). Empty lines and
+/// lines starting with `#`, such as a note on the source of the data, are skipped. A leading UTF-8
+/// BOM is ignored.
+///
+/// # Arguments
+///
+/// * `path` - the file to read.
+///
+/// # Returns
+///
+/// The pairs of numbers, one for each data line, in the order of the file.
+///
+/// # Errors
+///
+/// Returns an [`OpossumError::Spectrum`] if the file cannot be opened, a data line does not have
+/// exactly two columns or holds a value that is no number, or the file has no data line.
+pub(crate) fn read_two_columns(path: &Path) -> OpmResult<Vec<(f64, f64)>> {
+    let file = File::open(path).map_err(|e| OpossumError::Spectrum(e.to_string()))?;
+    let reader = BufReader::new(file);
+    let mut pairs: Vec<(f64, f64)> = Vec::new();
+    for (index, line_result) in reader.lines().enumerate() {
+        let line = line_result.map_err(|e| OpossumError::Spectrum(e.to_string()))?;
+        let line = line.trim().trim_start_matches('\u{feff}').trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let tokens: Vec<&str> = line
+            .split([';', ',', '\t', ' '])
+            .filter(|s| !s.is_empty())
+            .collect();
+        let [first, second] = tokens[..] else {
+            return Err(OpossumError::Spectrum(format!(
+                "Invalid format at line {}: expected exactly 2 columns, found {}",
+                index + 1,
+                tokens.len()
+            )));
+        };
+        let lambda = first.parse::<f64>().map_err(|e| {
+            OpossumError::Spectrum(format!(
+                "Line {}: Failed to parse wavelength ({e})",
+                index + 1
+            ))
+        })?;
+        let data = second.parse::<f64>().map_err(|e| {
+            OpossumError::Spectrum(format!(
+                "Line {}: Failed to parse data value ({e})",
+                index + 1
+            ))
+        })?;
+        pairs.push((lambda, data));
+    }
+    if pairs.is_empty() {
+        return Err(OpossumError::Spectrum(
+            "No valid data was found in the file".into(),
+        ));
+    }
+    Ok(pairs)
 }
 
 impl Debug for Spectrum {
