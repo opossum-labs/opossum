@@ -129,26 +129,27 @@ impl Footprints {
         let (of_a, of_b) = (a.covariance(), b.covariance());
         let mean_covariance = (of_a + of_b).scale(0.5);
         let mean = mean_covariance.symmetric_eigen();
-        // the projector onto the directions in which the beams have an extent
-        let mut extent = Matrix3::zeros();
-        let (mut distance, mut mean_determinant) = (0.0, 1.0);
-        // the square of the offset in the other directions
-        let mut unmeasured = 0.0;
+        // scales the directions in which the beams have an extent to a mean variance of 1, so that the
+        // ones of the other directions do not drown variances of 1e-7 m² in their rounding
+        let mut scale = Matrix3::zeros();
+        // the projector onto the other directions
+        let mut without_extent = Matrix3::zeros();
         for (variance, axis) in mean.eigenvalues.iter().zip(mean.eigenvectors.column_iter()) {
+            let along_axis = axis * axis.transpose();
             if *variance > MIN_WIDTH * MIN_WIDTH {
-                extent += axis * axis.transpose();
-                distance += offset.dot(&axis).powi(2) / variance;
-                mean_determinant *= variance;
+                scale += along_axis / variance.sqrt();
             } else {
-                unmeasured += offset.dot(&axis).powi(2);
+                without_extent += along_axis;
             }
         }
+        let distance = (scale * offset).norm_squared();
+        let unmeasured = (without_extent * offset).norm_squared();
         let determinant = |covariance: &Matrix3<f64>| {
-            let within = extent * covariance * extent + Matrix3::identity() - extent;
-            within.determinant().max(0.0)
+            let scaled = scale * covariance * scale + without_extent;
+            scaled.determinant().max(0.0)
         };
         let size = (determinant(&of_a) * determinant(&of_b)).sqrt();
-        let factor = ((-distance / 8.0).exp() * (size / mean_determinant).sqrt()).min(1.0);
+        let factor = ((-distance / 8.0).exp() * size.sqrt()).min(1.0);
         let is_partial = factor < 1.0 - MIN_OVERLAP;
         let is_mismatched = || {
             self.offsets.get(&pair).is_some_and(|offsets| {
@@ -234,6 +235,7 @@ mod test {
         nodes::pulse_monitor::time_profile::collect_beamlets,
     };
     use approx::assert_abs_diff_eq;
+    use std::f64::consts::PI;
     use uom::si::f64::{Length, Time};
 
     /// Colors beside each other do not make a beam wider: two wavelengths lie 5 mm apart in both
@@ -281,6 +283,50 @@ mod test {
             epsilon = 1e-7
         );
         assert_eq!(footprints.overlap(&transmitted, &dark).factor, 0.0);
+        Ok(())
+    }
+    /// Two arms that arrive at the same places overlap completely, whatever the size of the beam and
+    /// the way it is turned: the factor is 1 up to the rounding of two determinants of numbers of
+    /// order one, some tens of 2^(−53), so 1e-14 holds.
+    #[test]
+    fn arms_at_the_same_places_overlap_completely() -> OpmResult<()> {
+        let (mut transmitted, mut reflected) = (
+            SourceSample::new(Uuid::nil(), 0, 0)?,
+            SourceSample::new(Uuid::nil(), 0, 0)?,
+        );
+        transmitted
+            .path
+            .record_surface_outcome(SurfaceOutcome::Transmitted);
+        reflected
+            .path
+            .record_surface_outcome(SurfaceOutcome::Reflected);
+        for radius in [0.1, 1.0, 100.0] {
+            for turned in [0.0_f64, 0.3, 0.7] {
+                let mut rays = Rays::default();
+                for outcome in [SurfaceOutcome::Transmitted, SurfaceOutcome::Reflected] {
+                    for beamlet in 0..6_u8 {
+                        let (y, x) = (f64::from(beamlet) * PI / 3.0).sin_cos();
+                        let mut ray = Ray::new_collimated(
+                            millimeter!(
+                                radius * x * turned.cos() - 150.0,
+                                radius * y,
+                                radius * x * turned.sin() + 610.0
+                            ),
+                            nanometer!(1054.0),
+                            joule!(1.0),
+                        )?;
+                        let tag = SourceSample::new(Uuid::nil(), beamlet.into(), 0)?;
+                        ray.set_start(Time::zero(), Length::zero(), tag);
+                        ray.record_surface_outcome(outcome);
+                        rays.add_ray(ray);
+                    }
+                }
+                let footprints = Footprints::from(&collect_beamlets(&rays).0[..]);
+                let overlap = footprints.overlap(&transmitted, &reflected);
+                assert_abs_diff_eq!(overlap.factor, 1.0, epsilon = 1e-14);
+                assert_eq!(overlap.doubt, None);
+            }
+        }
         Ok(())
     }
 }

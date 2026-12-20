@@ -909,6 +909,10 @@ fn the_outputs_of_a_mach_zehnder_share_the_energy() -> OpmResult<()> {
 /// of a quarter of the energy.
 ///
 /// The phase is right to 4e-9 rad, as it is there, and so the energy to 1e-8.
+///
+/// The light comes from 37 start points, so the beam has an extent in both directions, and its overlap
+/// is rounded. Where all of it cancels, the output shows no profile of what rounding leaves, but a
+/// note.
 #[test]
 fn a_narrowband_pulse_interferes_behind_a_mach_zehnder() -> OpmResult<()> {
     let wavelength = nanometer!(1054.0);
@@ -928,7 +932,7 @@ fn a_narrowband_pulse_interferes_behind_a_mach_zehnder() -> OpmResult<()> {
             &pulse,
             &SpectralPhase::default(),
             &UniformDist::new(joule!(1.0))?,
-            &Hexapolar::new(millimeter!(1.0), 0)?,
+            &Hexapolar::new(millimeter!(1.0), 3)?,
         )?;
         let shift = longer_by.unwrap_or_else(Length::zero);
         let shared = 1.0 - (shift / speed_of_light_in_vacuum() / duration).value;
@@ -951,12 +955,14 @@ fn a_narrowband_pulse_interferes_behind_a_mach_zehnder() -> OpmResult<()> {
         for (report, expected) in outputs.iter().zip(expected) {
             let energy = value_in(report, "total energy").expect("the energy is always known");
             assert_abs_diff_eq!(energy, expected, epsilon = 1e-8);
-            let Some(profile) = profile_in(report) else {
-                assert!(expected < 1e-12, "only a dark output has no profile");
-                continue;
-            };
-            assert!(report.notes().is_empty(), "{:?}", report.notes());
-            assert_abs_diff_eq!(energy_of(&profile.samples), expected, epsilon = 1e-8);
+            let is_dark = expected < 1e-12;
+            let profile = profile_in(report);
+            assert_eq!(profile.is_none(), is_dark, "{energy:e} J");
+            assert_eq!(report.notes().len(), usize::from(is_dark));
+            let mut notes = report.notes().iter();
+            assert!(notes.all(|note| note.message.contains("cancels")));
+            let shown = profile.map_or(0.0, |profile| energy_of(&profile.samples));
+            assert_abs_diff_eq!(shown, expected, epsilon = 1e-8);
         }
     }
     Ok(())
@@ -971,9 +977,11 @@ fn a_narrowband_pulse_interferes_behind_a_mach_zehnder() -> OpmResult<()> {
 /// - φ = k·(sin α·δ/2 + L·(cos α − 1)), the phase in the middle between both beams.
 ///
 /// So the light moves from one output to the other until each holds half of it, and together they
-/// keep all of it. The start points, up to 0.5 mm apart, give the variance of the beam to 2e-7, and
-/// the profile holds the energy to 1e-6: 2e-6 in all. Across the fringes, at least 1 mm wide, the
-/// points lie h = 0.25 mm apart: their sum errs by exp(−(2π/h − k·sin α)²·w²/8) < 1e-19.
+/// keep all of it. Without a tilt output 1 is dark, and a note says that its light cancels.
+///
+/// The start points, up to 0.5 mm apart, give the variance of the beam to 2e-7, and the profile
+/// holds the energy to 1e-6: 2e-6 in all. Across the fringes, at least 1 mm wide, the points lie
+/// h = 0.25 mm apart: their sum errs by exp(−(2π/h − k·sin α)²·w²/8) < 1e-19.
 ///
 /// The rays at the edge of the beam are so weak that some of their wavelengths fall below the least
 /// energy of a ray. What is left of their spectra gives no profile, but holds less than 1e-9 of the
@@ -1029,9 +1037,11 @@ fn a_tilted_arm_shares_the_light_between_both_outputs() -> OpmResult<()> {
             assert_abs_diff_eq!(energy, expected, epsilon = 2e-6);
             // γ = exp(−δ²/(2w²)) falls below 99 % at δ = 0.14 mm, a tilt of 7.1e-4
             let is_estimated = tilt > 7.1e-4;
-            assert_eq!(report.notes().len(), usize::from(is_estimated));
+            let is_dark = expected < 1e-12;
+            assert_eq!(report.notes().len(), usize::from(is_estimated || is_dark));
+            let reason = if is_dark { "cancels" } else { "only estimated" };
             let mut notes = report.notes().iter();
-            assert!(notes.all(|n| n.message.contains("only estimated")));
+            assert!(notes.all(|n| n.message.contains(reason)));
         }
     }
     Ok(())
