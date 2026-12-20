@@ -128,12 +128,13 @@ impl OpmDocument {
 
     /// Migrates raw RON document strings from older supported schema versions to `CURRENT_OPM_FILE_VERSION`.
     ///
-    /// Versions 1 and 2 read as version 3 unchanged: version 2 only adds the optional
-    /// `placing_pass_inverted` of a node, version 3 the optional `time` of a ray, the optional
-    /// `spectral_phase` of a source and the narrowband pulse spectrum.
+    /// Version 2 only adds the optional `placing_pass_inverted` of a node. Version 3 adds the optional
+    /// `time` of a ray and the narrowband pulse spectrum, and a Gaussian spectrum becomes the shape
+    /// of a continuous one (see [`gaussian_spectra_to_continuous`]).
     fn migrate_file_string(file_string: &str, found_version: u32) -> OpmResult<String> {
         match found_version {
-            1 | 2 | super::CURRENT_OPM_FILE_VERSION => Ok(file_string.to_string()),
+            1 | 2 => Ok(gaussian_spectra_to_continuous(file_string)),
+            super::CURRENT_OPM_FILE_VERSION => Ok(file_string.to_string()),
             v if v > super::CURRENT_OPM_FILE_VERSION => Err(OpossumError::OpmDocument(format!(
                 "Unsupported OPM file version {v}: this version of OPOSSUM supports up to version {}. Please upgrade OPOSSUM.",
                 super::CURRENT_OPM_FILE_VERSION
@@ -221,6 +222,58 @@ impl OpmDocument {
             OpossumError::OpmDocument(format!("serialization of OpmDocument failed: {e}"))
         })
     }
+}
+
+/// Turns each Gaussian spectrum of a source, `spect_dist: Gaussian(..)`, as files up to version 2
+/// hold it, into a continuous spectrum of that shape: `spect_dist: Continuous(shape: Gaussian(..))`.
+/// It has no spectral phase, as no source had one.
+///
+/// # Arguments
+///
+/// * `file` - the RON string of the file.
+fn gaussian_spectra_to_continuous(file: &str) -> String {
+    const FIELD: &str = "spect_dist:";
+    let mut migrated = String::with_capacity(file.len());
+    let mut rest = file;
+    while let Some(start) = rest.find(FIELD) {
+        let (before, spectrum) = rest.split_at(start + FIELD.len());
+        migrated.push_str(before);
+        rest = spectrum;
+        let gaussian = spectrum.trim_start().strip_prefix("Gaussian");
+        if let Some((parameters, after)) = gaussian.and_then(split_after_parentheses) {
+            // without the extension `unwrap_variant_newtypes`, a variant holds its struct in
+            // parentheses of its own
+            let is_wrapped = parameters
+                .strip_prefix('(')
+                .is_some_and(|inner| inner.trim_start().starts_with('('));
+            let (open, close) = if is_wrapped { ("((", "))") } else { ("(", ")") };
+            for part in [" Continuous", open, "shape: Gaussian", parameters, close] {
+                migrated.push_str(part);
+            }
+            rest = after;
+        }
+    }
+    migrated.push_str(rest);
+    migrated
+}
+
+/// Splits a RON string behind the parentheses it begins with, or returns `None` if it begins with
+/// none or they are not closed. Parentheses in a string value are not told apart.
+fn split_after_parentheses(ron: &str) -> Option<(&str, &str)> {
+    let ron = ron.trim_start();
+    let mut depth = 0_usize;
+    for (index, character) in ron.char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => depth = depth.checked_sub(1)?,
+            _ if depth == 0 => return None,
+            _ => {}
+        }
+        if depth == 0 {
+            return Some(ron.split_at(index + character.len_utf8()));
+        }
+    }
+    None
 }
 
 #[cfg(test)]

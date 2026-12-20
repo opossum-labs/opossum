@@ -11,7 +11,7 @@ use crate::{
         energy::{General2DGaussian, UniformDist},
         position::{Grid, Hexapolar},
         spectral::{
-            Gaussian, NarrowbandPulse, SpectralDistribution, SpectralPhase, central_wavelength,
+            ContinuousSpectrum, Gaussian, NarrowbandPulse, SpectralPhase, central_wavelength,
             temporal_envelope::{TempFlatTop, TempGaussian, TemporalEnvelope},
         },
     },
@@ -302,7 +302,6 @@ fn a_narrowband_pulse_through_vacuum_is_only_delayed() -> OpmResult<()> {
     let spectrum = NarrowbandPulse::new(nanometer!(1054.0), TemporalEnvelope::from(envelope))?;
     let rays = Rays::new_collimated_with_spectrum(
         &spectrum,
-        &SpectralPhase::default(),
         &UniformDist::new(joule!(1.0))?,
         &seven_positions()?,
     )?;
@@ -341,9 +340,9 @@ fn a_chirped_pulse_through_vacuum_keeps_its_time_wavelength_mapping() -> OpmResu
         1.0,
     )?;
     let ps = Time::new::<picosecond>(1.0);
+    let chirp = SpectralPhase::new(ps * ps, ps * ps * ps * 0.0)?;
     let rays = Rays::new_collimated_with_spectrum(
-        &spectrum,
-        &SpectralPhase::new(ps * ps, ps * ps * ps * 0.0)?,
+        &ContinuousSpectrum::new(spectrum, chirp),
         &UniformDist::new(joule!(1.0))?,
         &seven_positions()?,
     )?;
@@ -447,11 +446,10 @@ fn a_prechirped_pulse_leaves_a_treacy_compressor_compressed() -> OpmResult<()> {
         nanometer!(8.0),
         1.0,
     )?;
-    let reference = central_wavelength(&spectrum.generate()?);
+    let reference = central_wavelength(&spectrum.samples()?);
     let rays_with = |phase: &SpectralPhase| {
         Rays::new_collimated_with_spectrum(
-            &spectrum,
-            phase,
+            &ContinuousSpectrum::new(spectrum.clone(), phase.clone()),
             &UniformDist::new(joule!(1.0))?,
             &seven_positions()?,
         )
@@ -511,13 +509,12 @@ fn the_coherent_pulse_behind_a_treacy_compressor_centers_on_its_group_delay() ->
     };
     let rays_with = |samples: usize, phase: &SpectralPhase| {
         Rays::new_collimated_with_spectrum(
-            &spectrum_of(samples)?,
-            phase,
+            &ContinuousSpectrum::new(spectrum_of(samples)?, phase.clone()),
             &UniformDist::new(joule!(1.0))?,
             &seven_positions()?,
         )
     };
-    let reference = central_wavelength(&spectrum_of(21)?.generate()?);
+    let reference = central_wavelength(&spectrum_of(21)?.samples()?);
     let stretched = pulse_at_monitor(
         rays_with(21, &SpectralPhase::default())?,
         Some(treacy_compressor()?),
@@ -580,18 +577,18 @@ fn unchirped_beamlet(center: f64, half_span: f64) -> OpmResult<Rays> {
 }
 /// The beamlet of [`unchirped_beamlet`] with a spectral phase.
 fn chirped_beamlet(center: f64, half_span: f64, phase: &SpectralPhase) -> OpmResult<Rays> {
+    let shape = Gaussian::new(
+        (
+            nanometer!(center - half_span),
+            nanometer!(center + half_span),
+        ),
+        400,
+        nanometer!(center),
+        nanometer!(10.0),
+        1.0,
+    )?;
     Rays::new_collimated_with_spectrum(
-        &Gaussian::new(
-            (
-                nanometer!(center - half_span),
-                nanometer!(center + half_span),
-            ),
-            400,
-            nanometer!(center),
-            nanometer!(10.0),
-            1.0,
-        )?,
-        phase,
+        &ContinuousSpectrum::new(shape, phase.clone()),
         &UniformDist::new(joule!(1.0))?,
         &Hexapolar::new(millimeter!(1.0), 0)?,
     )
@@ -797,7 +794,6 @@ fn both_arms_of_a_mach_zehnder_arrive_at_each_output() -> OpmResult<()> {
         let equal_arms = block.is_none();
         let rays = Rays::new_collimated_with_spectrum(
             &pulse,
-            &SpectralPhase::default(),
             &UniformDist::new(joule!(1.0))?,
             &Hexapolar::new(millimeter!(1.0), 0)?,
         )?;
@@ -930,7 +926,6 @@ fn a_narrowband_pulse_interferes_behind_a_mach_zehnder() -> OpmResult<()> {
     ] {
         let rays = Rays::new_collimated_with_spectrum(
             &pulse,
-            &SpectralPhase::default(),
             &UniformDist::new(joule!(1.0))?,
             &Hexapolar::new(millimeter!(1.0), 3)?,
         )?;
@@ -991,15 +986,15 @@ fn a_tilted_arm_shares_the_light_between_both_outputs() -> OpmResult<()> {
     let length = millimeter!(200.0);
     let waist = millimeter!(1.0);
     for tilt in [0.0, 2e-4, 5e-4, 1e-3] {
+        let shape = Gaussian::new(
+            (nanometer!(1024.0), nanometer!(1084.0)),
+            31,
+            nanometer!(1054.0),
+            nanometer!(10.0),
+            1.0,
+        )?;
         let rays = Rays::new_collimated_with_spectrum(
-            &Gaussian::new(
-                (nanometer!(1024.0), nanometer!(1084.0)),
-                31,
-                nanometer!(1054.0),
-                nanometer!(10.0),
-                1.0,
-            )?,
-            &SpectralPhase::default(),
+            &ContinuousSpectrum::new(shape, SpectralPhase::default()),
             &General2DGaussian::new(
                 joule!(1.0),
                 millimeter!(0.0, 0.0),

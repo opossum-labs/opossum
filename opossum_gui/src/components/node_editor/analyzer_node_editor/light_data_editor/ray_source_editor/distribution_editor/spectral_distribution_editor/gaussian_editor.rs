@@ -6,10 +6,7 @@ use crate::{
 };
 use dioxus::prelude::*;
 use dioxus_uom_input::UnitDisplayMode;
-use opossum_core::{
-    distributions::spectral::{Gaussian, SpecDistType},
-    error::OpmResult,
-};
+use opossum_core::{distributions::spectral::Gaussian, error::OpmResult};
 use uom::si::f64::Length;
 
 /// Applies a fallible mutation to a copy of `gaussian` and emits it on success,
@@ -17,22 +14,22 @@ use uom::si::f64::Length;
 fn update_gaussian(
     mut gaussian: Gaussian,
     context: &str,
-    on_save: EventHandler<SpecDistType>,
+    on_save: EventHandler<Gaussian>,
     mutate: impl FnOnce(&mut Gaussian) -> OpmResult<()>,
 ) {
     match mutate(&mut gaussian) {
-        Ok(()) => on_save.call(gaussian.into()),
+        Ok(()) => on_save.call(gaussian),
         Err(err) => OPOSSUM_UI_LOGS
             .write()
             .add_log(&format!("Validation failed in {context}: {err}")),
     }
 }
 
-/// Editor for a Gaussian spectral ray distribution.
+/// Editor for the Gaussian shape of a continuous spectrum.
 #[component]
 pub fn GaussianSpectrumEditor(
     gaussian: Gaussian,
-    on_save: EventHandler<SpecDistType>,
+    on_save: EventHandler<Gaussian>,
     readonly: bool,
 ) -> Element {
     let g_mu = gaussian.clone();

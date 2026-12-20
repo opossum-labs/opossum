@@ -1,9 +1,8 @@
-use num_traits::Zero;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use uom::si::f64::{Length, Time};
+use uom::si::f64::Length;
 
-use super::SpectralDistribution;
+use super::{ContinuousSpectrum, SpectralShape};
 use crate::{
     error::OpmResult,
     generic_validators::{AllNormal, AllNotZero, AllPositive, SecondLarger},
@@ -192,25 +191,7 @@ impl Gaussian {
         self.power.set(power)?;
         Ok(())
     }
-}
 
-impl Default for Gaussian {
-    fn default() -> Self {
-        Self {
-            wvl_range: validated!(
-                (nanometer!(1000.), nanometer!(1100.)),
-                SecondLarger && AllPositive && AllNormal
-            )
-            .unwrap(),
-            num_points: validated!(50_usize, AllNotZero).unwrap(),
-            mu: validated!(nanometer!(1054.), AllPositive && AllNormal).unwrap(),
-            fwhm: validated!(nanometer!(10.), AllPositive && AllNormal).unwrap(),
-            power: validated!(1., AllPositive && AllNormal).unwrap(),
-        }
-    }
-}
-
-impl SpectralDistribution for Gaussian {
     /// Samples the spectrum at equal steps of angular frequency, in ascending wavelength from the
     /// start to the end of the range.
     ///
@@ -221,7 +202,7 @@ impl SpectralDistribution for Gaussian {
     /// # Errors
     ///
     /// This function returns an error if the wavenumbers of the range are not finite.
-    fn generate(&self) -> OpmResult<Vec<(Length, f64)>> {
+    pub fn samples(&self) -> OpmResult<Vec<(Length, f64)>> {
         let wavenumbers = linspace(
             1.0 / self.wvl_start().value,
             1.0 / self.wvl_end().value,
@@ -241,22 +222,40 @@ impl SpectralDistribution for Gaussian {
             .map(|(energy, wvl)| (meter!(*wvl), energy / sum))
             .collect())
     }
-    /// Returns one sample at time zero: the duration follows from the spectral phase alone.
-    fn envelope_samples(&self) -> Vec<(Time, f64)> {
-        vec![(Time::zero(), 1.0)]
+}
+
+impl Default for Gaussian {
+    fn default() -> Self {
+        Self {
+            wvl_range: validated!(
+                (nanometer!(1000.), nanometer!(1100.)),
+                SecondLarger && AllPositive && AllNormal
+            )
+            .unwrap(),
+            num_points: validated!(50_usize, AllNotZero).unwrap(),
+            mu: validated!(nanometer!(1054.), AllPositive && AllNormal).unwrap(),
+            fwhm: validated!(nanometer!(10.), AllPositive && AllNormal).unwrap(),
+            power: validated!(1., AllPositive && AllNormal).unwrap(),
+        }
     }
 }
 
-impl From<Gaussian> for super::SpecDistType {
+impl From<Gaussian> for SpectralShape {
     fn from(g: Gaussian) -> Self {
         Self::Gaussian(g)
+    }
+}
+impl From<Gaussian> for super::SpecDistType {
+    /// Returns a continuous spectrum of this shape without a spectral phase.
+    fn from(g: Gaussian) -> Self {
+        ContinuousSpectrum::from(SpectralShape::from(g)).into()
     }
 }
 #[cfg(test)]
 mod test {
     use super::*;
     use crate::{
-        distributions::spectral::{SpecDistType, central_wavelength},
+        distributions::spectral::{SpecDistType, SpectralPhase, central_wavelength},
         nanometer,
     };
     use approx::{assert_abs_diff_eq, assert_relative_eq};
@@ -373,7 +372,7 @@ mod test {
             nanometer!(500.0),
             1.0,
         )?;
-        let values = gauss.generate()?;
+        let values = gauss.samples()?;
         assert_eq!(values.len(), 11);
         assert_abs_diff_eq!(values[0].0.get::<nanometer>(), 1000.0, epsilon = 1e-9);
         assert_abs_diff_eq!(values[10].0.get::<nanometer>(), 2000.0, epsilon = 1e-9);
@@ -397,7 +396,7 @@ mod test {
             nanometer!(300.0),
             1.0,
         )?;
-        let values = g.generate()?;
+        let values = g.samples()?;
         let ratio = |(wavelength, share): &(Length, f64)| {
             let nm = wavelength.get::<nanometer>();
             let density = f64::exp(-4.0 * f64::ln(2.0) * ((nm - 1500.0) / 300.0).powi(2));
@@ -426,7 +425,7 @@ mod test {
                 nanometer!(fwhm),
                 1.0,
             )?;
-            let center = central_wavelength(&g.generate()?);
+            let center = central_wavelength(&g.samples()?);
             assert_abs_diff_eq!(center.get::<nanometer>(), mu, epsilon = 1e-3);
         }
         Ok(())
@@ -441,7 +440,7 @@ mod test {
             nanometer!(300.0),
             1.0,
         )?;
-        let values = g.generate()?;
+        let values = g.samples()?;
         assert_eq!(values.len(), 1);
         assert_abs_diff_eq!(values[0].0.get::<nanometer>(), 1000.0, epsilon = 1e-9);
         assert_abs_diff_eq!(values[0].1, 1.0);
@@ -496,11 +495,7 @@ mod test {
     fn test_conversions() {
         let g = Gaussian::default();
         let spec_type: SpecDistType = g.clone().into();
-
-        if let SpecDistType::Gaussian(converted) = spec_type {
-            assert_abs_diff_eq!(converted.mu().value, g.mu().value);
-        } else {
-            panic!("Conversion to SpecDistType::Gaussian failed");
-        }
+        let spectrum = ContinuousSpectrum::new(g, SpectralPhase::default());
+        assert_eq!(spec_type, SpecDistType::Continuous(spectrum));
     }
 }

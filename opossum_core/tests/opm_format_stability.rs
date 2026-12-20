@@ -6,10 +6,11 @@ use opossum_core::{
     coatings::SplittingConfigBuilder,
     core_optics::node_attr::NodePositioning,
     degree,
+    distributions::spectral::{Gaussian, LaserLines, SpecDistType},
     gain::{ConstGain, GainModel},
     joule,
     material::Material,
-    millimeter, nanometer,
+    meter, millimeter, nanometer,
     nodes::{
         BeamSplitter, BoredMirror, CylindricLens, Dummy, EnergyMeter, FluenceDetector, IdealFilter,
         Lens, NodeGroup, NodeReference, ParabolicMirror, ParaxialSurface, RayPropagationVisualizer,
@@ -27,6 +28,7 @@ use opossum_core::{
     utils::geom_transformation::Isometry,
 };
 use std::path::Path;
+use uuid::Uuid;
 
 /// Builds a rich reference document exercising all node types, nested groups,
 /// port mappings, node references, embedded materials, multiple analyzers,
@@ -220,6 +222,86 @@ fn older_files_are_read_as_the_current_version() -> opossum_core::error::OpmResu
                 .contains(&format!("opm_file_version: {CURRENT_OPM_FILE_VERSION},")),
             "version {version} is not written as the current version"
         );
+    }
+    Ok(())
+}
+
+/// Up to version 2 a source held a Gaussian spectrum itself. It is read as a continuous spectrum of
+/// that shape without a phase, whether the file holds the struct of a variant in parentheses of its
+/// own or not, and two sources in a row as well as laser lines stay apart. Written and read again,
+/// the sources are the same.
+#[test]
+fn a_gaussian_spectrum_of_an_older_file_becomes_continuous() -> opossum_core::error::OpmResult<()> {
+    let gaussian = Gaussian::new(
+        (meter!(1e-6), meter!(1.1e-6)),
+        50,
+        meter!(1.054e-6),
+        meter!(1e-8),
+        1.0,
+    )?;
+    let expected: [SpecDistType; 3] = [
+        gaussian.clone().into(),
+        LaserLines::new(vec![(meter!(1e-6), 1.0)])?.into(),
+        gaussian.into(),
+    ];
+    let shape = "wvl_range: (1e-6, 1.1e-6), num_points: 50, mu: 1.054e-6, fwhm: 1e-8, power: 1.0";
+    let ids = [1, 2, 3].map(Uuid::from_u128);
+    for (extension, open, close) in [
+        ("#![enable(unwrap_variant_newtypes)]", "(", ")"),
+        ("", "((", "))"),
+    ] {
+        let spectra = [
+            format!("Gaussian{open}{shape}{close}"),
+            "LaserLines([(1e-6, 1.0)])".to_string(),
+            format!("\n  Gaussian {open}\n  {shape},\n  {close}"),
+        ];
+        let sources: String = ids
+            .iter()
+            .zip(&spectra)
+            .map(|(id, spectrum)| {
+                format!(
+                    r#""{id}": (source: Collimated{open}
+                        pos_dist: Hexapolar{open}nr_of_rings: 1, radius: 0.001{close},
+                        energy_dist: Uniform{open}total_energy: 1.0{close},
+                        spect_dist: {spectrum},
+                    {close}),"#
+                )
+            })
+            .collect();
+        for version in [1, 2] {
+            let file = format!(
+                r#"{extension}
+                (
+                    opm_file_version: {version},
+                    analyzers: {{
+                        "84d4007c-514e-44ca-8b63-bfa86bee265f": (
+                            analyzer_type: RayTrace{open}
+                                min_energy_per_ray: 1e-12,
+                                missed_surface_strategy: Stop,
+                                source_map: {{ {sources} }},
+                            {close},
+                        ),
+                    }},
+                )"#
+            );
+            let document = OpmDocument::from_string(&file)?;
+            let written = OpmDocument::from_string(&document.to_opm_file_string()?)?;
+            for document in [document, written] {
+                let analyzers = document.analyzers();
+                let Some(AnalyzerType::RayTrace(config)) =
+                    analyzers.values().map(|a| a.analyzer_type()).next()
+                else {
+                    panic!("the file holds a ray trace");
+                };
+                for (id, expected) in ids.iter().zip(&expected) {
+                    let spectrum = config
+                        .source_map()
+                        .get(id)
+                        .and_then(|light| light.source().get_spectral_distribution_type());
+                    assert_eq!(spectrum.as_ref(), Some(expected), "version {version}");
+                }
+            }
+        }
     }
     Ok(())
 }

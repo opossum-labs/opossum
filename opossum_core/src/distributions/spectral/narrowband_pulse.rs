@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uom::si::f64::{Length, Time};
 
-use super::{SpectralDistribution, temporal_envelope::TemporalEnvelope};
+use super::{SpectralDistribution, SpectralPhase, temporal_envelope::TemporalEnvelope};
 use crate::{
     error::OpmResult,
     generic_validators::{AllNormal, AllPositive},
@@ -88,6 +88,10 @@ impl SpectralDistribution for NarrowbandPulse {
     /// Returns the samples of the envelope.
     fn envelope_samples(&self) -> Vec<(Time, f64)> {
         self.envelope.samples()
+    }
+    /// Returns a phase of zero: its duration is that of its envelope.
+    fn spectral_phase(&self) -> SpectralPhase {
+        SpectralPhase::default()
     }
 }
 

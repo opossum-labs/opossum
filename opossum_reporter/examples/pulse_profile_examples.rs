@@ -13,7 +13,7 @@ use opossum_core::{
     distributions::{
         energy::UniformDist,
         position::Hexapolar,
-        spectral::{Gaussian, SpectralDistribution, SpectralPhase, central_wavelength},
+        spectral::{ContinuousSpectrum, Gaussian, SpectralPhase, central_wavelength},
     },
     light::Rays,
     nodes::{ProfileDisplay, ProfileMethod, PulseData, PulseMonitor, TimeProfile},
@@ -478,7 +478,7 @@ fn compressor() -> ReporterResult<()> {
     let Proptype::PulseData(dispersed) = dispersed.properties().get("Pulse samples")? else {
         return Err(ReporterError::Other("the monitor recorded no pulse".into()));
     };
-    let reference = central_wavelength(&spectrum.generate()?);
+    let reference = central_wavelength(&spectrum.samples()?);
     let prechirped = pulse(&opposite_phase(dispersed, reference)?)?;
     let before = curve(&profile(ProfileMethod::Incoherent, &prechirped)?);
     let limit = curve(&profile(ProfileMethod::Coherent, &unchirped)?);
@@ -544,8 +544,7 @@ fn chirped_pulse(samples: usize, gdd: f64, tod: f64) -> ReporterResult<Rays> {
 /// The rays of a collimated source with a single position on the optical axis.
 fn beamlet(spectrum: &Gaussian, phase: &SpectralPhase, energy: Energy) -> ReporterResult<Rays> {
     Ok(Rays::new_collimated_with_spectrum(
-        spectrum,
-        phase,
+        &ContinuousSpectrum::new(spectrum.clone(), phase.clone()),
         &UniformDist::new(energy)?,
         &Hexapolar::new(millimeter!(1.0), 0)?,
     )?)

@@ -21,7 +21,7 @@ use opossum_core::{
         energy::{General2DGaussian, UniformDist},
         position::{Grid, Hexapolar},
         spectral::{
-            Gaussian, LaserLines, NarrowbandPulse, SpecDistType, SpectralPhase,
+            ContinuousSpectrum, Gaussian, LaserLines, NarrowbandPulse, SpecDistType, SpectralPhase,
             temporal_envelope::{TempFlatTop, TempGaussian, TemporalEnvelope},
         },
     },
@@ -260,14 +260,10 @@ fn collimated(spectrum: SpecDistType) -> OpmResult<CollimatedSrc> {
     ))
 }
 /// A collimated beam with a spectral phase of `gdd` ps² and `tod` ps³.
-fn chirped(spectrum: impl Into<SpecDistType>, gdd: f64, tod: f64) -> OpmResult<CollimatedSrc> {
-    let mut light = collimated(spectrum.into())?;
+fn chirped(shape: Gaussian, gdd: f64, tod: f64) -> OpmResult<CollimatedSrc> {
     let unit = ps(1.0);
-    light.set_spectral_phase(SpectralPhase::new(
-        unit * unit * gdd,
-        unit * unit * unit * tod,
-    )?);
-    Ok(light)
+    let phase = SpectralPhase::new(unit * unit * gdd, unit * unit * unit * tod)?;
+    collimated(ContinuousSpectrum::new(shape, phase).into())
 }
 /// A Gaussian spectrum around 1054 nm with the given FWHM, sampled up to `half_span` on both sides, both
 /// in nm.
@@ -282,10 +278,10 @@ fn spectrum(fwhm: f64, half_span: f64, samples: usize) -> OpmResult<Gaussian> {
 fn short_pulse(samples: usize, gdd: f64, tod: f64) -> OpmResult<CollimatedSrc> {
     chirped(spectrum(10.0, 28.0, samples)?, gdd, tod)
 }
-/// Laser lines at the given wavelengths in nm, with a chirp of 1 ps².
+/// Laser lines at the given wavelengths in nm.
 fn laser_lines(wavelengths: &[f64]) -> OpmResult<CollimatedSrc> {
     let lines = wavelengths.iter().map(|nm| (nanometer!(*nm), 1.0));
-    chirped(LaserLines::new(lines.collect())?, 1.0, 0.0)
+    collimated(LaserLines::new(lines.collect())?.into())
 }
 /// A pulse of the single wavelength 1054 nm with the given envelope.
 fn narrowband(envelope: TemporalEnvelope) -> OpmResult<CollimatedSrc> {
@@ -311,9 +307,11 @@ fn beam(light: CollimatedSrc) -> OpmResult<CollimatedSrc> {
         false,
     )?;
     let positions = Grid::new(millimeter!(5.0, 5.0), nalgebra::Point2::new(21, 11))?;
-    let mut beam = CollimatedSrc::new(positions.into(), energy.into(), light.spect_dist().clone());
-    beam.set_spectral_phase(light.spectral_phase().clone());
-    Ok(beam)
+    Ok(CollimatedSrc::new(
+        positions.into(),
+        energy.into(),
+        light.spect_dist().clone(),
+    ))
 }
 /// The light of `light` from a single start position.
 fn one_position(mut light: CollimatedSrc) -> OpmResult<CollimatedSrc> {

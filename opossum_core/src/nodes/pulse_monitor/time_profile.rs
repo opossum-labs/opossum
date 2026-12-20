@@ -9,8 +9,7 @@ use super::{
     footprint::{Doubt, Footprints, MIN_OVERLAP, Overlap},
 };
 use crate::{
-    distributions::spectral::SpecDistType,
-    light::{Rays, SourceSample, lightdata::ray_data_source::RayDataSource},
+    light::{Rays, SourceSample},
     properties::Proptype,
     types::SiScalarSchema,
     utils::{
@@ -144,28 +143,6 @@ impl ProfileMethod {
             }
         }
         interference
-    }
-    /// Returns why this method gives no temporal profile for the light of `source`, as far as its
-    /// definition tells, so an editor can say so before an analysis runs.
-    ///
-    /// # Returns
-    ///
-    /// The reason, or `None` if the method suits the source. Whether the spectrum is sampled
-    /// finely enough only shows at the monitor, whose report then says so.
-    #[must_use]
-    pub fn reason_against(self, source: &RayDataSource) -> Option<&'static str> {
-        let lines = match source.get_spectral_distribution_type() {
-            None => return Some("raw and image rays do not know their place in the source"),
-            Some(SpecDistType::LaserLines(lines)) => lines,
-            Some(_) => return None,
-        };
-        if lines.lines().len() == 1 {
-            return Some("a single laser line has no duration; a narrowband pulse has one");
-        }
-        (self == Self::Coherent).then_some(
-            "its laser lines are no continuous spectrum; the profile method 'Incoherent' can use \
-             them",
-        )
     }
 }
 impl Display for ProfileMethod {
@@ -1379,14 +1356,17 @@ mod test {
             energy::UniformDist,
             position::Hexapolar,
             spectral::{
-                Gaussian, LaserLines, NarrowbandPulse, SpectralDistribution, SpectralPhase,
-                central_wavelength,
+                ContinuousSpectrum, Gaussian, LaserLines, NarrowbandPulse, SpecDistType,
+                SpectralDistribution, SpectralPhase, central_wavelength,
                 temporal_envelope::{TempFlatTop, TempGaussian, TemporalEnvelope},
             },
         },
         error::OpmResult,
         joule,
-        light::{Ray, SourceSample, SurfaceOutcome, lightdata::ray_data_source::CollimatedSrc},
+        light::{
+            Ray, SourceSample, SurfaceOutcome,
+            lightdata::ray_data_source::{CollimatedSrc, RayDataSource},
+        },
         meter, millimeter, nanometer,
     };
     use approx::{assert_abs_diff_eq, assert_relative_eq};
@@ -1425,13 +1405,16 @@ mod test {
             .map_or(0.0, |pair| pair[0].1.value)
     }
     /// One beamlet of a source at the origin with 1 J.
-    fn one_beamlet(spectrum: &dyn SpectralDistribution, phase: &SpectralPhase) -> OpmResult<Rays> {
+    fn one_beamlet(spectrum: &dyn SpectralDistribution) -> OpmResult<Rays> {
         Rays::new_collimated_with_spectrum(
             spectrum,
-            phase,
             &UniformDist::new(joule!(1.0))?,
             &Hexapolar::new(millimeter!(1.0), 0)?,
         )
+    }
+    /// One beamlet as [`one_beamlet`] of a Gaussian spectrum with a GDD of `gdd` ps².
+    fn chirped_beamlet(shape: Gaussian, gdd: f64) -> OpmResult<Rays> {
+        one_beamlet(&ContinuousSpectrum::new(shape, chirp(gdd)?))
     }
 
     /// Rays at 0, 2, 4, 2 and 0 ps with 1 J each fold back at 4 ps. Each tube carries 1 J over
@@ -1471,7 +1454,7 @@ mod test {
     fn a_narrowband_flat_top_is_rebuilt_exactly() -> OpmResult<()> {
         let envelope = TempFlatTop::new(Time::new::<picosecond>(300.0), 6)?;
         let pulse = NarrowbandPulse::new(nanometer!(1064.0), TemporalEnvelope::FlatTop(envelope))?;
-        let rays = one_beamlet(&pulse, &SpectralPhase::default())?;
+        let rays = one_beamlet(&pulse)?;
         let result = TimeProfile::from_ray_tubes(&rays);
         assert!(result.notes.is_empty(), "{:?}", result.notes);
         let mut profile = result.profile.unwrap();
@@ -1582,10 +1565,9 @@ mod test {
     fn a_narrowband_gaussian_keeps_its_width() -> OpmResult<()> {
         let envelope = TempGaussian::new(Time::new::<picosecond>(200.0), 1.0, 401)?;
         let pulse = NarrowbandPulse::new(nanometer!(1064.0), TemporalEnvelope::Gaussian(envelope))?;
-        let mut profile =
-            TimeProfile::from_ray_tubes(&one_beamlet(&pulse, &SpectralPhase::default())?)
-                .profile
-                .unwrap();
+        let mut profile = TimeProfile::from_ray_tubes(&one_beamlet(&pulse)?)
+            .profile
+            .unwrap();
         assert_abs_diff_eq!(
             profile.fwhm().unwrap().get::<picosecond>(),
             200.0,
@@ -1614,16 +1596,14 @@ mod test {
             1.0,
         )?;
         let gdd = 1e-24 * 50.0;
-        let ps = Time::new::<picosecond>(1.0);
-        let phase = SpectralPhase::new(ps * ps * 50.0, ps * ps * ps * 0.0)?;
-        let rays = one_beamlet(&spectrum, &phase)?;
+        let rays = chirped_beamlet(spectrum.clone(), 50.0)?;
         let result = TimeProfile::from_ray_tubes(&rays);
         assert!(result.notes.is_empty(), "{:?}", result.notes);
         let profile = result.profile.unwrap();
         assert_relative_eq!(energy_of(&profile), 1.0, max_relative = 1e-12);
 
         let c = 299_792_458.0;
-        let reference = central_wavelength(&spectrum.generate()?).value;
+        let reference = central_wavelength(&spectrum.samples()?).value;
         let omega_0 = 2.0 * PI * c / reference;
         let density = |t: f64| {
             let lambda = 2.0 * PI * c / (omega_0 + t / gdd);
@@ -1665,11 +1645,9 @@ mod test {
             nanometer!(10.0),
             1.0,
         )?;
-        let ps = Time::new::<picosecond>(1.0);
-        let phase = SpectralPhase::new(ps * ps * 50.0, ps * ps * ps * 0.0)?;
         let blocked = 55..66;
         for drop in [false, true] {
-            let mut rays = one_beamlet(&spectrum, &phase)?;
+            let mut rays = chirped_beamlet(spectrum.clone(), 50.0)?;
             let mut hole = (f64::INFINITY, f64::NEG_INFINITY);
             for ray in rays.iter_mut() {
                 let sample = ray.source_sample().map_or(0, |tag| tag.sample as usize);
@@ -1711,27 +1689,17 @@ mod test {
     /// chirp gives none.
     #[test]
     fn collapsed_tubes_are_noted() -> OpmResult<()> {
-        let spectrum = Gaussian::new(
-            (nanometer!(1024.0), nanometer!(1084.0)),
-            61,
-            nanometer!(1054.0),
-            nanometer!(10.0),
-            1.0,
-        )?;
-        let ps = Time::new::<picosecond>(1.0);
-        let chirp = |gdd: f64| SpectralPhase::new(ps * ps * gdd, ps * ps * ps * 0.0);
-
-        let unchirped = TimeProfile::from_ray_tubes(&one_beamlet(&spectrum, &chirp(0.0)?)?);
+        let unchirped = TimeProfile::from_ray_tubes(&chirped_beamlet(spectrum_of(61)?, 0.0)?);
         assert!(unchirped.profile.is_none());
         assert_eq!(unchirped.notes.len(), 2, "{:?}", unchirped.notes);
 
         // σ_ω ≈ 7.2e12 rad/s: a GDD of 0.05 ps² stretches 2·GDD·σ_ω² ≈ 5 times, 5 ps² ≈ 500.
-        let slight = TimeProfile::from_ray_tubes(&one_beamlet(&spectrum, &chirp(0.05)?)?);
+        let slight = TimeProfile::from_ray_tubes(&chirped_beamlet(spectrum_of(61)?, 0.05)?);
         assert!(slight.profile.is_some());
         assert_eq!(slight.notes.len(), 1, "{:?}", slight.notes);
         assert!(slight.notes[0].starts_with("100.0 %"), "{:?}", slight.notes);
 
-        let strong = TimeProfile::from_ray_tubes(&one_beamlet(&spectrum, &chirp(5.0)?)?);
+        let strong = TimeProfile::from_ray_tubes(&chirped_beamlet(spectrum_of(61)?, 5.0)?);
         assert!(strong.profile.is_some());
         assert!(strong.notes.is_empty(), "{:?}", strong.notes);
         Ok(())
@@ -1810,7 +1778,7 @@ mod test {
     fn paths_that_arrive_together_interfere_or_are_noted() -> OpmResult<()> {
         let envelope = TempFlatTop::new(Time::new::<picosecond>(300.0), 6)?;
         let pulse = NarrowbandPulse::new(nanometer!(1064.0), TemporalEnvelope::FlatTop(envelope))?;
-        let single = one_beamlet(&pulse, &SpectralPhase::default())?;
+        let single = one_beamlet(&pulse)?;
         for (delay, one_source, noted) in [
             (0.0, true, true),
             (293.0, true, true),
@@ -1865,7 +1833,7 @@ mod test {
     fn narrowband_arms_interfere_while_both_arrive() -> OpmResult<()> {
         let envelope = TempFlatTop::new(Time::new::<picosecond>(300.0), 6)?;
         let pulse = NarrowbandPulse::new(nanometer!(1064.0), TemporalEnvelope::FlatTop(envelope))?;
-        let single = one_beamlet(&pulse, &SpectralPhase::default())?;
+        let single = one_beamlet(&pulse)?;
         let alone = 0.5 / 300e-12;
         for delay in [0.0, 100.0, 400.0] {
             for waves in [0.0, 0.25, 0.5, 0.9] {
@@ -1925,7 +1893,7 @@ mod test {
             (0.0, SurfaceOutcome::Transmitted),
             (5.0, SurfaceOutcome::Reflected),
         ] {
-            for ray in one_beamlet(&spectrum_of(61)?, &chirp(gdd)?)?.iter() {
+            for ray in chirped_beamlet(spectrum_of(61)?, gdd)?.iter() {
                 let mut part = ray.clone();
                 let tag = SourceSample {
                     bundle: Uuid::nil(),
@@ -1957,14 +1925,14 @@ mod test {
             (nanometer!(1054.0), 1.0),
             (nanometer!(1060.0), 1.0),
         ])?;
-        let unchirped = one_beamlet(&spectrum_of(121)?, &chirp(0.0)?)?;
-        let chirped = one_beamlet(&spectrum_of(121)?, &chirp(5.0)?)?;
+        let unchirped = chirped_beamlet(spectrum_of(121)?, 0.0)?;
+        let chirped = chirped_beamlet(spectrum_of(121)?, 5.0)?;
         let coherent = ProfileMethod::Coherent;
         for (method, good, bad, expected) in [
             (
                 coherent,
                 &unchirped,
-                one_beamlet(&lines, &chirp(1.0)?)?,
+                one_beamlet(&lines)?,
                 &["equidistant"][..],
             ),
             (
@@ -2111,7 +2079,7 @@ mod test {
     /// and its samples, finer than |E|² needs, sum it exactly: 1 J to 1e-6.
     #[test]
     fn a_fourier_limited_gaussian_has_its_time_bandwidth_product() -> OpmResult<()> {
-        let rays = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
+        let rays = chirped_beamlet(spectrum_of(121)?, 0.0)?;
         let result = TimeProfile::from_coherent_field(&rays);
         assert!(result.notes.is_empty(), "{:?}", result.notes);
         let profile = result.profile.unwrap();
@@ -2128,7 +2096,7 @@ mod test {
     /// The λ² weight changes the width by order 1e-4, the sampling by less: right to 0.2 %.
     #[test]
     fn a_chirped_gaussian_has_its_analytic_width() -> OpmResult<()> {
-        let rays = one_beamlet(&spectrum_of(2001)?, &chirp(0.5)?)?;
+        let rays = chirped_beamlet(spectrum_of(2001)?, 0.5)?;
         let result = TimeProfile::from_coherent_field(&rays);
         assert!(result.notes.is_empty(), "{:?}", result.notes);
         let profile = result.profile.unwrap();
@@ -2142,8 +2110,7 @@ mod test {
     /// overlap itself. The note names how many samples it needs, and with them the field fits.
     #[test]
     fn too_strong_a_chirp_for_its_sampling_is_noted() -> OpmResult<()> {
-        let coarse =
-            TimeProfile::from_coherent_field(&one_beamlet(&spectrum_of(121)?, &chirp(0.5)?)?);
+        let coarse = TimeProfile::from_coherent_field(&chirped_beamlet(spectrum_of(121)?, 0.5)?);
         assert!(coarse.profile.is_none());
         let note = coarse
             .notes
@@ -2156,8 +2123,7 @@ mod test {
             .and_then(|rest| rest.split(' ').next())
             .and_then(|n| n.parse().ok())
             .unwrap();
-        let fine =
-            TimeProfile::from_coherent_field(&one_beamlet(&spectrum_of(needed)?, &chirp(0.5)?)?);
+        let fine = TimeProfile::from_coherent_field(&chirped_beamlet(spectrum_of(needed)?, 0.5)?);
         assert!(fine.notes.is_empty(), "{:?}", fine.notes);
         assert!(fine.profile.is_some());
         Ok(())
@@ -2171,7 +2137,7 @@ mod test {
             (nanometer!(1054.0), 1.0),
             (nanometer!(1060.0), 1.0),
         ])?;
-        let result = TimeProfile::from_coherent_field(&one_beamlet(&lines, &chirp(1.0)?)?);
+        let result = TimeProfile::from_coherent_field(&one_beamlet(&lines)?);
         assert!(result.profile.is_none());
         assert!(
             result.notes.iter().any(|n| n.contains("equidistant")),
@@ -2183,7 +2149,7 @@ mod test {
     /// The test spectrum over 121 samples, its energies replaced by `energies` in J from the 60th
     /// sample on and by zero elsewhere.
     fn beamlet_lit_in_the_middle(energies: &[f64]) -> OpmResult<Rays> {
-        let mut rays = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
+        let mut rays = chirped_beamlet(spectrum_of(121)?, 0.0)?;
         for (sample, ray) in rays.iter_mut().enumerate() {
             let energy = sample
                 .checked_sub(60)
@@ -2213,10 +2179,7 @@ mod test {
         )?;
         for (rays, expected) in [
             (beamlet_lit_in_the_middle(&[1.0])?, "one spectral sample"),
-            (
-                one_beamlet(&narrow, &SpectralPhase::default())?,
-                "one spectral sample",
-            ),
+            (chirped_beamlet(narrow, 0.0)?, "one spectral sample"),
             (
                 beamlet_lit_in_the_middle(&[0.94, 0.06])?,
                 "one spectral sample",
@@ -2238,20 +2201,18 @@ mod test {
         let alone = TimeProfile::from_coherent_field(&dark);
         assert_eq!(alone, ProfileResult::default());
 
-        let lit = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
+        let lit = chirped_beamlet(spectrum_of(121)?, 0.0)?;
         let expected = TimeProfile::from_coherent_field(&lit);
         assert!(expected.profile.is_some());
         let both = rays_of(lit.iter().chain(dark.iter()).cloned().collect());
         assert_eq!(TimeProfile::from_coherent_field(&both), expected);
         Ok(())
     }
-    /// What a method says against a source before a run agrees with what it makes of its rays: raw
-    /// rays and a single laser line suit neither method, several laser lines suit the ray tubes
-    /// only, and a continuous spectrum or a narrowband pulse suits both. The chirp of 1 ps² gives
-    /// the lines different arrival times, without which no method could show them; the single line
-    /// arrives at one instant all the same.
+    /// What speaks against a source before a run agrees with what both methods make of its rays:
+    /// raw rays and laser lines, one or several, form no pulse, a continuous spectrum and a
+    /// narrowband pulse do.
     #[test]
-    fn a_method_names_the_sources_it_does_not_suit() -> OpmResult<()> {
+    fn a_source_without_a_pulse_has_no_profile() -> OpmResult<()> {
         let single_line = LaserLines::new(vec![(nanometer!(1054.0), 1.0)])?;
         let lines = LaserLines::new(vec![
             (nanometer!(1050.0), 1.0),
@@ -2269,39 +2230,28 @@ mod test {
         };
         let raw_rays = rays_of(vec![Ray::origin_along_z(nanometer!(1054.0), joule!(1.0))?]);
         let cases = [
-            (RayDataSource::Raw(raw_rays.clone()), raw_rays, false, false),
+            (RayDataSource::Raw(raw_rays.clone()), raw_rays, false),
             (
                 collimated(single_line.clone().into()),
-                one_beamlet(&single_line, &chirp(1.0)?)?,
-                false,
+                one_beamlet(&single_line)?,
                 false,
             ),
             (
                 collimated(lines.clone().into()),
-                one_beamlet(&lines, &chirp(1.0)?)?,
+                one_beamlet(&lines)?,
                 false,
-                true,
             ),
             (
                 collimated(spectrum_of(2001)?.into()),
-                one_beamlet(&spectrum_of(2001)?, &chirp(0.5)?)?,
-                true,
-                true,
-            ),
-            (
-                collimated(pulse.clone().into()),
-                one_beamlet(&pulse, &SpectralPhase::default())?,
-                true,
+                chirped_beamlet(spectrum_of(2001)?, 0.5)?,
                 true,
             ),
+            (collimated(pulse.clone().into()), one_beamlet(&pulse)?, true),
         ];
-        for (source, rays, coherent, tubes) in cases {
-            for (method, suits) in [
-                (ProfileMethod::Coherent, coherent),
-                (ProfileMethod::Incoherent, tubes),
-            ] {
-                assert_eq!(method.reason_against(&source).is_none(), suits);
-                assert_eq!(method.profile(&rays).profile.is_some(), suits);
+        for (source, rays, is_pulse) in cases {
+            assert_eq!(source.reason_against_pulse().is_none(), is_pulse);
+            for method in [ProfileMethod::Coherent, ProfileMethod::Incoherent] {
+                assert_eq!(method.profile(&rays).profile.is_some(), is_pulse);
             }
         }
         Ok(())
@@ -2312,7 +2262,7 @@ mod test {
     fn a_narrowband_pulse_is_its_envelope() -> OpmResult<()> {
         let envelope = TempFlatTop::new(Time::new::<picosecond>(300.0), 6)?;
         let pulse = NarrowbandPulse::new(nanometer!(1064.0), TemporalEnvelope::FlatTop(envelope))?;
-        let rays = one_beamlet(&pulse, &SpectralPhase::default())?;
+        let rays = one_beamlet(&pulse)?;
         let coherent = TimeProfile::from_coherent_field(&rays);
         assert!(coherent.notes.is_empty(), "{:?}", coherent.notes);
         assert_eq!(coherent, TimeProfile::from_ray_tubes(&rays));
@@ -2326,7 +2276,7 @@ mod test {
     /// no profile, but a note. Above it there is one.
     #[test]
     fn two_paths_interfere() -> OpmResult<()> {
-        let single = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
+        let single = chirped_beamlet(spectrum_of(121)?, 0.0)?;
         let reference = powers(&TimeProfile::from_coherent_field(&single).profile.unwrap());
         let peak = reference.iter().copied().fold(0.0, f64::max);
         for (shift, smaller_by, is_lit) in [
@@ -2415,7 +2365,7 @@ mod test {
         /// The rays of this arm with 0.5 J: a Gaussian beam of w = 1 mm, sampled at `points` in mm,
         /// each with the area it stands for, and the Fourier-limited test spectrum in 31 samples.
         fn rays(&self, points: &[(f64, f64, f64)], outcome: SurfaceOutcome) -> OpmResult<Vec<Ray>> {
-            let lines = one_beamlet(&spectrum_of(31)?, &SpectralPhase::default())?;
+            let lines = chirped_beamlet(spectrum_of(31)?, 0.0)?;
             let intensity = |x: f64, y: f64| f64::exp(-2.0 * x.mul_add(x, y * y));
             let total: f64 = points
                 .iter()
@@ -2483,7 +2433,7 @@ mod test {
     /// The energy-weighted mean of cos(ω·ΔL/c) over the test spectrum, ΔL given in nm: the
     /// interference of two arms of 0.5 J that overlap completely.
     fn interference(longer_by: f64) -> OpmResult<f64> {
-        let lines = one_beamlet(&spectrum_of(31)?, &SpectralPhase::default())?;
+        let lines = chirped_beamlet(spectrum_of(31)?, 0.0)?;
         Ok(lines
             .iter()
             .map(|ray| {
@@ -2689,7 +2639,7 @@ mod test {
     fn narrowband_arms_interfere_as_far_as_they_overlap() -> OpmResult<()> {
         let envelope = TempFlatTop::new(Time::new::<picosecond>(300.0), 6)?;
         let pulse = NarrowbandPulse::new(nanometer!(1064.0), TemporalEnvelope::FlatTop(envelope))?;
-        let single = one_beamlet(&pulse, &SpectralPhase::default())?;
+        let single = one_beamlet(&pulse)?;
         let missing = Some("leaves out its interference");
         let beam = &beam_points(false)[..];
         let point = &[(0.0, 0.0, 1.0)][..];
@@ -2744,7 +2694,7 @@ mod test {
     /// pulse of the whole spectrum, though no wavelength arrives twice.
     #[test]
     fn the_parts_of_a_spectrum_join_to_one_pulse() -> OpmResult<()> {
-        let whole = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
+        let whole = chirped_beamlet(spectrum_of(121)?, 0.0)?;
         let expected = TimeProfile::from_coherent_field(&whole).profile.unwrap();
         for reflected in [0..60, 60..61] {
             let mut rays = Vec::new();
@@ -2777,7 +2727,7 @@ mod test {
     fn a_delayed_beamlet_peaks_at_its_delay() -> OpmResult<()> {
         let delay = Time::new::<picosecond>(100.0);
         let path = delay * crate::utils::physical_constants::speed_of_light_in_vacuum();
-        let mut rays = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
+        let mut rays = chirped_beamlet(spectrum_of(121)?, 0.0)?;
         for ray in rays.iter_mut() {
             let tag = ray.source_sample().unwrap();
             ray.set_start(ray.time() + delay, ray.path_length() + path, tag);
@@ -2805,10 +2755,10 @@ mod test {
     /// at most twice that times the square of the sum of all amplitudes.
     #[test]
     fn pulses_of_different_spectra_are_summed_up_on_one_time_grid() -> OpmResult<()> {
-        let early = one_beamlet(&spectrum_of(121)?, &chirp(0.02)?)?;
+        let early = chirped_beamlet(spectrum_of(121)?, 0.02)?;
         let range = (nanometer!(1032.0), nanometer!(1068.0));
         let spectrum = Gaussian::new(range, 90, nanometer!(1050.0), nanometer!(6.0), 1.0)?;
-        let late = one_beamlet(&spectrum, &chirp(-0.03)?)?;
+        let late = chirped_beamlet(spectrum, -0.03)?;
         let kept = |ray: &&Ray| ![0, 1, 6].contains(&ray.source_sample().unwrap().sample);
         let early: Vec<Ray> = early.iter().filter(kept).cloned().collect();
         let delay = Time::new::<picosecond>(3.7);
@@ -2864,10 +2814,10 @@ mod test {
     /// powers is rounded, by 169·2^(−53) ≈ 2e-14 of it, and the energies and their square roots.
     #[test]
     fn the_profile_does_not_depend_on_the_number_of_threads() -> OpmResult<()> {
-        let (spectrum, phase) = (spectrum_of(121)?, chirp(0.02)?);
+        let spectrum = ContinuousSpectrum::new(spectrum_of(121)?, chirp(0.02)?);
         let energy = UniformDist::new(joule!(1.0))?;
         let positions = Hexapolar::new(millimeter!(1.0), 7)?;
-        let rays = Rays::new_collimated_with_spectrum(&spectrum, &phase, &energy, &positions)?;
+        let rays = Rays::new_collimated_with_spectrum(&spectrum, &energy, &positions)?;
         let profile_on = |threads| {
             let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
             let pool = pool.build().unwrap();
@@ -2876,7 +2826,7 @@ mod test {
         let profile = profile_on(1);
         assert_eq!(profile, profile_on(4));
 
-        let single = TimeProfile::from_coherent_field(&one_beamlet(&spectrum, &phase)?);
+        let single = TimeProfile::from_coherent_field(&one_beamlet(&spectrum)?);
         let reference = powers(&single.profile.unwrap());
         let peak = reference.iter().copied().fold(0.0, f64::max);
         assert_eq!(profile.samples.len(), reference.len());
@@ -2889,7 +2839,7 @@ mod test {
     /// add in power and do not interfere, so together they give the power of the single beamlet.
     #[test]
     fn two_sources_add_in_power() -> OpmResult<()> {
-        let single = one_beamlet(&spectrum_of(121)?, &SpectralPhase::default())?;
+        let single = chirped_beamlet(spectrum_of(121)?, 0.0)?;
         let reference = powers(&TimeProfile::from_coherent_field(&single).profile.unwrap());
         let peak = reference.iter().copied().fold(0.0, f64::max);
         let mut rays = Vec::new();
@@ -3015,7 +2965,7 @@ mod test {
     fn the_rms_duration_holds_the_fourier_limit() -> OpmResult<()> {
         let limit = fourier_limit() / (8.0 * f64::ln(2.0)).sqrt();
         for gdd in [0.0, 0.01] {
-            let rays = one_beamlet(&spectrum_of(121)?, &chirp(gdd)?)?;
+            let rays = chirped_beamlet(spectrum_of(121)?, gdd)?;
             let profile = TimeProfile::from_coherent_field(&rays).profile.unwrap();
             let spread = gdd * 1e-24 / (2.0 * limit);
             assert_relative_eq!(

@@ -62,7 +62,7 @@ pub fn apply_default_wavelength_to_ray_source(rds: &mut RayDataSource, default_w
         RayDataSource::Collimated(_) | RayDataSource::PointSrc(_) => {
             let current = rds.get_spectral_distribution_type().unwrap_or_default();
             let updated = match current {
-                SpecDistType::Gaussian(_) => SpecDistType::Gaussian(default_gaussian(default_wvl)),
+                SpecDistType::Continuous(_) => default_gaussian(default_wvl).into(),
                 SpecDistType::LaserLines(_) => {
                     SpecDistType::LaserLines(default_ray_laser_lines(default_wvl))
                 }

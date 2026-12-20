@@ -10,10 +10,7 @@ use crate::{
     distributions::{
         energy::EnergyDistribution,
         position::{Hexapolar, PositionDistribution},
-        spectral::{
-            SpectralDistribution, SpectralPhase, central_wavelength,
-            laser_lines::MIN_WAVELENGTH_DIFF_NM,
-        },
+        spectral::{SpectralDistribution, central_wavelength, laser_lines::MIN_WAVELENGTH_DIFF_NM},
     },
     error::{OpmResult, OpossumError},
     geometry::Rim,
@@ -332,7 +329,7 @@ impl Rays {
     ///
     /// This functions generates a bundle of (collimated) rays of the given wavelength and the given *total* energy. The energy is
     /// distributed according to the specified distribution function over the indivual rays: [`EnergyDistribution`]. The ray positions are distributed according to the given [`PositionDistribution`].
-    /// The spectral shape of the ray bundles follow the defines spectral distribution. The
+    /// The spectral shape of the ray bundles follow the defines spectral distribution. Its
     /// spectral phase starts every wavelength at its group delay, with the optical path that
     /// carries its phase, both relative to the central wavelength of the spectrum; a narrowband
     /// pulse splits its energy over its envelope.
@@ -344,13 +341,13 @@ impl Rays {
     ///  - the given size is < 0.0, NaN or +inf
     pub fn new_collimated_with_spectrum(
         spectral_distribution: &dyn SpectralDistribution,
-        spectral_phase: &SpectralPhase,
         energy_strategy: &dyn EnergyDistribution,
         pos_strategy: &dyn PositionDistribution,
     ) -> OpmResult<Self> {
         let ray_pos = pos_strategy.generate();
         let dist = spectral_distribution.generate()?;
         let reference = central_wavelength(&dist);
+        let spectral_phase = spectral_distribution.spectral_phase();
         let envelope = spectral_distribution.envelope_samples();
 
         //currently the energy distribution only works in the x-y plane. therefore, all points are projected to this plane
@@ -487,7 +484,7 @@ impl Rays {
     /// This function generates a bundle of rays with a given spectral distribution, energy distribution, and position distribution
     /// representing a point source. The origin of all rays is (0,0,0). The direction of the rays is calculated from the position distribution
     /// the ray bundle has after propagaing along the optical axis by the reference length. The
-    /// spectral phase starts every wavelength at its group delay, with the optical path that
+    /// phase of the spectrum starts every wavelength at its group delay, with the optical path that
     /// carries its phase, both relative to the central wavelength of the spectrum; a narrowband
     /// pulse splits its energy over its envelope.
     ///
@@ -497,7 +494,6 @@ impl Rays {
     /// - the given reference length is <= 0.0, NaN or +inf
     pub fn new_point_src_with_spectrum(
         spectral_distribution: &dyn SpectralDistribution,
-        spectral_phase: &SpectralPhase,
         energy_strategy: &dyn EnergyDistribution,
         pos_strategy: &dyn PositionDistribution,
         reference_length: Length,
@@ -516,6 +512,7 @@ impl Rays {
 
         let dist = spectral_distribution.generate()?;
         let reference = central_wavelength(&dist);
+        let spectral_phase = spectral_distribution.spectral_phase();
         let envelope = spectral_distribution.envelope_samples();
 
         //currently the energy distribution only works in the x-y plane. therefore, all points are projected to this plane

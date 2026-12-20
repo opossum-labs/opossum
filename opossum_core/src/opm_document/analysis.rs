@@ -229,13 +229,13 @@ impl OpmDocument {
         config.for_positioning()
     }
 
-    /// Returns a warning for every pulse monitor that will show no temporal profile for the light
-    /// of a source that reaches it, as its profile method does not suit the source (see
-    /// [`ProfileMethod::reason_against`](crate::nodes::ProfileMethod::reason_against)).
+    /// Returns a warning for every pulse monitor reached by the light of a source that forms no pulse
+    /// (see
+    /// [`RayDataSource::reason_against_pulse`](crate::prelude::RayDataSource::reason_against_pulse)).
     ///
-    /// Such a model can be analyzed all the same, so this is no error; the report of the monitor
-    /// would say the same, but only after the analysis. Only ray tracing analyses are asked, as a
-    /// pulse monitor shows nothing in any other.
+    /// Such a model can be analyzed all the same, so this is no error: the monitor still tells when
+    /// the light arrives. Only ray tracing analyses are asked, as a pulse monitor shows nothing in
+    /// any other.
     ///
     /// # Returns
     ///
@@ -248,6 +248,9 @@ impl OpmDocument {
                 continue;
             };
             for (&source_id, light) in config.source_map() {
+                let Some(reason) = light.source().reason_against_pulse() else {
+                    continue;
+                };
                 let Ok((source, _)) = self.scenery.node_recursive(source_id) else {
                     continue;
                 };
@@ -255,15 +258,10 @@ impl OpmDocument {
                     let Ok((node, _)) = self.scenery.node_recursive(node_id) else {
                         continue;
                     };
-                    let reason = node
-                        .as_any()
-                        .downcast_ref::<PulseMonitor>()
-                        .and_then(|monitor| monitor.profile_method().ok())
-                        .and_then(|method| method.reason_against(light.source()));
-                    if let Some(reason) = reason {
+                    if node.as_any().is::<PulseMonitor>() {
                         warnings.push(format!(
-                            "Analysis '{}': '{}' will show no temporal profile for the light of \
-                             '{}': {reason}.",
+                            "Analysis '{}': '{}' has no meaningful temporal profile for the light \
+                             of '{}': {reason}.",
                             analyzer.display_name(),
                             node.name(),
                             source.name()
@@ -402,9 +400,9 @@ mod tests {
     use uuid::Uuid;
 
     /// Two sources, "seed" with three laser lines and "pump" with a narrowband pulse, each in
-    /// front of its own pulse monitor. Only the monitor behind the seed is warned about, and only
-    /// while it rebuilds the coherent field; the analysis is named by its type, then by its name.
-    /// An energy analysis warns about nothing, and the source of a deleted node is passed over.
+    /// front of its own pulse monitor. Only the monitor behind the seed is warned about, whatever its
+    /// profile method; the analysis is named by its type, then by its name. An energy analysis warns
+    /// about nothing, and the source of a deleted node is passed over.
     #[test]
     fn pulse_profile_warnings_name_the_monitor_behind_the_unsuited_source() -> OpmResult<()> {
         let mut scenery = NodeGroup::default();
@@ -461,7 +459,7 @@ mod tests {
             .node_recursive_mut(seed_monitor)?
             .node_attr_mut()
             .set_property("profile method", ProfileMethod::Incoherent.into())?;
-        assert!(document.pulse_profile_warnings().is_empty());
+        assert_eq!(document.pulse_profile_warnings().len(), 1);
         Ok(())
     }
 

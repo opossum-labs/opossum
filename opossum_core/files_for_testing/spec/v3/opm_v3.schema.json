@@ -2604,14 +2604,6 @@
         },
         "spect_dist": {
           "$ref": "#/definitions/SpecDistType"
-        },
-        "spectral_phase": {
-          "description": "When each wavelength starts; all at once if missing.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SpectralPhase"
-            }
-          ]
         }
       },
       "required": [
@@ -2918,18 +2910,20 @@
       "description": "Enum representing different types of spectral distributions",
       "oneOf": [
         {
+          "description": "A spectrum of a given shape with a spectral phase; see [`ContinuousSpectrum`].",
           "type": "object",
           "properties": {
-            "Gaussian": {
-              "$ref": "#/definitions/Gaussian"
+            "Continuous": {
+              "$ref": "#/definitions/ContinuousSpectrum"
             }
           },
           "required": [
-            "Gaussian"
+            "Continuous"
           ],
           "additionalProperties": false
         },
         {
+          "description": "Separate wavelengths, which start at once; see [`LaserLines`].",
           "type": "object",
           "properties": {
             "LaserLines": {
@@ -2951,6 +2945,49 @@
           },
           "required": [
             "NarrowbandPulse"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ContinuousSpectrum": {
+      "description": "A spectrum whose wavelengths belong together, as those of a short pulse: its shape, and the\nspectral phase that tells when each wavelength starts.\n\nThe phase stands beside the shape, so every shape has one. Separate laser lines and a\n[`NarrowbandPulse`](super::NarrowbandPulse), which brings its own envelope in time, have none.",
+      "type": "object",
+      "properties": {
+        "shape": {
+          "description": "How the energy is spread over the wavelengths.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SpectralShape"
+            }
+          ]
+        },
+        "phase": {
+          "description": "When each wavelength starts; all at once if missing.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SpectralPhase"
+            }
+          ]
+        }
+      },
+      "required": [
+        "shape"
+      ]
+    },
+    "SpectralShape": {
+      "description": "The shape of a continuous spectrum: how its energy is spread over the wavelengths.",
+      "oneOf": [
+        {
+          "description": "A Gaussian or super-Gaussian spectrum; see [`Gaussian`].",
+          "type": "object",
+          "properties": {
+            "Gaussian": {
+              "$ref": "#/definitions/Gaussian"
+            }
+          },
+          "required": [
+            "Gaussian"
           ],
           "additionalProperties": false
         }
@@ -2984,6 +3021,32 @@
         "mu",
         "fwhm",
         "power"
+      ]
+    },
+    "SpectralPhase": {
+      "description": "The spectral phase of a pulse, given by its group delay dispersion and its third-order\ndispersion around the central wavelength of the spectrum.\n\nEach wavelength starts at its group delay\n\nτ(ω) = GDD·Δω + TOD/2·Δω², with Δω = ω − ω₀.\n\nThe phase adds no samples, so the duration of the pulse follows from its spectrum and its\nphase and cannot contradict either. A positive GDD puts the longer wavelengths, which have the\nlower frequencies, in front. A phase of zero starts all light at once.",
+      "type": "object",
+      "properties": {
+        "gdd": {
+          "description": "Group delay dispersion.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "tod": {
+          "description": "Third-order dispersion.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        }
+      },
+      "required": [
+        "gdd",
+        "tod"
       ]
     },
     "LaserLines": {
@@ -3109,32 +3172,6 @@
         "num_points"
       ]
     },
-    "SpectralPhase": {
-      "description": "The spectral phase of a pulse, given by its group delay dispersion and its third-order\ndispersion around the central wavelength of the spectrum.\n\nEach wavelength starts at its group delay\n\nτ(ω) = GDD·Δω + TOD/2·Δω², with Δω = ω − ω₀.\n\nThe phase adds no samples, so the duration of the pulse follows from its spectrum and its\nphase and cannot contradict either. A positive GDD puts the longer wavelengths, which have the\nlower frequencies, in front. A phase of zero starts all light at once.",
-      "type": "object",
-      "properties": {
-        "gdd": {
-          "description": "Group delay dispersion.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        },
-        "tod": {
-          "description": "Third-order dispersion.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        }
-      },
-      "required": [
-        "gdd",
-        "tod"
-      ]
-    },
     "PointSrc": {
       "description": "Represents a point source for ray tracing,\nstoring various distributions related to position, energy, and spectrum,\nalong with a reference length.\n\n# Fields\n\n* `pos` - Position distribution (`PosDistType`) determining how points are spatially distributed.\n* `energy` - Energy distribution (`EnergyDistType`) describing energy values for the rays.\n* `spect` - Spectral distribution (`SpecDistType`) defining wavelength properties of the rays.\n* `reference_length` - A length scale used as a reference in calculations (`Length`).",
       "type": "object",
@@ -3150,14 +3187,6 @@
         },
         "reference_length": {
           "$ref": "#/definitions/SiScalarSchema"
-        },
-        "spectral_phase": {
-          "description": "When each wavelength starts; all at once if missing.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SpectralPhase"
-            }
-          ]
         }
       },
       "required": [

@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uom::si::f64::{Length, Time};
 
-use super::SpectralDistribution;
+use super::{SpectralDistribution, SpectralPhase};
 
 /// The minimum difference between two wavelengths to be considered distinct (in nanometers).
 pub const MIN_WAVELENGTH_DIFF_NM: f64 = 1e-6;
@@ -226,9 +226,13 @@ impl SpectralDistribution for LaserLines {
             .map(|(wvl, intensity)| (*wvl, *intensity / sum_intensity))
             .collect::<Vec<(Length, f64)>>())
     }
-    /// Returns one sample at time zero: each line starts at its group delay alone.
+    /// Returns one sample at time zero: all lines start at once.
     fn envelope_samples(&self) -> Vec<(Time, f64)> {
         vec![(Time::zero(), 1.0)]
+    }
+    /// Returns a phase of zero: a phase relates neighboring wavelengths, and separate lines have none.
+    fn spectral_phase(&self) -> SpectralPhase {
+        SpectralPhase::default()
     }
 }
 impl From<LaserLines> for super::SpecDistType {
