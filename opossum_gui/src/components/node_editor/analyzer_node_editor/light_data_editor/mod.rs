@@ -5,7 +5,7 @@ use opossum_core::{
     joule,
     light::lightdata::ray_data_builder::RayDataBuilder,
     nanometer,
-    prelude::{EnergyDataBuilder, EnergyLaserLines, RayDataSource},
+    prelude::{EnergyDataBuilder, EnergySpectralDist, RayDataSource},
 };
 use uom::si::f64::Length;
 
@@ -37,16 +37,17 @@ pub fn default_ray_laser_lines(default_wvl: Length) -> LaserLines {
     LaserLines::new(vec![(default_wvl, 1.0)]).unwrap_or_default()
 }
 
-/// Creates an `EnergyLaserLines` distribution containing exactly one line at `default_wvl` with 1.0 J.
-pub fn default_energy_laser_lines(default_wvl: Length) -> EnergyLaserLines {
-    let resolution = *EnergyLaserLines::default().spectral_resolution();
-    // EnergyLaserLines::new sets the line atomically, avoiding failed deletion on single lines
-    EnergyLaserLines::new(vec![(default_wvl, joule!(1.0))], resolution).unwrap_or_default()
-}
-
 /// Creates a default `EnergyDataBuilder` configured with the application default wavelength.
 pub fn default_energy_data_builder(default_wvl: Length) -> EnergyDataBuilder {
-    EnergyDataBuilder::LaserLines(default_energy_laser_lines(default_wvl))
+    let resolution = *EnergySpectralDist::default().spectral_resolution();
+    EnergyDataBuilder::SpectralDist(
+        EnergySpectralDist::new(
+            SpecDistType::LaserLines(default_ray_laser_lines(default_wvl)),
+            joule!(1.0),
+            resolution,
+        )
+        .unwrap_or_default(),
+    )
 }
 
 /// Applies `default_wvl` to the active spectral distribution of a `RayDataSource`.
@@ -59,6 +60,7 @@ pub fn apply_default_wavelength_to_ray_source(rds: &mut RayDataSource, default_w
                 SpecDistType::LaserLines(_) => {
                     SpecDistType::LaserLines(default_ray_laser_lines(default_wvl))
                 }
+                SpecDistType::FromFile(spec_file) => SpecDistType::FromFile(spec_file),
             };
             rds.set_spectral_dist(updated);
         }

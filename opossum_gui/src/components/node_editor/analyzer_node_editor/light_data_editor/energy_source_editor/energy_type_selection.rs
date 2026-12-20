@@ -1,4 +1,4 @@
-use crate::components::node_editor::analyzer_node_editor::light_data_editor::default_energy_laser_lines;
+use crate::components::node_editor::analyzer_node_editor::light_data_editor::default_energy_data_builder;
 use crate::components::node_editor::inputs::{
     input_components::LabeledSelect, select_options_from_enum_iterator,
 };
@@ -27,10 +27,8 @@ pub fn EnergyDataBuilderSelector(
                 if let Some(edb) = EnergyDataBuilder::default_from_name(val.as_str()) {
                     let default_wvl = crate::APP_CONFIG.read().default_wavelength();
                     let configured_edb = match edb {
-                        EnergyDataBuilder::LaserLines(_) => {
-                            EnergyDataBuilder::LaserLines(
-                                default_energy_laser_lines(default_wvl),
-                            )
+                        EnergyDataBuilder::SpectralDist(_) => {
+                            default_energy_data_builder(default_wvl)
                         }
                         other => other,
                     };

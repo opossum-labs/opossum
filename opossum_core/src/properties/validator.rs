@@ -7,8 +7,6 @@ use uom::si::{angle::degree, f64::Angle};
 use crate::{
     coatings::CoatingType,
     error::{OpmResult, OpossumError},
-    nodes::ideal_filter::FilterTypeBuilder,
-    percent,
     properties::Proptype,
 };
 
@@ -256,12 +254,6 @@ impl Validator {
             }
             Proptype::LinearDensity(d) => allowed_range.contains(&d.value),
             Proptype::WfLambda(l, _) => allowed_range.contains(l),
-            Proptype::FilterTypeBuilder(ftb) => match ftb {
-                FilterTypeBuilder::Constant(c) => allowed_range.contains(&c.transmission().value),
-                FilterTypeBuilder::Spectrum(s) => {
-                    s.values_are_in_range(percent!(min), percent!(max))?
-                }
-            },
             _ => true,
         };
         if is_valid {

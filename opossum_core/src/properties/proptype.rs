@@ -21,7 +21,6 @@ use crate::{
     nodes::{
         Metertype, SpectrometerType, SpotDiagramData, WaveFrontMap, WavefrontDecomposition,
         fluence_detector::{Fluence, fluence_data::FluenceData},
-        ideal_filter::FilterTypeBuilder,
         ray_propagation_visualizer::RayPositionHistories,
         reflective_grating::LinearDensity,
     },
@@ -177,10 +176,6 @@ pub enum Proptype {
     Bool(bool),
     /// An optional [`LightData`] property
     LightData(Option<LightData>),
-    // /// Property for storing a [`FilterType`] of an [`IdealFilter`](crate::nodes::IdealFilter) node.
-    // FilterType(FilterType),
-    /// Property for storing a [`FilterTypeBuilder`] of an [`IdealFilter`](crate::nodes::IdealFilter) node.
-    FilterTypeBuilder(FilterTypeBuilder),
     /// Property for storing a [`SpectrometerType`] of a [`Sepctrometer`](crate::nodes::Spectrometer) node.
     SpectrometerType(SpectrometerType),
     /// Property for storing a [`Metertype`] of an [`Energymeter`](crate::nodes::EnergyMeter) node.
@@ -417,11 +412,6 @@ impl From<ImageSrc> for Proptype {
 impl From<LightDataBuilder> for Proptype {
     fn from(val: LightDataBuilder) -> Self {
         Self::LightDataBuilder(val)
-    }
-}
-impl From<FilterTypeBuilder> for Proptype {
-    fn from(val: FilterTypeBuilder) -> Self {
-        Self::FilterTypeBuilder(val)
     }
 }
 

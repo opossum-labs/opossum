@@ -7,7 +7,7 @@ use opossum_core::{
     distributions::spectral::{LaserLines, SpecDistType},
     joule,
     light::lightdata::{
-        energy_data_builder::{EnergyDataBuilder, EnergyLaserLines},
+        energy_data_builder::EnergyDataBuilder,
         ray_data_builder::RayDataBuilder,
         ray_data_source::RayDataSource,
     },
@@ -85,9 +85,8 @@ fn get_node_analyzer_attr_from_state(
 /// Creates a default `EnergyDataBuilder` optionally configured with a custom wavelength.
 pub fn create_default_energy_builder(default_wvl: Option<Length>) -> EnergyDataBuilder {
     default_wvl.map_or_else(EnergyDataBuilder::default, |wvl| {
-        let ell =
-            EnergyLaserLines::new(vec![(wvl, joule!(1.0))], nanometer!(0.1)).unwrap_or_default();
-        EnergyDataBuilder::LaserLines(ell)
+        EnergyDataBuilder::from_laser_lines(vec![(wvl, joule!(1.0))], nanometer!(0.1))
+            .unwrap_or_default()
     })
 }
 

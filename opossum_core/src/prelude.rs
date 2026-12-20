@@ -9,7 +9,7 @@ pub use super::{
     error::{OpmResult, OpossumError},
     joule,
     light::lightdata::{
-        energy_data_builder::{EnergyDataBuilder, EnergyLaserLines},
+        energy_data_builder::{EnergyDataBuilder, EnergySpectralDist},
         light_data_builder::LightDataBuilder,
         ray_data_source::{CollimatedSrc, ImageSrc, PointSrc, RayDataSource},
     },
@@ -20,8 +20,7 @@ pub use super::{
         ParaxialSurface, RayPropagationVisualizer, ReflectiveGrating, SourcePort, Spectrometer,
         SpectrometerType, SpotDiagram, ThinMirror, WaveFront, Wedge, collimated_line_ray_builder,
         ideal_filter::{
-            BandFilter, BandFilterType, EdgeFilter, EdgeFilterType, FilterTypeBuilder,
-            SpectralFilterBuilder,
+            BandFilter, BandFilterType, EdgeFilter, EdgeFilterType, SpectralFilterBuilder,
         },
         node_group::port_map::PortMap,
         point_ray_builder, round_collimated_ray_builder,

@@ -77,10 +77,10 @@ fn cylindric_lens() -> OpmResult<()> {
     doc.add_analyzer(AnalyzerType::RayTrace(ray_config));
 
     let mut energy_config = EnergyConfig::default();
-    let energy_data_builder = EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+    let energy_data_builder = EnergyDataBuilder::from_laser_lines(
         vec![(nanometer!(633.0), joule!(1.0))],
         nanometer!(1.0),
-    )?);
+    )?;
     energy_config.map_source(src, energy_data_builder);
     doc.add_analyzer(AnalyzerType::Energy(energy_config));
 

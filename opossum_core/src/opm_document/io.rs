@@ -126,34 +126,17 @@ impl OpmDocument {
         Self::from_string(&contents)
     }
 
-    /// Migrates raw RON document strings from older supported schema versions to `CURRENT_OPM_FILE_VERSION`.
-    ///
-    /// Version 1 reads as version 2 unchanged: version 2 only adds the optional
-    /// `placing_pass_inverted` of a node.
-    fn migrate_file_string(file_string: &str, found_version: u32) -> OpmResult<String> {
-        match found_version {
-            1 | super::CURRENT_OPM_FILE_VERSION => Ok(file_string.to_string()),
-            v if v > super::CURRENT_OPM_FILE_VERSION => Err(OpossumError::OpmDocument(format!(
-                "Unsupported OPM file version {v}: this version of OPOSSUM supports up to version {}. Please upgrade OPOSSUM.",
-                super::CURRENT_OPM_FILE_VERSION
-            ))),
-            v => Err(OpossumError::OpmDocument(format!(
-                "Legacy OPM file version {v} is no longer supported (minimum supported version is 1)."
-            ))),
-        }
-    }
-
     /// Creates a new [`OpmDocument`] from the given `.opm` file string content.
     ///
     /// # Errors
     ///
-    /// Returns an error if the version is unsupported, RON deserialization fails,
+    /// Returns an error if the version is unsupported, migration fails, RON deserialization fails,
     /// or graph reference / material resolution fails.
     pub fn from_string(file_string: &str) -> OpmResult<Self> {
         let header: OpmHeader = ron::from_str(file_string)
             .map_err(|e| OpossumError::OpmDocument(format!("parsing of OPM header failed: {e}")))?;
 
-        let migrated_ron = Self::migrate_file_string(file_string, header.opm_file_version)?;
+        let migrated_ron = super::migration::migrate(file_string, header.opm_file_version)?;
 
         let mut document: Self = ron::from_str(&migrated_ron)
             .map_err(|e| OpossumError::OpmDocument(format!("parsing of model failed: {e}")))?;

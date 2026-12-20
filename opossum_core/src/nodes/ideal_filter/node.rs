@@ -7,15 +7,22 @@ use crate::{
         ghostfocus::AnalysisGhostFocus,
         raytrace::AnalysisRayTrace,
     },
-    core_optics::{NodeAttr, OpticNodeExt, SurfacePorts, node_attr::HasNodeAttr},
+    coatings::{Coating, CoatingType, SplittingConfig, SplittingConfigBuilder},
+    core_optics::{
+        NodeAttr, OpticNodeExt, SurfacePorts,
+        hit_map::rays_hit_map::HitPoint,
+        node_attr::HasNodeAttr,
+        surface_effect::{Refraction, SurfaceEffect},
+    },
     error::{OpmResult, OpossumError},
     geometry::{
-        Geometry,
+        Geometry, SurfaceGeometry, SurfaceHit,
         body::{OPTIC_SHAPE, default_optic_shape},
     },
-    light::{LightData, LightRays, LightResult, Rays, rays::ReflectedPart},
-    nodes::{FilterType, NodeRegistration, ideal_filter::filter_types::FilterConst},
-    prelude::{FilterTypeBuilder, GhostFocusConfig, OpticNode, PortType, Proptype, RayTraceConfig},
+    light::{LightData, LightRays, LightResult, Ray, Rays, rays::ReflectedPart},
+    nodes::NodeRegistration,
+    percent,
+    prelude::{GhostFocusConfig, OpticNode, PortType, RayTraceConfig},
     properties::validator::Validator,
 };
 
@@ -23,9 +30,37 @@ inventory::submit! {
     NodeRegistration::new::<IdealFilter>("ideal filter", "ideal filter")
 }
 
+/// Absorptive surface effect for [`IdealFilter`]: attenuates each ray by the surface coating's
+/// transmission (`1 - R`) without changing direction, and zeroes out the reflected ray's energy
+/// so no reflected or ghost rays are generated.
+struct AbsorptiveFilter;
+
+impl SurfaceEffect for AbsorptiveFilter {
+    fn act_at(
+        &self,
+        ray: &mut Ray,
+        hit: &SurfaceHit,
+        coating: &dyn Coating,
+    ) -> OpmResult<(Option<Ray>, Option<HitPoint>)> {
+        let (mut reflected, hit_point) = Refraction(None).act_at(ray, hit, coating)?;
+        if let Some(ref mut refl) = reflected {
+            refl.scale_energy(0.0)?;
+        }
+        Ok((reflected, hit_point))
+    }
+    fn acts_in_bores(&self) -> bool {
+        false
+    }
+}
+
 #[derive(OpmNode, Debug, Clone)]
 #[opm_node("darkgray")]
-/// An ideal filter with given transmission or optical density.
+/// An ideal absorptive filter with a given transmission or spectral filter curve.
+///
+/// The filter transmission is stored in the `surface` coating as a [`CoatingType::Separator`],
+/// defaulting to 100% transmission. Unlike a [`BeamSplitter`](crate::nodes::BeamSplitter), the
+/// filter is strictly absorptive: only the transmitted part continues and no reflected or ghost
+/// rays are produced.
 ///
 /// ## Optical Ports
 ///   - Inputs
@@ -36,7 +71,7 @@ inventory::submit! {
 /// ## Properties
 ///   - `name`
 ///   - `inverted`
-///   - `filter type builder`: Config data for the filter type. See [`FilterTypeBuilder`] for details.
+///   - `surface`: the separator coating (transmission) and LIDT of the filter surface
 ///   - `optic shape`: the extent of the filter; a ray beyond it misses the filter, is not
 ///     filtered and follows the analyzer's missed surface strategy
 pub struct IdealFilter {
@@ -47,14 +82,6 @@ impl Default for IdealFilter {
     /// Create an ideal filter node with a transmission of 100%.
     fn default() -> Self {
         let mut node_attr = NodeAttr::new("ideal filter");
-        node_attr
-            .create_property_with_validator(
-                "filter type builder",
-                "used filter algorithm",
-                Validator::NumericInRange { min: 0., max: 100. }, // values are in percent!
-                FilterTypeBuilder::default().into(),
-            )
-            .unwrap();
         node_attr
             .create_property_with_validator(
                 OPTIC_SHAPE,
@@ -68,77 +95,81 @@ impl Default for IdealFilter {
             .unwrap();
         let mut idf = Self { node_attr };
         idf.create_default_surface_properties().unwrap();
-        idf.update_surfaces().unwrap();
+        idf.set_coating(
+            SurfaceGeometry::FACE,
+            &SplittingConfigBuilder::FixedRatio(percent!(100.0)).into(),
+        )
+        .unwrap();
         idf
     }
 }
 impl IdealFilter {
-    /// Creates a new [`IdealFilter`] with a given [`FilterType`].
+    /// Creates a new [`IdealFilter`] whose surface transmits according to the given
+    /// [`SplittingConfigBuilder`] (stored as a [`CoatingType::Separator`]).
     ///
     /// # Errors
     ///
-    /// This function will return an [`OpossumError::Other`] if the filter type is
-    /// [`FilterType::Constant`] and the transmission factor is outside the interval [0.0; 1.0].
-    pub fn new(name: &str, filter_type_builder: &FilterTypeBuilder) -> OpmResult<Self> {
+    /// This function returns an error if the configuration does not transmit within `[0.0, 1.0]`.
+    pub fn new(name: &str, config: &SplittingConfigBuilder) -> OpmResult<Self> {
         let mut filter = Self::default();
-        filter
-            .node_attr
-            .set_property("filter type builder", filter_type_builder.clone().into())?;
         filter.node_attr.set_name(name);
+        filter.set_coating(SurfaceGeometry::FACE, &config.clone().into())?;
         Ok(filter)
     }
-    /// Returns the filter type of this [`IdealFilter`].
+    /// Returns the built [`SplittingConfig`] of the separator coating of this [`IdealFilter`].
     ///
     /// # Errors
-    /// Errors if the wrong data type is stored in the filter-type properties
-    pub fn filter_type(&self) -> OpmResult<FilterType> {
-        if let Proptype::FilterTypeBuilder(filter_type_builder) =
-            self.node_attr.get_property("filter type builder")?
-        {
-            filter_type_builder.build()
-        } else {
-            Err(OpossumError::Properties(
-                "Property: `filter type builder` not found".into(),
-            ))
+    /// Returns an error if building the configuration fails or if the surface does not carry a
+    /// separator coating.
+    pub fn filter_config(&self) -> OpmResult<SplittingConfig> {
+        let surface = self.face_name(SurfaceGeometry::FACE)?;
+        match self.surface_config(&surface)?.coating() {
+            CoatingType::Separator(config) => config.build(),
+            coating => Err(OpossumError::Analysis(format!(
+                "an ideal filter takes only a separator coating, but the {surface} of \
+                 ideal filter '{}' has the coating '{coating}'",
+                self.node_attr.name()
+            ))),
         }
     }
     /// Sets a constant transmission value for this [`IdealFilter`].
     ///
-    /// This implicitly sets the filter type to [`FilterType::Constant`].
+    /// This sets the surface coating to [`SplittingConfigBuilder::FixedRatio`].
+    ///
     /// # Errors
     ///
-    /// This function will return an error if a transmission factor > 1.0 is given (This would be an amplifiying filter :-) ).
+    /// Returns an error if the transmission factor is outside `[0.0, 1.0]` or non-finite.
     pub fn set_transmission(&mut self, transmission: Ratio) -> OpmResult<()> {
-        let transmission_constant = FilterConst::new(transmission)?;
-        self.node_attr.set_property(
-            "filter type builder",
-            FilterTypeBuilder::Constant(transmission_constant).into(),
-        )?;
-        Ok(())
+        self.set_coating(
+            SurfaceGeometry::FACE,
+            &SplittingConfigBuilder::FixedRatio(transmission).into(),
+        )
     }
     /// Sets the transmission of this [`IdealFilter`] expressed as optical density.
     ///
-    /// This implicitly sets the filter type to [`FilterType::Constant`].
+    /// This sets the surface coating to [`SplittingConfigBuilder::FixedRatio`].
+    ///
     /// # Errors
     ///
-    /// This function will return an error if an optical density < 0.0 was given.
+    /// Returns an error if an optical density `< 0.0` or `NaN` is given.
     pub fn set_optical_density(&mut self, density: f64) -> OpmResult<()> {
-        let transmission_constant = FilterConst::new((f64::powf(10.0, -density)).into())?;
-        self.node_attr.set_property(
-            "filter type builder",
-            FilterTypeBuilder::Constant(transmission_constant).into(),
-        )?;
-        Ok(())
+        if density.is_nan() || density < 0.0 {
+            return Err(OpossumError::Other(
+                "optical density must be non-negative".into(),
+            ));
+        }
+        self.set_transmission(f64::powf(10.0, -density).into())
     }
-    /// Returns the transmission factor of this [`IdealFilter`] expressed as optical density for the [`FilterType::Constant`].
+    /// Returns the transmission factor of this [`IdealFilter`] expressed as optical density for a
+    /// constant transmission filter.
     ///
-    /// This functions `None` if the filter type is not [`FilterType::Constant`].
+    /// Returns `None` if the filter uses a spectral curve.
     #[must_use]
     pub fn optical_density(&self) -> Option<f64> {
-        self.filter_type()
-            .map_or(None, |filter_type| match filter_type {
-                FilterType::Constant(t) => Some(-f64::log10(t.transmission().value)),
-                FilterType::Spectrum(_) => None,
+        self.filter_config()
+            .map_or(None, |config| match config {
+                SplittingConfig::Ratio(t) => Some(-f64::log10(t.value)),
+                SplittingConfig::Spectrum(_) => None,
             })
     }
 }
@@ -147,7 +178,11 @@ impl OpticNode for IdealFilter {
         Ok(Some(Geometry::plane(self.cross_section()?)))
     }
     fn surface_ports(&self) -> SurfacePorts {
-        SurfacePorts::SINGLE_SURFACE
+        SurfacePorts {
+            inputs: &[("input_1", SurfaceGeometry::FACE)],
+            outputs: &[("output_1", SurfaceGeometry::FACE)],
+            splitting: &[SurfaceGeometry::FACE],
+        }
     }
 }
 impl AnalysisGhostFocus for IdealFilter {
@@ -158,7 +193,6 @@ impl AnalysisGhostFocus for IdealFilter {
         _ray_collection: &mut Vec<Rays>,
         _bounce_lvl: usize,
     ) -> OpmResult<LightRays> {
-        let filter_type = self.filter_type()?;
         let in_port = &self.ports().names(&PortType::Input)[0];
         let out_port = &self.ports().names(&PortType::Output)[0];
         let Some(mut rays_bundle) = incoming_data.remove(in_port) else {
@@ -166,7 +200,7 @@ impl AnalysisGhostFocus for IdealFilter {
         };
         self.pass_through_surface_generic(
             "input_1",
-            &filter_type,
+            &AbsorptiveFilter,
             &mut rays_bundle,
             config,
             ReflectedPart::Ghost,
@@ -180,7 +214,7 @@ impl AnalysisEnergy for IdealFilter {
         incoming_data: LightResult,
         _config: &EnergyConfig,
     ) -> OpmResult<LightResult> {
-        let filter_type = self.filter_type()?;
+        let filter_config = self.filter_config()?;
         let in_port = &self.ports().names(&PortType::Input)[0];
         let out_port = &self.ports().names(&PortType::Output)[0];
         let Some(input) = incoming_data.get(in_port) else {
@@ -188,7 +222,12 @@ impl AnalysisEnergy for IdealFilter {
         };
         if let LightData::Energy(s) = input {
             let mut new_spectrum = s.clone();
-            new_spectrum.filter_with_type(&filter_type)?;
+            match filter_config {
+                SplittingConfig::Ratio(r) => new_spectrum.scale_vertical(&r.value)?,
+                SplittingConfig::Spectrum(spec) => {
+                    let _ = new_spectrum.split_by_spectrum(&spec);
+                }
+            }
             let light_data = LightData::Energy(new_spectrum);
             Ok(LightResult::from([(out_port.into(), light_data)]))
         } else {
@@ -202,8 +241,6 @@ impl AnalysisRayTrace for IdealFilter {
         incoming_data: LightResult,
         config: &RayTraceConfig,
     ) -> OpmResult<LightResult> {
-        let filter_type = self.filter_type()?;
-
         let in_port = &self.ports().names(&PortType::Input)[0];
         let out_port = &self.ports().names(&PortType::Output)[0];
         let Some(input) = incoming_data.get(in_port) else {
@@ -222,7 +259,7 @@ impl AnalysisRayTrace for IdealFilter {
         let (_, lost) = geometry.interact_with_rays(
             face,
             &mut rays,
-            &filter_type,
+            &AbsorptiveFilter,
             ReflectedPart::Ghost,
             *config.missed_surface_strategy(),
         )?;
@@ -235,6 +272,7 @@ impl AnalysisRayTrace for IdealFilter {
 mod test {
     use super::*;
     use crate::{
+        coatings::CoatingConstantR,
         core_optics::{NodeAttrExt, node_attr::NodePositioning},
         distributions::position::Hexapolar,
         joule,
@@ -254,12 +292,15 @@ mod test {
     };
     use approx::assert_abs_diff_eq;
     use uom::si::energy::joule;
+
     #[test]
     fn default() -> OpmResult<()> {
         let node = IdealFilter::default();
-        assert_eq!(
-            node.filter_type()?,
-            FilterType::Constant(FilterConst::default())
+        assert_eq!(node.filter_config()?, SplittingConfig::Ratio(percent!(100.0)));
+        assert!(
+            node.node_attr()
+                .get_property("filter type builder")
+                .is_err()
         );
         assert_eq!(node.name(), "ideal filter");
         assert_eq!(node.node_type(), "ideal filter");
@@ -271,12 +312,35 @@ mod test {
     fn new() -> OpmResult<()> {
         let node = IdealFilter::new(
             "test",
-            &FilterTypeBuilder::Constant(FilterConst::new(percent!(80.0))?),
+            &SplittingConfigBuilder::FixedRatio(percent!(80.0)),
         )?;
         assert_eq!(node.name(), "test");
+        assert_eq!(node.filter_config()?, SplittingConfig::Ratio(percent!(80.0)));
+        assert!(
+            IdealFilter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(-0.1))).is_err()
+        );
+        assert!(
+            IdealFilter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(100.1))).is_err()
+        );
+        Ok(())
+    }
+    #[test]
+    fn an_ideal_filter_takes_only_a_separator_coating() -> OpmResult<()> {
+        let mut filter = IdealFilter::default();
+        let surface = filter.face_name(SurfaceGeometry::FACE)?;
+        for coating in [
+            CoatingType::IdealAR,
+            CoatingConstantR::new(percent!(30.0))?.into(),
+            CoatingType::Fresnel,
+        ] {
+            assert!(
+                filter.set_coating(SurfaceGeometry::FACE, &coating).is_err(),
+                "{coating}"
+            );
+        }
         assert_eq!(
-            node.filter_type()?,
-            FilterType::Constant(FilterConst::new(percent!(80.0))?)
+            filter.surface_config(&surface)?.coating(),
+            &CoatingType::Separator(SplittingConfigBuilder::FixedRatio(percent!(100.0)))
         );
         Ok(())
     }
@@ -286,10 +350,7 @@ mod test {
         assert!(node.set_transmission(percent!(-1.0)).is_err());
         assert!(node.set_transmission(percent!(100.1)).is_err());
         assert!(node.set_transmission(percent!(50.0)).is_ok());
-        assert_eq!(
-            node.filter_type()?,
-            FilterType::Constant(FilterConst::new(percent!(50.0))?)
-        );
+        assert_eq!(node.filter_config()?, SplittingConfig::Ratio(percent!(50.0)));
         assert!(node.set_transmission(percent!(0.0)).is_ok());
         Ok(())
     }
@@ -301,8 +362,8 @@ mod test {
         assert_eq!(node.optical_density(), Some(1.0));
         node.set_transmission(percent!(1.0))?;
         assert_eq!(node.optical_density(), Some(2.0));
-        let ftb = FilterTypeBuilder::Spectrum(SpectralFilterBuilder::default());
-        let node = IdealFilter::new("test", &ftb)?;
+        let cfg = SplittingConfigBuilder::Spectrum(SpectralFilterBuilder::default());
+        let node = IdealFilter::new("test", &cfg)?;
         assert_eq!(node.optical_density(), None);
         Ok(())
     }
@@ -311,16 +372,10 @@ mod test {
         let mut node = IdealFilter::default();
         assert!(node.set_optical_density(-1.0).is_err());
         assert!(node.set_optical_density(1.0).is_ok());
-        assert_eq!(
-            node.filter_type()?,
-            FilterType::Constant(FilterConst::new(percent!(10.0))?)
-        );
+        assert_eq!(node.filter_config()?, SplittingConfig::Ratio(percent!(10.0)));
         assert!(node.set_optical_density(f64::NAN).is_err());
         assert!(node.set_optical_density(f64::INFINITY).is_ok());
-        assert_eq!(
-            node.filter_type()?,
-            FilterType::Constant(FilterConst::new(percent!(0.0))?)
-        );
+        assert_eq!(node.filter_config()?, SplittingConfig::Ratio(percent!(0.0)));
         Ok(())
     }
     #[test]
@@ -363,7 +418,7 @@ mod test {
     fn analyze_energy_ok() -> OpmResult<()> {
         let mut node = IdealFilter::new(
             "test",
-            &FilterTypeBuilder::Constant(FilterConst::new(percent!(50.0))?),
+            &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
         )?;
         let mut input = LightResult::default();
         let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
@@ -386,7 +441,7 @@ mod test {
     fn analyzer_geometric_fixed() -> OpmResult<()> {
         let mut node = IdealFilter::new(
             "test",
-            &FilterTypeBuilder::Constant(FilterConst::new(percent!(30.0))?),
+            &SplittingConfigBuilder::FixedRatio(percent!(30.0)),
         )?;
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         let mut input = LightResult::default();
@@ -411,12 +466,13 @@ mod test {
         }
         Ok(())
     }
-    /// A ghost focus analysis attenuates the light passing a filter just as a ray trace does.
+    /// A ghost focus analysis attenuates the light passing a filter just as a ray trace does,
+    /// without generating any reflected ghost rays (ideal absorptive filter).
     #[test]
-    fn a_filter_attenuates_ghost_focus_rays() -> OpmResult<()> {
+    fn a_filter_attenuates_ghost_focus_rays_without_reflections() -> OpmResult<()> {
         let mut node = IdealFilter::new(
             "test",
-            &FilterTypeBuilder::Constant(FilterConst::new(percent!(30.0))?),
+            &SplittingConfigBuilder::FixedRatio(percent!(30.0)),
         )?;
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         let rays = Rays::new_uniform_collimated(
@@ -435,6 +491,31 @@ mod test {
             panic!("expected a ray bundle at the output port");
         };
         assert_abs_diff_eq!(passed.total_energy().get::<joule>(), 0.3);
+
+        // Verify `interact_with_rays` produces zero reflected rays (no ghost bounce).
+        let mut probe_rays = Rays::new_uniform_collimated(
+            nanometer!(1054.0),
+            joule!(1.0),
+            &Hexapolar::new(millimeter!(5.0), 1)?,
+        )?;
+        let face = node.face_of_port("input_1")?;
+        let (reflected, _) = node
+            .node_attr_mut()
+            .runtime_geometry_mut()
+            .unwrap()
+            .interact_with_rays(
+                face,
+                &mut probe_rays,
+                &AbsorptiveFilter,
+                ReflectedPart::Ghost,
+                crate::analyzers::propagation_strategy::MissedSurfaceStrategy::Stop,
+            )?;
+        assert_abs_diff_eq!(
+            reflected.total_energy().get::<joule>(),
+            0.0,
+            epsilon = 1e-12
+        );
+        assert_abs_diff_eq!(probe_rays.total_energy().get::<joule>(), 0.3);
         Ok(())
     }
     #[test]
@@ -505,7 +586,7 @@ mod test {
     fn analyze_inverse() -> OpmResult<()> {
         let mut node = IdealFilter::new(
             "test",
-            &FilterTypeBuilder::Constant(FilterConst::new(percent!(50.0))?),
+            &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
         )?;
         node.set_inverted(true)?;
         let mut input = LightResult::default();

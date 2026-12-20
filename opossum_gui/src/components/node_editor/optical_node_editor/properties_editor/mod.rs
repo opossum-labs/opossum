@@ -21,8 +21,8 @@ use crate::components::node_editor::{
     node_config_editor::{NodeChangeAction, NodeChangeEvent},
     optical_node_editor::properties_editor::{
         angle_editor::AngleEditor, bool_editor::BoolEditor, curvature_editor::CurvatureEditor,
-        f64_editor::F64Editor, filter_type_editor::FilterTypeEditor,
-        fluence_estimator_editor::FluenceEstimatorEditor, i32_editor::I32Editor,
+        f64_editor::F64Editor, fluence_estimator_editor::FluenceEstimatorEditor,
+        i32_editor::I32Editor,
         isometry_option_editor::IsometryOptionEditor, length_editor::LengthEditor,
         length_option_editor::LengthOptionEditor, linear_density_editor::LinearDensityEditor,
         material_property_editor::MaterialPropertyEditor, optic_shape_editor::OpticShapeEditor,
@@ -193,15 +193,6 @@ fn get_optical_editor(
             MaterialPropertyEditor {
                 node_id,
                 material_ref,
-                property_key,
-                on_change,
-                readonly,
-            }
-        }),
-        Proptype::FilterTypeBuilder(filter_type_builder) => Some(rsx! {
-            FilterTypeEditor {
-                node_id,
-                filter_type_builder,
                 property_key,
                 on_change,
                 readonly,

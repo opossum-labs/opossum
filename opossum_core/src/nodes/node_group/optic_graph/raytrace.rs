@@ -1028,10 +1028,10 @@ mod test {
         light::LightResult,
         material::Material,
         millimeter, nanometer,
+        coatings::SplittingConfigBuilder,
         nodes::{
             BeamSplitter, Dummy, IdealFilter, Lens, NodeGroup, NodeReference, ParaxialSurface,
             ReflectiveGrating, SourcePort, SpotDiagram, ThinMirror, Wedge,
-            ideal_filter::{FilterConst, FilterTypeBuilder},
             round_collimated_ray_builder,
         },
         opm_document::{OpmDocument, PositioningRun},
@@ -1187,7 +1187,7 @@ mod test {
     fn positioning_does_not_depend_on_energy() -> OpmResult<()> {
         let blocking = IdealFilter::new(
             "blocking filter",
-            &FilterTypeBuilder::Constant(FilterConst::new(percent!(0.0))?),
+            &SplittingConfigBuilder::FixedRatio(percent!(0.0)),
         )?;
         let mut scenery = NodeGroup::default();
         let filter = scenery.add_node(blocking)?;

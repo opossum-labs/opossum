@@ -1,12 +1,24 @@
 mod energy_type_selection;
-mod laser_line_editor;
-mod spectrum_from_file_editor;
-use crate::components::node_editor::hooks::use_synced_signal;
+pub mod spectrum_from_file_editor;
+
+use crate::{
+    OPOSSUM_UI_LOGS,
+    components::node_editor::{
+        analyzer_node_editor::light_data_editor::ray_source_editor::distribution_editor::spectral_distribution_editor::{
+            RaySpectralDistributionEditor, RaySpectralDistributionSelector,
+        },
+        hooks::use_synced_signal,
+        inputs::input_components::LabeledQuantityInput,
+    },
+};
 use dioxus::prelude::*;
+use dioxus_uom_input::UnitDisplayMode;
 use energy_type_selection::EnergyDataBuilderSelector;
-use laser_line_editor::EnergyLaserLineEditor;
-use opossum_core::prelude::{EnergyDataBuilder, LightDataBuilder};
-use spectrum_from_file_editor::SpectrumFromFileEditor;
+use opossum_core::{
+    distributions::spectral::SpecDistType,
+    prelude::{EnergyDataBuilder, EnergySpectralDist, LightDataBuilder},
+};
+use uom::si::f64::{Energy, Length};
 
 #[component]
 pub fn EnergySourceEditor(
@@ -45,11 +57,79 @@ pub fn EnergyDataEditor(
 ) -> Element {
     match energy_data_builder_sig() {
         EnergyDataBuilder::Raw(_) => rsx! {},
-        EnergyDataBuilder::FromFile(spec_file) => rsx! {
-            SpectrumFromFileEditor { spec_file, on_save, readonly }
+        EnergyDataBuilder::SpectralDist(dist) => rsx! {
+            EnergySpectralDistEditor { dist, on_save, readonly }
         },
-        EnergyDataBuilder::LaserLines(energy_laser_lines) => rsx! {
-            EnergyLaserLineEditor { energy_laser_lines, on_save, readonly }
-        },
+    }
+}
+
+#[component]
+fn EnergySpectralDistEditor(
+    dist: EnergySpectralDist,
+    on_save: EventHandler<EnergyDataBuilder>,
+    readonly: bool,
+) -> Element {
+    let mut spect_dist_sig = use_synced_signal(dist.spect_dist().clone());
+    let dist_for_spec = dist.clone();
+    let dist_for_energy = dist.clone();
+    let dist_for_res = dist.clone();
+    let show_resolution = matches!(dist.spect_dist(), SpecDistType::LaserLines(_));
+    let total_energy = *dist.total_energy();
+    let spectral_resolution = *dist.spectral_resolution();
+
+    let on_spect_dist_save = EventHandler::new(move |new_spec: SpecDistType| {
+        spect_dist_sig.set(new_spec.clone());
+        let mut updated = dist_for_spec.clone();
+        updated.set_spect_dist(new_spec);
+        on_save.call(EnergyDataBuilder::SpectralDist(updated));
+    });
+
+    rsx! {
+        LabeledQuantityInput::<Energy> {
+            id: "energySpectralDistTotalEnergy".to_string(),
+            label: "Total energy".to_string(),
+            value: total_energy,
+            default_unit: "J",
+            display_mode: UnitDisplayMode::KeepUnit,
+            readonly,
+            onchange: move |new_energy: Energy| {
+                let mut updated = dist_for_energy.clone();
+                match updated.set_total_energy(new_energy) {
+                    Ok(()) => on_save.call(EnergyDataBuilder::SpectralDist(updated)),
+                    Err(err) => OPOSSUM_UI_LOGS
+                        .write()
+                        .add_log(&format!("Validation failed in `set_total_energy`: {err}")),
+                }
+            },
+        }
+        RaySpectralDistributionSelector {
+            spect_dist_type_sig: spect_dist_sig,
+            on_save: on_spect_dist_save,
+            readonly,
+        }
+        RaySpectralDistributionEditor {
+            spect_dist_type_sig: spect_dist_sig,
+            on_save: on_spect_dist_save,
+            readonly,
+        }
+        if show_resolution {
+            LabeledQuantityInput::<Length> {
+                id: "energyLaserLinesSpectralResolution".to_string(),
+                label: "Resolution".to_string(),
+                value: spectral_resolution,
+                default_unit: "nm",
+                display_mode: UnitDisplayMode::KeepUnit,
+                readonly,
+                onchange: move |new_res: Length| {
+                    let mut updated = dist_for_res.clone();
+                    match updated.set_spectral_resolution(new_res) {
+                        Ok(()) => on_save.call(EnergyDataBuilder::SpectralDist(updated)),
+                        Err(err) => OPOSSUM_UI_LOGS.write().add_log(&format!(
+                            "Validation failed in `set_spectral_resolution`: {err}"
+                        )),
+                    }
+                },
+            }
+        }
     }
 }

@@ -8,13 +8,15 @@ use serde::{Deserialize, Serialize};
 use strum::EnumIter;
 use uom::si::f64::Length;
 
+pub mod from_file;
 pub mod gaussian;
 pub mod laser_lines;
+pub use from_file::SpectrumFile;
 pub use gaussian::Gaussian;
 pub use laser_lines::LaserLines;
 
 pub trait SpectralDistribution {
-    /// Creates a Gaussian spectral distribution
+    /// Creates a spectral distribution as `(wavelength, weight)` pairs.
     /// # Errors
     /// This function only propagates errors of the contained functions
     fn generate(&self) -> OpmResult<Vec<(Length, f64)>>;
@@ -27,6 +29,7 @@ pub trait SpectralDistribution {
 pub enum SpecDistType {
     Gaussian(gaussian::Gaussian),
     LaserLines(laser_lines::LaserLines),
+    FromFile(from_file::SpectrumFile),
 }
 impl SpecDistType {
     /// Generates the spectral distribution
@@ -37,6 +40,7 @@ impl SpecDistType {
         match self {
             Self::Gaussian(g) => g,
             Self::LaserLines(l) => l,
+            Self::FromFile(f) => f,
         }
     }
 }
@@ -53,6 +57,7 @@ impl Display for SpecDistType {
         let dist_string = match self {
             Self::LaserLines(_) => "Laser Lines",
             Self::Gaussian(_) => "Gaussian",
+            Self::FromFile(_) => "From File",
         };
         write!(f, "{dist_string}")
     }

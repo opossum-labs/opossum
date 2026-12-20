@@ -53,7 +53,7 @@ mod test {
         nodes::BeamSplitter,
         percent,
         prelude::{
-            EdgeFilter, EdgeFilterType, EnergyDataBuilder, EnergyLaserLines, LightDataBuilder,
+            EdgeFilter, EdgeFilterType, EnergyDataBuilder, LightDataBuilder,
             SpectralFilterBuilder,
         },
     };
@@ -127,9 +127,10 @@ mod test {
         )?;
         let longpass = SpectralFilterBuilder::EdgeFilter(edge_filter);
         let mut node = BeamSplitter::new("test", &SplittingConfigBuilder::Spectrum(longpass))?;
-        let light_data = LightDataBuilder::Energy(EnergyDataBuilder::LaserLines(
-            EnergyLaserLines::new(vec![(nanometer!(1054.0), joule!(100.0))], nanometer!(5.0))?,
-        ));
+        let light_data = LightDataBuilder::Energy(EnergyDataBuilder::from_laser_lines(
+            vec![(nanometer!(1054.0), joule!(100.0))],
+            nanometer!(5.0),
+        )?);
         let mut input = LightResult::default();
         input.insert("input_1".into(), light_data.build()?);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
