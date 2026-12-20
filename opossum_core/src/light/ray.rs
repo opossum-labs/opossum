@@ -88,9 +88,10 @@ pub struct Ray {
     source_sample: Option<SourceSample>,
 }
 
-/// Where a ray stands among the samples of its source: the bundle the source sent out, the
-/// beamlet, the rays of that bundle that start at one position, the sample in that beamlet, and
-/// the path the ray took since.
+/// Where a ray stands among the samples of its source.
+///
+/// It names the bundle the source sent out, the beamlet, the rays of that bundle that start at one
+/// position, the sample in that beamlet, and the path the ray took since.
 ///
 /// A sample is a wavelength of the spectrum or, for a narrowband pulse, a moment of its envelope.
 /// Neighboring samples of a beamlet are neighbors in frequency or in time, so a pulse monitor

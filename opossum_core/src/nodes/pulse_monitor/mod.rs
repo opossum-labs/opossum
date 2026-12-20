@@ -316,7 +316,7 @@ impl OpticNode for PulseMonitor {
                 }
                 props.create("Time profile", "power over arrival time", profile.into())?;
             }
-            notes = result.notes;
+            notes.extend(result.notes);
         }
         if let Some(energy) = self.total_energy()? {
             props.create(

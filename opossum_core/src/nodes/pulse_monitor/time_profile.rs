@@ -36,7 +36,7 @@ use uom::si::{
 };
 use uuid::Uuid;
 
-/// The stretch, the product 2·σ_t·σ_ω of a beamlet, below which its ray tubes are not valid: the
+/// The stretch, the product `2·σ_t·σ_ω` of a beamlet, below which its ray tubes are not valid: the
 /// stretch is 1 for a Fourier-limited Gaussian pulse.
 const MIN_STRETCH: f64 = 10.0;
 /// The share of the energy that may be missing in the profile, or be wrong in it, before a note says
@@ -294,14 +294,79 @@ enum Unfit {
     Aliased(usize),
 }
 
+/// The energy of the beamlets that have no coherent field, by the reason (see [`Unfit`]).
+#[derive(Default)]
+struct UnfitLight {
+    off_grid: Energy,
+    unresolved: Energy,
+    aliased: Energy,
+    /// The number of samples the longest aliased pulse needs.
+    needed: usize,
+    /// Whether some of the aliased light arrives over several paths.
+    aliased_paths: bool,
+}
+impl UnfitLight {
+    /// Adds the light of a beamlet.
+    ///
+    /// # Arguments
+    ///
+    /// * `energy` - the energy of the beamlet.
+    /// * `reason` - why it has no coherent field.
+    /// * `has_several_paths` - whether it arrives over several paths.
+    fn add(&mut self, energy: Energy, reason: &Unfit, has_several_paths: bool) {
+        match reason {
+            Unfit::OffGrid => self.off_grid += energy,
+            Unfit::Unresolved => self.unresolved += energy,
+            Unfit::Aliased(samples) => {
+                self.aliased += energy;
+                self.needed = self.needed.max(*samples);
+                self.aliased_paths |= has_several_paths;
+            }
+        }
+    }
+    /// Returns a note for each reason that leaves out a large enough share of the energy `total` of
+    /// all light (see [`noted_share`]).
+    fn notes(&self, total: Energy) -> impl Iterator<Item = String> {
+        let off_grid = noted_share(self.off_grid, total).map(|share| {
+            format!(
+                "{share:.1} % of the energy is not sampled on one equidistant frequency grid, as \
+                 laser lines are not, and is left out of the coherent profile."
+            )
+        });
+        let unresolved = noted_share(self.unresolved, total).map(|share| {
+            format!(
+                "{share:.1} % of the energy belongs to pulses with nearly all their light in one \
+                 spectral sample, so their duration is unknown. It is left out of the coherent \
+                 profile; it needs a finer sampled spectrum."
+            )
+        });
+        let aliased = noted_share(self.aliased, total).map(|share| {
+            let of_energy = if self.aliased_paths {
+                " Some of it arrives over several paths, whose interference may be sampled too \
+                 coarsely as well, so the total energy may be wrong."
+            } else {
+                ""
+            };
+            let needed = self.needed;
+            format!(
+                "{share:.1} % of the energy is chirped too strongly for its spectral sampling: the \
+                 pulse is longer than the period 2π/δω of the frequency grid. It is left out of the \
+                 coherent profile; it needs at least {needed} spectral samples, or the profile \
+                 method 'Incoherent'.{of_energy}"
+            )
+        });
+        [off_grid, unresolved, aliased].into_iter().flatten()
+    }
+}
+
 /// The spread of a frequency grid, a relative deviation of a sample from its grid frequency
 /// beyond which the samples are not on one grid.
 const GRID_TOLERANCE: f64 = 1e-6;
-/// The RMS width σ_ω of a spectrum, in spacings δω of its grid, below which it is not resolved. A
-/// sample that holds the share p of the energy leaves σ_ω² ≥ p·(1 − p)·δω², so below a quarter
-/// one sample holds more than 93 %, and σ_ω says nothing about the duration of the pulse.
+/// The RMS width `σ_ω` of a spectrum, in spacings δω of its grid, below which it is not resolved. A
+/// sample that holds the share p of the energy leaves `σ_ω² ≥ p·(1 − p)·δω²`, so below a quarter
+/// one sample holds more than 93 %, and `σ_ω` says nothing about the duration of the pulse.
 const MIN_SPECTRAL_WIDTH: f64 = 0.25;
-/// How many Fourier-limited RMS durations, 1/(2·σ_ω), the window of a coherent field reaches
+/// How many Fourier-limited RMS durations, `1/(2·σ_ω)`, the window of a coherent field reaches
 /// beyond its earliest and its latest group delay: a Gaussian pulse keeps all but e^(−32) of its
 /// energy.
 const WINDOW_MARGIN: f64 = 8.0;
@@ -443,8 +508,9 @@ impl TimeProfile {
                 .zip(self.samples.iter().skip(1))
                 .map(|((from, p_from), (to, p_to))| {
                     let (from, p_from, to, p_to) = (from.value, p_from.value, to.value, p_to.value);
-                    let middle = 2.0 * (p_from + p_to) * weight(0.5 * (from + to));
-                    (to - from) / 6.0 * (p_from * weight(from) + middle + p_to * weight(to))
+                    let middle = 2.0 * (p_from + p_to) * weight(f64::midpoint(from, to));
+                    let ends = p_from.mul_add(weight(from), p_to * weight(to));
+                    (to - from) / 6.0 * (middle + ends)
                 })
                 .sum()
         };
@@ -520,16 +586,16 @@ impl TimeProfile {
     /// Builds the temporal profile from the coherent field of each beamlet.
     ///
     /// The rays of a beamlet are samples of its spectrum on one equidistant grid of angular
-    /// frequency ω_j, spaced δω. Each carries the amplitude √(E_j·δω/2π) and the phase
-    /// φ_j = ω_j·L_j/c + ψ_j of its optical path L_j and of the surfaces that reflected it (see
+    /// frequency `ω_j`, spaced δω. Each carries the amplitude `√(E_j·δω/2π)` and the phase
+    /// `φ_j = ω_j·L_j/c + ψ_j` of its optical path `L_j` and of the surfaces that reflected it (see
     /// [`Ray::surface_phase`](crate::light::Ray::surface_phase)). The field is
-    /// E(t) = Σ_j √(E_j·δω/2π)·e^{iφ_j}·e^{−iω_j·t}, and its power |E(t)|² holds the energy Σ_j E_j
-    /// over one period 2π/δω, if each sample arrives once.
+    /// `E(t) = Σ_j √(E_j·δω/2π)·e^{iφ_j}·e^{−iω_j·t}`, and its power `|E(t)|²` holds the energy
+    /// `Σ_j E_j` over one period 2π/δω, if each sample arrives once.
     /// Beamlets of different positions or sources add up in power.
     ///
-    /// Each path k of a beamlet (see [`LightPath`](crate::light::LightPath)) has a field E_k of its
+    /// Each path k of a beamlet (see [`LightPath`](crate::light::LightPath)) has a field `E_k` of its
     /// own, and the paths interfere as far as their beams overlap. The power is
-    /// Σ_k |E_k|² + Σ_{k<l} 2·γ_kl·Re(E_k·E_l*), with the overlap γ_kl of the amplitudes of both
+    /// `Σ_k |E_k|² + Σ_{k<l} 2·γ_kl·Re(E_k·E_l*)`, with the overlap `γ_kl` of the amplitudes of both
     /// beams, taken as Gaussian, from 0 for beams apart to 1. Waves are only compared at one place:
     /// all optical paths are extended, along the direction of each ray, to a common point in the
     /// middle between the paths. Paths that overlap by less than 1 % arrive apart. Each then has a
@@ -541,14 +607,14 @@ impl TimeProfile {
     ///
     /// The field peaks where its phase does not change with ω, at the group delay dφ/dω. It lies
     /// within the window from the earliest to the latest group delay between neighboring samples,
-    /// widened by eight Fourier-limited RMS durations 1/(2·σ_ω). It is sampled at an eighth of
+    /// widened by eight Fourier-limited RMS durations `1/(2·σ_ω)`. It is sampled at an eighth of
     /// 2π/Δω, Δω the span of the grid. The group delay is that at the common point. It differs from
     /// the arrival time of the rays where the direction depends on the wavelength, as behind a
     /// grating, whose pulse front is tilted.
     ///
     /// A beamlet of one frequency, a narrowband pulse, has no spectral samples: its power over each
-    /// path is its envelope P_k, which its ray tubes rebuild exactly (see
-    /// [`from_ray_tubes`](Self::from_ray_tubes)). Its field √P_k·e^{iφ_k} has one phase φ_k over the
+    /// path is its envelope `P_k`, which its ray tubes rebuild exactly (see
+    /// [`from_ray_tubes`](Self::from_ray_tubes)). Its field `√P_k·e^{iφ_k}` has one phase `φ_k` over the
     /// whole pulse, that of its optical path at the common point. The paths interfere as above, and
     /// the result is again a profile of steps. The envelopes keep the arrival times of the rays.
     ///
@@ -581,8 +647,7 @@ impl TimeProfile {
         let (mut estimated, mut unmeasured) = (Energy::zero(), Energy::zero());
         // the energy of the rays in the profile, and what their interference adds to it
         let (mut of_rays, mut interference) = (Energy::zero(), Energy::zero());
-        let (mut off_grid, mut unresolved) = (Energy::zero(), Energy::zero());
-        let (mut aliased, mut needed, mut aliased_paths) = (Energy::zero(), 0, false);
+        let mut unfit = UnfitLight::default();
         for beamlet in &beamlets {
             for paths in overlapping_paths(beamlet, &footprints) {
                 let energy = energy_of_samples(paths.iter().copied().flatten());
@@ -612,43 +677,11 @@ impl TimeProfile {
                             .map(|path| energy_of_samples(*path))
                             .sum::<Energy>();
                     }
-                    Err(Unfit::OffGrid) => off_grid += energy,
-                    Err(Unfit::Unresolved) => unresolved += energy,
-                    Err(Unfit::Aliased(samples)) => {
-                        aliased += energy;
-                        needed = needed.max(samples);
-                        aliased_paths |= paths.len() > 1;
-                    }
+                    Err(reason) => unfit.add(energy, &reason, paths.len() > 1),
                 }
             }
         }
-        notes.extend(noted_share(off_grid, total).map(|share| {
-            format!(
-                "{share:.1} % of the energy is not sampled on one equidistant frequency grid, as \
-                 laser lines are not, and is left out of the coherent profile."
-            )
-        }));
-        notes.extend(noted_share(unresolved, total).map(|share| {
-            format!(
-                "{share:.1} % of the energy belongs to pulses with nearly all their light in one \
-                 spectral sample, so their duration is unknown. It is left out of the coherent \
-                 profile; it needs a finer sampled spectrum."
-            )
-        }));
-        notes.extend(noted_share(aliased, total).map(|share| {
-            let of_energy = if aliased_paths {
-                " Some of it arrives over several paths, whose interference may be sampled too \
-                 coarsely as well, so the total energy may be wrong."
-            } else {
-                ""
-            };
-            format!(
-                "{share:.1} % of the energy is chirped too strongly for its spectral sampling: the \
-                 pulse is longer than the period 2π/δω of the frequency grid. It is left out of the \
-                 coherent profile; it needs at least {needed} spectral samples, or the profile \
-                 method 'Incoherent'.{of_energy}"
-            )
-        }));
+        notes.extend(unfit.notes(total));
         notes.extend(noted_share(colors_apart, total).map(|share| {
             format!(
                 "{share:.1} % of the energy arrives with its wavelengths side by side, as behind a \
@@ -775,7 +808,8 @@ impl CoherentBeamlet {
             return Err(Unfit::Unresolved);
         };
         let (from, to) = (earliest - margin, latest + margin);
-        if !(to - from < Time::new::<second>(2.0 * PI / d_omega.value)) {
+        let fits_period = to - from < Time::new::<second>(2.0 * PI / d_omega.value);
+        if !fits_period {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let cells = (((to - from) * bandwidth).value / (2.0 * PI)).ceil() as usize;
             return Err(Unfit::Aliased(cells.saturating_add(1)));
@@ -798,7 +832,7 @@ impl CoherentBeamlet {
         })
     }
     /// Returns the fields of all paths at the times of a grid that lie in their window: the sum
-    /// Σ_k a_k·e^(i·(ω_k·(τ_k − t) + φ_k)) over the terms of each path.
+    /// `Σ_k a_k·e^(i·(ω_k·(τ_k − t) + φ_k))` over the terms of each path.
     ///
     /// The fields leave out the phase ω₀·t of the first frequency since the first of those times.
     /// All paths share it, so it changes neither their power nor their interference.
@@ -902,7 +936,7 @@ fn overlapping_paths<'a>(
 }
 
 /// Returns the energy the interference of overlapping paths of a beamlet adds to that of its rays:
-/// 2·γ·√(E_a·E_b)·cos Δφ for each pair of paths at each wavelength that arrives over both, with the
+/// `2·γ·√(E_a·E_b)·cos Δφ` for each pair of paths at each wavelength that arrives over both, with the
 /// overlap γ and the phase difference Δφ at the common point. Over a whole period of its field, light
 /// of different wavelengths adds up in energy alone.
 ///
@@ -935,7 +969,7 @@ fn interference_of_paths(paths: &[&[BeamletSample]], footprints: &Footprints) ->
 }
 
 /// Returns the interference of each pair of overlapping paths of a narrowband beamlet. While both
-/// arrive, with the powers P_a and P_b of their envelopes, it adds the power 2·γ·√(P_a·P_b)·cos Δφ,
+/// arrive, with the powers `P_a` and `P_b` of their envelopes, it adds the power `2·γ·√(P_a·P_b)·cos Δφ`,
 /// with the overlap γ and the phase difference Δφ at the common point, which is the same over the
 /// whole pulse.
 ///
@@ -1166,7 +1200,7 @@ fn add_tube_pieces(chain: &[BeamletSample], pieces: &mut Vec<TubePiece>) {
     }
 }
 
-/// Returns the stretch 2·σ_t·σ_ω of a chain, its energy-weighted spreads of arrival time and
+/// Returns the stretch `2·σ_t·σ_ω` of a chain, its energy-weighted spreads of arrival time and
 /// angular frequency, or `None` for a chain of one frequency or without energy.
 fn stretch(chain: &[BeamletSample]) -> Option<f64> {
     let total: f64 = chain.iter().map(|s| s.energy.value).sum();

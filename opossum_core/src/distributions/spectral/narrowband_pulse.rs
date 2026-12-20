@@ -65,7 +65,7 @@ impl NarrowbandPulse {
         Ok(())
     }
     /// Sets the envelope in time.
-    pub fn set_envelope(&mut self, envelope: TemporalEnvelope) {
+    pub const fn set_envelope(&mut self, envelope: TemporalEnvelope) {
         self.envelope = envelope;
     }
 }

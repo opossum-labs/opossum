@@ -11,7 +11,7 @@ use uom::si::{angle::radian, f64::Angle};
 
 use crate::utils::to_f64;
 
-/// Computes X_n = Σ_k x_k·e^(−i·θ·k·n) for n = 0, 1, … with Fourier transforms.
+/// Computes `X_n = Σ_k x_k·e^(−i·θ·k·n)` for n = 0, 1, … with Fourier transforms.
 ///
 /// A plain Fourier transform ties the angle θ to its length, so light of sources with different
 /// spectra would come out at different times. With k·n = (k² + n² − (n − k)²)/2 the sum is a
@@ -114,7 +114,7 @@ impl ChirpZTransform {
     ///
     /// # Arguments
     ///
-    /// * `terms` - the terms x_k.
+    /// * `terms` - the terms `x_k`.
     /// * `times` - the number of times.
     ///
     /// Terms and times beyond the numbers this transform was planned for are left out.

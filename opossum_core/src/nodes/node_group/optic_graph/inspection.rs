@@ -436,13 +436,13 @@ impl OpticGraph {
     /// component inside it that the port is mapped to, through any number of nested groups.
     ///
     /// `None` is returned if the node does not exist or the port is not mapped.
-    fn component_at_port(&self, node_id: Uuid, port: &str, port_type: &PortType) -> Option<Uuid> {
+    fn component_at_port(&self, node_id: Uuid, port: &str, port_type: PortType) -> Option<Uuid> {
         let node = &self.g[self.node_idx_by_uuid(node_id)?];
         let Some(group) = node.as_any().downcast_ref::<NodeGroup>() else {
             return Some(node_id);
         };
         let graph = group.graph();
-        let (inner_id, inner_port) = graph.port_map(port_type).get(port)?;
+        let (inner_id, inner_port) = graph.port_map(&port_type).get(port)?;
         graph.component_at_port(*inner_id, inner_port, port_type)
     }
 
@@ -454,8 +454,8 @@ impl OpticGraph {
             .iter()
             .filter_map(|c| {
                 Some((
-                    self.component_at_port(c.src_id, &c.src_port, &PortType::Output)?,
-                    self.component_at_port(c.target_id, &c.target_port, &PortType::Input)?,
+                    self.component_at_port(c.src_id, &c.src_port, PortType::Output)?,
+                    self.component_at_port(c.target_id, &c.target_port, PortType::Input)?,
                 ))
             })
             .collect();
