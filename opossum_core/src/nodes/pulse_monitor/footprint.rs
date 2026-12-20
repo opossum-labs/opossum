@@ -2,44 +2,102 @@
 //! Where the light of each path lies on a pulse monitor, and how far the light of two paths
 //! overlaps there.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
+use itertools::Itertools;
 use nalgebra::{Matrix3, Vector3};
+use num_traits::Zero;
+use uom::si::f64::Energy;
 use uuid::Uuid;
 
-use crate::light::{LightPath, Rays, SourceSample};
+use super::time_profile::BeamletSample;
+use crate::light::{LightPath, SourceSample};
 
 /// The RMS width, in meters, below which a beam has no measured extent. It is about a wavelength:
 /// no beam is narrower, so hit points closer together count as one.
 const MIN_WIDTH: f64 = 1e-6;
+/// The overlap of two paths below which they arrive apart, as two beams side by side do. As close to
+/// complete, the overlap does not depend on the shape of the beams.
+pub(super) const MIN_OVERLAP: f64 = 0.01;
+/// The part of the variance of a beam by which light that should arrive at one place may spread
+/// without changing the result.
+const MAX_SPREAD: f64 = 0.01;
 
-/// The light of one bundle over one path on the monitor: its centroid, in meters, and the
-/// covariance of its intensity, in m². Both are plain numbers, which the linear algebra needs.
-struct Footprint {
-    centroid: Vector3<f64>,
-    covariance: Matrix3<f64>,
-}
-
-/// The sum of energies and of energies times places of some rays.
+/// The energies of some rays and their places, in meters, summed up to the second order. All are
+/// plain numbers, which the linear algebra needs.
 #[derive(Default)]
 struct Moments {
     energy: f64,
     first: Vector3<f64>,
+    second: Matrix3<f64>,
 }
 impl Moments {
     /// Adds a ray that brought `energy` to `place`.
     fn add(&mut self, energy: f64, place: &Vector3<f64>) {
         self.energy += energy;
         self.first += energy * place;
+        self.second += energy * place * place.transpose();
     }
     /// Returns the energy-weighted mean of the places. The energy must not be zero.
     fn centroid(&self) -> Vector3<f64> {
         self.first / self.energy
     }
+    /// Returns the covariance of the places times the energy, which must not be zero.
+    fn scatter(&self) -> Matrix3<f64> {
+        self.second - self.first * self.first.transpose() / self.energy
+    }
 }
 
-/// The footprints of all light a monitor recorded, one for each bundle and path.
-pub(super) struct Footprints(HashMap<(Uuid, LightPath), Footprint>);
+/// The light of one bundle over one path on the monitor, summed up over all its rays.
+#[derive(Default)]
+struct Footprint {
+    energy: f64,
+    /// The sum of the places, in meters, times their energy.
+    first: Vector3<f64>,
+    /// The covariance of the intensity within each wavelength, in m², times its energy.
+    scatter: Matrix3<f64>,
+    /// The variance of the places of each beamlet over its wavelengths, in m², times its energy.
+    color_scatter: f64,
+}
+impl Footprint {
+    /// Returns the centroid of the light, in meters.
+    fn centroid(&self) -> Vector3<f64> {
+        self.first / self.energy
+    }
+    /// Returns the covariance of the intensity, in m².
+    fn covariance(&self) -> Matrix3<f64> {
+        self.scatter / self.energy
+    }
+}
+
+/// Why the overlap of two paths is not certain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Doubt {
+    /// The beams overlap in part, which depends on their shape, or the light of one start point
+    /// arrives at different places over both paths.
+    Estimated,
+    /// The beams are offset in a direction in which the start points have no extent.
+    Unmeasured,
+}
+
+/// How far the light of two paths overlaps.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Overlap {
+    /// The part of the interference that remains, from 0 to 1.
+    pub(super) factor: f64,
+    /// Why the factor is not certain, if it is not.
+    pub(super) doubt: Option<Doubt>,
+}
+
+/// The footprints of all light a monitor recorded.
+#[derive(Default)]
+pub(super) struct Footprints {
+    /// The footprint of each bundle and path.
+    of_path: BTreeMap<(Uuid, LightPath), Footprint>,
+    /// For each bundle and pair of paths, in ascending order, the offsets between the places at which
+    /// the light of each start point arrives over both.
+    offsets: BTreeMap<(Uuid, LightPath, LightPath), Moments>,
+}
 
 impl Footprints {
     /// Returns the part of the interference of two paths that remains because their beams only
@@ -57,78 +115,111 @@ impl Footprints {
     ///
     /// # Returns
     ///
-    /// The overlap, from 0 to 1. It is 0 if a path brought no energy.
-    pub(super) fn overlap(&self, a: &SourceSample, b: &SourceSample) -> f64 {
-        let footprint = |tag: &SourceSample| self.0.get(&(tag.bundle, tag.path));
+    /// The overlap. It is 0 if a path brought no energy.
+    pub(super) fn overlap(&self, a: &SourceSample, b: &SourceSample) -> Overlap {
+        let footprint = |tag: &SourceSample| self.of_path.get(&(tag.bundle, tag.path));
+        let pair = (a.bundle, a.path.min(b.path), a.path.max(b.path));
         let (Some(a), Some(b)) = (footprint(a), footprint(b)) else {
-            return 0.0;
+            return Overlap {
+                factor: 0.0,
+                doubt: None,
+            };
         };
-        let offset = a.centroid - b.centroid;
-        let mean = (a.covariance + b.covariance).scale(0.5).symmetric_eigen();
+        let offset = a.centroid() - b.centroid();
+        let (of_a, of_b) = (a.covariance(), b.covariance());
+        let mean_covariance = (of_a + of_b).scale(0.5);
+        let mean = mean_covariance.symmetric_eigen();
         // the projector onto the directions in which the beams have an extent
         let mut extent = Matrix3::zeros();
         let (mut distance, mut mean_determinant) = (0.0, 1.0);
+        // the square of the offset in the other directions
+        let mut unmeasured = 0.0;
         for (variance, axis) in mean.eigenvalues.iter().zip(mean.eigenvectors.column_iter()) {
             if *variance > MIN_WIDTH * MIN_WIDTH {
                 extent += axis * axis.transpose();
                 distance += offset.dot(&axis).powi(2) / variance;
                 mean_determinant *= variance;
+            } else {
+                unmeasured += offset.dot(&axis).powi(2);
             }
         }
         let determinant = |covariance: &Matrix3<f64>| {
             let within = extent * covariance * extent + Matrix3::identity() - extent;
             within.determinant().max(0.0)
         };
-        let size = (determinant(&a.covariance) * determinant(&b.covariance)).sqrt();
-        ((-distance / 8.0).exp() * (size / mean_determinant).sqrt()).min(1.0)
+        let size = (determinant(&of_a) * determinant(&of_b)).sqrt();
+        let factor = ((-distance / 8.0).exp() * (size / mean_determinant).sqrt()).min(1.0);
+        let is_partial = factor < 1.0 - MIN_OVERLAP;
+        let is_mismatched = || {
+            self.offsets.get(&pair).is_some_and(|offsets| {
+                let spread = offsets.scatter().trace() / offsets.energy;
+                is_spread_out(spread, &mean_covariance)
+            })
+        };
+        let doubt = if factor < MIN_OVERLAP {
+            None
+        } else if unmeasured > MIN_WIDTH * MIN_WIDTH {
+            Some(Doubt::Unmeasured)
+        } else {
+            (is_partial || is_mismatched()).then_some(Doubt::Estimated)
+        };
+        Overlap { factor, doubt }
+    }
+    /// Returns whether the wavelengths of each start point arrive side by side over the path of a
+    /// ray, as behind a grating without its counterpart, instead of at one place.
+    pub(super) fn are_colors_apart(&self, tag: &SourceSample) -> bool {
+        self.of_path
+            .get(&(tag.bundle, tag.path))
+            .is_some_and(|light| {
+                is_spread_out(light.color_scatter / light.energy, &light.covariance())
+            })
     }
 }
 
-impl From<&Rays> for Footprints {
-    /// Takes the footprints from the valid rays that know their place in a source.
+/// Returns whether places with the variance `spread`, in m² over all directions, are spread out
+/// compared to a beam with the given covariance (see [`MAX_SPREAD`]). A beam of no extent tells
+/// nothing, so there any measurable spread counts.
+fn is_spread_out(spread: f64, beam: &Matrix3<f64>) -> bool {
+    spread > (MAX_SPREAD * beam.trace()).max(MIN_WIDTH * MIN_WIDTH)
+}
+
+impl From<&[Vec<BeamletSample>]> for Footprints {
+    /// Takes the footprints from the rays of all beamlets.
     ///
     /// Each ray counts with the energy it brings, the intensity times the area it stands for, so
     /// the footprint is that of the intensity, however the source placed its rays. The covariance
     /// is that within each wavelength, averaged over all of them: light of one wavelength does not
     /// get wider because another lies beside it.
-    fn from(rays: &Rays) -> Self {
-        let lit: Vec<(SourceSample, f64, Vector3<f64>)> = rays
-            .iter()
-            .filter(|ray| ray.valid() && ray.energy().value > 0.0)
-            .filter_map(|ray| {
-                let place = ray.position().coords.map(|coordinate| coordinate.value);
-                Some((ray.source_sample()?, ray.energy().value, place))
-            })
-            .collect();
-        let mut of_path: HashMap<(Uuid, LightPath), Moments> = HashMap::new();
-        let mut of_sample: HashMap<(Uuid, LightPath, u32), Moments> = HashMap::new();
-        for (tag, energy, place) in &lit {
-            let path = of_path.entry((tag.bundle, tag.path)).or_default();
-            path.add(*energy, place);
-            let sample = (tag.bundle, tag.path, tag.sample);
-            of_sample.entry(sample).or_default().add(*energy, place);
-        }
-        let mut footprints: HashMap<_, _> = of_path
-            .iter()
-            .map(|(path, moments)| {
-                let footprint = Footprint {
-                    centroid: moments.centroid(),
-                    covariance: Matrix3::zeros(),
-                };
-                (*path, footprint)
-            })
-            .collect();
-        for (tag, energy, place) in &lit {
-            let path = (tag.bundle, tag.path);
-            if let Some(footprint) = footprints.get_mut(&path)
-                && let Some(moments) = of_path.get(&path)
-                && let Some(sample) = of_sample.get(&(tag.bundle, tag.path, tag.sample))
-            {
-                let aside = place - sample.centroid();
-                footprint.covariance += aside * aside.transpose() * (energy / moments.energy);
+    fn from(beamlets: &[Vec<BeamletSample>]) -> Self {
+        let mut footprints = Self::default();
+        let mut of_sample: BTreeMap<(Uuid, LightPath, u32), Moments> = BTreeMap::new();
+        for beamlet in beamlets {
+            let mut arrivals: BTreeMap<(Uuid, LightPath), Moments> = BTreeMap::new();
+            for ray in beamlet.iter().filter(|ray| ray.energy > Energy::zero()) {
+                let (tag, energy) = (ray.tag, ray.energy.value);
+                let place = ray.position.coords.map(|coordinate| coordinate.value);
+                let path = arrivals.entry((tag.bundle, tag.path)).or_default();
+                path.add(energy, &place);
+                let sample = (tag.bundle, tag.path, tag.sample);
+                of_sample.entry(sample).or_default().add(energy, &place);
+            }
+            for (path, light) in &arrivals {
+                let footprint = footprints.of_path.entry(*path).or_default();
+                footprint.color_scatter += light.scatter().trace();
+            }
+            for [((bundle, a), of_a), ((_, b), of_b)] in arrivals.iter().array_combinations() {
+                let offsets = footprints.offsets.entry((*bundle, *a, *b)).or_default();
+                let weight = (of_a.energy * of_b.energy).sqrt();
+                offsets.add(weight, &(of_a.centroid() - of_b.centroid()));
             }
         }
-        Self(footprints)
+        for ((bundle, path, _), light) in &of_sample {
+            let footprint = footprints.of_path.entry((*bundle, *path)).or_default();
+            footprint.energy += light.energy;
+            footprint.first += light.first;
+            footprint.scatter += light.scatter();
+        }
+        footprints
     }
 }
 
@@ -138,11 +229,11 @@ mod test {
     use crate::{
         error::OpmResult,
         joule,
-        light::{Ray, SurfaceOutcome},
+        light::{Ray, Rays, SurfaceOutcome},
         millimeter, nanometer,
+        nodes::pulse_monitor::time_profile::collect_beamlets,
     };
     use approx::assert_abs_diff_eq;
-    use num_traits::Zero;
     use uom::si::f64::{Length, Time};
 
     /// Colors beside each other do not make a beam wider: two wavelengths lie 5 mm apart in both
@@ -180,16 +271,16 @@ mod test {
             tag.path.record_surface_outcome(outcome);
             Ok(tag)
         };
-        let footprints = Footprints::from(&rays);
+        let footprints = Footprints::from(&collect_beamlets(&rays).0[..]);
         let transmitted = tag_of(SurfaceOutcome::Transmitted)?;
         let reflected = tag_of(SurfaceOutcome::Reflected)?;
         let dark = tag_of(SurfaceOutcome::Passed)?;
         assert_abs_diff_eq!(
-            footprints.overlap(&transmitted, &reflected),
+            footprints.overlap(&transmitted, &reflected).factor,
             f64::exp(-0.5),
             epsilon = 1e-7
         );
-        assert_eq!(footprints.overlap(&transmitted, &dark), 0.0);
+        assert_eq!(footprints.overlap(&transmitted, &dark).factor, 0.0);
         Ok(())
     }
 }

@@ -611,6 +611,9 @@ fn chirped_beamlet(center: f64, half_span: f64, phase: &SpectralPhase) -> OpmRes
 /// Compared where each color arrives instead, the second pulse would be the stretched one. The
 /// arrival times of the rays tell nothing of the dispersion, so a window that followed them would
 /// cut off the first.
+///
+/// Behind the grating the colors lie up to about 1 mm apart, next to a beam of unknown size, which
+/// is noted.
 #[test]
 fn a_single_grating_compresses_a_chirped_pulse() -> OpmResult<()> {
     let wavelength = nanometer!(1054.0);
@@ -638,7 +641,9 @@ fn a_single_grating_compresses_a_chirped_pulse() -> OpmResult<()> {
             .transpose()?;
         let rays = chirped_beamlet(1054.0, 28.0, phase)?;
         let report = report_at_monitor(rays, group, distance, PulseMonitor::default())?;
-        assert!(report.notes().is_empty(), "{:?}", report.notes());
+        assert_eq!(report.notes().len(), usize::from(grating));
+        let mut notes = report.notes().iter();
+        assert!(notes.all(|n| n.message.contains("side by side")));
         let Proptype::TimeProfile(profile) = report.properties().get("Time profile")? else {
             panic!("the monitor reports a profile");
         };
@@ -962,7 +967,11 @@ fn a_tilted_arm_shares_the_light_between_both_outputs() -> OpmResult<()> {
             assert_abs_diff_eq!(shown, expected, epsilon = 2e-6);
             let energy = value_in(report, "total energy").expect("the energy is always known");
             assert_abs_diff_eq!(energy, expected, epsilon = 2e-6);
-            assert!(report.notes().is_empty(), "{:?}", report.notes());
+            // γ = exp(−δ²/(2w²)) falls below 99 % at δ = 0.14 mm, a tilt of 7.1e-4
+            let is_estimated = tilt > 7.1e-4;
+            assert_eq!(report.notes().len(), usize::from(is_estimated));
+            let mut notes = report.notes().iter();
+            assert!(notes.all(|n| n.message.contains("only estimated")));
         }
     }
     Ok(())
