@@ -42,18 +42,24 @@ the group index (see [Group delay](../derivations/group_delay.md)).
   `profile display`. Weak tails count strongly (see [Limits](../pulse_profile_methods.md#limits)).
 
 `time centroid`
-: The energy-weighted mean arrival time, counted from time zero at the source.
+: When the pulse arrives, counted from time zero at the source: the center in time of the profile with
+  `Coherent`, the energy-weighted mean arrival time of the rays with `Incoherent`.
 
 `total energy`
-: The energy of the recorded rays.
+: The energy of the recorded light: the sum over all rays with `Incoherent`; with `Coherent`, also what the
+  interference of several paths adds or takes away (see
+  [Light over several paths](../pulse_profile_methods.md#light-over-several-paths)).
 
 `Pulse samples`
 : The arrival time of every ray over its wavelength, counted from the first arrival. It shows the chirp: a
-  slope for a GDD, a curve for a TOD.
+  slope for a GDD, a curve for a TOD. It is the same with both methods and shows the rays before any
+  interference, so at a dark output of an interferometer it still shows light.
 
-Without a profile, there is no `fwhm duration` and no `rms duration` either.
+All other values follow the `profile method`. Without a profile, there is no `fwhm duration` and no
+`rms duration`. The `time centroid` then comes from the rays; with `Coherent`, it is missing if several paths
+interfere.
 
-Notes tell which light a method could not use, and why (see
+Notes tell which light a method could not use, and where a result is only estimated (see
 [Notes in the report](../pulse_profile_methods.md#notes-in-the-report)). If the `optic shape` cut the light, a
 note says that it limits the measurement.
 
@@ -72,8 +78,8 @@ targets of an [optimization](../optimization.md#merit-operands).
 
 `profile method`
 : How the profile is built from the rays (see [Pulse profile methods](../pulse_profile_methods.md)):
-  - `Coherent`, the default, adds up the waves of all wavelengths with their phases.
-  - `Incoherent` spreads the energy of the rays between their arrival times.
+  - `Coherent`, the default, adds up the waves of all wavelengths and paths with their phases.
+  - `Incoherent` spreads the energy of the rays between their arrival times, without any interference.
 
 `profile display`
 : How a profile made of steps is shown, and its FWHM measured: `Midpoints`, the default, joins the middles of the

@@ -14,21 +14,22 @@ Such a set is a *beamlet*. Each ray knows its beamlet and its place in it, where
 Both methods build the profile of each beamlet on its own and add up the power of all beamlets. Light from
 different positions, and from different sources, never interferes.
 
-Each ray brings its energy, the time it arrives and its optical path length. Where it hits the monitor plays
-no role.
+The rays of a beamlet may arrive over several *paths*. A path is what happened to a ray at each surface: the
+surface let it through, reflected it, or did not meet it at all, as at the bore of a mirror. The two arms of an
+interferometer are two paths. Both methods keep the paths apart and differ in how they add them up (see
+[Light over several paths](#light-over-several-paths)).
 
 ## Coherent
 
 The method `Coherent`, the default, rebuilds the field of each beamlet. Each wavelength is a wave; its
-amplitude follows from the energy of the ray, and its phase from the optical path length. The waves are added
-up, and the square of the sum is the power.
+amplitude follows from the energy of the ray, and its phase from the optical path length and the reflections.
+The waves are added up, and the square of the sum is the power.
 
-- Rays of one beamlet and one wavelength that arrive over several paths add up with their phases too: they
-  interfere.
-- The profile holds the energy of the rays.
-- The profile covers the time from the first to the last ray of a beamlet, and some Fourier limits more on
-  both sides. Its time step follows from the range of the spectrum. Neither can be set.
-- A narrowband pulse has only one wavelength and nothing to add up. Its envelope is the profile, rebuilt from
+- Over a single path, the profile holds the energy of the rays. Several paths interfere, which adds energy or
+  takes it away.
+- The profile covers the time from the earliest to the latest group delay of a beamlet, and some Fourier
+  limits more on both sides. Its time step follows from the range of the spectrum. Neither can be set.
+- A narrowband pulse has only one wavelength. Over a single path, its envelope is the profile, rebuilt from
   its steps in time as in `Incoherent`.
 
 The sum needs all wavelengths of a beamlet on one regular frequency grid. A
@@ -50,6 +51,8 @@ their wavelength at the source, or by their step in time, and spans a *tube* fro
 - Where tubes overlap in time, because the arrival times turn around, their powers add up.
 - If a ray in between was lost, for example in a filter or at an edge, no tube spans the gap. Each side of
   the gap ends with half a tube, and between them the profile is dark.
+- A tube joins only rays that took the same path. If some wavelengths go through the bore of a mirror and the
+  rest are reflected, no tube spans the time between the two parts.
 
 The result is a profile in steps, one for each tube.
 
@@ -58,6 +61,26 @@ wavelength arrives at a time of its own. Near the Fourier limit the tubes become
 high; without any chirp, all rays arrive at one instant and there is no profile. Where the arrival times turn
 around, the power has a spike whose height depends on the number of wavelengths, not on the light. The peak
 and the FWHM of such a profile mean nothing, and the report does not warn about it.
+
+## Light over several paths
+
+`Incoherent` builds the tubes of each path on its own and adds up their powers. Where the paths arrive at the
+same time and place, their interference is missing, and the report says so.
+
+`Coherent` builds the field of each path and lets the paths interfere:
+
+- **When.** Paths interfere while they arrive together. A narrowband pulse interferes over the whole time both
+  envelopes share; a short pulse only if its arms are equally long to within its length.
+- **Where.** Paths interfere as far as their beams overlap on the monitor. The *overlap* is estimated from the
+  center and the size of each beam, as for Gaussian beams: 1 for beams that lie on each other, 0.61 for two
+  equal beams offset by their radius $w$. Below 0.01, the beams count as separate and add up in power. The size
+  of a beam follows from where its rays hit and how much energy they bring, so it needs several start positions.
+- **With which phase.** The phase follows from the optical path length. All paths are compared at one point in the
+  middle between them, so a tilted arm is taken into account. Every reflection off a coating adds a quarter of a
+  wave. Total reflection and gratings add none; the phase of the grating lines is part of the optical path length.
+
+The `total energy` in the report includes the interference, so it can be higher or lower than the energy of the
+rays. Over all outputs of an interferometer, the energy adds up to what the source sent out, apart from losses.
 
 ## How many wavelengths
 
@@ -104,12 +127,14 @@ The FWHM in the report follows what is shown: 4.08 ps with `Exact` and 3.96 ps w
 pulse has 3.40 ps. The display smooths the steps, but it does not replace missing wavelengths.
 
 The samples of a coherent field are no steps, so the display changes nothing for them. The area under the
-midpoints can differ from the energy of the pulse, most where the arrival times turn around; the `total energy` in the report always comes from
-the rays.
+midpoints can differ from the energy of the pulse, most where the arrival times turn around; the `total energy`
+in the report always comes from the rays, with `Coherent` including their interference.
 
 ## Notes in the report
 
-If a method cannot show a part of the light, it leaves that part out and the report says why.
+If a method cannot show a part of the light, it leaves that part out and the report says why. The report also
+says where a result is only estimated. A note on a part of the light comes once that part holds more than 1 % of
+the energy. Weak rays at the edge of a beam therefore cause none.
 
 With either method:
 
@@ -123,17 +148,20 @@ With `Coherent`:
 
 | Note | What to do |
 |---|---|
-| *… beamlets are not sampled on one equidistant frequency grid …* | Use a Gaussian spectrum instead of laser lines, or `Incoherent`. |
-| *… beamlets carry nearly all their energy in one spectral sample …* | The spectrum is narrower than the distance of its wavelengths, for example behind a narrow filter. Use more wavelengths or a smaller range. |
-| *… beamlets are chirped too strongly for their spectral sampling …* | Use at least as many wavelengths as the note names, or `Incoherent`. |
-| *… narrowband beamlets reach the monitor over more than one path …* | Place the monitor where only one path arrives. |
+| *… % of the energy is not sampled on one equidistant frequency grid …* | Use a Gaussian spectrum instead of laser lines, or `Incoherent`. |
+| *… % of the energy belongs to pulses with nearly all their light in one spectral sample …* | The spectrum is narrower than the distance of its wavelengths, for example behind a narrow filter. Use more wavelengths or a smaller range. |
+| *… % of the energy is chirped too strongly for its spectral sampling …* | Use at least as many wavelengths as the note names, or `Incoherent`. Over several paths, the `total energy` may be wrong until then. |
+| *… % of the energy arrives with its wavelengths side by side …* | The profile is shown, but its duration is only an estimate. Place the monitor where all wavelengths meet again, for example behind the second pair of gratings. |
+| *The beams of several paths overlap only in part … How far they interfere is only estimated …* | The interference holds for Gaussian beams. For a square beam offset by half its width, the overlap comes out as 0.69 instead of 0.5. Let the arms meet on each other, and with the same orientation and size. |
+| *The beams of several paths arrive offset in a direction in which the start points of the source have no extent …* | The size of the beam is unknown there, and the paths interfere completely. Use more start positions, in two directions. |
+| *The light that arrives over several paths cancels …* | Nothing: this output is dark. |
 
 With `Incoherent`:
 
 | Note | What to do |
 |---|---|
-| *Light of one source reaches the monitor over more than one path …* | Use `Coherent`, unless the pulse is narrowband. |
-| *In … of … beamlets the pulse is stretched less than 10 times its Fourier limit …* | The profile is shown, but too short and too high. Use `Coherent`. |
+| *Light of one beamlet arrives over several paths at the same time …* | Use `Coherent`, unless the source has several laser lines. |
+| *… % of the energy belongs to pulses stretched less than 10 times their Fourier limit …* | The profile is shown, but too short and too high. Use `Coherent`. |
 
 The stretch in the last note is $2\,\sigma_t\,\sigma_\omega$, from the RMS widths of the arrival times and of
 the spectrum. At a stretch of ten, the FWHM of a chirped Gaussian pulse is off by 0.5 %.
@@ -144,13 +172,22 @@ single laser line with either method, and several laser lines with `Coherent`.
 ## Limits
 
 - **Wavelengths side by side.** Behind a single pair of gratings, the wavelengths hit the monitor at different
-  places. `Coherent` adds them up as if they overlapped, and shows a pulse that is too short.
-- **Wavelengths on different ways.** If some wavelengths of a beamlet take another way than the rest, for example
-  through the bore of a mirror, and both arrive at the monitor, `Incoherent` spans a tube between the two parts
-  and shows light at times when there is none.
-- **Coatings and gain media** change the energy of the light but not its phase. This includes the beam splitter:
-  where split light is joined again, `Coherent` shows the interference, but the energy may be divided wrongly
-  between the two outputs.
+  places. `Coherent` adds them up as if they overlapped. At any one place, only a part of the spectrum arrives,
+  so a pulse near its Fourier limit is longer there than shown.
+- **Tilted arms need closely spaced start positions.** Two arms that meet at the angle $\theta$ form fringes with
+  the spacing $\lambda/\theta$ across the monitor: 1 mm for 1 mrad at 1053 nm. Each start position stands for one
+  place in this pattern. If their spacing on the monitor is close to that of the fringes, or to a multiple of it, all
+  of them may hit bright fringes, and the energy of the output is wrong. There is no note for this. Keep the spacing
+  of the start positions below half that of the fringes, $\lambda/(2\theta)$, or change the number of positions
+  and check that the result stays the same.
+- **Only this monitor adds up fields.** An [energy meter](./nodes/energy_meter.md), a
+  [fluence detector](./nodes/fluence_detector.md) and a [spectrometer](./nodes/spectrometer.md) add up energies.
+  Behind an interferometer, they show other values than `Coherent`, and the true peak fluence at a bright output
+  may be twice as high as the fluence detector shows.
+- **Real coatings** turn the phase differently than by a quarter of a wave, and differently for each wavelength. Which
+  output of an interferometer is the bright one may therefore differ in reality, and a chirped mirror has no
+  dispersion.
+- **Gain media** change the energy of the light but not its phase.
 - **The RMS duration of a cut spectrum.** If the range of the source cuts the spectrum off where it still has power,
   the pulse gets weak but long tails. The `rms duration` weighs them strongly and then depends on how much time
   the profile covers. Use the `fwhm duration`, or a wider range.

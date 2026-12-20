@@ -4,7 +4,8 @@ This page derives how a pulse monitor rebuilds the power of a pulse from its ray
 
 ## In short
 
-- A ray is one frequency of a field, with the amplitude $\sqrt{E_j\,\delta\omega/2\pi}$ and the phase $\omega_j L_j/c$. The power is the square of the sum over all rays of a beamlet; with this amplitude it holds exactly their energy.
+- A ray is one frequency of a field, with the amplitude $\sqrt{E_j\,\delta\omega/2\pi}$ and the phase $\omega_j L_j/c$, plus $\pi/2$ for each reflection. The power is the square of the sum over all rays of a beamlet; over a single path, it holds exactly their energy.
+- Several paths interfere as far as their beams overlap, by the factor $\gamma$ between 0 and 1. The phases are compared at one point in the middle between the paths.
 - A sum over frequencies spaced $\delta\omega$ apart repeats itself after $2\pi/\delta\omega$. The pulse has to fit into that time, which sets how many wavelengths are needed.
 - For a strong chirp, each moment belongs to the one frequency that arrives then, and the power is $S(\omega)/|\mathrm{d}\tau/\mathrm{d}\omega|$. The tubes of `Incoherent` are this formula in finite steps.
 - `Incoherent` misses the Fourier limit: a pulse with the stretch $s = 2\,\sigma_\tau\,\sigma_\omega$ comes out too short by the factor $1/\sqrt{1 + 1/s^2}$.
@@ -25,11 +26,11 @@ Over one period $T = 2\pi/\delta\omega$, the products of different frequencies a
 
 $$\int_T |E(t)|^2\,\mathrm{d}t = T\sum_j \frac{E_j\,\delta\omega}{2\pi} = \sum_j E_j .$$
 
-The profile holds the energy of the rays, whatever their phases.
+The profile holds the energy of the rays, whatever their phases, as long as each frequency arrives once. What changes when it arrives over several paths is derived [below](#several-paths).
 
 ### The phase of a ray
 
-A ray carries its phase as optical path length $L$, with $\varphi = \omega L/c$. It contains everything that shifts the phase on the way: each medium with the refractive index at the wavelength of the ray, ideal lenses, and the phase a grating adds across its lines. The source starts each ray with the optical path length that belongs to its [spectral phase](../source_distributions/spectral_phase.md),
+A ray carries its phase as optical path length $L$, with $\varphi = \omega L/c + \psi$. The path contains each medium with the refractive index at the wavelength of the ray, ideal lenses, and the phase a grating adds across its lines. The second term, $\psi$, is the phase of the [reflections](#the-phase-of-a-reflection), which no path length describes. The source starts each ray with the optical path length that belongs to its [spectral phase](../source_distributions/spectral_phase.md),
 
 $$\varphi_0(\omega) = \frac{\mathrm{GDD}}{2}\,\Delta\omega^2 + \frac{\mathrm{TOD}}{6}\,\Delta\omega^3 , \qquad L_0 = \frac{c\,\varphi_0}{\omega} .$$
 
@@ -45,7 +46,75 @@ $$P(t) = \sum_k |E_k(t)|^2 .$$
 
 For beamlets of one source, this is the integral over the monitor: the power on a surface is the sum of the powers on its parts, and each position stands for one part. For different sources, it is the mean over their relative phase, which nobody knows.
 
-Rays of one beamlet and one frequency that arrive over several paths are separate terms of the same sum. Two paths of the same length with half the energy each give twice the power of the whole beamlet; half a wavelength apart, they give none.
+## Several paths
+
+If the light of a beamlet arrives over several paths, as behind an interferometer, each path $k$ has a field $E_k$ of its own. Two fields interfere only where both beams are, so their cross term counts with the part $\gamma_{kl}$ of both beams that overlaps:
+
+$$P(t) = \sum_k |E_k|^2 + \sum_{k<l} 2\,\gamma_{kl}\,\mathrm{Re}\,(E_k\,E_l^*) .$$
+
+With $\gamma = 1$, this is the square of the sum of all fields; with $\gamma = 0$, the sum of the powers. Let $E_{k,j}$ be the energy of the ray with the frequency $\omega_j$ on path $k$, and $\varphi_{k,j}$ its phase. Over a whole period, different frequencies average out as before, and the energy is
+
+$$\int_T P\,\mathrm{d}t = \sum_k \sum_j E_{k,j} + \sum_{k<l} 2\,\gamma_{kl} \sum_j \sqrt{E_{k,j}\,E_{l,j}}\;\cos(\varphi_{k,j} - \varphi_{l,j}) .$$
+
+This is the `total energy` of the report. It needs no profile, so the report shows it even if the pulse is too long for its sampling. Over several paths, the cosine may then be sampled too coarsely as well, and a note warns of it. Two paths in phase with half the energy each give twice the energy of the beamlet; half a wavelength apart, they give none. What one output of an interferometer gains, the other one loses.
+
+### The phase of a reflection
+
+That the energy comes out right depends on the phases a beam splitter adds. Two beams with the fields $a$ and $b$ meet at a splitter without losses, with the transmission $T$ and the reflectivity $R = 1 - T$. Its two sides turn the phase of the reflected light by $\psi_1$ and $\psi_2$ against the transmitted light. The outputs are
+
+$$\sqrt{T}\,a + \sqrt{R}\,e^{i\psi_1}\,b \qquad\text{and}\qquad \sqrt{R}\,e^{i\psi_2}\,a + \sqrt{T}\,b .$$
+
+Together they hold $|a|^2 + |b|^2 + 2\sqrt{TR}\;\mathrm{Re}\left[a\,b^*\left(e^{-i\psi_1} + e^{i\psi_2}\right)\right]$. The last term has to vanish for any $a$ and $b$, so
+
+$$\psi_1 + \psi_2 = \pi .$$
+
+OPOSSUM adds $\pi/2$ at every reflection off a coating, which fulfills this for every splitting ratio. It is one choice of many. A real coating divides the sum differently between its sides, which shifts light from one output to the other but keeps the sum of both.
+
+A totally reflected ray gets no phase. Nothing is transmitted there, so the energy is right without one. The true phase depends on the angle and the polarization, and a ray has no polarization.
+
+### A common point
+
+Two waves can only be compared at one place, but the rays of a beamlet arrive at different points $\mathbf{x}$ of the monitor if an arm is tilted or offset. A ray stands for a small piece of a plane wave. At another point $\mathbf{x}_0$ near it, this wave has the phase
+
+$$\varphi(\mathbf{x}_0) = \varphi(\mathbf{x}) + \frac{\omega}{c}\,n\,\mathbf{d}\cdot(\mathbf{x}_0 - \mathbf{x}) ,$$
+
+with the direction $\mathbf{d}$ of the ray and the refractive index $n$. All rays of a beamlet are taken to the point in the middle between its paths. For two equal Gaussian beams that are tilted and offset against each other, the cross term is then exact.
+
+The same holds for the wavelengths of a single path. Behind a single grating with $g$ lines per length, they leave in different directions. At a fixed point at the distance $L$ behind it, they arrive with
+
+$$\mathrm{GDD} = -\frac{\lambda^3\,g^2\,L}{2\pi\,c^2\cos^2\theta} ,$$
+
+$\theta$ being the angle of the diffracted ray to the normal of the grating. The arrival times of the rays do not show this, since each ray arrives at a point of its own: the front of the pulse is tilted.
+
+### How far two beams overlap
+
+The overlap is the integral of the product of both amplitudes over the monitor. It is computed for Gaussian beams from the center and the size of each beam. The places where the rays of a path arrive, weighted by the energy they bring, have the centroid $\mathbf{X}$ and the covariance $C$. With the offset $\boldsymbol\delta = \mathbf{X}_k - \mathbf{X}_l$ and $\bar C = (C_k + C_l)/2$,
+
+$$\gamma = \exp\left(-\tfrac18\,\boldsymbol\delta^\mathsf{T}\,\bar C^{-1}\,\boldsymbol\delta\right)\,\sqrt{\frac{\sqrt{\det C_k\,\det C_l}}{\det\bar C}} .$$
+
+- Two equal round beams of the radius $w$ ($1/e^2$), offset by $\delta$, have $\gamma = e^{-\delta^2/(2w^2)}$.
+- Only light of the same wavelength interferes, so the covariance is taken within each wavelength and then averaged. Otherwise, wavelengths side by side would count as a wider beam.
+- A single start position, or positions on a line, leave the beam without a size in some direction. Nothing is known there, and the overlap counts as complete.
+- Paths with $\gamma < 0.01$ count as separate beams. Each gets a point of its own instead of a common one.
+
+For beams that are not Gaussian, $\gamma$ is an estimate. A square beam of the width $D$ with an even intensity, offset along one side:
+
+| Offset | $\gamma$ | True overlap |
+|---|---|---|
+| 0.1 $D$ | 0.99 | 0.9 |
+| 0.5 $D$ | 0.69 | 0.5 |
+| 1.0 $D$ | 0.22 | 0 |
+| 1.5 $D$ | 0.03 | 0 |
+
+The report says so if $\gamma$ lies between 0.01 and 0.99. It also does if the light of a start position arrives at different places over both paths, as with a telescope or an image turned over in one arm: then $\gamma$ can be 1 although different parts of the beam meet.
+
+### Narrowband pulses
+
+A narrowband pulse has one frequency, so its phase difference $\Delta\varphi$ between two paths is the same over the whole pulse. With the envelopes $P_k$ and $P_l$ of both paths, the cross term is
+
+$$2\,\gamma\,\sqrt{P_k(t)\,P_l(t)}\;\cos\Delta\varphi .$$
+
+The envelopes are steps, and so is this term. The profile stays a profile of steps, and its energy is that of the steps.
 
 ## How many wavelengths a pulse needs
 
@@ -53,9 +122,11 @@ The sum repeats itself with the period $T = 2\pi/\delta\omega$. If the pulse is 
 
 Seen from the spectrum, the phases of two neighboring samples differ by about $\tau(\omega)\,\delta\omega$. If this difference varies by more than $2\pi$ across the spectrum, different delays can no longer be told apart.
 
-The condition is therefore that the window the pulse takes up is shorter than $T$. The window reaches from the first to the last ray of the beamlet, and on both sides beyond them by $8 \cdot 1/(2\sigma_\omega)$, eight times the RMS duration of the Fourier limit; a Gaussian pulse keeps all but $e^{-32}$ of its energy in there. With $N$ samples over the range $\Omega = N\,\delta\omega$, the condition reads
+The condition is therefore that the window the pulse takes up is shorter than $T$. The window reaches from the earliest to the latest group delay of the beamlet, over all its paths, and on both sides beyond them by $8 \cdot 1/(2\sigma_\omega)$, eight times the RMS duration of the Fourier limit; a Gaussian pulse keeps all but $e^{-32}$ of its energy in there. With $N$ samples over the range $\Omega = N\,\delta\omega$, the condition reads
 
 $$N > \frac{\Omega}{2\pi}\left(\tau_\mathrm{max} - \tau_\mathrm{min} + \frac{8}{\sigma_\omega}\right) .$$
+
+The group delays are taken from the phase, as its slope from one sample to the next at the [common point](#a-common-point). Behind a grating, they differ from the arrival times of the rays.
 
 For a strong chirp, $\tau_\mathrm{max} - \tau_\mathrm{min} = |\mathrm{GDD}|\,\Omega$, so the number of samples grows with the square of the range.
 
@@ -128,8 +199,14 @@ Tests in the code compare the profile with results that are known exactly:
 - Behind a four-grating compressor, the center of $|E(t)|^2$ lies at the mean arrival time of the rays, to 1 fs. This ties the phase, with the part a grating adds, to the group delay, which leaves it out.
 - The same holds for 163 fs behind 20 mm and 50 mm of N-BK7, and the profile holds all the energy. This ties the phase, which follows from $n$, to the group delay, which follows from $n_g$.
 - Behind 2 m of N-BK7 at 800 nm, a pulse of 10 nm lasts 2.63 ps by both methods, to 0.2 %.
+- 0.3 m behind a single grating of 300 lines/mm, a pulse of 163 fs lasts 1.02 ps, to 0.2 %. Sent in with the opposite GDD, it arrives at its Fourier limit, to 0.5 fs.
+- The two outputs of a Mach-Zehnder interferometer share 1 J as $T^2 + R^2 - 2TR\cos\Delta\varphi$ and $2TR\,(1 + \cos\Delta\varphi)$, to $10^{-8}$ J: for splitters with $T = 0.5$ and $0.3$, and for arms that differ by nothing, half a wavelength or 3 mm. This holds for a pulse of 163 fs and, with the part of the pulse both arms share, for a narrowband one of 1 ns.
+- With one arm tilted by up to 1 mrad, both outputs hold what the integral of both waves over the monitor gives, to $2 \cdot 10^{-6}$ J.
+- Two Gaussian beams that are offset or of different size interfere as the integral of their amplitudes says, to $2 \cdot 10^{-6}$ J.
 
 ## Limits
 
-- **One place.** The fields of a beamlet are added as if all its rays arrived at the same point. Where its wavelengths lie side by side, as behind a single pair of gratings, or its paths cross at an angle, the true field differs from place to place.
-- **Phases that are not tracked.** Coatings, beam splitters and gain media add no phase. The two outputs of an interferometer differ by just that phase.
+- **One place.** The fields of a beamlet are added at one point, as if every wave reached all over the beam. Where the wavelengths of a beam lie side by side, as behind a single pair of gratings, the true field differs from place to place.
+- **Unresolved fringes.** Two arms at the angle $\alpha$ form fringes across the monitor. The sum over start positions with the spacing $h$ stands for an integral over them. For Gaussian beams its error is about $\exp[-(2\pi/h - k\sin\alpha)^2\,w^2/8]$, with $k = 2\pi/\lambda$. It is negligible for closely spaced positions and largest where $h$ equals the spacing $\lambda/\sin\alpha$ of the fringes.
+- **Envelopes on a tilted monitor.** The envelopes of a narrowband pulse keep the arrival times of their rays; only the phase is taken to the common point. Two paths that arrive 1 mm apart on a monitor at 45° are off by about 2 ps against each other.
+- **Phases that are not tracked.** The phase of a real coating, which depends on the wavelength, the angle and the polarization, and that of gain media.

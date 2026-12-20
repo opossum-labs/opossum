@@ -27,13 +27,13 @@ the power is high; where they arrive far apart, it is low. This needs few wavele
 nothing of the phase of the light.
 
 **Coherent**, the default, rebuilds the field of the light. Each wavelength is a wave with an amplitude,
-from the energy of the ray, and a phase, from its optical path length. The waves add up, and the square
-of their sum is the power. This is how a short pulse comes about in the first place, so the method holds
-for every pulse, as long as the spectrum is sampled finely enough.
+from the energy of the ray, and a phase, from its optical path length and its reflections. The waves add
+up, and the square of their sum is the power. This is how a short pulse comes about in the first place, so
+the method holds for every pulse, as long as the spectrum is sampled finely enough.
 
 Both methods add the power, not the fields, of light from different start positions or sources. For a
-[narrowband pulse](./describing_light.md#when-does-the-light-start), they do the same: its single
-wavelength has no neighbors, and its envelope is already the profile.
+[narrowband pulse](./describing_light.md#when-does-the-light-start), they do the same as long as all its
+light takes one path: its single wavelength has no neighbors, and its envelope is already the profile.
 
 ## Where the Two Methods Part
 
@@ -88,6 +88,32 @@ wavelength, it fails altogether: there many wavelengths arrive at almost the sam
 grows without bound. The report has no warning for this, so use `Coherent` wherever the arrival time may
 turn around within the spectrum.
 
+## Where Light Arrives over Several Paths
+
+A beam splitter sends the light of one start position over two arms. Where the arms are joined again,
+this light arrives twice. `Incoherent` adds up the power of both arms. `Coherent` adds up their fields, so
+the arms interfere.
+
+A Mach-Zehnder interferometer has two beam splitters: one divides the light, the other joins both arms
+and has two outputs. With 1 J at 1054 nm and splitters that reflect half of the light, the two outputs
+show:
+
+| Pulse | Arms differ by | `Incoherent` | `Coherent` |
+|---|---|---|---|
+| any | nothing | 0.5 J and 0.5 J | 0 J and 1 J |
+| any | half a wavelength | 0.5 J and 0.5 J | 1 J and 0 J |
+| 163 fs | 3 mm | 0.5 J and 0.5 J | 0.5 J and 0.5 J |
+| narrowband, 1 ns | 3 mm | 0.5 J and 0.5 J | 0.65 J and 0.35 J |
+
+Both methods keep the energy, but only `Coherent` knows where it goes. The last two rows show that light
+interferes only while both arms arrive. Over 3 mm, one arm falls behind by 10 ps. The short pulse has long
+passed by then, so each output shows two pulses of 0.25 J. The long one still overlaps with itself almost
+completely.
+
+The beams also have to meet in space. Two beams side by side on the monitor add up in power, whatever
+their phase. Where they overlap in part, `Coherent` lets them interfere in part. It estimates how much from
+the position and the size of both beams, and the report says where it had to.
+
 ## A Compressor Needs Both
 
 A grating compressor shows both sides. The pulse enters it stretched to a hundred times its Fourier
@@ -113,22 +139,23 @@ by with a few tens of wavelengths at any length, but needs a strong and steady c
 |---|---|
 | near its Fourier limit, as behind a compressor | `Coherent` |
 | with a strong phase of third or higher order | `Coherent` |
-| light of one source that arrives over several paths | `Coherent`; `Incoherent` shows no profile |
+| light of one source that arrives over several paths at the same time | `Coherent`; `Incoherent` leaves out the interference |
 | strongly and steadily chirped, as behind a stretcher | either; `Incoherent` needs far fewer rays |
-| narrowband | either, they do the same |
+| narrowband, over one path | either, they do the same |
 
 With too few wavelengths, `Coherent` shows no profile but names the number it needs. The pulse of the first
 figure needs about 300 at a GDD of 200 000 fs², `Incoherent` about 40 for an error below 2 %.
 
 ## What the Profile Does Not Know
 
-- **Where the rays hit.** The profile adds up all light within the window of the monitor. Behind a single pair of
-  gratings, the wavelengths of a beam lie side by side and do not overlap. `Coherent` adds them up as if
-  they did, and shows a pulse that is too short.
-- **The phase of coatings and gain media.** A reflection, a beam splitter and an amplifier change the
-  energy of the light but not its phase. Where light is split and joined again, `Coherent` shows the
-  interference of the arms, but without the phase of the splitter it may divide the energy wrongly between
-  the two outputs.
+- **The place in the beam.** The profile adds up all light within the window of the monitor. Behind a single
+  pair of gratings, the wavelengths of a beam lie side by side and overlap only in part. `Coherent` adds them
+  up as if they overlapped completely, so the duration it shows is only an estimate. The report says so.
+- **The true phase of a coating.** `Coherent` turns the phase by a quarter of a wave at every reflection off
+  a coating. This is what an interferometer needs to keep its energy. A real coating may turn it
+  differently, so the energy of both outputs together is right, but in reality the other output may be the
+  bright one.
+- **The phase of gain media.** An amplifier changes the energy of the light but not its phase.
 
 ## Key Takeaways
 
@@ -137,7 +164,8 @@ figure needs about 300 at a GDD of 200 000 fs², `Incoherent` about 40 for an er
   needs a finely sampled spectrum.
 - `Incoherent` spreads the energy between the arrival times. It is cheap and right for a strong, steady
   chirp, and too short and too high near the Fourier limit.
-- Where several wavelengths arrive together, their waves interfere. Only `Coherent` shows that.
+- Where several wavelengths, or the arms of an interferometer, arrive together, their waves interfere. Only
+  `Coherent` shows that.
 
 ## Further Reading
 
