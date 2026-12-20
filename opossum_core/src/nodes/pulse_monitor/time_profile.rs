@@ -5,7 +5,7 @@
 use std::{collections::HashMap, f64::consts::PI, fmt::Display};
 
 use super::{
-    chirp_z::ChirpZTransform,
+    chirp_z::ChirpZPlanner,
     footprint::{Doubt, Footprints, MIN_OVERLAP, Overlap},
 };
 use crate::{
@@ -21,7 +21,7 @@ use crate::{
 use itertools::{EitherOrBoth, Itertools};
 use nalgebra::{Complex, Point3, Vector3};
 use num_traits::Zero;
-use rustfft::FftPlanner;
+use rayon::prelude::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
@@ -315,6 +315,10 @@ const MIN_BRIGHTNESS: f64 = 1e-12;
 const TIME_ROUNDING: f64 = 1e-13;
 /// How many time samples a coherent field gets per 2π/Δω, Δω the span of its frequency grid.
 const OVERSAMPLING: f64 = 8.0;
+/// The number of parts the fields of all beamlets are summed up in, at the same time. It does not go
+/// by the number of threads: the order of a sum changes its last digits, and the profile shall be
+/// the same on every machine. Each part keeps a profile of its own in memory.
+const PARALLEL_PARTS: usize = 64;
 
 impl TimeProfile {
     /// Returns the points of the profile as its [`ProfileDisplay`] shows them.
@@ -801,7 +805,7 @@ impl CoherentBeamlet {
     ///
     /// # Arguments
     ///
-    /// * `planner` - plans the Fourier transforms.
+    /// * `planner` - plans the transform of the fields.
     /// * `start`, `step` - the first time of the grid, not after the window begins, and its spacing.
     ///
     /// # Returns
@@ -810,7 +814,7 @@ impl CoherentBeamlet {
     /// times in it.
     fn fields_on_grid(
         &self,
-        planner: &mut FftPlanner<f64>,
+        planner: &mut ChirpZPlanner,
         start: Time,
         step: Time,
     ) -> (usize, Vec<Vec<Complex<f64>>>) {
@@ -822,7 +826,7 @@ impl CoherentBeamlet {
         let times = until.saturating_sub(before);
         let first = start + step * to_f64(before);
         let angle = Angle::new::<radian>((self.spacing * step).value);
-        let transform = ChirpZTransform::new(planner, self.places, times, angle);
+        let transform = planner.plan(self.places, times, angle);
         let fields = self
             .paths
             .iter()
@@ -835,7 +839,7 @@ impl CoherentBeamlet {
                         *at_place = Complex::from_polar(term.amplitude, phase);
                     }
                 }
-                transform.transform(&terms)
+                transform.transform(&terms, times)
             })
             .collect();
         (before, fields)
@@ -1264,20 +1268,37 @@ fn sampled_profile(fields: &[CoherentBeamlet], pieces: &[TubePiece]) -> Option<S
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let count = ((end - start) / step).value.ceil() as usize + 1;
     let rounding = rounding_of_times(pieces);
+    // the powers of some beamlets, and their doubtful powers summed up over time
+    let powers_of = |beamlets: &[CoherentBeamlet]| {
+        let (mut estimated, mut unmeasured) = (Power::zero(), Power::zero());
+        let mut powers = vec![Power::zero(); count];
+        let mut planner = ChirpZPlanner::new();
+        for beamlet in beamlets {
+            let (before, of_paths) = beamlet.fields_on_grid(&mut planner, start, step);
+            for (n, power) in powers.iter_mut().skip(before).enumerate() {
+                let fields: Vec<_> = of_paths.iter().map_while(|f| f.get(n).copied()).collect();
+                if fields.is_empty() {
+                    break;
+                }
+                *power += beamlet.power_of(&fields);
+                estimated += beamlet.doubtful_power(&fields, Doubt::Estimated);
+                unmeasured += beamlet.doubtful_power(&fields, Doubt::Unmeasured);
+            }
+        }
+        (powers, estimated, unmeasured)
+    };
+    let parts: Vec<_> = fields
+        .par_chunks(fields.len().div_ceil(PARALLEL_PARTS))
+        .map(powers_of)
+        .collect();
     let (mut estimated, mut unmeasured) = (Power::zero(), Power::zero());
     let mut powers = vec![Power::zero(); count];
-    let mut planner = FftPlanner::new();
-    for beamlet in fields {
-        let (before, of_paths) = beamlet.fields_on_grid(&mut planner, start, step);
-        for (n, power) in powers.iter_mut().skip(before).enumerate() {
-            let fields: Vec<_> = of_paths.iter().map_while(|f| f.get(n).copied()).collect();
-            if fields.is_empty() {
-                break;
-            }
-            *power += beamlet.power_of(&fields);
-            estimated += beamlet.doubtful_power(&fields, Doubt::Estimated);
-            unmeasured += beamlet.doubtful_power(&fields, Doubt::Unmeasured);
+    for (of_part, estimated_part, unmeasured_part) in parts {
+        for (power, part) in powers.iter_mut().zip(of_part) {
+            *power += part;
         }
+        estimated += estimated_part;
+        unmeasured += unmeasured_part;
     }
     let samples = powers
         .into_iter()
@@ -2799,6 +2820,34 @@ mod test {
                 })
                 .sum();
             assert_abs_diff_eq!(power.value, direct, epsilon = tolerance);
+        }
+        Ok(())
+    }
+    /// Light from 169 start points, more than there are parts, gives the profile of the same light from
+    /// one start point, and the very same numbers on one thread and on four.
+    ///
+    /// Each beamlet holds 1/169 of the energy and has the same phases, so only the sum of the 169
+    /// powers is rounded, by 169·2^(−53) ≈ 2e-14 of it, and the energies and their square roots.
+    #[test]
+    fn the_profile_does_not_depend_on_the_number_of_threads() -> OpmResult<()> {
+        let (spectrum, phase) = (spectrum_of(121)?, chirp(0.02)?);
+        let energy = UniformDist::new(joule!(1.0))?;
+        let positions = Hexapolar::new(millimeter!(1.0), 7)?;
+        let rays = Rays::new_collimated_with_spectrum(&spectrum, &phase, &energy, &positions)?;
+        let profile_on = |threads| {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+            let pool = pool.build().unwrap();
+            pool.install(|| TimeProfile::from_coherent_field(&rays).profile.unwrap())
+        };
+        let profile = profile_on(1);
+        assert_eq!(profile, profile_on(4));
+
+        let single = TimeProfile::from_coherent_field(&one_beamlet(&spectrum, &phase)?);
+        let reference = powers(&single.profile.unwrap());
+        let peak = reference.iter().copied().fold(0.0, f64::max);
+        assert_eq!(profile.samples.len(), reference.len());
+        for (power, single) in powers(&profile).iter().zip(&reference) {
+            assert_abs_diff_eq!(*power, *single, epsilon = 1e-13 * peak);
         }
         Ok(())
     }
