@@ -216,8 +216,9 @@ impl SpectroscopicProperties {
     pub const fn fluorescence_lifetime(&self) -> Time {
         *self.fluorescence_lifetime.get()
     }
-    /// Returns the saturation fluence F_sat = hν/(σ_e + σ_a) at a wavelength: the fluence at which
-    /// a pulse extracts a fraction 1 − 1/e of what it can extract from the medium.
+    /// Returns the saturation fluence F_sat = hν/(σ_e + σ_a) at a wavelength. After a fluence F
+    /// has passed a point, the distance of the inversion there from transparency has fallen by the
+    /// factor exp(−F/F_sat).
     ///
     /// # Arguments
     ///
