@@ -396,4 +396,47 @@ mod test {
         assert!(i.get_refractive_index(nanometer!(2001.0)).is_err());
         Ok(())
     }
+    /// Sapphire after Dodge (1986), the index OPOSSUM takes for Ti:sapphire (handbook page
+    /// "Ti:sapphire data"). Dodge quotes C_i in µm; this model takes L_i = C_i² in µm².
+    ///
+    /// The expected n and n_g were computed independently from Dodge's formula, with the derivative
+    /// both analytic and by finite differences, and are given to six decimals, so they hold to
+    /// 5·10⁻⁷. An unsquared C_i raises n at 800 nm by 0.026.
+    #[test]
+    fn sapphire_follows_its_quoted_formula() -> OpmResult<()> {
+        use approx::assert_abs_diff_eq;
+        let sapphire = |b: [f64; 3], c: [f64; 3]| {
+            RefrIndexSellmeier1::new(
+                b[0],
+                b[1],
+                b[2],
+                c[0].powi(2),
+                c[1].powi(2),
+                c[2].powi(2),
+                nanometer!(200.0)..nanometer!(5000.0),
+            )
+        };
+        let extraordinary = sapphire(
+            [1.503_975_9, 0.550_691_41, 6.592_737_9],
+            [0.074_028_8, 0.121_652_9, 20.072_248],
+        )?;
+        let ordinary = sapphire(
+            [1.431_349_3, 0.650_547_13, 5.341_402_1],
+            [0.072_663_1, 0.119_324_2, 18.028_251],
+        )?;
+        for (index, nm, n, n_g) in [
+            (&extraordinary, 800.0, 1.752_200, 1.773_289),
+            (&extraordinary, 1053.0, 1.746_824, 1.765_888),
+            (&ordinary, 800.0, 1.760_133, 1.781_554),
+            (&ordinary, 1053.0, 1.754_686, 1.773_949),
+        ] {
+            assert_abs_diff_eq!(
+                index.get_refractive_index(nanometer!(nm))?,
+                n,
+                epsilon = 5e-7
+            );
+            assert_abs_diff_eq!(index.get_group_index(nanometer!(nm))?, n_g, epsilon = 5e-7);
+        }
+        Ok(())
+    }
 }

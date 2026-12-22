@@ -364,73 +364,105 @@ mod test {
         Ok(())
     }
 
-    /// Reads one of the Ti:sapphire tables, all from Moulton's measurement (see the head of the
-    /// files for the source and how they were read).
+    /// Reads one of the two Ti:sapphire tables (π, 475–1100 nm in steps of 1 nm), written by
+    /// `doc/book/src/reference/data/ti_sapphire/fit_ti_sapphire.py`; the head of the files and the
+    /// handbook page "Ti:sapphire data" name the sources.
     fn ti_sapphire(table: &str) -> OpmResult<CrossSection> {
         CrossSection::from_csv(Path::new(&format!(
             "files_for_testing/spectroscopy/ti_sapphire_{table}.csv"
         )))
     }
+    /// The sum of Gaussian bands in wavenumber, each given by amplitude, center (cm⁻¹) and full
+    /// width at half maximum (cm⁻¹), at a wavelength in nm.
+    fn bands(bands: &[(f64, f64, f64)], nm: f64) -> f64 {
+        let nu = 1e7 / nm;
+        bands
+            .iter()
+            .map(|(amplitude, center, fwhm)| {
+                amplitude * (-4.0 * std::f64::consts::LN_2 * ((nu - center) / fwhm).powi(2)).exp()
+            })
+            .sum()
+    }
 
-    /// Ti:sapphire in π polarization, with Moulton's dopant density of 3.3·10¹⁹ cm⁻³ and lifetime
-    /// of 3.15 µs.
+    /// The tables hold the bands they are made of, evaluated here independently of the script.
     ///
-    /// Moulton's peak gain cross section is 3.9·10⁻¹⁹ cm² (also Sorokin 2004, Table 2), at the vertex
-    /// 793.5 nm of the plotted curve, so the table peaks at its point 794 nm. Averaging over ±5 nm
-    /// lowers the peak: both sides fall by about 0.0026·10⁻¹⁹ cm² per nm, at a mean distance of 2.5 nm
-    /// from the vertex, so by 1.7·10⁻³; the axis calibration adds 2·10⁻⁴. F_sat there, by hand from
-    /// the source values, is hc/(794 nm · 3.9·10⁻¹⁹ cm²) = 0.6414926 J/cm², off by the same amount.
-    /// Both stay within 2·10⁻³; a wrong unit or another source's peak is off by percent at least.
+    /// Absorption: the bands of Moulton et al. (2019, Table 3), scaled to 9.3·10⁻²⁰ cm² at 490 nm.
+    /// The parameters are exact, so only the seven digits of the table limit the result: 10⁻⁶.
+    /// Emission: the fitted bands as the file head and the handbook state them, rounded to 10⁻²³ cm²
+    /// and 0.005 cm⁻¹. Propagated through the bands, that rounding moves the cross section by at most
+    /// 7.6·10⁻⁵ between 600 and 1100 nm (most at 600 nm, from the width of the second band): 10⁻⁴.
+    /// A wrong band, unit or normalization is off by percent. The absorption table starts at 475 nm,
+    /// below which crystals absorb more than the bands.
+    #[test]
+    fn the_ti_sapphire_tables_hold_their_bands() -> OpmResult<()> {
+        let absorption = ti_sapphire("absorption")?;
+        let moulton = [(1.0, 20461.0, 3068.0), (0.499, 17962.0, 2262.0)];
+        for nm in [475.0, 490.0, 532.0, 650.0, 800.0, 1100.0] {
+            assert_relative_eq!(
+                absorption.at(nanometer!(nm))?.get::<square_centimeter>(),
+                9.3e-20 * bands(&moulton, nm) / bands(&moulton, 490.0),
+                max_relative = 1e-6
+            );
+        }
+        assert!(absorption.at(nanometer!(474.0)).is_err());
+        let emission = ti_sapphire("emission")?;
+        let fitted = [
+            (19.517e-20, 12098.50, 3051.39),
+            (8.110e-20, 13463.19, 2167.64),
+        ];
+        for nm in [600.0, 794.0, 900.0, 1000.0, 1053.0, 1100.0] {
+            assert_relative_eq!(
+                emission.at(nanometer!(nm))?.get::<square_centimeter>(),
+                bands(&fitted, nm),
+                max_relative = 1e-4
+            );
+        }
+        Ok(())
+    }
+
+    /// Ti:sapphire in π polarization with 0.1 wt% Ti₂O₃ on Aggarwal's scale, 3.33·10¹⁹ Ti³⁺/cm³
+    /// (Moulton et al. 2019), and Moulton's lifetime of 3.15 µs (1986).
+    ///
+    /// Stuart et al. (1995) state σ_e = 2.6·10⁻²⁰ cm² and F_sat = 7.3 J/cm² at 1053 nm; their two
+    /// digits allow ±0.05, so 1.9·10⁻² and 6.8·10⁻³. The model as the handoff of the fit states it
+    /// was computed independently; its bands come from the unrounded Stuart values and differ from
+    /// the fitted ones by at most 0.2 % in σ_e (700–1100 nm), so 3·10⁻³; its absorption uses the same
+    /// exact bands, given to five digits, so 10⁻⁵. The table peaks at its point 794 nm, nearest to the
+    /// maximum of the bands at 794.2 nm.
     #[test]
     fn ti_sapphire_saturates_as_its_sources_say() -> OpmResult<()> {
         use uom::si::radiant_exposure::joule_per_square_centimeter;
         let ti_sapphire = SpectroscopicProperties::new(
-            ti_sapphire("pi_emission")?,
-            ti_sapphire("pi_absorption")?,
-            VolumetricNumberDensity::new::<per_cubic_meter>(3.3e25),
+            ti_sapphire("emission")?,
+            ti_sapphire("absorption")?,
+            VolumetricNumberDensity::new::<per_cubic_meter>(3.33e25),
             Time::new::<microsecond>(3.15),
         )?;
         let emission = ti_sapphire.emission_cross_section();
+        let absorption = ti_sapphire.absorption_cross_section();
+        let cm2 = |sigma: &CrossSection, nm: f64| -> OpmResult<f64> {
+            Ok(sigma.at(nanometer!(nm))?.get::<square_centimeter>())
+        };
         assert_relative_eq!(peak_in_nm(emission).unwrap(), 794.0, max_relative = 1e-14);
-        let peak = nanometer!(794.0);
-        assert_relative_eq!(
-            emission.at(peak)?.get::<square_centimeter>(),
-            3.9e-19,
-            max_relative = 2e-3
-        );
-        assert_eq!(ti_sapphire.absorption_cross_section().at(peak)?.value, 0.0);
+        assert_relative_eq!(cm2(emission, 1053.0)?, 2.6e-20, max_relative = 1.9e-2);
         assert_relative_eq!(
             ti_sapphire
-                .saturation_fluence(peak)?
+                .saturation_fluence(nanometer!(1053.0))?
                 .get::<joule_per_square_centimeter>(),
-            0.641_492_6,
-            max_relative = 2e-3
+            7.3,
+            max_relative = 6.8e-3
         );
-        Ok(())
-    }
-
-    /// Ti:sapphire interacts more strongly with π- than with σ-polarized light, as Moulton (1986,
-    /// Figs. 1 and 2) finds: the σ tables stay below the π tables wherever there is light to absorb
-    /// or emit. The ratio of the emission rises from about 0.33 at 700 nm to 0.6 at 1000 nm, so σ is
-    /// no scaled copy of π.
-    #[test]
-    fn sigma_polarized_ti_sapphire_interacts_less_than_pi() -> OpmResult<()> {
-        let (pi, sigma) = (ti_sapphire("pi_emission")?, ti_sapphire("sigma_emission")?);
-        for nm in (650..=1050).step_by(2) {
-            let wavelength = nanometer!(f64::from(nm));
-            assert!(sigma.at(wavelength)? < pi.at(wavelength)?, "{nm} nm");
+        for (nm, expected) in [
+            (795.0, 2.3383e-19),
+            (1000.0, 5.2665e-20),
+            (1030.0, 3.5649e-20),
+            (1064.0, 2.2265e-20),
+            (1100.0, 1.3197e-20),
+        ] {
+            assert_relative_eq!(cm2(emission, nm)?, expected, max_relative = 3e-3);
         }
-        let ratio = |nm: f64| -> OpmResult<f64> {
-            Ok((sigma.at(nanometer!(nm))? / pi.at(nanometer!(nm))?).value)
-        };
-        assert!(ratio(1000.0)? > 1.5 * ratio(700.0)?);
-        let (pi, sigma) = (
-            ti_sapphire("pi_absorption")?,
-            ti_sapphire("sigma_absorption")?,
-        );
-        for nm in (420..=620).step_by(2) {
-            let wavelength = nanometer!(f64::from(nm));
-            assert!(sigma.at(wavelength)? < pi.at(wavelength)?, "{nm} nm");
+        for (nm, expected) in [(490.0, 9.3e-20), (527.0, 7.3768e-20), (532.0, 7.1609e-20)] {
+            assert_relative_eq!(cm2(absorption, nm)?, expected, max_relative = 1e-5);
         }
         Ok(())
     }
