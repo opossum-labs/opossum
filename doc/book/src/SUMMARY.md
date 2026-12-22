@@ -53,6 +53,7 @@
       - [Wavefront monitor](./reference/nodes/wavefront_monitor.md)
   - [Edges](./reference/edges.md)
   - [Materials](./reference/materials.md)
+    - [Ti:sapphire data](./reference/ti_sapphire_data.md)
   - [Material catalog](./reference/material_catalogue.md)
   - [Model analysis](./reference/model_analysis.md)
     - [Analyzers](./reference/analyzers.md)

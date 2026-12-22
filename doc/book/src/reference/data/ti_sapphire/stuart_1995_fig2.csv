@@ -1,0 +1,18 @@
+# Ti:sapphire gain (stimulated emission) cross section, absolute, pi polarization (E parallel to c), room temperature.
+# Source: B. C. Stuart, S. Herman, M. D. Perry, "Chirped-pulse amplification in Ti:sapphire beyond 1 um",
+#   IEEE J. Quantum Electron. 31, 528 (1995), doi:10.1109/3.364410, Fig. 2 (a) and (b), filled circles.
+# Digitized from the figure, not from raw data. The paper states an absolute error of 15 % (pump fluence) and a
+#   relative error between wavelengths below 5 %; at 1053 nm the text gives 2.6e-20 cm^2.
+# lambda_nm,sigma_em_1e-20cm2
+805.00,24.90
+830.00,22.55
+999.10,4.86
+1010.19,4.24
+1021.33,3.87
+1030.10,3.56
+1039.84,3.22
+1052.88,2.61
+1054.92,2.51
+1063.93,2.40
+1081.03,1.87
+1099.99,1.32
