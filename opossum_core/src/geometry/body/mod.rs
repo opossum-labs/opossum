@@ -326,8 +326,9 @@ impl dyn Body + '_ {
     ///
     /// # Errors
     ///
-    /// This function returns an error if the body holds no single material, if the transmittance
-    /// cannot be evaluated, if the combined factor is not finite, or if a ray rejects it.
+    /// This function returns an error if the body holds no single material, if the gain model or
+    /// the transmittance cannot be evaluated for a ray, if the combined factor is not finite, or if
+    /// a ray rejects it.
     pub fn propagate_inside(
         &mut self,
         extraction: Option<&dyn Extraction>,
@@ -356,7 +357,7 @@ impl dyn Body + '_ {
                 }
                 let mut factor = 1.0_f64;
                 if let Some(extraction) = extraction {
-                    factor *= extraction.gain_factor(self, ray);
+                    factor *= extraction.path_exponent(self, ray)?.exp();
                 }
                 if let Some(absorption) = absorption {
                     factor *= absorption.transmittance(ray.wavelength(), chord)?;
@@ -378,7 +379,67 @@ impl dyn Body + '_ {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::millimeter;
+    use crate::{
+        apertures::Outline,
+        gain::PumpConfig,
+        geometry::{Extruded, Face, SurfaceShape},
+        joule,
+        light::Spectrum,
+    };
+
+    /// A gain model that cannot evaluate any ray, as a model without data for a wavelength.
+    struct Unevaluable;
+    impl Extraction for Unevaluable {
+        fn name(&self) -> &'static str {
+            "Unevaluable"
+        }
+        fn needs_inversion(&self) -> bool {
+            false
+        }
+        fn build_inversion(
+            &self,
+            _body: &dyn Body,
+            _config: &PumpConfig,
+        ) -> OpmResult<Option<Inversion>> {
+            Ok(None)
+        }
+        fn path_exponent(&self, _body: &mut dyn Body, _ray: &Ray) -> OpmResult<f64> {
+            Err(OpossumError::Analysis("no data for this wavelength".into()))
+        }
+        fn amplify_spectrum(&self, _body: &dyn Body, _spectrum: &mut Spectrum) -> OpmResult<()> {
+            Ok(())
+        }
+    }
+
+    /// A gain model that cannot evaluate a ray makes the whole pass fail with its reason, rather
+    /// than letting the ray through unamplified.
+    #[test]
+    fn a_ray_the_gain_model_cannot_evaluate_fails_the_pass() -> OpmResult<()> {
+        let mut disk = Extruded::new(
+            Isometry::identity(),
+            Face::new(SurfaceShape::Plane, Isometry::identity()),
+            Face::new(
+                SurfaceShape::Plane,
+                Isometry::new_along_z(millimeter!(10.0))?,
+            ),
+            Outline::new(CircleShape::new(millimeter!(5.0))?, None)?,
+            Material::default(),
+        )?;
+        let ray = Ray::new(
+            millimeter!(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            nanometer!(1054.0),
+            joule!(1.0),
+        )?;
+        let mut bundle = [Rays::from(vec![ray])];
+        let body: &mut dyn Body = &mut disk;
+        let message = body
+            .propagate_inside(Some(&Unevaluable), &mut bundle)
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("no data for this wavelength"), "{message}");
+        Ok(())
+    }
 
     #[test]
     fn a_bounding_box_may_be_flat_but_not_inverted() {

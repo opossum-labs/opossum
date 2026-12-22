@@ -94,23 +94,12 @@ pub trait Extraction {
     ///
     /// The dimensionless exponent `∫ g(s) ds` for the full chord. Returns `0.0` for a ray that
     /// contributes nothing — a degenerate direction, no inversion, or no populated cells on the path.
-    fn path_exponent(&self, body: &mut dyn Body, ray: &Ray) -> f64;
-    /// Returns the multiplicative gain factor `exp(∫ g(s) ds)` for the given ray chord.
     ///
-    /// This is the result callers normally need: a dimensionless factor by which the ray's energy
-    /// is multiplied after passing through the medium.
+    /// # Errors
     ///
-    /// # Arguments
-    ///
-    /// * `body` - the volume the light passes through, with its inversion.
-    /// * `ray` - the ray whose chord is being integrated.
-    ///
-    /// # Returns
-    ///
-    /// `exp(path_exponent(body, ray))`.
-    fn gain_factor(&self, body: &mut dyn Body, ray: &Ray) -> f64 {
-        self.path_exponent(body, ray).exp()
-    }
+    /// This function errors if the model cannot evaluate the gain for this ray, for instance
+    /// because the medium holds no data for the ray's wavelength.
+    fn path_exponent(&self, body: &mut dyn Body, ray: &Ray) -> OpmResult<f64>;
     /// Amplify the spectral energy passing through the medium.
     ///
     /// An energy flow analysis knows no rays and no path lengths, so a model depending on them has

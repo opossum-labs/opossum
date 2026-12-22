@@ -174,9 +174,9 @@ impl Extraction for MonochromaticSmallSignalGain {
             }
         }))
     }
-    fn path_exponent(&self, body: &mut dyn Body, ray: &Ray) -> f64 {
+    fn path_exponent(&self, body: &mut dyn Body, ray: &Ray) -> OpmResult<f64> {
         let body: &dyn Body = body;
-        match body.inversion() {
+        Ok(match body.inversion() {
             None => 0.0,
             // A uniform inversion needs no grid: the local gain is the same everywhere, so the
             // exponent is the coefficient times β times the exact chord the ray travels through the
@@ -196,7 +196,7 @@ impl Extraction for MonochromaticSmallSignalGain {
                 let direction = ray.direction();
                 let norm = direction.norm();
                 if !norm.is_normal() {
-                    return 0.0;
+                    return Ok(0.0);
                 }
                 let dir = direction / norm;
 
@@ -216,7 +216,7 @@ impl Extraction for MonochromaticSmallSignalGain {
                 //     inside the body → the midpoint check below catches it.
                 let t_body_exit = match body.path_length_inside(ray) {
                     Some(chord) if chord.value > 0.0 => chord.value,
-                    _ => return 0.0,
+                    _ => return Ok(0.0),
                 };
 
                 let cells = field.traverse(&local_origin, &local_dir);
@@ -273,7 +273,7 @@ impl Extraction for MonochromaticSmallSignalGain {
                 }
                 exponent
             }
-        }
+        })
     }
     fn amplify_spectrum(&self, _body: &dyn Body, _spectrum: &mut Spectrum) -> OpmResult<()> {
         Err(OpossumError::Analysis(
@@ -369,12 +369,12 @@ mod test {
         if chord.value <= 0.0 {
             return Ok(1.0);
         }
-        let factor = Extraction::gain_factor(model, body, ray);
+        let factor = Extraction::path_exponent(model, body, ray)?.exp();
         if factor.is_finite() {
             Ok(factor)
         } else {
             Err(OpossumError::Analysis(format!(
-                "gain_factor ({factor}) is not finite"
+                "the gain factor ({factor}) is not finite"
             )))
         }
     }
@@ -963,7 +963,7 @@ mod test {
             &model,
             &mut with_inversion(&body, Inversion::Field(inv)),
             &ray,
-        );
+        )?;
 
         assert_relative_eq!(voxel_exponent, exact_exponent, max_relative = 1e-10);
         Ok(())
@@ -1027,7 +1027,7 @@ mod test {
             &model,
             &mut with_inversion(&body, Inversion::Field(inv)),
             &ray,
-        );
+        )?;
 
         assert_relative_eq!(voxel_exponent, exact_exponent, max_relative = 1e-10);
         Ok(())
