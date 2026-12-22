@@ -73,15 +73,15 @@ A pulse that passes through the medium uses up the inversion it is amplified by.
 
 $$F_\mathrm{sat}(\lambda) = \frac{h\nu}{\sigma_e(\lambda) + \sigma_a(\lambda)} = \frac{hc}{\lambda\,\bigl(\sigma_e(\lambda) + \sigma_a(\lambda)\bigr)} .$$
 
-A pulse much weaker than $F_\mathrm{sat}$ leaves the inversion almost unchanged; one of several $F_\mathrm{sat}$ extracts nearly all it can. For Ti:sapphire, with $\sigma_e = 3.9 \cdot 10^{-19}$ cm² at the peak of 794 nm and no reabsorption there, $F_\mathrm{sat}$ is 0.64 J/cm².
+A pulse much weaker than $F_\mathrm{sat}$ leaves the inversion almost unchanged; one of several $F_\mathrm{sat}$ extracts nearly all it can. For Ti:sapphire, with $\sigma_e = 2.33 \cdot 10^{-19}$ cm² at the peak of 794 nm and practically no reabsorption there, $F_\mathrm{sat}$ is 1.07 J/cm². At 1053 nm, where $\sigma_e$ has fallen to $2.6 \cdot 10^{-20}$ cm², it is 7.25 J/cm²: to use up the same share of the inversion, a pulse there needs nearly seven times the fluence.
 
-![Absorption and emission cross sections of Ti:sapphire for π and σ polarization](../images/ti_sapphire_cross_sections.svg)
+![Absorption and emission cross sections of Ti:sapphire for π polarization](../images/ti_sapphire_cross_sections.svg)
 
 <script type="application/json" class="book-plot">
 {{#include ../plots/ti_sapphire_cross_sections.json}}
 </script>
 
-*Cross sections of Ti:sapphire at room temperature, measured by Moulton (J. Opt. Soc. Am. B 3, 125, 1986) and plotted by Sorokin (Topics Appl. Phys. 95, 3, 2004, Fig. 6), read from that figure and averaged over ±5 nm. Note the different scales of absorption and emission. The dopant density on this scale is 3.3·10¹⁹ cm⁻³ for 0.1 wt% Ti₂O₃.*
+*Cross sections of Ti:sapphire for π polarization at room temperature, as OPOSSUM's tables hold them from 475 to 1100 nm. The emission is fitted to the gain measurements of Stuart et al. (1995) and the line shape of Burton et al. (2017), the absorption follows Moulton et al. (2019) on the scale of Aggarwal et al. (1986); [Ti:sapphire data](ti_sapphire_data.md) gives the sources part by part. The dopant density on this scale is 3.33·10¹⁹ cm⁻³ for 0.1 wt% Ti₂O₃.*
 
 ### Dopant density and absorption
 
@@ -89,11 +89,11 @@ What can be measured on a crystal is its absorption coefficient $\alpha_p$ at a 
 
 $$N_\mathrm{tot} = \frac{\alpha_p}{\sigma_a(\lambda_p)} .$$
 
-Cross section and density must come from the same calibration, because only their product is measured directly. Moulton determined the density of his samples by x-ray fluorescence, which counts all titanium ions, also those that do not absorb; he therefore calls his absorption cross sections a lower bound. Aggarwal et al. (Appl. Phys. Lett. 48, 1345, 1986) counted only the Ti³⁺ ions and found about 40 % more at 490 nm. Either pair describes the same crystal; the cross sections of one with the density of the other describe a crystal that absorbs differently from the one measured. For an accurate simulation, measure the crystal you use and enter it as a material of its own.
+Cross section and density must come from the same calibration, because only their product is measured directly. For Ti:sapphire, Moulton (J. Opt. Soc. Am. B 3, 125, 1986) determined the density of his samples by x-ray fluorescence, which counts all titanium ions, also those that do not absorb; he therefore called his absorption cross section of 6.5·10⁻²⁰ cm² at 490 nm a lower bound. Aggarwal et al. (Appl. Phys. Lett. 48, 1345, 1986) counted only the Ti³⁺ ions and found 9.3·10⁻²⁰ cm². OPOSSUM's Ti:sapphire data use Aggarwal's value, so their dopant density counts Ti³⁺ ions: an absorption coefficient $\alpha$ at 490 nm (π) means $N_\mathrm{tot} = \alpha / 9.3 \cdot 10^{-20}$ cm². Either pair describes the same crystal; the cross sections of one with the density of the other describe a crystal that absorbs differently from the one measured. As percentages of doping are quoted in several incompatible ways, specify a crystal by its measured absorption coefficient and enter it as a material of its own.
 
 ### One polarization
 
-Rays carry no polarization, so a material holds one set of cross sections. In a birefringent crystal they depend on the polarization: in Ti:sapphire, light polarized along the optical axis c (π, E ∥ c) is absorbed and amplified far more strongly than light polarized across it (σ, E ⊥ c), as the figure shows. Enter the cross sections of the polarization the light has in the crystal: those for π if it is polarized along c.
+Rays carry no polarization, so a material holds one set of cross sections. In a birefringent crystal they depend on the polarization: in Ti:sapphire, light polarized along the optical axis c (π, E ∥ c) is absorbed and amplified far more strongly than light polarized across it (σ, E ⊥ c); the σ absorption of the pump band is 0.424 times the π absorption (Moulton et al., Opt. Mater. Express 9, 2216, 2019). Enter the cross sections of the polarization the light has in the crystal: those for π if it is polarized along c. OPOSSUM's Ti:sapphire data hold π only. The same applies to the refractive index: for π, the extraordinary index $n_e$ of sapphire (see [Ti:sapphire data](ti_sapphire_data.md#refractive-index)).
 
 ### The CSV format
 
@@ -101,9 +101,9 @@ A cross section file holds two columns: the wavelength in nm and the cross secti
 
 ```text
 # Ti:sapphire, emission, pi polarization, 300 K
-700, 1.71e-19
-750, 3.36e-19
-794, 3.89e-19
+700, 1.014e-19
+750, 2.042e-19
+794, 2.333e-19
 ```
 
 A file that breaks one of these rules is not loaded; the log says why.

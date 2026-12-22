@@ -8,8 +8,8 @@ It writes
 
     opossum_core/files_for_testing/spectroscopy/ti_sapphire_emission.csv
     opossum_core/files_for_testing/spectroscopy/ti_sapphire_absorption.csv
-    doc/book/src/plots/ti_sapphire_fit_{emission,absorption}.json   (interactive figures)
-    doc/book/src/images/ti_sapphire_fit_{emission,absorption}.svg   (their static fallback)
+    doc/book/src/plots/ti_sapphire_{fit_emission,fit_absorption,cross_sections}.json   (interactive figures)
+    doc/book/src/images/ti_sapphire_{fit_emission,fit_absorption,cross_sections}.svg   (their static fallback)
 
 and prints the fit results. The handbook page reference/ti_sapphire_data.md says where every part comes from.
 
@@ -266,12 +266,48 @@ def absorption_figure():
     ], traces)
 
 
+def cross_sections_figure(bands):
+    """Draws both tables in one panel for the page on materials, as Plotly JSON and SVG."""
+    nm = TABLE_NM
+    curves = (("absorption", 1e20 * absorption_pi(nm), "rgb(70,140,210)"),
+              ("emission", two_bands(wavenumber(nm), *bands), PI))
+    name = "ti_sapphire_cross_sections"
+    traces = [{
+        "type": "scatter", "mode": "lines", "x": [int(v) for v in nm], "y": [round(float(v), 4) for v in y],
+        "name": label, "line": {"width": 2, "simplify": False, "color": color},
+    } for label, y, color in curves]
+    layout = {
+        "height": 400,
+        "margin": {"l": 70, "r": 20, "t": 50, "b": 55},
+        "legend": {"orientation": "h", "x": 0.0, "yanchor": "bottom", "y": 1.02},
+        "separators": ". ",
+        "xaxis": {"title": {"text": "wavelength in nm", "standoff": 8}, "range": [450, 1100]},
+        "yaxis": {"title": {"text": "cross section in 10⁻²⁰ cm² (π)", "standoff": 8}, "range": [0, 25]},
+    }
+    (PLOTS / f"{name}.json").write_text(
+        json.dumps({"data": traces, "layout": layout}, ensure_ascii=False, separators=(",", ":")) + "\n",
+        encoding="utf8", newline="\n")
+
+    plt.rcParams.update({"svg.hashsalt": name, "svg.fonttype": "none", "font.family": "sans-serif",
+                         "font.size": 10})
+    fig, ax = plt.subplots(figsize=(7.5, 3.6), facecolor="white")
+    for label, y, color in curves:
+        ax.plot(nm, y, lw=1.5, color=rgb(color), label=label)
+    ax.set(xlim=(450, 1100), ylim=(0, 25), xlabel="wavelength in nm", ylabel="cross section in 10⁻²⁰ cm² (π)")
+    ax.grid(alpha=0.3)
+    ax.legend(loc="upper right", frameon=False)
+    fig.tight_layout()
+    fig.savefig(IMAGES / f"{name}.svg", metadata={"Date": None, "Creator": None})
+    plt.close(fig)
+
+
 def main():
     burton, stuart = burton_points(), read("stuart_1995_fig2.csv")
     scale, bands = fit_emission(burton, stuart)
     tables(scale, bands)
     emission_figure(burton, stuart, scale, bands)
     absorption_figure()
+    cross_sections_figure(bands)
 
     fit_b = two_bands(wavenumber(burton[:, 0]), *bands) / scale - burton[:, 1]
     fit_s = two_bands(wavenumber(stuart[:, 0]), *bands) / stuart[:, 1] - 1
