@@ -4262,6 +4262,19 @@
             "MonochromaticSmallSignalGain"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "Gain from the cross sections of the material and an absolute population of excited ions,\nintegrated along the path through the medium. See [`SpectralGain`].",
+          "type": "object",
+          "properties": {
+            "SpectralGain": {
+              "$ref": "#/definitions/SpectralGain"
+            }
+          },
+          "required": [
+            "SpectralGain"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -4289,6 +4302,85 @@
       },
       "required": [
         "peak_gain_coefficient"
+      ]
+    },
+    "SpectralGain": {
+      "description": "Parameters of a gain computed from the spectroscopy of the medium.\n\nSee the [module documentation](self) for what the model does.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "$ref": "#/definitions/InversionLevel"
+        },
+        "reference_wavelength": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "cells_x": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "cells_y": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "cells_z": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "level",
+        "cells_x",
+        "cells_y",
+        "cells_z"
+      ]
+    },
+    "InversionLevel": {
+      "description": "How strongly the medium is inverted, stated as one number for the whole pump shape.\n\nSee the [module documentation](self) for how the density of excited ions follows from it.",
+      "oneOf": [
+        {
+          "description": "The small-signal gain `G₀` of one pass along the crystal axis at the reference wavelength:\nthrough the middle of the aperture, along the local z axis, from the front to the rear face.\nIt follows from `ln G₀ = (σ_e + σ_a)·N₂,max·∫β ds − σ_a·N_tot·L`.",
+          "type": "object",
+          "properties": {
+            "AxialGain": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "AxialGain"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The energy stored in the excited ions of the whole medium, `E = hν·N₂,max·∫β dV`, with `hν`\nthe photon energy at the reference wavelength.",
+          "type": "object",
+          "properties": {
+            "StoredEnergy": {
+              "type": "object",
+              "properties": {
+                "energy": {
+                  "description": "The stored energy.",
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "energy"
+              ]
+            }
+          },
+          "required": [
+            "StoredEnergy"
+          ],
+          "additionalProperties": false
+        }
       ]
     },
     "PumpSource": {

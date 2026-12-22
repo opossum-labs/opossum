@@ -41,10 +41,10 @@ use utoipa::ToSchema;
 
 /// A number of cells that is guaranteed to be non-zero.
 ///
-/// The grid a shaped pump is resolved onto lives here, on the [`AnalyticPump`], because it only
-/// means something where there is a profile to resolve — a uniform pump has no shape and needs no
-/// grid.
-type ValidatedCellCount = validated_type!(usize, AllNotZero);
+/// For the small-signal gain, the grid a shaped pump is resolved onto lives on the
+/// [`AnalyticPump`], because it only means something where there is a profile to resolve. The
+/// spectral gain carries a grid of its own (see [`SpectralGain`](super::SpectralGain)).
+pub(super) type ValidatedCellCount = validated_type!(usize, AllNotZero);
 
 /// How many cells a shaped pump is discretised into along each axis by default.
 const DEFAULT_TRANSVERSAL_CELLS: usize = 128;

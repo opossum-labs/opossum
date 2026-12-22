@@ -16,6 +16,7 @@ pub mod inversion_field;
 pub mod monochromatic_small_signal;
 pub mod pump_source;
 pub mod scenario;
+pub mod spectral;
 pub use extraction::Extraction;
 pub use inversion_field::{Inversion, InversionField};
 pub use monochromatic_small_signal::MonochromaticSmallSignalGain;
@@ -25,6 +26,7 @@ pub use pump_source::{
 };
 pub use scenario::{ActiveScenario, PumpConfig, PumpScenario};
 use schemars::JsonSchema;
+pub use spectral::{InversionLevel, SpectralGain};
 
 use crate::{
     error::OpmResult,
@@ -180,6 +182,9 @@ pub enum GainModel {
     /// Unsaturated gain integrated along the path through the medium, reading the local inversion.
     /// See [`MonochromaticSmallSignalGain`].
     MonochromaticSmallSignalGain(MonochromaticSmallSignalGain),
+    /// Gain from the cross sections of the material and an absolute population of excited ions,
+    /// integrated along the path through the medium. See [`SpectralGain`].
+    SpectralGain(SpectralGain),
 }
 impl Display for GainModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -220,6 +225,7 @@ impl GainModel {
             Self::None => None,
             Self::Const(model) => Some(model),
             Self::MonochromaticSmallSignalGain(model) => Some(model),
+            Self::SpectralGain(model) => Some(model),
         }
     }
     /// Return whether this model draws on the inversion stored in the medium.

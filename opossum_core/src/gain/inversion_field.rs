@@ -40,11 +40,17 @@
 use crate::{
     error::{OpmResult, OpossumError},
     geometry::body::{Body, BoundingBox},
+    light::Ray,
     utils::math_utils::{to_f64, try_f64_to_usize},
 };
 use nalgebra::{DMatrix, Point3, Vector3};
+use num_traits::Zero;
 use std::ops::Range;
-use uom::si::f64::{Length, Volume};
+use uom::si::{
+    energy::joule,
+    f64::{Energy, Length, Volume, VolumetricNumberDensity},
+    length::nanometer,
+};
 
 /// The index of one cell of an [`InversionField`], counted along x, y and z.
 pub type CellIndex = (usize, usize, usize);
@@ -64,6 +70,15 @@ pub enum Inversion {
     Uniform(f64),
     /// A normalized inversion `β` resolved on a grid, as a shaped pump produces it.
     Field(InversionField),
+    /// A normalized inversion `β` resolved on a grid together with the density of excited ions
+    /// where `β = 1`, for a model that computes with absolute populations: the excited density of a
+    /// cell is `peak · β`.
+    Population {
+        /// The normalized inversion `β` of each cell.
+        shape: InversionField,
+        /// The density of excited ions where `β = 1`.
+        peak: VolumetricNumberDensity,
+    },
 }
 
 /// The inversion of an active medium, sampled on a grid over the medium's [`Body`].
@@ -491,6 +506,148 @@ impl InversionField {
 
         result
     }
+    /// Return the cells a ray crosses inside the body, each with its normalized inversion β and the
+    /// length the ray travels in it.
+    ///
+    /// This is the walk every grid-based gain model integrates over: a model weights each length
+    /// with its own gain per length at β. The lengths are clipped to the chord through the body, so
+    /// a cell cut by a curved surface counts only with the part inside the medium: the exit cell is
+    /// trimmed at the exit surface, and an entrance cell whose center lies outside the body counts
+    /// if the midpoint of its clipped part lies inside.
+    ///
+    /// If the walk from the ray's start finds no cell, as for a ray starting exactly on the lower
+    /// boundary of the grid and travelling outward, the cells are taken in the opposite direction.
+    /// That is right only for a model that reads the medium without depleting it.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - the body this field was laid over: its placement, its chord and its outline.
+    /// * `ray` - the ray, starting where it enters the body.
+    ///
+    /// # Returns
+    ///
+    /// The pairs (β, length) in the order the ray crosses the cells. The list is empty if the ray
+    /// has no direction or does not pass through the body.
+    pub(crate) fn populations_along(&self, body: &dyn Body, ray: &Ray) -> Vec<(f64, Length)> {
+        use uom::si::length::meter;
+
+        // The walk needs a unit direction, so that parametric distances equal arc lengths.
+        let direction = ray.direction();
+        let norm = direction.norm();
+        if !norm.is_normal() {
+            return Vec::new();
+        }
+        let iso = body.isometry();
+        let local_origin = iso.inverse_transform_point(&ray.position());
+        let local_dir = iso.inverse_transform_vector_f64(&(direction / norm));
+        // t = 0 at the entrance surface, where the refracted ray starts, t_body_exit at the exit.
+        let t_body_exit = match body.path_length_inside(ray) {
+            Some(chord) if chord.value > 0.0 => chord.value,
+            _ => return Vec::new(),
+        };
+        let cells = self.traverse(&local_origin, &local_dir);
+        let cells = if cells.is_empty() {
+            self.traverse(&local_origin, &(-local_dir))
+        } else {
+            cells
+        };
+        let mut segments = Vec::with_capacity(cells.len());
+        let mut t_cur = 0.0_f64;
+        for (cell, ds) in cells {
+            let (t_start, t_end) = (t_cur, t_cur + ds.value);
+            t_cur = t_end;
+            let (t_lo, t_hi) = (t_start.max(0.0), t_end.min(t_body_exit));
+            if t_hi <= t_lo {
+                continue;
+            }
+            let beta = if self.is_inside(cell) {
+                self.population(cell)
+            } else {
+                // The center of the cell lies outside, but its clipped part may still lie inside.
+                let t_mid = f64::midpoint(t_lo, t_hi);
+                let displacement = local_dir.map(|v| Length::new::<meter>(v * t_mid));
+                let world_mid = iso.transform_point(&(local_origin + displacement));
+                if body.contains(&world_mid) {
+                    self.population(cell)
+                } else {
+                    None
+                }
+            };
+            if let Some(beta) = beta {
+                segments.push((beta, Length::new::<meter>(t_hi - t_lo)));
+            }
+        }
+        segments
+    }
+    /// Return the integral of β along the crystal axis and the length of that axis in the body.
+    ///
+    /// The crystal axis runs through the middle of the aperture along the body's local z axis, from
+    /// where it enters the body to where it leaves it. It is what an axial gain refers to, because
+    /// before a trace no beam is known.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - the body this field was laid over.
+    ///
+    /// # Returns
+    ///
+    /// The pair (∫β ds, length) along the axis.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the axis does not pass through the body.
+    pub(crate) fn along_axis(&self, body: &dyn Body) -> OpmResult<(Length, Length)> {
+        // The entrance is searched coarsely, then refined by bisection to well below a nanometer.
+        const SAMPLES: usize = 64;
+        const BISECTIONS: usize = 60;
+        let iso = body.isometry();
+        let z_range = self.bounds.z_range();
+        let on_axis =
+            |z: Length| iso.transform_point(&Point3::new(Length::zero(), Length::zero(), z));
+        let at = |i: usize| z_range.start + extent(&z_range) * (to_f64(i) / to_f64(SAMPLES));
+        let not_through =
+            || OpossumError::Other("the crystal axis does not pass through the medium".into());
+        let first_inside = (0..=SAMPLES)
+            .find(|i| body.contains(&on_axis(at(*i))))
+            .ok_or_else(not_through)?;
+        let mut inside = at(first_inside);
+        if first_inside > 0 {
+            let mut outside = at(first_inside - 1);
+            for _ in 0..BISECTIONS {
+                let middle = (outside + inside) * 0.5;
+                if body.contains(&on_axis(middle)) {
+                    inside = middle;
+                } else {
+                    outside = middle;
+                }
+            }
+        }
+        let axis = Ray::new(
+            on_axis(inside),
+            iso.transform_vector_f64(&Vector3::z()),
+            // the walk does not depend on the colour or the energy of the ray
+            Length::new::<nanometer>(1000.0),
+            Energy::new::<joule>(1.0),
+        )?;
+        let length = body.path_length_inside(&axis).ok_or_else(not_through)?;
+        let beta_length = self
+            .populations_along(body, &axis)
+            .into_iter()
+            .fold(Length::zero(), |sum, (beta, ds)| sum + ds * beta);
+        Ok((beta_length, length))
+    }
+    /// Return the integral of β over the cells that hold medium, `Σ β · V_cell`.
+    ///
+    /// It is what a stored energy refers to: the volume the medium would fill if it were excited
+    /// everywhere to the peak of the pump.
+    #[must_use]
+    pub(crate) fn volume_integral(&self) -> Volume {
+        let cell_volume = self.cell_volume();
+        cells(self.dimensions())
+            .filter(|cell| self.is_inside(*cell))
+            .filter_map(|cell| self.population(cell))
+            .fold(Volume::zero(), |sum, beta| sum + cell_volume * beta)
+    }
 }
 
 /// Iterate over every cell of a grid of the given size.
@@ -905,6 +1062,74 @@ mod test {
             segs[1].1.value,
             millimeter!(ds_b_expected).value,
             epsilon = 1e-12
+        );
+        Ok(())
+    }
+
+    /// A field with β = 1 in every cell, also outside the body.
+    fn filled(body: &dyn Body, dimensions: CellIndex) -> OpmResult<InversionField> {
+        let mut field = InversionField::from_body(body, dimensions)?;
+        for cell in cells(dimensions) {
+            field.set_population(cell, 1.0)?;
+        }
+        Ok(field)
+    }
+
+    /// The crystal axis of a moved and tilted disk 10 mm thick runs through it from face to face:
+    /// with β = 1 both the integral and the length are the thickness. The walk sums cell lengths
+    /// of order millimeters, so rounding stays near 10⁻¹⁵ m: 10⁻¹² mm.
+    #[test]
+    fn the_crystal_axis_runs_through_a_placed_disk() -> OpmResult<()> {
+        let placement = Isometry::new(
+            millimeter!(20.0, -5.0, 100.0),
+            Point3::new(degree!(15.0), degree!(-10.0), degree!(30.0)),
+        )?;
+        let body = disk(millimeter!(10.0), millimeter!(5.0), placement)?;
+        let (beta_length, length) = filled(&body, (8, 8, 5))?.along_axis(&body)?;
+        assert_abs_diff_eq!(length.value, millimeter!(10.0).value, epsilon = 1e-15);
+        assert_abs_diff_eq!(beta_length.value, millimeter!(10.0).value, epsilon = 1e-15);
+        Ok(())
+    }
+
+    /// Behind a concave front (radius 20 mm, aperture radius 9 mm) the grid starts at the rim,
+    /// 2.14 mm before the vertex, so the entrance of the axis has to be searched. The vertex is at
+    /// z = 0 and the flat rear face at 10 mm: axis length 10 mm. The bisection ends far below a
+    /// nanometer and the walk rounds near 10⁻¹⁵ m: 10⁻¹² mm.
+    #[test]
+    fn the_crystal_axis_starts_behind_a_concave_front() -> OpmResult<()> {
+        let body = Extruded::new(
+            Isometry::identity(),
+            Face::new(
+                SurfaceShape::Sphere(crate::geometry::Sphere::new(millimeter!(-20.0))?),
+                Isometry::identity(),
+            ),
+            Face::new(
+                SurfaceShape::Plane,
+                Isometry::new_along_z(millimeter!(10.0))?,
+            ),
+            Outline::new(CircleShape::new(millimeter!(9.0))?, None)?,
+            Material::default(),
+        )?;
+        assert!(body.bounding_box()?.z_range().start < millimeter!(-2.0));
+        let (beta_length, length) = filled(&body, (8, 8, 8))?.along_axis(&body)?;
+        assert_abs_diff_eq!(length.value, millimeter!(10.0).value, epsilon = 1e-15);
+        assert_abs_diff_eq!(beta_length.value, millimeter!(10.0).value, epsilon = 1e-15);
+        Ok(())
+    }
+
+    /// The volume integral weights each cell that holds medium with its β and leaves the others
+    /// out: β = 0.5 everywhere gives half the covered volume, a sum of equal cells: 10⁻¹².
+    #[test]
+    fn the_volume_integral_weights_the_cells_with_beta() -> OpmResult<()> {
+        let body = disk(millimeter!(10.0), millimeter!(5.0), Isometry::identity())?;
+        let mut field = InversionField::from_body(&body, (9, 9, 4))?;
+        for cell in cells(field.dimensions()) {
+            field.set_population(cell, 0.5)?;
+        }
+        assert_abs_diff_eq!(
+            field.volume_integral().value,
+            0.5 * covered_volume(&field).value,
+            epsilon = 1e-12 * covered_volume(&field).value
         );
         Ok(())
     }
