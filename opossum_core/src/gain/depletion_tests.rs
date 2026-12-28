@@ -849,3 +849,30 @@ fn a_pass_without_depletion_is_not_warned_about() -> OpmResult<()> {
     }
     Ok(())
 }
+/// Another inversion or grid leaves the treatment of the light as it was set, so that an editor can
+/// change one without resetting the other.
+#[test]
+fn another_inversion_keeps_the_fluence_step_and_the_depletion() -> OpmResult<()> {
+    let model = amplifier(5.0)?
+        .with_fluence_step(0.05)?
+        .with_depletion(false);
+    let level = InversionLevel::AxialGain(3.0);
+    let other = model.with_inversion(level, None, (4, 5, 6))?;
+    assert_eq!((other.level(), other.grid()), (level, (4, 5, 6)));
+    assert_eq!(other.reference_wavelength(), None);
+    assert_eq!((other.fluence_step(), other.depletion()), (0.05, false));
+    assert!(model.with_inversion(level, None, (0, 5, 6)).is_err());
+    Ok(())
+}
+/// A round beam on 32 × 32 cells needs 5 · 32² · π/4 = 4021.2 rays, whatever the cells along the
+/// axis; without depletion, their number does not matter.
+#[test]
+fn the_grid_tells_how_many_rays_a_beam_needs() -> OpmResult<()> {
+    let model = SpectralGain::default();
+    assert_eq!(model.rays_for_round_beam(), Some(4022.0));
+    let level = model.level();
+    let longer = model.with_inversion(level, None, (32, 32, 99))?;
+    assert_eq!(longer.rays_for_round_beam(), Some(4022.0));
+    assert_eq!(model.with_depletion(false).rays_for_round_beam(), None);
+    Ok(())
+}

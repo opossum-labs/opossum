@@ -7,8 +7,8 @@ use crate::components::node_editor::{
     gain_model_fields::MediumGridFields,
     inputs::{
         input_components::{
-            LabeledOptionalQuantityInput, LabeledQuantityInput, LabeledSelect,
-            NodeConfigPlainF64Input,
+            LabeledCheckboxInput, LabeledOptionalQuantityInput, LabeledQuantityInput,
+            LabeledSelect, NodeConfigPlainF64Input,
         },
         select_options_from_enum_iterator,
     },
@@ -17,7 +17,7 @@ use crate::components::node_editor::{
 use dioxus::prelude::*;
 use dioxus_uom_input::{NumberFormat, QuantityDisplay, UnitDisplayMode, UnitQuantity};
 use opossum_core::{
-    gain::{InversionLevel, InversionSummary, SpectralGain},
+    gain::{InversionLevel, InversionSummary, SpectralGain, pass_warning::MIN_CELLS_PER_RADIUS},
     utils::default_from_name::DefaultFromName,
 };
 use uom::si::{
@@ -25,8 +25,29 @@ use uom::si::{
     ratio::ratio,
 };
 
+const TOOLTIP_DEPLETION: &str = "Whether the light uses up the inversion: later parts of a pulse and later \
+     passes find what the earlier ones left. Turned off, every pass gains the small-signal gain";
+const TOOLTIP_FLUENCE_STEP: &str = "How much light a cell sees before its inversion is brought up to date, as \
+     a share of the saturation fluence F_sat (0.01 = 1 %). Half the step halves the error of the \
+     energy, which is at most half the step, and doubles the computing time";
+
+/// What the grid of the model asks of the light, or nothing if the light does not deplete the
+/// medium.
+fn grid_tooltip(model: &SpectralGain) -> String {
+    model
+        .rays_for_round_beam()
+        .map_or_else(String::new, |rays| {
+            format!(
+                "For an energy within 1 %, this grid needs at least {rays} rays in a beam that fills a \
+                 round aperture, and fewer in a narrower beam, in proportion to its area. Count the \
+                 rays of one wavelength at one moment. The radius of the beam should cover at least \
+                 {MIN_CELLS_PER_RADIUS} cells."
+            )
+        })
+}
+
 /// The parameters of a [`SpectralGain`]: how strongly the medium is inverted, the wavelength that
-/// refers to, and the grid the medium is resolved on.
+/// refers to, the grid the medium is resolved on, and how the light depletes the medium.
 ///
 /// `summary` holds the quantities that follow from the current model, if they are known. Picking
 /// the other kind of level restates the current inversion with it, so that the pick alone changes
@@ -39,7 +60,7 @@ pub fn SpectralGainFields(
     on_change: EventHandler<SpectralGain>,
 ) -> Element {
     let rebuilt = move |level, wavelength, grid| {
-        save(SpectralGain::new(level, wavelength, grid), on_change);
+        save(model.with_inversion(level, wavelength, grid), on_change);
     };
     let (level, wavelength, grid) = (model.level(), model.reference_wavelength(), model.grid());
     rsx! {
@@ -85,9 +106,33 @@ pub fn SpectralGainFields(
             onchange: move |wavelength: Option<Length>| rebuilt(level, wavelength, grid),
         }
         MediumGridFields {
-            id_prefix,
+            id_prefix: id_prefix.clone(),
             cells: grid,
             on_change: move |cells| rebuilt(level, wavelength, cells),
+            tooltip: grid_tooltip(&model),
+        }
+        div { title: TOOLTIP_DEPLETION,
+            LabeledCheckboxInput {
+                id: format!("{id_prefix}-depletion"),
+                label: "Light depletes the medium".to_string(),
+                value: model.depletion().to_string(),
+                onchange: move |e: Event<FormData>| {
+                    if let Ok(depletion) = e.value().parse::<bool>() {
+                        on_change.call(model.with_depletion(depletion));
+                    }
+                },
+            }
+        }
+        // Without depletion the medium stays as it is, so there is nothing to bring up to date.
+        if model.depletion() {
+            div { title: TOOLTIP_FLUENCE_STEP,
+                NodeConfigPlainF64Input {
+                    id: format!("{id_prefix}-fluence-step"),
+                    label: "Max. fluence per step (share of F_sat)".to_string(),
+                    value: model.fluence_step(),
+                    onchange: move |step: f64| save(model.with_fluence_step(step), on_change),
+                }
+            }
         }
     }
 }
@@ -168,5 +213,20 @@ fn SummaryLine<Q: UnitQuantity>(
                 decimals: Some(3),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    /// The grid says how many rays it needs, and says nothing where their number does not matter.
+    #[test]
+    fn the_grid_says_how_many_rays_it_needs() {
+        let model = SpectralGain::default();
+        let tooltip = grid_tooltip(&model);
+        assert!(tooltip.contains("at least 4022 rays"), "{tooltip}");
+        assert!(tooltip.contains("at least 3 cells"), "{tooltip}");
+        assert_eq!(grid_tooltip(&model.with_depletion(false)), "");
     }
 }

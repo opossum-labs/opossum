@@ -39,14 +39,17 @@ pub fn SmallSignalGainFields(
 }
 
 /// How many cells a gain model resolves the medium into along its x, y and z axis.
+///
+/// `tooltip` says on hover what the grid asks of the light, if anything.
 #[component]
 pub fn MediumGridFields(
     id_prefix: String,
     cells: (usize, usize, usize),
     on_change: EventHandler<(usize, usize, usize)>,
+    #[props(default)] tooltip: String,
 ) -> Element {
     rsx! {
-        div { class: "ssg-params-grid",
+        div { class: "ssg-params-grid", title: tooltip,
             NodeConfigUsizeInput {
                 id: format!("{id_prefix}-cells-x"),
                 label: "Cells x".to_string(),

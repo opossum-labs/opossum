@@ -793,6 +793,12 @@ mod test {
         for gain in [
             GainModel::Const(ConstGain::new(2.5).unwrap()),
             axial_gain(5.0),
+            // none of the settings of the light may get lost on the way
+            SpectralGain::default()
+                .with_fluence_step(0.05)
+                .unwrap()
+                .with_depletion(false)
+                .into(),
         ] {
             let req = test::TestRequest::put()
                 .uri(&format!("/scenarios/{scenario_id}/gain_model"))

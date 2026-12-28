@@ -31,7 +31,7 @@ use super::{
     inversion_field::{CellIndex, Inversion, InversionField},
     inversion_summary::{AxisSummary, InversionSummary},
     medium_grid::MediumGrid,
-    pass_warning::PassWarning,
+    pass_warning::{MIN_RAYS_PER_CELL, PassWarning},
     pump_source::{AnalyticPump, PumpSource},
     scenario::PumpConfig,
 };
@@ -42,14 +42,14 @@ use crate::{
     geometry::body::Body,
     light::{Rays, Spectrum},
     material::{Material, SpectroscopicProperties},
-    utils::{default_from_name::DefaultFromName, physical_constants::photon_energy},
+    utils::{default_from_name::DefaultFromName, physical_constants::photon_energy, to_f64},
     validated,
 };
 use num_traits::Zero;
 use opm_macros_lib::EnsureValidated;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::fmt::Display;
+use std::{f64::consts::FRAC_PI_4, fmt::Display};
 use strum::EnumIter;
 use uom::si::{
     energy::joule,
@@ -212,6 +212,24 @@ impl SpectralGain {
         reference_wavelength: Option<Length>,
         grid: CellIndex,
     ) -> OpmResult<Self> {
+        Self::default().with_inversion(level, reference_wavelength, grid)
+    }
+    /// Return this model with another inversion, and with the fluence step and the depletion as they
+    /// are.
+    ///
+    /// # Arguments
+    ///
+    /// * `level`, `reference_wavelength`, `grid` - as for [`SpectralGain::new`].
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error in the cases of [`SpectralGain::new`].
+    pub fn with_inversion(
+        self,
+        level: InversionLevel,
+        reference_wavelength: Option<Length>,
+        grid: CellIndex,
+    ) -> OpmResult<Self> {
         match level {
             InversionLevel::AxialGain(gain) => {
                 validated!(gain, AllPositive && AllNormal)?;
@@ -227,7 +245,7 @@ impl SpectralGain {
             level,
             reference_wavelength,
             grid: MediumGrid::new(grid)?,
-            ..Self::default()
+            ..self
         })
     }
     /// Return this model with another fluence step.
@@ -272,6 +290,33 @@ impl SpectralGain {
     #[must_use]
     pub const fn reference_wavelength(&self) -> Option<Length> {
         self.reference_wavelength
+    }
+    /// Return how much light a cell sees before the medium is brought up to date, as a share of the
+    /// saturation fluence.
+    #[must_use]
+    pub const fn fluence_step(&self) -> f64 {
+        self.fluence_step
+    }
+    /// Return whether the light depletes the medium.
+    #[must_use]
+    pub const fn depletion(&self) -> bool {
+        self.depletion
+    }
+    /// Return how many rays a beam needs on this grid for an energy within 1 %, if it fills a round
+    /// aperture.
+    ///
+    /// Every cell the beam covers needs [`MIN_RAYS_PER_CELL`] rays that start at different points; the
+    /// circle covers π/4 of the grid. A narrower beam needs fewer, in proportion to its area.
+    ///
+    /// # Returns
+    ///
+    /// The number of rays, or `None` if the light does not deplete the medium: any number is exact
+    /// then.
+    #[must_use]
+    pub fn rays_for_round_beam(&self) -> Option<f64> {
+        let (nx, ny, _) = self.grid();
+        self.depletion
+            .then(|| (MIN_RAYS_PER_CELL * to_f64(nx) * to_f64(ny) * FRAC_PI_4).ceil())
     }
     /// Return how many cells the medium is resolved into along the body's x, y and z axis.
     ///
