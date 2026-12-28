@@ -19,10 +19,13 @@
 //! pump. A level that would need more excited ions than the medium is doped with, or fewer than
 //! none, is an error.
 //!
-//! **The inversion is frozen**, as in the small-signal model: nothing is drawn out of the medium
-//! yet.
+//! **The light depletes the medium.** What a pass extracts is missing for the light behind it and
+//! for later passes; what the ions absorb excites them. How the rays of a pass share the ions is
+//! described in `depletion`. The depletion can be turned off, and the model then gives the
+//! small-signal gain at any energy, to compare the two.
 
 use super::{
+    depletion::{Interaction, Pass},
     extraction::Extraction,
     inversion_field::{CellIndex, Inversion, InversionField},
     inversion_summary::{AxisSummary, InversionSummary},
@@ -35,7 +38,7 @@ use crate::{
     error::{OpmResult, OpossumError},
     generic_validators::{AllFinite, AllNormal, AllPositive},
     geometry::body::Body,
-    light::{Ray, Rays, Spectrum},
+    light::{Rays, Spectrum},
     material::{Material, SpectroscopicProperties},
     utils::{default_from_name::DefaultFromName, physical_constants::photon_energy},
     validated,
@@ -48,7 +51,7 @@ use std::fmt::Display;
 use strum::EnumIter;
 use uom::si::{
     energy::joule,
-    f64::{Area, Energy, Length, ReciprocalLength, Volume, VolumetricNumberDensity},
+    f64::{Area, Energy, Length, Volume, VolumetricNumberDensity},
     length::nanometer,
     volumetric_number_density::per_cubic_meter,
 };
@@ -118,6 +121,10 @@ struct NonValidatedSpectralGain {
     reference_wavelength: Option<Length>,
     #[serde(default)]
     grid: MediumGrid,
+    #[serde(default = "default_fluence_step")]
+    fluence_step: f64,
+    #[serde(default = "depletes_by_default")]
+    depletion: bool,
 }
 impl TryFrom<NonValidatedSpectralGain> for SpectralGain {
     type Error = String;
@@ -127,8 +134,21 @@ impl TryFrom<NonValidatedSpectralGain> for SpectralGain {
             helper.reference_wavelength,
             helper.grid.cells(),
         )
+        .and_then(|model| model.with_fluence_step(helper.fluence_step))
+        .map(|model| model.with_depletion(helper.depletion))
         .map_err(|e| e.to_string())
     }
+}
+
+/// The fluence step of a new model: 1 % of the saturation fluence, which keeps the extracted energy
+/// of a strongly saturated pass within some tenths of a percent.
+const fn default_fluence_step() -> f64 {
+    0.01
+}
+
+/// Whether the light depletes the medium of a new model: it does.
+const fn depletes_by_default() -> bool {
+    true
 }
 
 /// Parameters of a gain computed from the spectroscopy of the medium.
@@ -147,11 +167,15 @@ pub struct SpectralGain {
     reference_wavelength: Option<Length>,
     #[validate(skip)]
     grid: MediumGrid,
+    #[validate(skip)]
+    fluence_step: f64,
+    #[validate(skip)]
+    depletion: bool,
 }
 
 impl Default for SpectralGain {
     /// A neutral spectral gain: a gain of one along the crystal axis at the peak of the emission
-    /// cross section, on the default grid.
+    /// cross section, on the default grid, in a medium the light depletes.
     ///
     /// For a medium without reabsorption at that wavelength this means no excited ions, so picking
     /// the model changes no result until a level is dialled in.
@@ -160,12 +184,14 @@ impl Default for SpectralGain {
             level: InversionLevel::AxialGain(1.0),
             reference_wavelength: None,
             grid: MediumGrid::default(),
+            fluence_step: default_fluence_step(),
+            depletion: depletes_by_default(),
         }
     }
 }
 
 impl SpectralGain {
-    /// Create a new [`SpectralGain`].
+    /// Create a new [`SpectralGain`] in a medium the light depletes, at the default fluence step.
     ///
     /// # Arguments
     ///
@@ -199,7 +225,40 @@ impl SpectralGain {
             level,
             reference_wavelength,
             grid: MediumGrid::new(grid)?,
+            ..Self::default()
         })
+    }
+    /// Return this model with another fluence step.
+    ///
+    /// # Arguments
+    ///
+    /// * `fluence_step` - how much light a cell sees before the medium is brought up to date, as a
+    ///   share of the saturation fluence. The error of the extracted energy and the computing time
+    ///   follow it: half the step, half the error, twice the time.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the fluence step does not lie between 0 and 1.
+    pub fn with_fluence_step(self, fluence_step: f64) -> OpmResult<Self> {
+        if !(fluence_step > 0.0 && fluence_step < 1.0) {
+            return Err(OpossumError::Other(format!(
+                "the fluence step must lie between 0 and 1 but is {fluence_step}"
+            )));
+        }
+        Ok(Self {
+            fluence_step,
+            ..self
+        })
+    }
+    /// Return this model with the depletion of the medium turned on or off.
+    ///
+    /// # Arguments
+    ///
+    /// * `depletion` - whether the light depletes the medium. If not, every pass finds the medium
+    ///   as the pump left it.
+    #[must_use]
+    pub const fn with_depletion(self, depletion: bool) -> Self {
+        Self { depletion, ..self }
     }
     /// Return how strongly the medium is inverted.
     #[must_use]
@@ -366,45 +425,6 @@ impl SpectralGain {
         let peak = self.peak_density(&shape, body, name, spectroscopy)?;
         Ok((shape, peak))
     }
-    /// Return the exponent `∫ g(λ) ds` a ray gains over its chord through the medium.
-    ///
-    /// # Arguments
-    ///
-    /// * `body` - the volume of the medium, with the inversion this model built in it.
-    /// * `ray` - the ray, starting where it enters the body.
-    ///
-    /// # Returns
-    ///
-    /// The exponent, `0.0` without an inversion or for a ray that does not pass through the body.
-    ///
-    /// # Errors
-    ///
-    /// This function returns an error if the medium holds the inversion of another model, if its
-    /// material has no spectroscopic properties, or if they do not cover the wavelength of the ray.
-    fn path_exponent(body: &dyn Body, ray: &Ray) -> OpmResult<f64> {
-        let field = match body.inversion() {
-            None => return Ok(0.0),
-            Some(Inversion::Population(field)) => field,
-            Some(_) => {
-                return Err(OpossumError::Analysis(
-                    "the spectral gain reads absolute populations, which the medium does not hold"
-                        .into(),
-                ));
-            }
-        };
-        let (name, spectroscopy) = spectroscopy(body.material())?;
-        let (sigma_e, sigma_a) = cross_sections(name, spectroscopy, ray.wavelength())?;
-        let doped = spectroscopy.dopant_density();
-        Ok(field
-            .segments_along(body, ray)
-            .into_iter()
-            .filter_map(|(cell, ds)| Some((field.population(cell)?, ds)))
-            .fold(0.0, |exponent, (excited, ds)| {
-                let gain: ReciprocalLength =
-                    (sigma_e * excited - sigma_a * (1.0 - excited)) * doped;
-                exponent + (gain * ds).value
-            }))
-    }
 }
 
 /// Return the name and the spectroscopic properties of the material filling a medium.
@@ -521,10 +541,37 @@ impl Extraction for SpectralGain {
         absorption: &AbsorptionModel,
         rays_bundle: &mut [Rays],
     ) -> OpmResult<()> {
-        let body: &dyn Body = body;
-        body.scale_rays_along_chords(absorption, rays_bundle, |ray| {
-            Self::path_exponent(body, ray)
-        })
+        let Some(Inversion::Population(field)) = body.inversion() else {
+            return Err(OpossumError::Analysis(
+                "the spectral gain reads the share of excited ions, which the medium does not hold"
+                    .into(),
+            ));
+        };
+        let (name, spectroscopy) = spectroscopy(body.material())?;
+        let interaction = |wavelength: Length, path: Length| {
+            let (emission, reabsorption) = cross_sections(name, spectroscopy, wavelength)?;
+            // A fixed attenuation knows no coefficient either, so it follows from the whole path.
+            let transmittance = absorption.transmittance(wavelength, path)?;
+            Ok(Interaction {
+                emission,
+                reabsorption,
+                host_absorption: -transmittance.ln() / path,
+            })
+        };
+        let excited = Pass::new(
+            body,
+            field,
+            spectroscopy.dopant_density(),
+            rays_bundle,
+            interaction,
+        )?
+        .run(self.depletion.then_some(self.fluence_step))?;
+        if let Some(Inversion::Population(field)) = body.inversion_mut() {
+            for (cell, share) in excited {
+                field.set_population(cell, share)?;
+            }
+        }
+        Ok(())
     }
     fn amplify_spectrum(&self, _body: &dyn Body, _spectrum: &mut Spectrum) -> OpmResult<()> {
         Err(OpossumError::Analysis(
@@ -537,7 +584,7 @@ impl Extraction for SpectralGain {
 }
 
 #[cfg(test)]
-mod test {
+pub(super) mod test {
     use super::*;
     use crate::{
         apertures::{Bore, CircleShape, Outline, RectangleShape},
@@ -549,6 +596,7 @@ mod test {
         },
         geometry::{Extruded, Face, SurfaceShape},
         joule,
+        light::Ray,
         material::CrossSection,
         millimeter, nanometer, reciprocal_centimeter,
         utils::{geom_transformation::Isometry, super_gaussian::SuperGaussianShape},
@@ -589,7 +637,11 @@ mod test {
         Ok(material)
     }
     /// A medium whose cross sections (cm²) are the same at every wavelength from 600 to 1100 nm.
-    fn flat(emission: f64, absorption: f64, per_cm3: f64) -> OpmResult<Material> {
+    pub(in crate::gain) fn flat(
+        emission: f64,
+        absorption: f64,
+        per_cm3: f64,
+    ) -> OpmResult<Material> {
         medium(
             table(&[(600.0, emission), (1100.0, emission)])?,
             table(&[(600.0, absorption), (1100.0, absorption)])?,
@@ -610,7 +662,7 @@ mod test {
         )
     }
     /// A block of 10 × 10 × 10 mm, which the cells of a grid fill exactly.
-    fn block(material: Material) -> OpmResult<Extruded> {
+    pub(in crate::gain) fn block(material: Material) -> OpmResult<Extruded> {
         Extruded::new(
             Isometry::identity(),
             Face::new(SurfaceShape::Plane, Isometry::identity()),
@@ -645,7 +697,8 @@ mod test {
             (8, 8, 8),
         )
     }
-    /// Prepares the body for the model and the pump and returns the exponent the ray gains.
+    /// Prepares the body for the model and the pump and returns the exponent the ray gains, in a
+    /// medium it does not deplete.
     fn exponent(
         model: &SpectralGain,
         body: &mut Extruded,
@@ -654,7 +707,11 @@ mod test {
     ) -> OpmResult<f64> {
         let inversion = model.build_inversion(body, config)?;
         *body.inversion_mut() = inversion;
-        SpectralGain::path_exponent(body, ray)
+        let frozen = model.with_depletion(false);
+        let mut bundle = [Rays::from(ray.clone())];
+        let body: &mut dyn Body = body;
+        body.propagate_inside(Some(&frozen), &mut bundle)?;
+        Ok((bundle[0].total_energy() / ray.energy()).value.ln())
     }
     /// The density of excited ions in the most inverted cell of a prepared body, in cm⁻³.
     fn peak_of(body: &Extruded) -> f64 {
@@ -882,7 +939,8 @@ mod test {
             InversionLevel::AxialGain(3.0),
             Some(nanometer!(800.0)),
             grid,
-        )?;
+        )?
+        .with_depletion(false);
         let inversion = spectral.build_inversion(&body, &config)?;
         *body.inversion_mut() = inversion;
         let g0 = summary_of(&spectral, &body, &config)?.peak_gain_coefficient;

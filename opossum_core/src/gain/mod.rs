@@ -11,6 +11,9 @@
 //! Each escalation stage of the gain modelling adds one further [`GainModel`] variant rather than a
 //! parallel set of node types.
 
+mod depletion;
+#[cfg(test)]
+mod depletion_tests;
 pub mod extraction;
 pub mod inversion_field;
 pub mod inversion_summary;

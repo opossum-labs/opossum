@@ -10,8 +10,8 @@
 //!
 //! **The inversion is frozen.** Extracting energy here does not draw the medium down, so a second
 //! pass sees exactly what the first one saw. That is what makes the model "small signal": it holds
-//! as long as the extracted energy is negligible against the stored energy. Saturation is the next
-//! stage and is what will start writing back into the [`InversionField`].
+//! as long as the extracted energy is negligible against the stored energy. The model whose light
+//! depletes the medium is [`SpectralGain`](super::SpectralGain).
 //!
 //! **Deliberate non-goals at this stage**, both deferred rather than forgotten:
 //!

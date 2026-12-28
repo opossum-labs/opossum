@@ -191,8 +191,7 @@ impl InversionField {
     /// Return the volume of a single cell of this [`InversionField`].
     ///
     /// All cells are the same size. Geometry only — the normalized inversion the cells carry is
-    /// dimensionless, but the cell volume is what an energy balance over the medium will start from
-    /// once a saturating model needs it.
+    /// dimensionless, but the cell volume is what an energy balance over the medium starts from.
     ///
     /// # Returns
     ///
@@ -228,6 +227,23 @@ impl InversionField {
             .and_then(|slice| slice.get((j, i)))
             .copied()
             .unwrap_or(0.0)
+    }
+    /// Return the volume of the medium in a cell that a ray crosses.
+    ///
+    /// A ray can cross the medium in a cell where it touches none of the points that
+    /// [`InversionField::filled_fraction`] counts. Such a cell holds the medium of one point, so
+    /// that the light in it always meets some.
+    ///
+    /// # Arguments
+    ///
+    /// - `cell`: the cell the ray crosses
+    ///
+    /// # Returns
+    ///
+    /// The volume of the medium in the cell, at least that of one point.
+    pub(crate) fn crossed_volume(&self, cell: CellIndex) -> Volume {
+        let one_point = 1.0 / to_f64(POINTS_PER_CELL.pow(3));
+        self.cell_volume() * self.filled_fraction(cell).max(one_point)
     }
     /// Return the normalized inversion β stored in the given cell.
     ///
@@ -865,6 +881,17 @@ mod test {
         }
         let single = InversionField::from_body(&body, (1, 1, 1))?;
         assert_abs_diff_eq!(single.filled_fraction((0, 0, 0)), 0.75);
+        Ok(())
+    }
+    /// A cell a ray crosses always holds some medium for the light to act on: all of the cell in the
+    /// middle of a disk, and one of its 64 points in a corner of the grid, where no point counts.
+    #[test]
+    fn a_crossed_cell_always_holds_some_medium() -> OpmResult<()> {
+        let body = disk(millimeter!(10.0), millimeter!(5.0), Isometry::identity())?;
+        let field = InversionField::from_body(&body, (8, 8, 4))?;
+        let whole = field.cell_volume();
+        assert_eq!(field.crossed_volume((4, 4, 3)), whole);
+        assert_eq!(field.crossed_volume((0, 0, 0)), whole / 64.0);
         Ok(())
     }
     /// A round body, 9 mm in radius and 10 mm long on its axis, between the given front and a plane

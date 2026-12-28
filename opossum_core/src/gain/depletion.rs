@@ -1,0 +1,393 @@
+#![warn(missing_docs)]
+//! How the rays of one pass share the excited ions of a medium.
+//!
+//! **In a cell**, the gain `g` of the ions and the absorption `α` of the host act together. A ray of
+//! the energy `E` leaves a length `l` with `E·eˣ`, `x = (g − α)·l`, and the ions see the energy
+//! `J = ∫E ds = E·l·(eˣ − 1)/x` along it. They emit `g·J/hν` photons, which is what the medium loses;
+//! `α·J` heats the host. A negative `g` excites ions, without a case of its own.
+//!
+//! **The order** is that of arrival. The time a ray enters the medium at is not enough: through a
+//! tilted face, one side of a beam enters later than the other and still meets the same cells at
+//! the same time. The rays are therefore ordered by the time at which they reach a plane across the
+//! beam. The rays of one sample of a source pass together, at their mean time: a lens delays the
+//! middle of a beam against its edge by a fraction of a picosecond, and without that rule the edge
+//! would take the gain of the middle.
+//!
+//! **In slices**, the medium is kept as it is while a part of the light passes, and gives off what
+//! that part extracts afterwards. A slice takes light until the most exposed cell has seen the
+//! fluence step, a share of the saturation fluence `hν/(σ_e + σ_a)`; a group of rays that brings more
+//! is split. So the step bounds the error wherever the light is strongest, whatever the pulse looks
+//! like in time. A slice of the relative fluence `s`, of which `s_a` is absorbed by the ions, turns
+//! the excited share `b` into `b·(1 − s) + s_a`. As `s_a ≤ s < 1`, the share stays between 0 and 1.
+
+use super::inversion_field::{CellIndex, InversionField};
+use crate::{
+    error::{OpmResult, OpossumError},
+    geometry::body::Body,
+    light::{LightPath, Ray, Rays, ray::TIME_ROUNDING},
+    utils::physical_constants::{photon_energy, speed_of_light_in_vacuum},
+};
+use nalgebra::Vector3;
+use num_traits::Zero;
+use rayon::prelude::*;
+use std::{cmp::Ordering, collections::HashMap};
+use uom::si::f64::{Area, Energy, Length, ReciprocalLength, Time, Volume, VolumetricNumberDensity};
+use uuid::Uuid;
+
+/// How the medium acts on light of one wavelength.
+pub(super) struct Interaction {
+    /// The emission cross section of an excited ion.
+    pub emission: Area,
+    /// The absorption cross section of an ion that is not excited.
+    pub reabsorption: Area,
+    /// The absorption of the host material per length.
+    pub host_absorption: ReciprocalLength,
+}
+
+/// A ray on its way through the medium, with all of it that does not depend on the excited ions.
+struct Passage<'a> {
+    ray: &'a mut Ray,
+    /// The cells the ray crosses, by their number in the [`Pass`], and the length it travels in each.
+    segments: Vec<(usize, Length)>,
+    interaction: Interaction,
+    /// When the ray passes the medium, compared to the other rays of the pass.
+    arrival: Time,
+    /// The energy that has left the medium so far.
+    leaving: Energy,
+}
+impl Passage<'_> {
+    /// Compare two rays by what they are, so that the order they are given in does not count.
+    fn cmp_content(&self, other: &Self) -> Ordering {
+        let content = |ray: &Ray| {
+            let (position, direction) = (ray.position(), ray.direction());
+            [
+                ray.time().value,
+                ray.wavelength().value,
+                position.x.value,
+                position.y.value,
+                position.z.value,
+                direction.x,
+                direction.y,
+                direction.z,
+                ray.energy().value,
+            ]
+        };
+        content(self.ray)
+            .iter()
+            .zip(&content(other.ray))
+            .map(|(one, other)| one.total_cmp(other))
+            .find(|order| order.is_ne())
+            .unwrap_or(Ordering::Equal)
+    }
+    /// The source sample this ray belongs to, on its path through the setup, if a source built it.
+    /// The bundle is a random number: it tells two samples apart, but must not order them.
+    fn sample(&self) -> Option<(Uuid, u32, LightPath)> {
+        self.ray
+            .source_sample()
+            .map(|tag| (tag.bundle, tag.sample, tag.path))
+    }
+    /// Send the whole ray through the medium as it is now.
+    ///
+    /// # Arguments
+    ///
+    /// * `cells` - the cells of the pass.
+    /// * `dopant_density` - the density of all dopant ions.
+    ///
+    /// # Returns
+    ///
+    /// The energy that leaves the medium, and what each crossed cell sees of the ray.
+    fn cross(
+        &self,
+        cells: &[CrossedCell],
+        dopant_density: VolumetricNumberDensity,
+    ) -> (Energy, Vec<CellLoad>) {
+        let Interaction {
+            emission,
+            reabsorption,
+            host_absorption,
+        } = self.interaction;
+        let photon = photon_energy(self.ray.wavelength());
+        let mut energy = self.ray.energy();
+        let loads = self
+            .segments
+            .iter()
+            .map(|&(number, length)| {
+                let cell = &cells[number];
+                let gain: ReciprocalLength = (emission * cell.excited
+                    - reabsorption * (1.0 - cell.excited))
+                    * dopant_density;
+                let exponent = ((gain - host_absorption) * length).value;
+                let mean_factor = if exponent == 0.0 {
+                    1.0
+                } else {
+                    exponent.exp_m1() / exponent
+                };
+                // the photons that pass the cell, per area
+                let photons = energy * length * mean_factor / photon / cell.volume;
+                energy *= exponent.exp();
+                CellLoad {
+                    fluence: ((emission + reabsorption) * photons).value,
+                    absorbed: (reabsorption * photons).value,
+                }
+            })
+            .collect();
+        (energy, loads)
+    }
+}
+
+/// A cell of the medium that a ray of the pass crosses.
+struct CrossedCell {
+    index: CellIndex,
+    /// The volume of the medium in the cell.
+    volume: Volume,
+    /// The share of the dopant ions that is excited.
+    excited: f64,
+}
+
+/// What a cell sees of the light, in units of the saturation fluence.
+#[derive(Clone, Copy, Default)]
+struct CellLoad {
+    /// The fluence.
+    fluence: f64,
+    /// The part of it the ions absorb where none is excited.
+    absorbed: f64,
+}
+impl CellLoad {
+    /// Add the given share of another load.
+    fn add(&mut self, load: Self, share: f64) {
+        self.fluence += load.fluence * share;
+        self.absorbed += load.absorbed * share;
+    }
+}
+
+/// The rays of one pass through a medium and the cells they cross.
+///
+/// See the [module documentation](self) for how they act on each other.
+pub(super) struct Pass<'a> {
+    /// The rays in the order they arrive.
+    passages: Vec<Passage<'a>>,
+    cells: Vec<CrossedCell>,
+    dopant_density: VolumetricNumberDensity,
+    /// How far the arrivals of rays may lie apart by rounding alone.
+    rounding: Time,
+}
+impl<'a> Pass<'a> {
+    /// Create a new [`Pass`].
+    ///
+    /// Rays without energy, and rays that do not cross the medium, take no part in it.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - the volume of the medium.
+    /// * `field` - the share of excited ions in the cells of the medium.
+    /// * `dopant_density` - the density of all dopant ions.
+    /// * `rays_bundle` - all ray bundles of the pass, starting where they enter the medium.
+    /// * `interaction` - how the medium acts on light of the given wavelength, on a path of the
+    ///   given length through it.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if `interaction` does so for one of the rays.
+    pub(super) fn new(
+        body: &dyn Body,
+        field: &InversionField,
+        dopant_density: VolumetricNumberDensity,
+        rays_bundle: &'a mut [Rays],
+        interaction: impl Fn(Length, Length) -> OpmResult<Interaction>,
+    ) -> OpmResult<Self> {
+        let rays: Vec<&mut Ray> = rays_bundle
+            .iter_mut()
+            .flat_map(Rays::iter_mut)
+            .filter(|ray| ray.valid() && ray.energy() > Energy::zero())
+            .collect();
+        let paths: Vec<_> = rays
+            .par_iter()
+            .map(|ray| field.segments_along(body, ray))
+            .collect();
+        let mut crossed: Vec<CellIndex> = paths.iter().flatten().map(|(cell, _)| *cell).collect();
+        crossed.sort_unstable();
+        crossed.dedup();
+        let mut passages = Vec::with_capacity(rays.len());
+        for (ray, path) in rays.into_iter().zip(paths) {
+            if path.is_empty() {
+                continue;
+            }
+            passages.push(Passage {
+                interaction: interaction(ray.wavelength(), length_of(&path))?,
+                segments: path
+                    .into_iter()
+                    .map(|(cell, length)| (crossed.partition_point(|c| *c < cell), length))
+                    .collect(),
+                ray,
+                arrival: Time::zero(),
+                leaving: Energy::zero(),
+            });
+        }
+        let cells = crossed
+            .into_iter()
+            .map(|index| CrossedCell {
+                index,
+                volume: field.crossed_volume(index),
+                excited: field.population(index).unwrap_or_default(),
+            })
+            .collect();
+        let mut pass = Self {
+            passages,
+            cells,
+            dopant_density,
+            rounding: Time::zero(),
+        };
+        pass.order_by_arrival();
+        Ok(pass)
+    }
+    /// Find out when each ray passes the medium, and put the rays into that order.
+    ///
+    /// The time a ray enters the medium at is referred to the plane across the mean direction of
+    /// the beam, through its center. For parallel rays of one wavelength this is the order in which
+    /// they meet in every cell; for converging rays it is an approximation.
+    fn order_by_arrival(&mut self) {
+        // Every sum below runs in this order, so not even its rounding depends on the order given.
+        self.passages.sort_by(Passage::cmp_content);
+        let Some(first) = self.passages.first() else {
+            return;
+        };
+        let start = first.ray.time();
+        let total: Energy = self.passages.iter().map(|p| p.ray.energy()).sum();
+        let mut direction = Vector3::zeros();
+        let mut center = Vector3::<Length>::zeros();
+        for ray in self.passages.iter().map(|passage| &passage.ray) {
+            let weight = (ray.energy() / total).value;
+            let along = ray.direction();
+            direction += along * (weight / along.norm());
+            center += ray.position().coords.map(|c| c * weight);
+        }
+        let direction = direction.try_normalize(0.0).unwrap_or_else(Vector3::zeros);
+        let mut arrivals = HashMap::new();
+        for passage in &mut self.passages {
+            let ray = &passage.ray;
+            let from_center = ray.position().coords - center;
+            let ahead: Length = from_center
+                .iter()
+                .zip(&direction)
+                .map(|(distance, component)| *distance * *component)
+                .sum();
+            let lead: Time = ahead * ray.group_index() / speed_of_light_in_vacuum();
+            passage.arrival = ray.time() - start - lead;
+            self.rounding = self
+                .rounding
+                .max((ray.time().abs() + lead.abs()) * TIME_ROUNDING);
+            if let Some(sample) = passage.sample() {
+                let (sum, energy) = arrivals
+                    .entry(sample)
+                    .or_insert_with(|| (Energy::zero() * Time::zero(), Energy::zero()));
+                *sum += ray.energy() * passage.arrival;
+                *energy += ray.energy();
+            }
+        }
+        for passage in &mut self.passages {
+            if let Some((sum, energy)) = passage.sample().and_then(|sample| arrivals.get(&sample)) {
+                passage.arrival = *sum / *energy;
+            }
+        }
+        self.passages
+            .sort_by(|one, other| one.arrival.value.total_cmp(&other.arrival.value));
+    }
+    /// Send the rays through the medium and give each the energy it leaves with.
+    ///
+    /// # Arguments
+    ///
+    /// * `fluence_step` - how much light the most exposed cell sees before the medium is brought up
+    ///   to date, as a share of the saturation fluence, between 0 and 1; or `None` to leave the
+    ///   medium as it is for all rays.
+    ///
+    /// # Returns
+    ///
+    /// The crossed cells with the share of excited ions the pass leaves in them.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the light is too strong to be split into slices, or if the
+    /// energy of a ray would not stay finite.
+    pub(super) fn run(mut self, fluence_step: Option<f64>) -> OpmResult<Vec<(CellIndex, f64)>> {
+        let limit = fluence_step.unwrap_or(f64::INFINITY);
+        let mut slice = vec![CellLoad::default(); self.cells.len()];
+        let mut slice_is_empty = true;
+        let rounding = self.rounding;
+        for group in self
+            .passages
+            .chunk_by_mut(|one, next| next.arrival - one.arrival <= rounding)
+        {
+            let mut remaining = 1.0;
+            loop {
+                let crossings: Vec<_> = group
+                    .par_iter()
+                    .map(|passage| passage.cross(&self.cells, self.dopant_density))
+                    .collect();
+                // Summed on one thread, so that the rounding does not depend on their number.
+                let mut group_load = vec![CellLoad::default(); self.cells.len()];
+                for (passage, (_, loads)) in group.iter().zip(&crossings) {
+                    for ((number, _), load) in passage.segments.iter().zip(loads) {
+                        group_load[*number].add(*load, 1.0);
+                    }
+                }
+                // In an unchanged medium the load grows with the energy, so the largest share of
+                // the group that fits into the slice follows from the most exposed cell.
+                let share = slice
+                    .iter()
+                    .zip(&group_load)
+                    .filter(|(_, load)| load.fluence > 0.0)
+                    .map(|(taken, load)| (limit - taken.fluence) / load.fluence)
+                    .fold(remaining, f64::min)
+                    .max(0.0);
+                if slice_is_empty && remaining - share >= remaining {
+                    return Err(OpossumError::Analysis(
+                        "the light in the medium is too strong to compute how it depletes the \
+                         inversion: its fluence is many orders of magnitude above the saturation \
+                         fluence"
+                            .into(),
+                    ));
+                }
+                for (taken, load) in slice.iter_mut().zip(&group_load) {
+                    taken.add(*load, share);
+                }
+                for (passage, (energy, _)) in group.iter_mut().zip(&crossings) {
+                    passage.leaving += *energy * share;
+                }
+                slice_is_empty = false;
+                remaining -= share;
+                if remaining <= 0.0 {
+                    break;
+                }
+                deplete(&mut self.cells, &mut slice);
+                slice_is_empty = true;
+            }
+        }
+        if fluence_step.is_some() {
+            deplete(&mut self.cells, &mut slice);
+        }
+        for passage in self.passages {
+            let factor = (passage.leaving / passage.ray.energy()).value;
+            passage
+                .ray
+                .scale_energy_along(factor, length_of(&passage.segments))?;
+        }
+        Ok(self
+            .cells
+            .into_iter()
+            .map(|cell| (cell.index, cell.excited))
+            .collect())
+    }
+}
+
+/// Bring the cells up to date with what a slice of light did to them, and start the next slice.
+fn deplete(cells: &mut [CrossedCell], slice: &mut [CellLoad]) {
+    for (cell, load) in cells.iter_mut().zip(slice) {
+        cell.excited = cell.excited.mul_add(1.0 - load.fluence, load.absorbed);
+        *load = CellLoad::default();
+    }
+}
+
+/// The length of a path through the medium, given by its parts in the cells.
+fn length_of<T>(segments: &[(T, Length)]) -> Length {
+    segments.iter().map(|(_, length)| *length).sum()
+}

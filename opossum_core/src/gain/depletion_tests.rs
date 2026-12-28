@@ -1,0 +1,510 @@
+//! Tests of how the rays of a pass deplete the medium of a spectral gain.
+//!
+//! Most of them send rays through a block of 1 cm² cross section on a grid of one cell across, so
+//! an energy in J is a fluence in J/cm² and the closed forms of Frantz and Nodvik apply. Those hold
+//! for any profile along the ray, as only `∫N₂ dz` counts, so the cells along the ray add no error.
+use super::{
+    GainModel, Inversion, InversionLevel, PumpConfig, PumpSource, SpectralGain,
+    inversion_field::cells,
+    spectral::test::{block, flat},
+};
+use crate::{
+    absorption::absorption_model::AbsorptionModel,
+    analyzers::{RayTraceConfig, raytrace::AnalysisRayTrace},
+    core_optics::{
+        OpticNode,
+        node_attr::{HasNodeAttr, NodePositioning},
+    },
+    degree,
+    error::OpmResult,
+    gain::{
+        AnalyticPump, Extraction, LambertBeerProfile, LongitudinalProfile, PumpDirection,
+        PumpScenario, TransversalProfile,
+    },
+    geometry::{Extruded, body::Body},
+    light::{LightData, LightResult, Ray, Rays, SourceSample},
+    material::Material,
+    millimeter, nanometer,
+    nodes::Lens,
+    reciprocal_centimeter,
+    utils::{geom_transformation::Isometry, physical_constants::photon_energy},
+};
+use approx::assert_relative_eq;
+use nalgebra::Vector3;
+use uom::si::{
+    energy::joule,
+    f64::{Energy, Length, LinearNumberDensity, Time},
+    linear_number_density::per_meter,
+    time::picosecond,
+    volume::cubic_centimeter,
+};
+use uuid::Uuid;
+
+/// The emission cross section of the test medium in cm², without reabsorption.
+const SIGMA_E: f64 = 3e-19;
+/// The dopant density of the test medium in cm⁻³.
+const DOPANTS: f64 = 3e19;
+
+/// A spectral gain of the given small-signal gain along the axis at 800 nm, on one cell across and
+/// eight along the axis.
+fn amplifier(gain: f64) -> OpmResult<SpectralGain> {
+    SpectralGain::new(
+        InversionLevel::AxialGain(gain),
+        Some(nanometer!(800.0)),
+        (1, 1, 8),
+    )
+}
+/// The block of the given material, prepared for the model and the pump.
+fn prepared(model: &SpectralGain, pump: PumpSource, material: Material) -> OpmResult<Extruded> {
+    let mut body = block(material)?;
+    let inversion = model.build_inversion(&body, &PumpConfig::new(GainModel::None, pump))?;
+    *body.inversion_mut() = inversion;
+    Ok(body)
+}
+/// A ray of 800 nm along the axis with the given energy in J, which enters the block at the given
+/// time in ps, `x` mm beside the axis.
+fn arriving(energy: f64, time: f64, x: f64) -> OpmResult<Ray> {
+    let mut ray = Ray::new(
+        millimeter!(x, 0.0, 0.0),
+        Vector3::z(),
+        nanometer!(800.0),
+        Energy::new::<joule>(energy),
+    )?;
+    let sample = SourceSample::new(Uuid::new_v4(), 0, 0)?;
+    ray.set_start(Time::new::<picosecond>(time), Length::default(), sample);
+    Ok(ray)
+}
+/// Sends the rays through the medium in one pass and returns their energies behind it in J, in the
+/// order the rays were given.
+fn pass(model: &SpectralGain, body: &mut Extruded, rays: Vec<Ray>) -> OpmResult<Vec<f64>> {
+    let mut bundle = [Rays::from(rays)];
+    let body: &mut dyn Body = body;
+    body.propagate_inside(Some(model), &mut bundle)?;
+    Ok(bundle[0]
+        .iter()
+        .map(|ray| ray.energy().get::<joule>())
+        .collect())
+}
+/// The fluence in J/cm² behind a medium of the small-signal gain `gain` that light of the fluence
+/// `fluence` leaves, after Frantz and Nodvik: `F_sat·ln(1 + G₀·(exp(F_in/F_sat) − 1))`, with
+/// `F_sat = hν/(σ_e + σ_a)` for the sum `sigma` of the cross sections in cm².
+fn frantz_nodvik(fluence: f64, gain: f64, sigma: f64) -> f64 {
+    let saturation = photon_energy(nanometer!(800.0)).get::<joule>() / sigma;
+    saturation * (gain * (fluence / saturation).exp_m1()).ln_1p()
+}
+/// The share of excited ions in each cell of the medium.
+fn excited(body: &Extruded) -> Vec<f64> {
+    let Some(Inversion::Population(field)) = body.inversion() else {
+        panic!("the medium holds no populations");
+    };
+    cells(field.dimensions())
+        .filter_map(|cell| field.population(cell))
+        .collect()
+}
+/// The number of excited ions in the medium.
+fn excited_ions(body: &Extruded) -> f64 {
+    let Some(Inversion::Population(field)) = body.inversion() else {
+        panic!("the medium holds no populations");
+    };
+    DOPANTS * field.volume_integral().get::<cubic_centimeter>()
+}
+/// The medium without reabsorption, with the given absorption of its host.
+fn absorbing(absorption: AbsorptionModel) -> OpmResult<Material> {
+    let mut material = flat(SIGMA_E, 0.0, DOPANTS)?;
+    material.optical.absorption = absorption;
+    Ok(material)
+}
+/// A pump that decays along the axis with 2 /cm.
+fn decaying_pump() -> OpmResult<PumpSource> {
+    Ok(PumpSource::Analytic(AnalyticPump::new(
+        TransversalProfile::Flat,
+        LongitudinalProfile::LambertBeer(LambertBeerProfile::new(
+            reciprocal_centimeter!(2.0),
+            PumpDirection::Forward,
+        )?),
+    )))
+}
+
+/// A strong pulse extracts what Frantz and Nodvik derive, whether the medium is pumped evenly or
+/// from one end, and also where the dopant reabsorbs.
+///
+/// At a fluence step of 0.01 the error stays below 0.5 %. Phase 0 of the plan found an error of
+/// about 0.2 divided by the number of slices for this fluence and gain, here some hundred.
+#[test]
+fn a_strong_pulse_extracts_what_frantz_and_nodvik_derive() -> OpmResult<()> {
+    let model = amplifier(5.0)?;
+    for (pump, sigma_a) in [
+        (PumpSource::Const, 0.0),
+        (decaying_pump()?, 0.0),
+        (PumpSource::Const, 2e-20),
+    ] {
+        let mut body = prepared(&model, pump, flat(SIGMA_E, sigma_a, DOPANTS)?)?;
+        let leaving = pass(&model, &mut body, vec![arriving(0.3, 0.0, 0.0)?])?;
+        let exact = frantz_nodvik(0.3, 5.0, SIGMA_E + sigma_a);
+        assert_relative_eq!(leaving[0], exact, max_relative = 5e-3);
+    }
+    Ok(())
+}
+/// What arrives first gains more, whatever the order the rays are given in: the first 0.1 J leave as
+/// they would alone, the next 0.2 J with the rest of what 0.3 J extract. The error is that of the
+/// fluence step, below 0.5 %.
+#[test]
+fn what_arrives_later_finds_less_gain() -> OpmResult<()> {
+    let model = amplifier(5.0)?;
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    let rays = vec![arriving(0.2, 10.0, 0.0)?, arriving(0.1, 0.0, 0.0)?];
+    let leaving = pass(&model, &mut body, rays)?;
+    let first = frantz_nodvik(0.1, 5.0, SIGMA_E);
+    assert_relative_eq!(leaving[1], first, max_relative = 5e-3);
+    assert_relative_eq!(
+        leaving[0],
+        frantz_nodvik(0.3, 5.0, SIGMA_E) - first,
+        max_relative = 5e-3
+    );
+    Ok(())
+}
+/// The next pass finds what the last one left: 0.1 J and then 0.2 J in passes of their own leave
+/// the medium as together in one pass.
+#[test]
+fn the_next_pass_finds_what_the_last_one_left() -> OpmResult<()> {
+    let model = amplifier(5.0)?;
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    let first = pass(&model, &mut body, vec![arriving(0.1, 0.0, 0.0)?])?[0];
+    let second = pass(&model, &mut body, vec![arriving(0.2, 0.0, 0.0)?])?[0];
+    assert_relative_eq!(
+        first + second,
+        frantz_nodvik(0.3, 5.0, SIGMA_E),
+        max_relative = 5e-3
+    );
+    assert!(second / 0.2 < first / 0.1, "{first} J, then {second} J");
+    Ok(())
+}
+/// Strong light bleaches an unpumped medium, which absorbs exp(−3) of weak light: Frantz and Nodvik
+/// hold there too. It excites no more ions than transparency needs, σ_a/(σ_e + σ_a) = 1/4, and
+/// comes close to it: after ten saturation fluences the rest is below e⁻¹⁰/(1 + …) of a few percent.
+#[test]
+fn strong_light_bleaches_an_unpumped_medium() -> OpmResult<()> {
+    let sigma_a = SIGMA_E / 3.0;
+    let model = amplifier(1.0)?;
+    let mut body = prepared(
+        &model,
+        PumpSource::Unpumped,
+        flat(SIGMA_E, sigma_a, DOPANTS)?,
+    )?;
+    assert!(excited(&body).iter().all(|share| *share == 0.0));
+    let energy = 10.0 * photon_energy(nanometer!(800.0)).get::<joule>() / (SIGMA_E + sigma_a);
+    let leaving = pass(&model, &mut body, vec![arriving(energy, 0.0, 0.0)?])?;
+    let weak_light = (-sigma_a * DOPANTS).exp();
+    assert_relative_eq!(
+        leaving[0],
+        frantz_nodvik(energy, weak_light, SIGMA_E + sigma_a),
+        max_relative = 5e-3
+    );
+    for share in excited(&body) {
+        assert!((0.24..=0.25).contains(&share), "{share}");
+    }
+    Ok(())
+}
+/// The extracted energy errs in proportion to the fluence step: half the step, half the error. The
+/// next order of the step and the last slice, which is not filled, change the ratio by some
+/// percent: 1.9 to 2.1.
+#[test]
+fn half_the_fluence_step_halves_the_error() -> OpmResult<()> {
+    let exact = frantz_nodvik(0.3, 5.0, SIGMA_E);
+    let error = |step: f64| -> OpmResult<f64> {
+        let model = amplifier(5.0)?.with_fluence_step(step)?;
+        let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+        Ok(pass(&model, &mut body, vec![arriving(0.3, 0.0, 0.0)?])?[0] - exact)
+    };
+    let ratio = error(0.01)? / error(0.005)?;
+    assert!((1.9..2.1).contains(&ratio), "{ratio}");
+    Ok(())
+}
+/// Light too weak to deplete the medium gains G₀. A pulse of 10⁻⁹ J/cm² lowers the gain by the share
+/// (G₀ − 1)·F_in/(2·F_sat) ≈ 2·10⁻⁹: 10⁻⁸.
+#[test]
+fn weak_light_gains_the_small_signal_gain() -> OpmResult<()> {
+    let model = amplifier(5.0)?;
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    let leaving = pass(&model, &mut body, vec![arriving(1e-9, 0.0, 0.0)?])?;
+    assert_relative_eq!(leaving[0] / 1e-9, 5.0, max_relative = 1e-8);
+    Ok(())
+}
+/// With the depletion turned off, light of any energy gains G₀ and leaves the medium as it was, bit
+/// for bit. The factor is a product of eight cells: 10⁻¹².
+#[test]
+fn without_depletion_strong_light_gains_the_small_signal_gain() -> OpmResult<()> {
+    let model = amplifier(5.0)?.with_depletion(false);
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    let before = excited(&body);
+    let rays = vec![arriving(100.0, 0.0, 0.0)?, arriving(1.0, 10.0, 0.0)?];
+    let leaving = pass(&model, &mut body, rays)?;
+    assert_relative_eq!(leaving[0], 500.0, max_relative = 1e-12);
+    assert_relative_eq!(leaving[1], 5.0, max_relative = 1e-12);
+    assert_eq!(excited(&body), before);
+    Ok(())
+}
+/// For light of one wavelength the extracted energy depends on the fluence alone: a pulse in five
+/// uneven parts extracts what the same energy at one moment does.
+///
+/// Both fill the same slices, so the results differ by the rounding of some hundred sums: 10⁻¹².
+#[test]
+fn the_shape_of_a_pulse_does_not_change_what_it_extracts() -> OpmResult<()> {
+    let model = amplifier(5.0)?;
+    let extracted = |parts: &[f64]| -> OpmResult<f64> {
+        let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+        let rays = (0_u8..)
+            .zip(parts)
+            .map(|(i, energy)| arriving(*energy, f64::from(i), 0.0))
+            .collect::<OpmResult<Vec<_>>>()?;
+        Ok(pass(&model, &mut body, rays)?.iter().sum())
+    };
+    assert_relative_eq!(
+        extracted(&[0.3])?,
+        extracted(&[0.01, 0.07, 0.12, 0.002, 0.098])?,
+        max_relative = 1e-12
+    );
+    Ok(())
+}
+/// Every photon the light gains is an ion the medium loses, for two wavelengths and with
+/// reabsorption. The bound of the plan is 10⁻¹⁰; the sums over some hundred slices round far below.
+#[test]
+fn every_photon_gained_is_an_ion_lost() -> OpmResult<()> {
+    let model = amplifier(5.0)?;
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 2e-20, DOPANTS)?)?;
+    let before = excited_ions(&body);
+    let infrared = Ray::new(
+        millimeter!(0.0, 0.0, 0.0),
+        Vector3::z(),
+        nanometer!(900.0),
+        Energy::new::<joule>(0.2),
+    )?;
+    let leaving = pass(&model, &mut body, vec![arriving(0.3, 0.0, 0.0)?, infrared])?;
+    let photon = |nm: f64| photon_energy(nanometer!(nm)).get::<joule>();
+    let gained = (leaving[0] - 0.3) / photon(800.0) + (leaving[1] - 0.2) / photon(900.0);
+    assert_relative_eq!(gained, before - excited_ions(&body), max_relative = 1e-10);
+    Ok(())
+}
+/// What the host absorbs is not taken from the ions. With the gain `g` and the absorption `α` the
+/// same everywhere, light too weak for more than one slice extracts `g·∫E ds`, which is
+/// `g·E·(exp((g − α)·L) − 1)/(g − α)`. The change of the ions is 10⁻³ of their number, so its
+/// rounding is about 10⁻¹³: 10⁻¹⁰.
+#[test]
+fn the_host_absorbs_without_exciting_ions() -> OpmResult<()> {
+    let host = LinearNumberDensity::new::<per_meter>(50.0);
+    let model = amplifier(5.0)?;
+    let mut body = prepared(
+        &model,
+        PumpSource::Const,
+        absorbing(AbsorptionModel::new_lambert_beer_constant(host)?)?,
+    )?;
+    let before = excited_ions(&body);
+    let leaving = pass(&model, &mut body, vec![arriving(1e-3, 0.0, 0.0)?])?[0];
+    // per cm, over a length of 1 cm
+    let (gain, net) = (5.0_f64.ln(), 5.0_f64.ln() - 0.5);
+    assert_relative_eq!(leaving, 1e-3 * net.exp(), max_relative = 1e-12);
+    let extracted = gain * 1e-3 * net.exp_m1() / net;
+    assert_relative_eq!(
+        (before - excited_ions(&body)) * photon_energy(nanometer!(800.0)).get::<joule>(),
+        extracted,
+        max_relative = 1e-10
+    );
+    Ok(())
+}
+/// Absorption acts where the light is, cell by cell: strong light leaves with more than if the host
+/// absorbed all of it behind the medium, and with less than if it did so in front of it, where the
+/// medium would be depleted less. The bounds lie 13 % apart, the error of the step is 0.5 %.
+#[test]
+fn the_host_absorbs_along_the_way() -> OpmResult<()> {
+    let host = LinearNumberDensity::new::<per_meter>(50.0);
+    let model = amplifier(5.0)?;
+    let mut body = prepared(
+        &model,
+        PumpSource::Const,
+        absorbing(AbsorptionModel::new_lambert_beer_constant(host)?)?,
+    )?;
+    let leaving = pass(&model, &mut body, vec![arriving(0.3, 0.0, 0.0)?])?[0];
+    let transmittance = (-0.5_f64).exp();
+    let behind = transmittance * frantz_nodvik(0.3, 5.0, SIGMA_E);
+    let in_front = frantz_nodvik(transmittance * 0.3, 5.0, SIGMA_E);
+    assert!(
+        behind * 1.01 < leaving && leaving < in_front * 0.99,
+        "{behind} J < {leaving} J < {in_front} J"
+    );
+    Ok(())
+}
+/// A fixed attenuation takes its factor over the whole path, and an opaque host lets nothing pass
+/// and extracts nothing.
+#[test]
+fn a_fixed_attenuation_acts_with_the_spectral_gain() -> OpmResult<()> {
+    let host = |factor| absorbing(AbsorptionModel::new_constant_attenuation(factor)?);
+    let frozen = amplifier(5.0)?.with_depletion(false);
+    let mut body = prepared(&frozen, PumpSource::Const, host(0.8)?)?;
+    let leaving = pass(&frozen, &mut body, vec![arriving(1.0, 0.0, 0.0)?])?;
+    assert_relative_eq!(leaving[0], 4.0, max_relative = 1e-12);
+
+    let model = amplifier(5.0)?;
+    let mut opaque = prepared(&model, PumpSource::Const, host(0.0)?)?;
+    let before = excited(&opaque);
+    let leaving = pass(&model, &mut opaque, vec![arriving(1.0, 0.0, 0.0)?])?;
+    assert_eq!(leaving[0], 0.0);
+    assert_eq!(excited(&opaque), before);
+    Ok(())
+}
+/// The result does not depend, bit for bit, on the order the rays are given in, on the random
+/// numbers that name their bundles, or on the number of threads. Ten rays arrive at the same time,
+/// several of them in one cell, so a sum in another order would round differently.
+#[test]
+fn the_order_of_the_rays_and_the_threads_do_not_change_the_result() -> OpmResult<()> {
+    let model = SpectralGain::new(
+        InversionLevel::AxialGain(5.0),
+        Some(nanometer!(800.0)),
+        (2, 1, 8),
+    )?;
+    let run = |threads: usize, turned_by: usize| -> OpmResult<(Vec<f64>, Vec<f64>)> {
+        let mut body = prepared(&model, decaying_pump()?, flat(SIGMA_E, 2e-20, DOPANTS)?)?;
+        let mut rays = Vec::new();
+        let mut energy = 0.01;
+        for x in [-3.0, -1.0, 0.7, 2.0, 3.3] {
+            for time in [0.0, 0.0, 0.3, 1.1] {
+                rays.push(arriving(energy, time, x)?);
+                energy += 0.0031;
+            }
+        }
+        rays.rotate_left(turned_by);
+        let mut leaving = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| pass(&model, &mut body, rays))?;
+        leaving.rotate_right(turned_by);
+        Ok((leaving, excited(&body)))
+    };
+    let reference = run(1, 0)?;
+    for (threads, turned_by) in [(1, 0), (4, 0), (1, 7), (3, 13)] {
+        assert_eq!(run(threads, turned_by)?, reference);
+    }
+    Ok(())
+}
+/// The rays of one sample gain alike, also where a lens delays one of them by a picosecond, while of
+/// two samples the later one finds less gain.
+#[test]
+fn the_rays_of_a_sample_pass_together() -> OpmResult<()> {
+    let model = amplifier(5.0)?;
+    let bundle = Uuid::new_v4();
+    let factors = |samples: [usize; 2]| -> OpmResult<Vec<f64>> {
+        let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+        let mut rays = vec![arriving(0.1, 0.0, -2.0)?, arriving(0.1, 1.0, 2.0)?];
+        for (beamlet, (ray, sample)) in rays.iter_mut().zip(samples).enumerate() {
+            let time = ray.time();
+            ray.set_start(
+                time,
+                Length::default(),
+                SourceSample::new(bundle, beamlet, sample)?,
+            );
+        }
+        pass(&model, &mut body, rays)
+    };
+    let together = factors([0, 0])?;
+    assert_relative_eq!(together[0], together[1], max_relative = 1e-12);
+    let apart = factors([0, 1])?;
+    assert!(apart[1] < 0.9 * apart[0], "{apart:?}");
+    Ok(())
+}
+/// A beam gains the same over its cross section behind a tilted face, where one side enters the
+/// medium later than the other: its rays pass the medium as one wavefront. They carry no sample,
+/// so only their arrival tells that they belong together.
+///
+/// The faces are parallel, so all paths have the same length, and one cell covers the medium. The
+/// energies differ by rounding only: 10⁻¹².
+#[test]
+fn a_beam_gains_evenly_behind_a_tilted_face() -> OpmResult<()> {
+    let plane = millimeter!(f64::INFINITY);
+    let mut slab = Lens::new(
+        "slab",
+        plane,
+        plane,
+        millimeter!(10.0),
+        flat(SIGMA_E, 0.0, DOPANTS)?,
+    )?;
+    slab.set_positioning(NodePositioning::Absolute(Isometry::new(
+        millimeter!(0.0, 0.0, 50.0),
+        degree!(0.0, 30.0, 0.0),
+    )?))?;
+    let node = slab.node_attr().uuid();
+    let model = SpectralGain::new(
+        InversionLevel::AxialGain(5.0),
+        Some(nanometer!(800.0)),
+        (1, 1, 1),
+    )?;
+    let mut scenario = PumpScenario::new("pumped");
+    scenario.set_gain_model(node, model.into());
+    scenario.set_pump_source(node, PumpSource::Const);
+    let mut config = RayTraceConfig::default();
+    config.set_active_pump_scenario(Some(scenario));
+    slab.prepare_volume(&config)?;
+    let rays = [-6.0, -2.5, 0.0, 1.0, 5.0]
+        .into_iter()
+        .map(|x| {
+            Ray::new_collimated(
+                millimeter!(x, 0.0, 0.0),
+                nanometer!(800.0),
+                Energy::new::<joule>(0.5),
+            )
+        })
+        .collect::<OpmResult<Vec<_>>>()?;
+    let incoming = LightResult::from([("input_1".into(), LightData::Geometric(Rays::from(rays)))]);
+    let outgoing = AnalysisRayTrace::analyze(&mut slab, incoming, &config)?;
+    let Some(LightData::Geometric(rays)) = outgoing.get("output_1") else {
+        panic!("no rays behind the slab");
+    };
+    let energies: Vec<f64> = rays.iter().map(|ray| ray.energy().get::<joule>()).collect();
+    assert_eq!(energies.len(), 5);
+    assert!(
+        energies[0] < 2.2,
+        "the medium is not depleted: {energies:?}"
+    );
+    for energy in &energies {
+        assert_relative_eq!(*energy, energies[0], max_relative = 1e-12);
+    }
+    Ok(())
+}
+/// Light beyond any physical fluence is refused, instead of computed in endless slices.
+#[test]
+fn absurdly_strong_light_is_refused() -> OpmResult<()> {
+    let model = amplifier(5.0)?;
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    let message = pass(&model, &mut body, vec![arriving(1e30, 0.0, 0.0)?])
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("too strong"), "{message}");
+    Ok(())
+}
+/// A file written before the light depleted the medium reads as a model that does, at a fluence step
+/// of 1 %, and one that states them keeps what it states.
+#[test]
+fn a_file_keeps_the_depletion_and_the_fluence_step() -> OpmResult<()> {
+    let read = |text: &str| ron::from_str::<SpectralGain>(text);
+    let old = "(level:AxialGain(2.0),reference_wavelength:None)";
+    let model = SpectralGain::new(InversionLevel::AxialGain(2.0), None, (32, 32, 16))?;
+    assert_eq!(read(old).unwrap(), model);
+    assert_eq!(model, model.with_fluence_step(0.01)?.with_depletion(true));
+    let other = model.with_fluence_step(0.05)?.with_depletion(false);
+    assert_ne!(other, model);
+    assert_eq!(read(&ron::to_string(&other).unwrap()).unwrap(), other);
+    Ok(())
+}
+/// Only a step between 0 and 1 brings the medium forward and keeps the share of excited ions
+/// between 0 and 1, whether it is set or read from a file.
+#[test]
+fn an_impossible_fluence_step_is_refused() -> OpmResult<()> {
+    for step in ["0.0", "1.0", "-0.1", "NaN", "inf"] {
+        let file = format!("(level:AxialGain(2.0),reference_wavelength:None,fluence_step:{step})");
+        let message = ron::from_str::<SpectralGain>(&file)
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("between 0 and 1"), "{step}: {message}");
+    }
+    assert!(SpectralGain::default().with_fluence_step(0.5).is_ok());
+    Ok(())
+}

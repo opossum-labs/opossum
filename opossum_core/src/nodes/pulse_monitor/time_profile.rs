@@ -9,7 +9,7 @@ use super::{
     footprint::{Doubt, Footprints, MIN_OVERLAP, Overlap},
 };
 use crate::{
-    light::{Rays, SourceSample},
+    light::{Rays, SourceSample, ray::TIME_ROUNDING},
     properties::Proptype,
     types::SiScalarSchema,
     utils::{
@@ -351,10 +351,6 @@ const WINDOW_MARGIN: f64 = 8.0;
 /// The phase of an optical path L errs by 2π·L/λ times 2^(−53) at each of some ten roundings, 1e-6 rad
 /// for 100 m, and the light left by its square.
 const MIN_BRIGHTNESS: f64 = 1e-12;
-/// The share of their arrival time by which rays that arrive together may differ: each rounding errs
-/// by up to 2^(−53) ≈ 1.1e-16 of the time, and some ten of them at each of a hundred surfaces add
-/// up to 1e-13. After a path of 100 m this is 3e-20 s, the time light takes for 0.01 nm.
-const TIME_ROUNDING: f64 = 1e-13;
 /// How many time samples a coherent field gets per 2π/Δω, Δω the span of its frequency grid.
 const OVERSAMPLING: f64 = 8.0;
 /// The number of parts the fields of all beamlets are summed up in, at the same time. It does not go

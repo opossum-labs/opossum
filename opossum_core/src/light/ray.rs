@@ -88,6 +88,11 @@ pub struct Ray {
     source_sample: Option<SourceSample>,
 }
 
+/// The share of their arrival time by which rays that arrive together may differ: each rounding errs
+/// by up to 2^(−53) ≈ 1.1e-16 of the time, and some ten of them at each of a hundred surfaces add
+/// up to 1e-13. After a path of 100 m this is 3e-20 s, the time light takes for 0.01 nm.
+pub(crate) const TIME_ROUNDING: f64 = 1e-13;
+
 /// Where a ray stands among the samples of its source.
 ///
 /// It names the bundle the source sent out, the beamlet, the rays of that bundle that start at one
@@ -515,6 +520,11 @@ impl Ray {
     pub const fn time(&self) -> Time {
         self.time
     }
+    /// Returns the group index of the medium in which the ray is propagating.
+    #[must_use]
+    pub(crate) const fn group_index(&self) -> f64 {
+        self.group_index
+    }
     /// Returns the phase the surfaces added to this ray, beside that of its optical path.
     #[must_use]
     pub const fn surface_phase(&self) -> Angle {
@@ -791,6 +801,26 @@ impl Ray {
         }
         self.e *= factor;
         Ok(())
+    }
+    /// Multiply the energy of the ray by what a medium does to it along a path.
+    ///
+    /// # Arguments
+    ///
+    /// * `factor` - the net factor of the gain and the absorption, as for [`Ray::scale_energy`].
+    /// * `path` - the length of the path through the medium, for the error message.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the factor is not finite or negative.
+    pub(crate) fn scale_energy_along(&mut self, factor: f64, path: Length) -> OpmResult<()> {
+        if !factor.is_finite() {
+            return Err(OpossumError::Analysis(format!(
+                "the net medium factor over a path of {} mm through the medium is {factor}, which \
+                 is not finite",
+                path.get::<uom::si::length::millimeter>()
+            )));
+        }
+        self.scale_energy(factor)
     }
     /// Split a ray with the given energy splitting ratio.
     ///

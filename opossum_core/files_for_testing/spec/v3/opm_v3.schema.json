@@ -4367,6 +4367,15 @@
               "$ref": "#/definitions/MediumGrid"
             }
           ]
+        },
+        "fluence_step": {
+          "type": "number",
+          "format": "double",
+          "default": 0.01
+        },
+        "depletion": {
+          "type": "boolean",
+          "default": true
         }
       },
       "required": [

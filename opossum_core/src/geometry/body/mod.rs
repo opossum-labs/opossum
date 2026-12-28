@@ -384,14 +384,7 @@ impl dyn Body + '_ {
                 let gain = gain_exponent(ray)?;
                 let transmittance = absorption.transmittance(ray.wavelength(), chord)?;
                 let factor = (gain + transmittance.ln()).exp();
-                if !factor.is_finite() {
-                    return Err(OpossumError::Analysis(format!(
-                        "the net medium factor over a path of {} mm through the medium is \
-                         {factor}, which is not finite",
-                        chord.get::<uom::si::length::millimeter>()
-                    )));
-                }
-                ray.scale_energy(factor)?;
+                ray.scale_energy_along(factor, chord)?;
             }
         }
         Ok(())
