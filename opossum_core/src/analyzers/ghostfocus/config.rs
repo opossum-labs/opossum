@@ -123,9 +123,9 @@ impl GhostFocusConfig {
     pub fn set_active_pump_scenario(&mut self, pump_scenario: Option<PumpScenario>) {
         self.active_pump_scenario.set(pump_scenario);
     }
-    /// Returns whether the gain of the ghosts is only an upper limit: with a model whose light
-    /// depletes the medium, they gain as if the main beam had left it untouched (see
-    /// [`PropagationStrategy::depletes_inversion`]).
+    /// Returns whether the ghosts gain as if the main beam had left a medium untouched that it
+    /// depletes (see [`PropagationStrategy::depletes_inversion`]). Where the medium amplifies, their
+    /// gain is then an upper limit.
     #[must_use]
     pub fn overestimates_ghosts(&self) -> bool {
         self.max_bounces > 0 && self.active_pump_scenario.depletes()
@@ -198,7 +198,7 @@ impl PropagationStrategy for GhostFocusConfig {
     }
     /// Only the main beam does. The passes follow the number of reflections, not time, so what a
     /// ghost finds in a medium when it arrives is not known. It gains from the inversion the pump
-    /// left, which is the most it can find.
+    /// left, which is the most it can find where the medium amplifies.
     ///
     /// The bounces of a ray do not tell a ghost: a total reflection of the main beam counts as one.
     fn depletes_inversion(&self) -> bool {

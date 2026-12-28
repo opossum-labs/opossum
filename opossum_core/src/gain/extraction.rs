@@ -48,12 +48,12 @@ pub trait Extraction {
     fn needs_inversion(&self) -> bool;
     /// Prepare the inversion of the given body, ready for this model to extract from.
     ///
-    /// A model states here what it needs deposited in the medium and, for a shaped pump, how finely
-    /// to resolve it. The result is an [`Inversion`]: a shaped pump yields
-    /// [`Inversion::Field`], a uniform one [`Inversion::Uniform`] with no grid at all, and an
-    /// unpumped medium `Uniform(0.0)` — a state a model can still read (as transparency, or, later,
-    /// as absorption). Answering `None` means the model reads no inversion at all and no grid is
-    /// laid out for it.
+    /// A model states here what it needs deposited in the medium and how finely to resolve it. A model
+    /// that reads the normalized shape of the pump gets an [`Inversion::Field`] for a shaped pump and
+    /// an [`Inversion::Uniform`] with no grid at all for a uniform one or none. A model that computes
+    /// with absolute populations gets an [`Inversion::Population`] on a grid, whatever the pump: in an
+    /// unpumped medium it reads absorption. Answering `None` means the model reads no inversion at
+    /// all and no grid is laid out for it.
     ///
     /// # Arguments
     ///
@@ -137,8 +137,8 @@ pub trait Extraction {
     ) -> OpmResult<Vec<PassWarning>>;
     /// Whether the light depletes the medium with this model, as it is set.
     ///
-    /// If so, the gain of a pass depends on the passes before it, and a ghost focus analysis can
-    /// only give an upper limit for the gain of the ghosts.
+    /// If so, the gain of a pass depends on the passes before it. A ghost focus analysis gives the
+    /// ghosts the gain the pump left, which is an upper limit where the medium amplifies.
     fn depletes(&self) -> bool;
     /// Amplify the spectral energy passing through the medium.
     ///

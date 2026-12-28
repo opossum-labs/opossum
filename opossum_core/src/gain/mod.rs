@@ -193,7 +193,7 @@ impl From<MonochromaticSmallSignalGain> for GainModel {
 /// Amplification model of a node with a volume.
 ///
 /// Each escalation stage of the gain modelling adds one variant here. The hosting node does not
-/// change, only the value of its `amp config` property.
+/// change, only what a [`PumpScenario`] assigns to it.
 #[derive(
     Default, Serialize, Deserialize, ToSchema, Debug, Clone, Copy, PartialEq, EnumIter, JsonSchema,
 )]
@@ -201,7 +201,7 @@ impl From<MonochromaticSmallSignalGain> for GainModel {
 pub enum GainModel {
     /// No amplification. The node behaves exactly like the passive component it is.
     ///
-    /// This is the default for every node, so declaring the property does not change any result.
+    /// This is the default, so a node that no scenario mentions stays passive.
     #[default]
     None,
     /// Constant energy gain, independent of the path length through the medium and without
@@ -211,7 +211,8 @@ pub enum GainModel {
     /// See [`MonochromaticSmallSignalGain`].
     MonochromaticSmallSignalGain(MonochromaticSmallSignalGain),
     /// Gain from the cross sections of the material and an absolute population of excited ions,
-    /// integrated along the path through the medium. See [`SpectralGain`].
+    /// integrated along the path through the medium. The light depletes the medium, unless that is
+    /// turned off. See [`SpectralGain`].
     SpectralGain(SpectralGain),
 }
 impl Display for GainModel {

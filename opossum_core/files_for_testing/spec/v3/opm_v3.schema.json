@@ -4230,10 +4230,10 @@
       }
     },
     "GainModel": {
-      "description": "Amplification model of a node with a volume.\n\nEach escalation stage of the gain modelling adds one variant here. The hosting node does not\nchange, only the value of its `amp config` property.",
+      "description": "Amplification model of a node with a volume.\n\nEach escalation stage of the gain modelling adds one variant here. The hosting node does not\nchange, only what a [`PumpScenario`] assigns to it.",
       "oneOf": [
         {
-          "description": "No amplification. The node behaves exactly like the passive component it is.\n\nThis is the default for every node, so declaring the property does not change any result.",
+          "description": "No amplification. The node behaves exactly like the passive component it is.\n\nThis is the default, so a node that no scenario mentions stays passive.",
           "type": "string",
           "const": "None"
         },
@@ -4264,7 +4264,7 @@
           "additionalProperties": false
         },
         {
-          "description": "Gain from the cross sections of the material and an absolute population of excited ions,\nintegrated along the path through the medium. See [`SpectralGain`].",
+          "description": "Gain from the cross sections of the material and an absolute population of excited ions,\nintegrated along the path through the medium. The light depletes the medium, unless that is\nturned off. See [`SpectralGain`].",
           "type": "object",
           "properties": {
             "SpectralGain": {
@@ -4428,12 +4428,12 @@
       "description": "How the medium of a node is pumped.\n\nEach way of describing a pumped medium adds one variant here rather than a node type of its own,\nexactly as the extraction side does with [`GainModel`](super::GainModel).",
       "oneOf": [
         {
-          "description": "Not pumped at all. The medium keeps whatever inversion it already had, which for a fresh\n[`InversionField`] is none.\n\nThis is the default, so a component nobody pumped behaves exactly as it always did.",
+          "description": "Not pumped at all: the medium holds no inversion. With a small-signal gain it leaves the light\nas it is, with a spectral gain it absorbs as its ions do.\n\nThis is the default, so a pump has to be chosen before a component amplifies.",
           "type": "string",
           "const": "Unpumped"
         },
         {
-          "description": "A uniform inversion throughout the medium: `β = 1` everywhere it reaches.\n\nIt carries no parameters — how hard the medium is pumped is the gain coefficient the\n[`GainModel`](super::GainModel) holds. A uniform inversion needs no grid, so the model reads\nit as [`Inversion::Uniform`](super::Inversion) and integrates over the exact chord.",
+          "description": "A uniform inversion throughout the medium: `β = 1` everywhere it reaches.\n\nIt carries no parameters — how hard the medium is pumped belongs to the\n[`GainModel`](super::GainModel). The small-signal model needs no grid for it and integrates\nover the exact chord (see [`Inversion::Uniform`](super::Inversion)); the spectral model\nresolves every pump on its grid.",
           "type": "string",
           "const": "Const"
         },

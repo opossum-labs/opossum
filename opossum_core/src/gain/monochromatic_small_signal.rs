@@ -13,13 +13,12 @@
 //! as long as the extracted energy is negligible against the stored energy. The model whose light
 //! depletes the medium is [`SpectralGain`](super::SpectralGain).
 //!
-//! **Deliberate non-goals at this stage**, both deferred rather than forgotten:
+//! **What this model leaves out**, the [`SpectralGain`](super::SpectralGain) covers:
 //!
 //! - *No wavelength dependence.* [`MonochromaticSmallSignalGain::peak_gain_coefficient`] is one
-//!   number, not a `g₀(λ)` curve, so the gain of a ray does not depend on its colour. Gain narrowing
-//!   and the red shift of a chirped pulse need the spectral stage — a sibling model reading the same
-//!   `β`.
-//! - *No saturation and no extraction warning.* Nothing is drawn out of the medium, so there is
+//!   number, not a `g₀(λ)` curve, so the gain of a ray does not depend on its color. There is no gain
+//!   narrowing and no shift of the spectrum of a chirped pulse.
+//! - *No saturation and no warning about it.* Nothing is drawn out of the medium, so there is
 //!   nothing that could be overdrawn.
 
 use super::{

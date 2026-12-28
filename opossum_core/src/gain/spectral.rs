@@ -23,7 +23,8 @@
 //! for later passes; what the ions absorb excites them. How the rays of a pass share the ions is
 //! described in `depletion`. The depletion can be turned off, and the model then gives the
 //! small-signal gain at any energy, to compare the two. The ghosts of a ghost focus analysis never
-//! deplete the medium and gain from the inversion the pump left, which is the most they can find.
+//! deplete the medium and gain from the inversion the pump left. Where the medium amplifies, that is
+//! the most they can find; where it absorbs, the main beam bleaches it, and they may find more.
 
 use super::{
     depletion::{Interaction, Pass},
@@ -164,8 +165,8 @@ pub struct SpectralGain {
 
 impl Default for SpectralGain {
     /// A neutral spectral gain: a gain of one along the crystal axis at the peak of the emission
-    /// cross section, on the default grid, in a medium the light depletes. The fluence step of 1 %
-    /// keeps the energy behind the medium within half a percent.
+    /// cross section, on the default grid, in a medium the light depletes. On that grid, the fluence
+    /// step of 1 % keeps the energy behind the medium within about half a percent.
     ///
     /// For a medium without reabsorption at that wavelength this means no excited ions, so picking
     /// the model changes no result until a level is dialled in.

@@ -390,7 +390,7 @@ pub enum GraphsWorkspaceAction {
         scenario_id: Uuid,
         /// The node whose pump source in that scenario is being set.
         node_id: Uuid,
-        /// How its medium is pumped. `PumpSource::None` leaves it unpumped.
+        /// How its medium is pumped. `PumpSource::Unpumped` leaves it without inversion.
         pump: PumpSource,
     },
 

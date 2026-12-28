@@ -740,8 +740,9 @@ fn an_amplifier_warns_under_its_name_about_too_few_rays() -> OpmResult<()> {
     });
     Ok(())
 }
-/// The report of a ghost focus analysis says that the gain of the ghosts is an upper limit, if there
-/// are ghosts and the light depletes a medium, and only then.
+/// The report of a ghost focus analysis says that the ghosts gain as if the medium were not depleted,
+/// if there are ghosts and the light depletes a medium, and only then. It calls that an upper limit
+/// only where the medium amplifies: one that absorbs is bleached, and a ghost may find more.
 #[test]
 fn a_ghost_focus_report_says_that_the_gain_of_the_ghosts_is_a_limit() -> OpmResult<()> {
     let says_so = |gain_model: GainModel, max_bounces: usize| -> OpmResult<bool> {
@@ -757,7 +758,14 @@ fn a_ghost_focus_report_says_that_the_gain_of_the_ghosts_is_a_limit() -> OpmResu
         analyzer.analyze(&mut model)?;
         let report = analyzer.report(&model)?;
         let global = report.node_reports()[0].properties();
-        Ok(global.get("Gain of the ghosts").is_ok())
+        let Ok(Proptype::String(text)) = global.get("Gain of the ghosts") else {
+            return Ok(false);
+        };
+        assert!(
+            text.contains("upper limit where the medium amplifies"),
+            "{text}"
+        );
+        Ok(true)
     };
     let (_, depleting) = spectral_head()?;
     assert!(says_so(depleting, 1)?);

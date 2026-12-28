@@ -4,18 +4,21 @@
 //! Gaussian spot strongest on the optical axis and falling off radially; the longitudinal profile
 //! is uniform (flat) along the axis. Because the unsaturated small-signal model integrates
 //! `G = exp(∫ g₀·β ds)` along each ray's actual path, axial rays pick up more gain than edge
-//! rays — and the output fluence map at the detector traces the pump shape directly.
+//! rays — and the output fluence map at the detector follows the pump shape.
 //!
 //! # What to look for
 //!
 //! Load the resulting `.opm` file in the GUI and run the ray-tracing analysis in the
 //! `Gaussian pump` scenario. The fluence detector shows a bright central spot that falls off
-//! radially, even though the input beam was nearly uniform — the pump profile has been imprinted
+//! radially, even though the input beam has a flat top — the pump profile has been imprinted
 //! onto the beam. The peak on-axis single-pass gain follows from the standard formula:
 //!
 //! ```text
 //! G = exp(g₀ · L) = exp(0.2 cm⁻¹ × 10 cm) = exp(2) ≈ 7.4
 //! ```
+//!
+//! At r = σ = 5 mm, the pump has fallen to 61 % of its peak and the fluence to 45 % of its value on
+//! the axis. The steep edge between 6 and 8 mm is that of the input beam, not that of the pump.
 //!
 //! Run with
 //!
@@ -91,9 +94,8 @@ fn main() -> OpmResult<()> {
     );
 
     // Ray-tracing analysis: 10 000 rays on a Fibonacci grid so the aperture is sampled uniformly.
-    // The energy distribution is a high-order Super-Gaussian (power 8 ≈ flat-top): each ray
-    // starts with roughly the same energy, so any fluence variation at the detector is entirely
-    // due to gain — not to the input beam shape.
+    // The Super-Gaussian of power 8 is flat within 1 % up to a radius of 5 mm, where any larger
+    // variation of the fluence at the detector is due to gain. Beyond 8 mm it is practically dark.
     let mut config = RayTraceConfig::default();
     config.map_source(
         source,

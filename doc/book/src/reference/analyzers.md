@@ -114,8 +114,8 @@ or a grating is judged by the light it receives, whatever share of it its coatin
 
 The report shows the paths of all rays in a ray propagation plot of its own, seen from above (the x-z
 plane), with one series per number of reflections. If ghosts are followed and the light depletes an amplifier
-of the scenario, a line `Gain of the ghosts` next to the plot says that this gain is an upper limit. For each
-critical fluence the report gives:
+of the scenario, a line `Gain of the ghosts` next to the plot says that they gain as if the main beam had not
+depleted the medium, an upper limit where the medium amplifies. For each critical fluence the report gives:
 
 - a title counting the critical fluences and naming the surface and the node, e.g. *1st critical
   fluence on surface 'front surface' of node 'lens'*; a component inside a group is named by its path through the groups, e.g.

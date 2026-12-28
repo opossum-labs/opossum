@@ -14,12 +14,12 @@
 //!
 //! **A pump source describes only a shape.** It writes the normalized inversion `β ∈ [0, 1]` — the
 //! local fraction of the peak inversion — into the field, and nothing about *how hard* the medium is
-//! pumped: that magnitude is the small-signal gain coefficient the [`GainModel`](super::GainModel)
-//! carries, stated once there rather than split across every pump variant. A uniform pump is the
-//! shapeless case, `β = 1` everywhere; it needs no grid at all and is handled as
-//! [`Inversion::Uniform`](super::Inversion) by the model, so only the [`AnalyticPump`] ever deposits
-//! into a field. Keeping the field spectroscopy-free is what lets a future three-level model read
-//! the very same `β`.
+//! pumped: that magnitude — a gain coefficient, an axial gain or a stored energy — belongs to the
+//! [`GainModel`](super::GainModel), stated once there rather than split across every pump variant. A
+//! uniform pump is the shapeless case, `β = 1` everywhere. The small-signal model needs no grid for
+//! it (see [`Inversion::Uniform`](super::Inversion)); the spectral model depletes the medium cell by
+//! cell and deposits it like an [`AnalyticPump`] that is flat both ways. Keeping the shape free of
+//! spectroscopy is what lets both models read the very same `β`.
 
 use super::inversion_field::{InversionField, cells};
 use crate::{
@@ -383,17 +383,18 @@ impl From<AnalyticPump> for PumpSource {
 )]
 #[non_exhaustive]
 pub enum PumpSource {
-    /// Not pumped at all. The medium keeps whatever inversion it already had, which for a fresh
-    /// [`InversionField`] is none.
+    /// Not pumped at all: the medium holds no inversion. With a small-signal gain it leaves the light
+    /// as it is, with a spectral gain it absorbs as its ions do.
     ///
-    /// This is the default, so a component nobody pumped behaves exactly as it always did.
+    /// This is the default, so a pump has to be chosen before a component amplifies.
     #[default]
     Unpumped,
     /// A uniform inversion throughout the medium: `β = 1` everywhere it reaches.
     ///
-    /// It carries no parameters — how hard the medium is pumped is the gain coefficient the
-    /// [`GainModel`](super::GainModel) holds. A uniform inversion needs no grid, so the model reads
-    /// it as [`Inversion::Uniform`](super::Inversion) and integrates over the exact chord.
+    /// It carries no parameters — how hard the medium is pumped belongs to the
+    /// [`GainModel`](super::GainModel). The small-signal model needs no grid for it and integrates
+    /// over the exact chord (see [`Inversion::Uniform`](super::Inversion)); the spectral model
+    /// resolves every pump on its grid.
     Const,
     /// An inversion shaped by profiles given in closed form. See [`AnalyticPump`].
     Analytic(AnalyticPump),

@@ -180,7 +180,7 @@ impl Analyzer for GhostFocusAnalyzer {
             props.create(
                 "Gain of the ghosts",
                 "how the ghosts gain in a medium the main beam depletes",
-                "upper limit: the ghosts gain as if the main beam had not depleted the medium"
+                "as if the main beam had not depleted the medium, an upper limit where the medium amplifies"
                     .into(),
             )?;
         }

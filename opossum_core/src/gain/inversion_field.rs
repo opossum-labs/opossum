@@ -14,13 +14,13 @@
 //! absorbing one — lives on the [`GainModel`](super::GainModel), which turns `β` into a gain
 //! coefficient (`g = peak_gain_coefficient · β` for the monochromatic model). Keeping the field
 //! spectroscopy-free is what lets every gain model read the very same `β` and apply its own physics
-//! to it: a four-level model reads `β = 0` as transparency, a future three-level one reads the same
-//! `β = 0` as absorption, without the pump having to know which asked. A model that computes with
+//! to it: the small-signal model reads `β = 0` as transparency, the spectral model as absorption by
+//! ions that are not excited, without the pump having to know which asked. A model that computes with
 //! absolute populations rescales the shape once, when it builds the inversion: its cells hold the
 //! share of the dopant ions that is excited (see [`Inversion::Population`]).
 //!
-//! A spatially uniform inversion needs no field at all — see [`Inversion`], which carries the
-//! uniform case as a single number and reserves the grid for a shaped pump.
+//! As long as the light does not deplete it, a spatially uniform inversion needs no field at all —
+//! see [`Inversion`], which can carry it as a single number.
 //!
 //! **The grid** is Cartesian and lives entirely in the optic's own frame, so it follows the
 //! component when that is moved or tilted instead of sampling it on a staircase. A round edge, a
@@ -63,12 +63,12 @@ pub type CellIndex = (usize, usize, usize);
 
 /// The inversion a prepared medium presents to a [`GainModel`](super::GainModel).
 ///
-/// A pump either fills the medium uniformly or shapes it. The uniform case does not need a grid at
-/// all — its gain is `peak · β · L` over the exact chord `L` through the body — so it is carried as
-/// a single number rather than paid for as a field of identical cells. This is also what keeps an
-/// *unpumped* medium representable: `Uniform(0.0)` is a real state a three-level model can read as
-/// absorption, distinct from a model that reads no inversion at all
-/// (`Option::None` in the body of a node, see [`Body::inversion`]).
+/// A pump either fills the medium uniformly or shapes it. For a small-signal gain, the uniform case
+/// does not need a grid at all — its gain is `peak · β · L` over the exact chord `L` through the body
+/// — so it is carried as a single number rather than paid for as a field of identical cells. A model
+/// whose light depletes the medium needs the grid for any pump. An *unpumped* medium is a state of its
+/// own, distinct from a model that reads no inversion at all (`Option::None` in the body of a node,
+/// see [`Body::inversion`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Inversion {
     /// A spatially constant normalized inversion `β` over the whole body: an unpumped medium is
@@ -411,9 +411,9 @@ impl InversionField {
     /// equal arc lengths: `position_at_t = origin + direction * t`. The caller is responsible for
     /// normalising; this method does not check.
     ///
-    /// The return value is an owned `Vec` rather than a borrowing iterator so that a future
-    /// saturating model can hold `&mut InversionField` while processing the cells — the same
-    /// rationale as [`cells`].
+    /// The return value is an owned `Vec` rather than a borrowing iterator, so that a model can walk
+    /// all rays of a pass first and change the cells of the field afterwards — the same rationale as
+    /// [`cells`].
     ///
     /// # Arguments
     ///

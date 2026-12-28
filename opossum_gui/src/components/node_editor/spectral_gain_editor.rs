@@ -28,8 +28,8 @@ use uom::si::{
 const TOOLTIP_DEPLETION: &str = "Whether the light uses up the inversion: later parts of a pulse and later \
      passes find what the earlier ones left. Turned off, every pass gains the small-signal gain";
 const TOOLTIP_FLUENCE_STEP: &str = "How much light a cell sees before its inversion is brought up to date, as \
-     a share of the saturation fluence F_sat (0.01 = 1 %). Half the step halves the error of the \
-     energy, which is at most half the step, and doubles the computing time";
+     a share of the saturation fluence F_sat (0.01 = 1 %). On the default grid, the energy errs by at \
+     most about half the step. Half the step halves the error and doubles the computing time";
 
 /// What the grid of the model asks of the light, or nothing if the light does not deplete the
 /// medium.
