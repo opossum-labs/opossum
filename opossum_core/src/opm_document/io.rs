@@ -130,10 +130,13 @@ impl OpmDocument {
     ///
     /// Version 2 only adds the optional `placing_pass_inverted` of a node. Version 3 adds the optional
     /// `time` of a ray and the narrowband pulse spectrum, and a Gaussian spectrum becomes the shape
-    /// of a continuous one (see [`gaussian_spectra_to_continuous`]).
+    /// of a continuous one (see [`gaussian_spectra_to_continuous`]). The grid of a shaped pump moves to
+    /// the small-signal gain that reads it (see [`pump_grids_to_gain_models`]).
     fn migrate_file_string(file_string: &str, found_version: u32) -> OpmResult<String> {
         match found_version {
-            1 | 2 => Ok(gaussian_spectra_to_continuous(file_string)),
+            1 | 2 => Ok(pump_grids_to_gain_models(&gaussian_spectra_to_continuous(
+                file_string,
+            ))),
             super::CURRENT_OPM_FILE_VERSION => Ok(file_string.to_string()),
             v if v > super::CURRENT_OPM_FILE_VERSION => Err(OpossumError::OpmDocument(format!(
                 "Unsupported OPM file version {v}: this version of OPOSSUM supports up to version {}. Please upgrade OPOSSUM.",
@@ -257,6 +260,59 @@ fn gaussian_spectra_to_continuous(file: &str) -> String {
     migrated
 }
 
+/// Copies the grid of each shaped pump, `cells_x`, `cells_y` and `cells_z` as files up to version 2
+/// hold it, to the small-signal gain in front of it, which holds it since: `grid: (x: .., ..)`. The
+/// counts left in the pump are not read any more. Beside any other gain model, nothing read them.
+///
+/// # Arguments
+///
+/// * `file` - the RON string of the file.
+fn pump_grids_to_gain_models(file: &str) -> String {
+    const FIELD: &str = "gain_model:";
+    let mut migrated = String::with_capacity(file.len());
+    let mut rest = file;
+    while let Some(start) = rest.find(FIELD) {
+        let (before, model) = rest.split_at(start + FIELD.len());
+        migrated.push_str(before);
+        rest = model;
+        let small_signal = model
+            .trim_start()
+            .strip_prefix("MonochromaticSmallSignalGain");
+        if let Some((parameters, after)) = small_signal.and_then(split_after_parentheses)
+            && let Some((x, y, z)) = grid_of_following_pump(after)
+        {
+            // one or two parentheses, as for a spectrum, and maybe a comma behind the last field
+            let fields = parameters.trim_end_matches(|c: char| c == ')' || c.is_whitespace());
+            let close = &parameters[fields.len()..];
+            for part in [
+                " MonochromaticSmallSignalGain",
+                fields.trim_end_matches(','),
+                &format!(", grid: (x: {x}, y: {y}, z: {z})"),
+                close,
+            ] {
+                migrated.push_str(part);
+            }
+            rest = after;
+        }
+    }
+    migrated.push_str(rest);
+    migrated
+}
+
+/// Returns the cell counts of the shaped pump a RON string continues with as `, pump: Analytic(..)`,
+/// or `None` if it continues otherwise.
+fn grid_of_following_pump(ron: &str) -> Option<(&str, &str, &str)> {
+    let pump = ron.trim_start().strip_prefix(',')?.trim_start();
+    let source = pump.strip_prefix("pump:")?.trim_start();
+    let (parameters, _) = split_after_parentheses(source.strip_prefix("Analytic")?)?;
+    let count = |field: &str| {
+        let value = parameters.split_once(field)?.1.trim_start();
+        let end = value.find(|c: char| !c.is_ascii_digit())?;
+        (end > 0).then(|| &value[..end])
+    };
+    Some((count("cells_x:")?, count("cells_y:")?, count("cells_z:")?))
+}
+
 /// Splits a RON string behind the parentheses it begins with, or returns `None` if it begins with
 /// none or they are not closed. Parentheses in a string value are not told apart.
 fn split_after_parentheses(ron: &str) -> Option<(&str, &str)> {
@@ -287,7 +343,10 @@ mod tests {
         coatings::{CoatingType, SplittingConfigBuilder},
         core_optics::{Alignable, OpticNode, PortType, node_attr::NodePositioning},
         degree,
-        gain::{ConstGain, GainModel},
+        gain::{
+            AnalyticPump, ConstGain, GainModel, MonochromaticSmallSignalGain, PumpConfig,
+            PumpSource,
+        },
         joule,
         material::{MATERIAL, Material},
         millimeter, nanometer,
@@ -300,7 +359,7 @@ mod tests {
             round_collimated_ray_builder,
         },
         opm_document::AnalyzerInfo,
-        percent,
+        percent, reciprocal_centimeter,
         refractive_index::RefrIndexConst,
         utils::test_helper::helper::{check_logs, reposition_in_vacuum},
     };
@@ -362,6 +421,63 @@ mod tests {
             Some(gain)
         );
         Ok(())
+    }
+
+    /// Up to version 2 the pump held the grid the small-signal gain was computed on. It moves to that
+    /// model, so the file gives the same result; without a shaped pump the grid is the default one.
+    #[test]
+    fn the_grid_of_an_older_pump_moves_to_the_gain_model() -> OpmResult<()> {
+        let mut document = OpmDocument::default();
+        let shaped = document.scenery_mut().add_node(Lens::default())?;
+        let uniform = document.scenery_mut().add_node(Lens::default())?;
+        let scenario_id = document.add_pump_scenario("pumped");
+        let scenario = document
+            .pump_scenario_mut(scenario_id)
+            .expect("scenario just added must exist");
+        let gain = MonochromaticSmallSignalGain::new(reciprocal_centimeter!(0.2))?;
+        let pump = PumpSource::from(AnalyticPump::default());
+        scenario.set_config(shaped, PumpConfig::new(gain.into(), pump));
+        scenario.set_config(uniform, PumpConfig::new(gain.into(), PumpSource::Const));
+
+        // the file as version 2 wrote it: no grid at the model, cell counts in the pump
+        let mut file = document
+            .to_opm_file_string()?
+            .replace("opm_file_version: 3", "opm_file_version: 2")
+            .replace(
+                "longitudinal: Flat,",
+                "longitudinal: Flat, cells_x: 64, cells_y: 48, cells_z: 8,",
+            );
+        while let Some(start) = file.find("grid: (") {
+            let end = start + file[start..].find("),").expect("the grid is closed") + 2;
+            file.replace_range(start..end, "");
+        }
+        let migrated = OpmDocument::from_string(&file)?;
+        let scenario = migrated.pump_scenario(scenario_id).expect("the scenario");
+        assert_eq!(
+            scenario.gain_model(shaped),
+            gain.with_grid((64, 48, 8))?.into()
+        );
+        assert_eq!(scenario.pump_source(shaped), pump);
+        assert_eq!(scenario.gain_model(uniform), gain.into());
+        Ok(())
+    }
+
+    /// Without the extension `unwrap_variant_newtypes` a variant holds its struct in parentheses of
+    /// its own; the grid goes inside both. A pump beside another gain model is left alone.
+    #[test]
+    fn a_pump_grid_moves_into_a_wrapped_variant() {
+        let pump = "pump: Analytic((longitudinal: Flat, cells_x: 4, cells_y: 5, cells_z: 6))";
+        assert_eq!(
+            pump_grids_to_gain_models(&format!(
+                "(gain_model: MonochromaticSmallSignalGain((peak_gain_coefficient: 20.0)), {pump})"
+            )),
+            format!(
+                "(gain_model: MonochromaticSmallSignalGain((peak_gain_coefficient: 20.0, \
+                 grid: (x: 4, y: 5, z: 6))), {pump})"
+            )
+        );
+        let other = format!("(gain_model: Const((gain: 2.0)), {pump})");
+        assert_eq!(pump_grids_to_gain_models(&other), other);
     }
 
     #[test]

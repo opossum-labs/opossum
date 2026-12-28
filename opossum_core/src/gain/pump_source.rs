@@ -21,10 +21,10 @@
 //! into a field. Keeping the field spectroscopy-free is what lets a future three-level model read
 //! the very same `β`.
 
-use super::inversion_field::{CellIndex, InversionField, cells};
+use super::inversion_field::{InversionField, cells};
 use crate::{
     error::OpmResult,
-    generic_validators::{AllFinite, AllNotZero, AllPositive},
+    generic_validators::{AllFinite, AllPositive},
     geometry::body::BoundingBox,
     reciprocal_centimeter,
     utils::{default_from_name::DefaultFromName, super_gaussian::SuperGaussianShape},
@@ -38,17 +38,6 @@ use std::{fmt::Display, ops::Range};
 use strum::EnumIter;
 use uom::si::f64::{Length, ReciprocalLength};
 use utoipa::ToSchema;
-
-/// A number of cells that is guaranteed to be non-zero.
-///
-/// For the small-signal gain, the grid a shaped pump is resolved onto lives on the
-/// [`AnalyticPump`], because it only means something where there is a profile to resolve. The
-/// spectral gain carries a grid of its own (see [`SpectralGain`](super::SpectralGain)).
-pub(super) type ValidatedCellCount = validated_type!(usize, AllNotZero);
-
-/// How many cells a shaped pump is discretised into along each axis by default.
-const DEFAULT_TRANSVERSAL_CELLS: usize = 128;
-const DEFAULT_LONGITUDINAL_CELLS: usize = 16;
 
 /// Which end of the medium the pump enters through.
 ///
@@ -84,7 +73,7 @@ impl Display for PumpDirection {
 }
 impl DefaultFromName for PumpDirection {}
 
-/// Deserialization shim for [`LambertBeerProfile`], mirroring [`NonValidatedAnalyticPump`].
+/// Deserialization shim for [`LambertBeerProfile`]. Same pattern as [`ConstGain`](super::ConstGain).
 #[derive(Deserialize, JsonSchema)]
 struct NonValidatedLambertBeerProfile {
     #[schemars(with = "f64")]
@@ -297,31 +286,6 @@ impl LongitudinalProfile {
     }
 }
 
-/// Deserialization shim for [`AnalyticPump`].
-///
-/// It lets the values read from an `.opm` file run through the very same validation as ones set
-/// through the constructor, so a hand-edited file cannot smuggle in a zero-cell grid. Same pattern
-/// as [`ConstGain`](super::ConstGain).
-#[derive(Deserialize, JsonSchema)]
-struct NonValidatedAnalyticPump {
-    transversal: TransversalProfile,
-    longitudinal: LongitudinalProfile,
-    cells_x: usize,
-    cells_y: usize,
-    cells_z: usize,
-}
-impl TryFrom<NonValidatedAnalyticPump> for AnalyticPump {
-    type Error = String;
-    fn try_from(helper: NonValidatedAnalyticPump) -> Result<Self, Self::Error> {
-        Self::new(
-            helper.transversal,
-            helper.longitudinal,
-            (helper.cells_x, helper.cells_y, helper.cells_z),
-        )
-        .map_err(|e| e.to_string())
-    }
-}
-
 /// Parameters of a medium pumped into a shape given in closed form.
 ///
 /// The two profiles are **composed**, not chosen between: a real end-pumped rod has a spot profile
@@ -331,41 +295,12 @@ impl TryFrom<NonValidatedAnalyticPump> for AnalyticPump {
 /// Both profiles are peak-normalised, so their product — the normalized inversion `β` this pump
 /// deposits — reaches 1 exactly where they both peak: on the axis of the spot, at the face the pump
 /// enters through. The gain coefficient that peak stands for is not stated here but on the
-/// [`GainModel`](super::GainModel); this side only carries the shape and the grid it is resolved on.
-#[derive(
-    Serialize, Deserialize, ToSchema, Debug, Clone, Copy, PartialEq, EnsureValidated, JsonSchema,
-)]
-#[serde(try_from = "NonValidatedAnalyticPump")]
+/// [`GainModel`](super::GainModel), and neither is the grid the shape is resolved on: this side only
+/// carries the shape.
+#[derive(Default, Serialize, Deserialize, ToSchema, Debug, Clone, Copy, PartialEq, JsonSchema)]
 pub struct AnalyticPump {
-    #[validate(skip)]
     transversal: TransversalProfile,
-    #[validate(skip)]
     longitudinal: LongitudinalProfile,
-    #[schema(value_type = usize)]
-    #[schemars(with = "usize")]
-    cells_x: ValidatedCellCount,
-    #[schema(value_type = usize)]
-    #[schemars(with = "usize")]
-    cells_y: ValidatedCellCount,
-    #[schema(value_type = usize)]
-    #[schemars(with = "usize")]
-    cells_z: ValidatedCellCount,
-}
-impl Default for AnalyticPump {
-    /// A shapeless pump on a moderate grid: flat across the face and along the axis.
-    ///
-    /// Flat both ways is `β = 1` everywhere, so a freshly selected analytic pump is the uniform one
-    /// until a profile is dialled in — and the grid is a usable default rather than a size nobody
-    /// asked for.
-    fn default() -> Self {
-        Self {
-            transversal: TransversalProfile::Flat,
-            longitudinal: LongitudinalProfile::Flat,
-            cells_x: validated!(DEFAULT_TRANSVERSAL_CELLS, AllNotZero).unwrap(),
-            cells_y: validated!(DEFAULT_TRANSVERSAL_CELLS, AllNotZero).unwrap(),
-            cells_z: validated!(DEFAULT_LONGITUDINAL_CELLS, AllNotZero).unwrap(),
-        }
-    }
 }
 impl AnalyticPump {
     /// Create a new [`AnalyticPump`].
@@ -374,24 +309,12 @@ impl AnalyticPump {
     ///
     /// * `transversal` - how the pump is distributed across the cross section.
     /// * `longitudinal` - how it is distributed along the optical axis.
-    /// * `grid` - how many cells the shape is resolved onto along the body's x, y and z axis.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`OpossumError::Other`](crate::error::OpossumError::Other) if any of the three grid
-    /// counts is zero.
-    pub fn new(
-        transversal: TransversalProfile,
-        longitudinal: LongitudinalProfile,
-        grid: CellIndex,
-    ) -> OpmResult<Self> {
-        let mut pump = Self {
+    #[must_use]
+    pub const fn new(transversal: TransversalProfile, longitudinal: LongitudinalProfile) -> Self {
+        Self {
             transversal,
             longitudinal,
-            ..Self::default()
-        };
-        pump.set_grid(grid)?;
-        Ok(pump)
+        }
     }
     /// Return how the pump is distributed across the cross section.
     #[must_use]
@@ -402,43 +325,6 @@ impl AnalyticPump {
     #[must_use]
     pub const fn longitudinal(&self) -> LongitudinalProfile {
         self.longitudinal
-    }
-    /// Return how many cells the shape is resolved onto along the body's x, y and z axis.
-    ///
-    /// This is what an [`InversionField`] is laid out with, so it bounds how finely the profile can
-    /// be resolved. It is the sole convergence parameter for the gain integration.
-    #[must_use]
-    pub const fn grid(&self) -> CellIndex {
-        (
-            *self.cells_x.get(),
-            *self.cells_y.get(),
-            *self.cells_z.get(),
-        )
-    }
-    /// Set how many cells the shape is resolved onto along the body's x, y and z axis.
-    ///
-    /// # Arguments
-    ///
-    /// * `grid` - the number of cells along each axis, each at least one.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`OpossumError::Other`](crate::error::OpossumError::Other) if any of the three
-    /// counts is zero. The previous grid is kept in that case, as a whole: a grid that took only the
-    /// axes that happened to be valid would be a size nobody asked for.
-    pub fn set_grid(&mut self, grid: CellIndex) -> OpmResult<()> {
-        let (x, y, z) = grid;
-        // All three are validated before any of them is written, so a rejected axis cannot leave the
-        // grid half updated.
-        let (x, y, z) = (
-            validated!(x, AllNotZero)?,
-            validated!(y, AllNotZero)?,
-            validated!(z, AllNotZero)?,
-        );
-        self.cells_x = x;
-        self.cells_y = y;
-        self.cells_z = z;
-        Ok(())
     }
     /// Return the share of the peak this pump reaches at the given position in the medium.
     ///
@@ -465,7 +351,7 @@ impl AnalyticPump {
     ///
     /// # Arguments
     ///
-    /// * `field` - the field to fill, already laid out over the medium with this pump's grid.
+    /// * `field` - the field to fill, already laid out over the medium.
     ///
     /// # Errors
     ///
@@ -595,49 +481,14 @@ mod test {
     fn a_flat_pump_fills_the_medium_with_unit_beta() -> OpmResult<()> {
         // Flat both ways is the shapeless pump: β = 1 in every cell that holds medium, 0 outside.
         let mut field = field_over_a_disk()?;
-        AnalyticPump::new(
-            TransversalProfile::Flat,
-            LongitudinalProfile::Flat,
-            (8, 8, 4),
-        )?
-        .deposit_shape(&mut field)?;
+        AnalyticPump::new(TransversalProfile::Flat, LongitudinalProfile::Flat)
+            .deposit_shape(&mut field)?;
         for cell in cells(field.dimensions()) {
             let expected = if field.is_inside(cell) { 1.0 } else { 0.0 };
             assert_relative_eq!(beta_at(&field, cell)?, expected, max_relative = 1e-12);
         }
         // ... and the mask really did leave something out, otherwise the check above is vacuous.
         assert!(cells(field.dimensions()).any(|cell| !field.is_inside(cell)));
-        Ok(())
-    }
-    #[test]
-    fn a_grid_without_cells_is_refused() {
-        for refused in [(0, 4, 4), (4, 0, 4), (4, 4, 0)] {
-            assert!(
-                AnalyticPump::new(TransversalProfile::Flat, LongitudinalProfile::Flat, refused)
-                    .is_err(),
-                "a grid of {refused:?} should be refused"
-            );
-        }
-        assert!(
-            AnalyticPump::new(
-                TransversalProfile::Flat,
-                LongitudinalProfile::Flat,
-                (1, 1, 1)
-            )
-            .is_ok()
-        );
-    }
-    #[test]
-    fn a_rejected_grid_keeps_the_old_one() -> OpmResult<()> {
-        // A half-typed value in the GUI must not damage what is already configured, and a grid is
-        // kept as a whole: the z axis below is fine, but the y one is not.
-        let mut pump = AnalyticPump::new(
-            TransversalProfile::Flat,
-            LongitudinalProfile::Flat,
-            (4, 5, 6),
-        )?;
-        assert!(pump.set_grid((7, 0, 9)).is_err());
-        assert_eq!(pump.grid(), (4, 5, 6));
         Ok(())
     }
     #[test]
@@ -679,8 +530,7 @@ mod test {
                     reciprocal_centimeter!(1.0),
                     PumpDirection::Backward,
                 )?),
-                (16, 16, 8),
-            )?),
+            )),
         ] {
             let serialized =
                 ron::to_string(&source).map_err(|e| OpossumError::Other(e.to_string()))?;
@@ -688,22 +538,6 @@ mod test {
                 ron::from_str(&serialized).map_err(|e| OpossumError::Other(e.to_string()))?;
             assert_eq!(source, deserialized);
         }
-        // A hand-edited file has to run through the same validation as the constructor. The accepted
-        // case is asserted alongside the rejected one so that the rejection is known to come from the
-        // value rather than from a shape `ron` could not read in the first place - a zero-cell grid
-        // is refused, the same shape with a valid grid is not.
-        assert!(
-            ron::from_str::<PumpSource>(
-                "Analytic((transversal:Flat,longitudinal:Flat,cells_x:8,cells_y:8,cells_z:8))"
-            )
-            .is_ok()
-        );
-        assert!(
-            ron::from_str::<PumpSource>(
-                "Analytic((transversal:Flat,longitudinal:Flat,cells_x:0,cells_y:8,cells_z:8))"
-            )
-            .is_err()
-        );
         Ok(())
     }
     #[test]
@@ -719,8 +553,7 @@ mod test {
                 false,
             )?),
             LongitudinalProfile::Flat,
-            (9, 9, 4),
-        )?
+        )
         .deposit_shape(&mut field)?;
         // The middle column of nine sits on the axis, where the profile is at its peak (β = 1) ...
         assert_relative_eq!(beta_at(&field, (4, 4, 0))?, 1.0, max_relative = 1e-12);
@@ -749,8 +582,7 @@ mod test {
                 false,
             )?),
             LongitudinalProfile::Flat,
-            (9, 9, 4),
-        )?
+        )
         .deposit_shape(&mut field)?;
         assert_relative_eq!(beta_at(&field, (6, 6, 0))?, 1.0, max_relative = 1e-12);
         assert!(beta_at(&field, (4, 4, 0))? < beta_at(&field, (6, 6, 0))?);
@@ -766,8 +598,7 @@ mod test {
                 absorption,
                 PumpDirection::Forward,
             )?),
-            (8, 8, 4),
-        )?
+        )
         .deposit_shape(&mut field)?;
         // Between the first and the last slice the pump has travelled the distance between their
         // centers, and β is attenuated by exactly the Lambert-Beer factor over it.
@@ -790,8 +621,7 @@ mod test {
                     reciprocal_centimeter!(1.0),
                     direction,
                 )?),
-                (8, 8, 4),
-            )?
+            )
             .deposit_shape(&mut field)?;
             Ok(field)
         };
@@ -826,8 +656,7 @@ mod test {
                 absorption,
                 PumpDirection::Forward,
             )?),
-            (9, 9, 4),
-        )?
+        )
         .deposit_shape(&mut field)?;
         let cell = (6, 5, 2);
         let center = center_of(&field, cell)?;

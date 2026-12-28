@@ -14,6 +14,7 @@
 pub mod extraction;
 pub mod inversion_field;
 pub mod inversion_summary;
+pub mod medium_grid;
 pub mod monochromatic_small_signal;
 pub mod pump_source;
 pub mod scenario;
@@ -21,6 +22,7 @@ pub mod spectral;
 pub use extraction::Extraction;
 pub use inversion_field::{Inversion, InversionField};
 pub use inversion_summary::{AxisSummary, InversionSummary};
+pub use medium_grid::MediumGrid;
 pub use monochromatic_small_signal::MonochromaticSmallSignalGain;
 pub use pump_source::{
     AnalyticPump, LambertBeerProfile, LongitudinalProfile, PumpDirection, PumpSource,

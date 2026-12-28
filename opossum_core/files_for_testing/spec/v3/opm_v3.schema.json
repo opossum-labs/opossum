@@ -4298,10 +4298,48 @@
         "peak_gain_coefficient": {
           "type": "number",
           "format": "double"
+        },
+        "grid": {
+          "default": {
+            "x": 32,
+            "y": 32,
+            "z": 16
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/MediumGrid"
+            }
+          ]
         }
       },
       "required": [
         "peak_gain_coefficient"
+      ]
+    },
+    "MediumGrid": {
+      "description": "The grid a gain model resolves the medium on, along the body's x, y and z axis.\n\nIt belongs to the gain model rather than to the pump: a pump states only a shape, which can be\nsampled on any grid, while the model reads, and later depletes, the inversion cell by cell.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "y": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "z": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
       ]
     },
     "SpectralGain": {
@@ -4318,27 +4356,21 @@
           ],
           "format": "double"
         },
-        "cells_x": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "cells_y": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "cells_z": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
+        "grid": {
+          "default": {
+            "x": 32,
+            "y": 32,
+            "z": 16
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/MediumGrid"
+            }
+          ]
         }
       },
       "required": [
-        "level",
-        "cells_x",
-        "cells_y",
-        "cells_z"
+        "level"
       ]
     },
     "InversionLevel": {
@@ -4412,7 +4444,7 @@
       ]
     },
     "AnalyticPump": {
-      "description": "Parameters of a medium pumped into a shape given in closed form.\n\nThe two profiles are **composed**, not chosen between: a real end-pumped rod has a spot profile\nacross its face *and* an absorption decay along its axis at the same time, and stating them\nseparately is what lets either be varied without touching the other.\n\nBoth profiles are peak-normalised, so their product — the normalized inversion `β` this pump\ndeposits — reaches 1 exactly where they both peak: on the axis of the spot, at the face the pump\nenters through. The gain coefficient that peak stands for is not stated here but on the\n[`GainModel`](super::GainModel); this side only carries the shape and the grid it is resolved on.",
+      "description": "Parameters of a medium pumped into a shape given in closed form.\n\nThe two profiles are **composed**, not chosen between: a real end-pumped rod has a spot profile\nacross its face *and* an absorption decay along its axis at the same time, and stating them\nseparately is what lets either be varied without touching the other.\n\nBoth profiles are peak-normalised, so their product — the normalized inversion `β` this pump\ndeposits — reaches 1 exactly where they both peak: on the axis of the spot, at the face the pump\nenters through. The gain coefficient that peak stands for is not stated here but on the\n[`GainModel`](super::GainModel), and neither is the grid the shape is resolved on: this side only\ncarries the shape.",
       "type": "object",
       "properties": {
         "transversal": {
@@ -4420,29 +4452,11 @@
         },
         "longitudinal": {
           "$ref": "#/definitions/LongitudinalProfile"
-        },
-        "cells_x": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "cells_y": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "cells_z": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
         }
       },
       "required": [
         "transversal",
-        "longitudinal",
-        "cells_x",
-        "cells_y",
-        "cells_z"
+        "longitudinal"
       ]
     },
     "TransversalProfile": {

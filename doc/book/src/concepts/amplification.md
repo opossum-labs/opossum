@@ -92,7 +92,7 @@ stated once on the model. A constant pump is the shapeless case: β = 1 througho
 grid needed, and the model integrates over the exact chord each ray travels. An analytic pump
 composes a transversal profile (flat or super-Gaussian across the aperture) with a longitudinal
 profile (flat or Lambert-Beer along the propagation axis, for end-pumped or side-pumped
-geometries), resolved onto a grid stated on the pump itself.
+geometries). The model samples that shape on a grid of its own.
 
 **Monochromatic.** The gain coefficient g₀ is wavelength-independent — all wavelengths in a
 polychromatic beam receive the same gain. The [spectral gain model](#the-spectral-gain-model) lifts this.

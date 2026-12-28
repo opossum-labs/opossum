@@ -72,19 +72,21 @@ point of the medium is pumped relative to that peak:
 // g₀ is the peak small-signal gain coefficient at the strongest point of the pump profile.
 scenario.set_gain_model(
     head,
-    GainModel::MonochromaticSmallSignalGain(MonochromaticSmallSignalGain::new(
-        reciprocal_centimeter!(0.3), // peak g₀ where the pump is strongest (axis, near face)
-    )?),
+    GainModel::MonochromaticSmallSignalGain(
+        // peak g₀ where the pump is strongest (axis, near face)
+        MonochromaticSmallSignalGain::new(reciprocal_centimeter!(0.3))?
+            .with_grid((64, 64, 32))?, // 64 × 64 transversal, 32 longitudinal cells
+    ),
 );
 
 // Pump source: Super-Gaussian spot × Lambert-Beer longitudinal decay.
-// The pump carries only the shape and the grid it is resolved on — no amplitude here.
+// The pump carries only the shape — neither an amplitude nor a grid.
 scenario.set_pump_source(
     head,
     PumpSource::Analytic(AnalyticPump::new(
         TransversalProfile::SuperGaussian(SuperGaussianShape::new(
             millimeter!(0.0, 0.0),  // pump centered on the optical axis
-            millimeter!(5.0, 5.0),  // 1/e² half-width 5 mm along x and y
+            millimeter!(5.0, 5.0),  // σ = 5 mm along x and y
             2.0,                    // order 2: flatter top, steeper edges than a Gaussian
             degree!(0.0),
             false,
@@ -93,15 +95,14 @@ scenario.set_pump_source(
             reciprocal_centimeter!(0.5), // pump absorption coefficient in the medium
             PumpDirection::Forward,      // pump enters from the input surface
         )?),
-        (64, 64, 32), // 64 × 64 transversal, 32 longitudinal cells
-    )?),
+    )),
 );
 ```
 
 ### Choosing the grid
 
-The `(64, 64, 32)` grid is the third argument of `AnalyticPump::new` — the resolution at which
-the pump shape β is discretized over the medium. Each cell holds one β value. A ray traverses the
+The grid belongs to the gain model: `with_grid((64, 64, 32))` sets the resolution at which the model
+samples the pump shape β over the medium. Without it, the grid is 32 × 32 × 16. Each cell holds one β value. A ray traverses the
 cells exactly (Amanatides–Woo algorithm), so there is no step-size error — only the
 discretization of the pump profile onto the grid introduces approximation. Rules of thumb:
 
@@ -111,8 +112,8 @@ discretization of the pump profile onto the grid introduces approximation. Rules
   with σ = 5 mm over a 20 mm aperture needs around 32–64 cells to be well-sampled.
 - Finer grids cost proportionally more memory but no additional traversal time per ray.
 
-A constant pump (`PumpSource::Const`) has no shape to resolve, so it needs no grid and no grid
-argument — the model integrates over the exact chord the ray travels through the body.
+With a constant pump (`PumpSource::Const`) there is no shape to resolve, so the grid has no effect:
+the model integrates over the exact chord the ray travels through the body.
 
 ## Running the analysis
 

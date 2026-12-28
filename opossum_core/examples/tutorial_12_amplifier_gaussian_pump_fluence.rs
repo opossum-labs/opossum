@@ -70,23 +70,24 @@ fn main() -> OpmResult<()> {
 
     scenario.set_gain_model(
         head,
-        GainModel::MonochromaticSmallSignalGain(MonochromaticSmallSignalGain::new(
-            reciprocal_centimeter!(0.2), // g₀ at the axis; G_max = exp(0.2 × 10) ≈ 7.4
-        )?),
+        GainModel::MonochromaticSmallSignalGain(
+            // g₀ at the axis; G_max = exp(0.2 × 10) ≈ 7.4
+            MonochromaticSmallSignalGain::new(reciprocal_centimeter!(0.2))?
+                .with_grid((64, 64, 16))?, // 64 × 64 transversal cells; 16 longitudinal
+        ),
     );
     scenario.set_pump_source(
         head,
         PumpSource::Analytic(AnalyticPump::new(
             TransversalProfile::SuperGaussian(SuperGaussianShape::new(
                 millimeter!(0.0, 0.0), // pump centered on the optical axis
-                millimeter!(5.0, 5.0), // 1/e² half-width 5 mm along x and y
+                millimeter!(5.0, 5.0), // σ = 5 mm along x and y
                 1.0,                   // order 1 = standard Gaussian
                 degree!(0.0),
                 false,
             )?),
             LongitudinalProfile::Flat, // uniform inversion from entrance to exit face
-            (64, 64, 16),              // 64 × 64 transversal cells; 16 longitudinal
-        )?),
+        )),
     );
 
     // Ray-tracing analysis: 10 000 rays on a Fibonacci grid so the aperture is sampled uniformly.

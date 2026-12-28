@@ -20,19 +20,19 @@
 //! none, is an error.
 //!
 //! **The inversion is frozen**, as in the small-signal model: nothing is drawn out of the medium
-//! yet. The model lays out its own grid ([`SpectralGain::grid`]), not the one of the pump, because
-//! a depleting stage has to resolve the medium as finely as the beam samples it.
+//! yet.
 
 use super::{
     extraction::Extraction,
     inversion_field::{CellIndex, Inversion, InversionField, cells},
     inversion_summary::{AxisSummary, InversionSummary},
-    pump_source::{PumpSource, ValidatedCellCount},
+    medium_grid::MediumGrid,
+    pump_source::PumpSource,
     scenario::PumpConfig,
 };
 use crate::{
     error::{OpmResult, OpossumError},
-    generic_validators::{AllFinite, AllNormal, AllNotZero, AllPositive},
+    generic_validators::{AllFinite, AllNormal, AllPositive},
     geometry::body::Body,
     light::{Ray, Spectrum},
     material::{Material, SpectroscopicProperties},
@@ -52,10 +52,6 @@ use uom::si::{
     volumetric_number_density::per_cubic_meter,
 };
 use utoipa::ToSchema;
-
-/// How many cells the spectral gain resolves the medium into along each axis by default.
-const DEFAULT_TRANSVERSAL_CELLS: usize = 32;
-const DEFAULT_LONGITUDINAL_CELLS: usize = 16;
 
 /// How strongly the medium is inverted, stated as one number for the whole pump shape.
 ///
@@ -119,9 +115,8 @@ struct NonValidatedSpectralGain {
     level: InversionLevel,
     #[schemars(with = "Option<f64>")]
     reference_wavelength: Option<Length>,
-    cells_x: usize,
-    cells_y: usize,
-    cells_z: usize,
+    #[serde(default)]
+    grid: MediumGrid,
 }
 impl TryFrom<NonValidatedSpectralGain> for SpectralGain {
     type Error = String;
@@ -129,7 +124,7 @@ impl TryFrom<NonValidatedSpectralGain> for SpectralGain {
         Self::new(
             helper.level,
             helper.reference_wavelength,
-            (helper.cells_x, helper.cells_y, helper.cells_z),
+            helper.grid.cells(),
         )
         .map_err(|e| e.to_string())
     }
@@ -149,15 +144,8 @@ pub struct SpectralGain {
     #[schema(value_type = Option<f64>)]
     #[schemars(with = "Option<f64>")]
     reference_wavelength: Option<Length>,
-    #[schema(value_type = usize)]
-    #[schemars(with = "usize")]
-    cells_x: ValidatedCellCount,
-    #[schema(value_type = usize)]
-    #[schemars(with = "usize")]
-    cells_y: ValidatedCellCount,
-    #[schema(value_type = usize)]
-    #[schemars(with = "usize")]
-    cells_z: ValidatedCellCount,
+    #[validate(skip)]
+    grid: MediumGrid,
 }
 
 impl Default for SpectralGain {
@@ -170,9 +158,7 @@ impl Default for SpectralGain {
         Self {
             level: InversionLevel::AxialGain(1.0),
             reference_wavelength: None,
-            cells_x: validated!(DEFAULT_TRANSVERSAL_CELLS, AllNotZero).unwrap(),
-            cells_y: validated!(DEFAULT_TRANSVERSAL_CELLS, AllNotZero).unwrap(),
-            cells_z: validated!(DEFAULT_LONGITUDINAL_CELLS, AllNotZero).unwrap(),
+            grid: MediumGrid::default(),
         }
     }
 }
@@ -208,13 +194,10 @@ impl SpectralGain {
         if let Some(wavelength) = reference_wavelength {
             validated!(wavelength, AllPositive && AllNormal)?;
         }
-        let (x, y, z) = grid;
         Ok(Self {
             level,
             reference_wavelength,
-            cells_x: validated!(x, AllNotZero)?,
-            cells_y: validated!(y, AllNotZero)?,
-            cells_z: validated!(z, AllNotZero)?,
+            grid: MediumGrid::new(grid)?,
         })
     }
     /// Return how strongly the medium is inverted.
@@ -230,14 +213,10 @@ impl SpectralGain {
     }
     /// Return how many cells the medium is resolved into along the body's x, y and z axis.
     ///
-    /// The grid is the model's own rather than the pump's: the pump shape is sampled onto it.
+    /// The shape of any pump, also a uniform one, is sampled onto it.
     #[must_use]
     pub const fn grid(&self) -> CellIndex {
-        (
-            *self.cells_x.get(),
-            *self.cells_y.get(),
-            *self.cells_z.get(),
-        )
+        self.grid.cells()
     }
     /// Return the wavelength the level refers to in the given material.
     ///
@@ -844,8 +823,7 @@ mod test {
                 reciprocal_centimeter!(0.5),
                 PumpDirection::Forward,
             )?),
-            grid,
-        )?));
+        )));
         let oblique = Ray::new(
             millimeter!(1.0, 0.5, 0.0),
             Vector3::new(0.1, 0.05, 1.0),
@@ -863,7 +841,7 @@ mod test {
             Area::new::<square_centimeter>(3e-19).value
                 * VolumetricNumberDensity::new::<per_cubic_centimeter>(peak_of(&body)).value,
         );
-        let small_signal = MonochromaticSmallSignalGain::new(g0)?;
+        let small_signal = MonochromaticSmallSignalGain::new(g0)?.with_grid(grid)?;
         let mut other = disk(10.0, flat(3e-19, 0.0, 3e19)?)?;
         let inversion = small_signal.build_inversion(&other, &config)?;
         *other.inversion_mut() = inversion;
@@ -993,7 +971,7 @@ mod test {
         )?;
         let text = ron::to_string(&model).unwrap();
         assert_eq!(ron::from_str::<SpectralGain>(&text).unwrap(), model);
-        let zero_grid = text.replace("cells_y:5", "cells_y:0");
+        let zero_grid = text.replace("y:5", "y:0");
         assert_ne!(zero_grid, text);
         assert!(ron::from_str::<SpectralGain>(&zero_grid).is_err());
         Ok(())
@@ -1110,8 +1088,7 @@ mod test {
                 reciprocal_centimeter!(0.5),
                 PumpDirection::Forward,
             )?),
-            grid,
-        )?));
+        )));
         let mut body = block(flat(3e-19, 1e-20, 3e19)?)?;
         let model = SpectralGain::new(
             InversionLevel::StoredEnergy {

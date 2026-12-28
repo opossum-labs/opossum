@@ -2,10 +2,9 @@ use crate::{
     ACTIVE_PUMP_SCENARIO, NODE_DETAILS_REFRESH, OPOSSUM_UI_LOGS, PUMP_SCENARIO_LIST_REFRESH, api,
     components::{
         node_editor::{
+            gain_model_fields::SmallSignalGainFields,
             inputs::{
-                input_components::{
-                    FormContext, LabeledQuantityInput, LabeledSelect, NodeConfigPlainF64Input,
-                },
+                input_components::{FormContext, LabeledSelect, NodeConfigPlainF64Input},
                 select_options_from_enum_iterator,
             },
             pump_source_editor::PumpSourceEditor,
@@ -18,7 +17,6 @@ use dioxus::prelude::*;
 use dioxus_free_icons::{Icon, icons::fa_solid_icons::FaCopy};
 use opossum_core::{
     gain::{ConstGain, GainModel, MonochromaticSmallSignalGain, PumpScenario, SpectralGain},
-    reciprocal_meter,
     types::api_types::ScenarioAmplifierDto,
     utils::default_from_name::DefaultFromName,
 };
@@ -494,12 +492,10 @@ fn ScenarioAmplifierRow(
     });
     let summary = summary.read_unchecked().clone().unwrap_or(Ok(None));
     let mut gain_val = use_signal(|| gain_f64(gain_model));
-    let mut ssg_g0_val = use_signal(|| ssg_g0_f64(gain_model));
     let mut last_gain_model = use_signal(|| gain_model);
     if *last_gain_model.peek() != gain_model {
         last_gain_model.set(gain_model);
         gain_val.set(gain_f64(gain_model));
-        ssg_g0_val.set(ssg_g0_f64(gain_model));
     }
     let set_model = move |model: GainModel| {
         workspace_processor.send(GraphsWorkspaceAction::SetScenarioGainModel {
@@ -511,7 +507,7 @@ fn ScenarioAmplifierRow(
     };
     // `ConstGain::new` validates finite/non-negative; a rejected value is surfaced the same way
     // `eval_action_run` already logs errors elsewhere, and the signal resets to the last
-    // known-good value (matching `save_ssg` below).
+    // known-good value.
     let mut save_gain = move |v: f64| match ConstGain::new(v).map_err(|e| e.to_string()) {
         Ok(gain) => set_model(GainModel::Const(gain)),
         Err(err_str) => {
@@ -519,20 +515,6 @@ fn ScenarioAmplifierRow(
                 .write()
                 .add_log(&format!("'{v}' is not a valid gain factor: {err_str}"));
             gain_val.set(gain_f64(gain_model));
-        }
-    };
-    // The one parameter of the monochromatic model: its peak gain coefficient g₀ (in m⁻¹, and free
-    // to be negative for an absorbing medium). The grid it is resolved on lives on the analytic
-    // pump, not here.
-    let mut save_ssg = move |v: f64| match MonochromaticSmallSignalGain::new(reciprocal_meter!(v))
-        .map_err(|e| e.to_string())
-    {
-        Ok(ssg) => set_model(GainModel::MonochromaticSmallSignalGain(ssg)),
-        Err(err_str) => {
-            OPOSSUM_UI_LOGS.write().add_log(&format!(
-                "'{v}' m⁻¹ is not a valid gain coefficient: {err_str}"
-            ));
-            ssg_g0_val.set(ssg_g0_f64(gain_model));
         }
     };
     rsx! {
@@ -563,38 +545,42 @@ fn ScenarioAmplifierRow(
                             }
                         },
                     }
-                    // The factor belongs to `Const` specifically, not to "amplifies at all" - a
-                    // later model has its own parameters and would be mis-edited by this field.
-                    if matches!(gain_model, GainModel::Const(_)) {
-                        NodeConfigPlainF64Input {
-                            id: format!("amp-gain-{uuid}"),
-                            label: "Gain factor".to_string(),
-                            value: gain_val,
-                            onchange: move |v: f64| {
-                                save_gain(v);
-                            },
-                        }
-                    }
-                    if let GainModel::MonochromaticSmallSignalGain(_) = gain_model {
-                        LabeledQuantityInput::<uom::si::f64::LinearNumberDensity> {
-                            id: format!("ssg-g0-{uuid}"),
-                            label: "Peak gain g₀".to_string(),
-                            value: uom::si::f64::LinearNumberDensity::new::<
-                                uom::si::linear_number_density::per_meter,
-                            >(*ssg_g0_val.read()),
-                            default_unit: "1/m",
-                            onchange: move |v: uom::si::f64::LinearNumberDensity| {
-                                save_ssg(v.get::<uom::si::linear_number_density::per_meter>());
-                            },
-                        }
-                    }
-                    if let GainModel::SpectralGain(model) = gain_model {
-                        SpectralGainFields {
-                            id_prefix: format!("amp-{uuid}"),
-                            model,
-                            summary: summary.clone().ok().flatten(),
-                            on_change: move |model: SpectralGain| set_model(model.into()),
-                        }
+                    // The parameters of the picked model, indented to read as its own.
+                    match gain_model {
+                        GainModel::Const(_) => rsx! {
+                            div { class: "amp-nested",
+                                NodeConfigPlainF64Input {
+                                    id: format!("amp-gain-{uuid}"),
+                                    label: "Gain factor".to_string(),
+                                    value: gain_val,
+                                    onchange: move |v: f64| {
+                                        save_gain(v);
+                                    },
+                                }
+                            }
+                        },
+                        GainModel::MonochromaticSmallSignalGain(model) => rsx! {
+                            div { class: "amp-nested",
+                                SmallSignalGainFields {
+                                    id_prefix: format!("amp-{uuid}"),
+                                    model,
+                                    on_change: move |model: MonochromaticSmallSignalGain| {
+                                        set_model(model.into());
+                                    },
+                                }
+                            }
+                        },
+                        GainModel::SpectralGain(model) => rsx! {
+                            div { class: "amp-nested",
+                                SpectralGainFields {
+                                    id_prefix: format!("amp-{uuid}"),
+                                    model,
+                                    summary: summary.clone().ok().flatten(),
+                                    on_change: move |model: SpectralGain| set_model(model.into()),
+                                }
+                            }
+                        },
+                        _ => rsx! {},
                     }
                 }
                 // Pumping only means anything to a model that reads the medium's inversion. For one
@@ -645,17 +631,5 @@ fn gain_f64(model: GainModel) -> f64 {
     match model {
         GainModel::Const(gain) => gain.gain(),
         _ => ConstGain::default().gain(),
-    }
-}
-
-/// Peak gain coefficient g₀ in m⁻¹ as `f64` - the model's own value, or the default (zero) for any
-/// other variant, so the field is pre-filled sensibly the moment the switch turns the model on.
-fn ssg_g0_f64(model: GainModel) -> f64 {
-    if let GainModel::MonochromaticSmallSignalGain(ssg) = model {
-        ssg.peak_gain_coefficient().value
-    } else {
-        MonochromaticSmallSignalGain::default()
-            .peak_gain_coefficient()
-            .value
     }
 }

@@ -42,34 +42,34 @@ G = exp(g₀ · L) = exp(0.2 cm⁻¹ × 10 cm) = exp(2) ≈ 7.4
 
 **Pump source.** The pump carries only the spatial *shape* — how the gain coefficient is
 distributed across the medium. Here it is a standard Gaussian (`SuperGaussian` of order 1) with a
-half-width σ = 5 mm, combined with a flat longitudinal profile. A flat longitudinal profile means
+standard deviation σ = 5 mm, combined with a flat longitudinal profile. A flat longitudinal profile means
 the inversion is the same at the entrance face and at the exit face, so the only spatial variation
 is the Gaussian fall-off across the aperture.
 
 ```rust
 scenario.set_gain_model(
     head,
-    GainModel::MonochromaticSmallSignalGain(MonochromaticSmallSignalGain::new(
-        reciprocal_centimeter!(0.2),
-    )?),
+    GainModel::MonochromaticSmallSignalGain(
+        MonochromaticSmallSignalGain::new(reciprocal_centimeter!(0.2))?
+            .with_grid((64, 64, 16))?, // 64 × 64 transversal cells; 16 longitudinal
+    ),
 );
 scenario.set_pump_source(
     head,
     PumpSource::Analytic(AnalyticPump::new(
         TransversalProfile::SuperGaussian(SuperGaussianShape::new(
             millimeter!(0.0, 0.0),  // pump centered on the optical axis
-            millimeter!(5.0, 5.0),  // 1/e² half-width 5 mm
+            millimeter!(5.0, 5.0),  // σ = 5 mm
             1.0,                    // order 1 = standard Gaussian
             degree!(0.0),
             false,
         )?),
         LongitudinalProfile::Flat,   // uniform inversion from entrance to exit
-        (64, 64, 16),                // 64 × 64 transversal cells; 16 longitudinal
-    )?),
+    )),
 );
 ```
 
-For an explanation of the grid argument and a comparison with the Lambert-Beer longitudinal
+For an explanation of the grid and a comparison with the Lambert-Beer longitudinal
 profile, see [Shaped pump profiles](./shaped_pump_profile.md).
 
 ## Source and detector

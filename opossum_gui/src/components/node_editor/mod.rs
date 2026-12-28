@@ -1,5 +1,6 @@
 mod accordion;
 mod analyzer_node_editor;
+mod gain_model_fields;
 pub mod node_config_editor;
 pub mod optical_node_editor;
 mod pump_scenario_editor;

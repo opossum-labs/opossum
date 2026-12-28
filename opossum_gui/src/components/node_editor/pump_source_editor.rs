@@ -16,7 +16,7 @@ use crate::{
         inputs::{
             input_components::{
                 FormContext, LabeledCheckboxInput, LabeledQuantityInput, LabeledSelect,
-                NodeConfigPlainF64Input, NodeConfigUsizeInput,
+                NodeConfigPlainF64Input,
             },
             select_options_from_enum_iterator,
         },
@@ -63,7 +63,9 @@ pub fn PumpSourceEditor(
             }
             match source {
                 PumpSource::Analytic(analytic) => rsx! {
-                    AnalyticPumpFields { id_prefix, analytic, on_change }
+                    div { class: "amp-nested",
+                        AnalyticPumpFields { id_prefix, analytic, on_change }
+                    }
                 },
                 _ => rsx! {},
             }
@@ -71,23 +73,17 @@ pub fn PumpSourceEditor(
     }
 }
 
-/// The parameters of an [`AnalyticPump`]: one dropdown per profile it composes, plus the grid the
-/// shape is resolved on.
-#[allow(clippy::cast_possible_truncation)]
+/// The parameters of an [`AnalyticPump`]: one dropdown per profile it composes.
 #[component]
 fn AnalyticPumpFields(
     id_prefix: String,
     analytic: AnalyticPump,
     on_change: EventHandler<PumpSource>,
 ) -> Element {
-    let rebuilt = move |transversal, longitudinal, grid| {
-        save(
-            AnalyticPump::new(transversal, longitudinal, grid).map(PumpSource::Analytic),
-            on_change,
-        );
+    let rebuilt = move |transversal, longitudinal| {
+        on_change.call(AnalyticPump::new(transversal, longitudinal).into());
     };
     let (transversal, longitudinal) = (analytic.transversal(), analytic.longitudinal());
-    let grid = analytic.grid();
     rsx! {
         LabeledSelect {
             id: format!("{id_prefix}-pump-transversal"),
@@ -95,7 +91,7 @@ fn AnalyticPumpFields(
             options: select_options_from_enum_iterator(&transversal, None),
             onchange: move |e: Event<FormData>| {
                 if let Some(picked) = TransversalProfile::default_from_name(&e.value()) {
-                    rebuilt(picked, longitudinal, grid);
+                    rebuilt(picked, longitudinal);
                 }
             },
         }
@@ -103,7 +99,7 @@ fn AnalyticPumpFields(
             SuperGaussianFields {
                 id_prefix: id_prefix.clone(),
                 shape,
-                on_change: move |shaped| rebuilt(TransversalProfile::SuperGaussian(shaped), longitudinal, grid),
+                on_change: move |shaped| rebuilt(TransversalProfile::SuperGaussian(shaped), longitudinal),
             }
         }
         LabeledSelect {
@@ -112,7 +108,7 @@ fn AnalyticPumpFields(
             options: select_options_from_enum_iterator(&longitudinal, None),
             onchange: move |e: Event<FormData>| {
                 if let Some(picked) = LongitudinalProfile::default_from_name(&e.value()) {
-                    rebuilt(transversal, picked, grid);
+                    rebuilt(transversal, picked);
                 }
             },
         }
@@ -123,30 +119,7 @@ fn AnalyticPumpFields(
                 on_change: move |absorbed| rebuilt(
                     transversal,
                     LongitudinalProfile::LambertBeer(absorbed),
-                    grid,
                 ),
-            }
-        }
-        div { class: "amp-pump-nested",
-            div { class: "ssg-params-grid",
-                NodeConfigUsizeInput {
-                    id: format!("{id_prefix}-pump-cells-x"),
-                    label: "Cells x".to_string(),
-                    value: grid.0,
-                    onchange: move |v| rebuilt(transversal, longitudinal, (v, grid.1, grid.2)),
-                }
-                NodeConfigUsizeInput {
-                    id: format!("{id_prefix}-pump-cells-y"),
-                    label: "Cells y".to_string(),
-                    value: grid.1,
-                    onchange: move |v| rebuilt(transversal, longitudinal, (grid.0, v, grid.2)),
-                }
-                NodeConfigUsizeInput {
-                    id: format!("{id_prefix}-pump-cells-z"),
-                    label: "Cells z".to_string(),
-                    value: grid.2,
-                    onchange: move |v| rebuilt(transversal, longitudinal, (grid.0, grid.1, v)),
-                }
             }
         }
     }
@@ -177,7 +150,7 @@ fn SuperGaussianFields(
     let sig_power = use_synced_signal(power);
 
     rsx! {
-        div { class: "amp-pump-nested",
+        div { class: "amp-nested",
             div { class: "field-pair",
                 LabeledQuantityInput::<Length> {
                     id: format!("{id_prefix}-spot-sigma-x"),
@@ -262,7 +235,7 @@ fn LambertBeerFields(
     let (absorption, direction) = (profile.absorption(), profile.direction());
     let sig_absorption = use_synced_signal(absorption);
     rsx! {
-        div { class: "amp-pump-nested",
+        div { class: "amp-nested",
             LabeledQuantityInput::<ReciprocalLength> {
                 id: format!("{id_prefix}-beer-alpha"),
                 label: "Absorption α".to_string(),

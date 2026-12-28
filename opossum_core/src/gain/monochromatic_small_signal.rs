@@ -24,8 +24,9 @@
 
 use super::{
     extraction::Extraction,
-    inversion_field::{Inversion, InversionField},
+    inversion_field::{CellIndex, Inversion, InversionField},
     inversion_summary::InversionSummary,
+    medium_grid::MediumGrid,
     pump_source::PumpSource,
     scenario::PumpConfig,
 };
@@ -66,6 +67,8 @@ pub struct MonochromaticSmallSignalGain {
     #[schema(value_type = f64)]
     #[schemars(with = "f64")]
     peak_gain_coefficient: ValidatedGainCoefficient,
+    #[validate(skip)]
+    grid: MediumGrid,
 }
 
 /// Deserialization shim for [`MonochromaticSmallSignalGain`].
@@ -77,11 +80,18 @@ pub struct MonochromaticSmallSignalGain {
 struct NonValidatedMonochromaticSmallSignalGain {
     #[schemars(with = "f64")]
     peak_gain_coefficient: ReciprocalLength,
+    #[serde(default)]
+    grid: MediumGrid,
 }
 impl TryFrom<NonValidatedMonochromaticSmallSignalGain> for MonochromaticSmallSignalGain {
     type Error = String;
     fn try_from(helper: NonValidatedMonochromaticSmallSignalGain) -> Result<Self, Self::Error> {
-        Self::new(helper.peak_gain_coefficient).map_err(|e| e.to_string())
+        Self::new(helper.peak_gain_coefficient)
+            .map(|model| Self {
+                grid: helper.grid,
+                ..model
+            })
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -94,12 +104,14 @@ impl Default for MonochromaticSmallSignalGain {
     fn default() -> Self {
         Self {
             peak_gain_coefficient: ValidatedGainCoefficient::default(),
+            grid: MediumGrid::default(),
         }
     }
 }
 
 impl MonochromaticSmallSignalGain {
-    /// Create a new [`MonochromaticSmallSignalGain`] with the given peak gain coefficient.
+    /// Create a new [`MonochromaticSmallSignalGain`] with the given peak gain coefficient on the
+    /// default grid.
     ///
     /// # Arguments
     ///
@@ -114,6 +126,29 @@ impl MonochromaticSmallSignalGain {
         let mut model = Self::default();
         model.set_peak_gain_coefficient(peak_gain_coefficient)?;
         Ok(model)
+    }
+    /// Return this model on another grid.
+    ///
+    /// # Arguments
+    ///
+    /// * `cells` - how many cells the medium is resolved into along the body's x, y and z axis.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if any of the three counts is zero.
+    pub fn with_grid(self, cells: CellIndex) -> OpmResult<Self> {
+        Ok(Self {
+            grid: MediumGrid::new(cells)?,
+            ..self
+        })
+    }
+    /// Return how many cells the medium is resolved into along the body's x, y and z axis.
+    ///
+    /// Only a shaped pump is laid out on it: a uniform one is integrated over the exact chord. It
+    /// is the sole convergence parameter of the gain integration.
+    #[must_use]
+    pub const fn grid(&self) -> CellIndex {
+        self.grid.cells()
     }
     /// Return g₀, the small-signal gain coefficient where the pump reaches its peak (`β = 1`).
     ///
@@ -169,7 +204,7 @@ impl Extraction for MonochromaticSmallSignalGain {
             PumpSource::Unpumped => Inversion::Uniform(0.0),
             PumpSource::Const => Inversion::Uniform(1.0),
             PumpSource::Analytic(pump) => {
-                let mut field = InversionField::from_body(body, pump.grid())?;
+                let mut field = InversionField::from_body(body, self.grid())?;
                 pump.deposit_shape(&mut field)?;
                 Inversion::Field(field)
             }
@@ -234,8 +269,7 @@ mod test {
         degree,
         gain::{
             AnalyticPump, GainModel, LambertBeerProfile, LongitudinalProfile, PumpDirection,
-            PumpSource, TransversalProfile,
-            inversion_field::{CellIndex, cells},
+            PumpSource, TransversalProfile, inversion_field::cells,
         },
         geometry::{Extruded, Face, Sphere, SurfaceShape},
         joule,
@@ -282,16 +316,12 @@ mod test {
     fn const_pump() -> PumpConfig {
         PumpConfig::new(GainModel::None, PumpSource::Const)
     }
-    /// A shaped operating point with the given profiles and grid.
-    fn analytic(
-        transversal: TransversalProfile,
-        longitudinal: LongitudinalProfile,
-        grid: CellIndex,
-    ) -> OpmResult<PumpConfig> {
-        Ok(PumpConfig::new(
+    /// A shaped operating point with the given profiles.
+    fn analytic(transversal: TransversalProfile, longitudinal: LongitudinalProfile) -> PumpConfig {
+        PumpConfig::new(
             GainModel::None,
-            PumpSource::Analytic(AnalyticPump::new(transversal, longitudinal, grid)?),
-        ))
+            PumpSource::Analytic(AnalyticPump::new(transversal, longitudinal)),
+        )
     }
     /// Compute the gain factor a ray picks up traversing the body via the production path_exponent.
     ///
@@ -504,8 +534,8 @@ mod test {
                     alpha,
                     PumpDirection::Forward,
                 )?),
-                (4, 4, cells_z),
-            )?;
+            );
+            let model = model.with_grid((4, 4, cells_z))?;
             Ok((factor_through_disk(&model, &config, &ray)? - exact).abs() / exact)
         };
         let (coarse, medium, fine) = (error(2)?, error(8)?, error(64)?);
@@ -536,9 +566,9 @@ mod test {
                 false,
             )?),
             LongitudinalProfile::Flat,
-            (65, 65, 8),
-        )?;
-        let model = MonochromaticSmallSignalGain::new(reciprocal_centimeter!(0.5))?;
+        );
+        let model = MonochromaticSmallSignalGain::new(reciprocal_centimeter!(0.5))?
+            .with_grid((65, 65, 8))?;
         let axial = factor_through_disk(&model, &config, &ray_at(0.0, 0.0)?)?;
         let outer = factor_through_disk(&model, &config, &ray_at(0.0, 4.0)?)?;
         assert!(
@@ -559,12 +589,9 @@ mod test {
         // down, so a second pass sees exactly what the first one saw. A shaped pump is used so there
         // is a real field that could, in principle, be written back into.
         let mut body = test_disk()?;
-        let model = MonochromaticSmallSignalGain::new(reciprocal_centimeter!(0.5))?;
-        let config = analytic(
-            TransversalProfile::Flat,
-            LongitudinalProfile::Flat,
-            (8, 8, 8),
-        )?;
+        let model =
+            MonochromaticSmallSignalGain::new(reciprocal_centimeter!(0.5))?.with_grid((8, 8, 8))?;
+        let config = analytic(TransversalProfile::Flat, LongitudinalProfile::Flat);
         let inversion = model.build_inversion(&body, &config)?;
         *body.inversion_mut() = inversion;
         let untouched = body.inversion().cloned();
@@ -801,7 +828,7 @@ mod test {
         //   ∫₀ᴸ g(z) · dz/cosθ  =  g0/(α·cosθ) · (1 − exp(−α·L))
         //
         // With exact voxel traversal, the path-length weighting is exact; the remaining error
-        // comes only from discretizing the profile onto the pump's cells_z slices. Finer cells_z →
+        // comes only from discretizing the profile onto the model's cells_z slices. Finer cells_z →
         // converges toward the closed form. The 1/cosθ factor is naturally produced by the longer
         // physical path, not hard-coded.
         //
@@ -822,7 +849,7 @@ mod test {
             joule!(1.0),
         )?;
 
-        // Vary cells_z on the pump; transversal resolution is flat so 4×4 is exact there.
+        // Vary cells_z on the model; transversal resolution is flat so 4×4 is exact there.
         let error = |cells_z: usize| -> OpmResult<f64> {
             let config = analytic(
                 TransversalProfile::Flat,
@@ -830,8 +857,8 @@ mod test {
                     alpha,
                     PumpDirection::Forward,
                 )?),
-                (4, 4, cells_z),
-            )?;
+            );
+            let model = model.with_grid((4, 4, cells_z))?;
             let factor = factor_through(&mut body.clone(), &model, &config, &oblique)?;
             Ok((factor - exact).abs() / exact)
         };

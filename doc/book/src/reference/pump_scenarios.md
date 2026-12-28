@@ -44,6 +44,10 @@ edited independently. Duplicating is undoable.
     : The gain coefficient where the pump is strongest, e.g. in `1/m` or `1/cm`. Must be finite; a
       negative value describes an absorbing medium. Default: 0, which changes no result.
 
+    `Cells x`, `Cells y`, `Cells z`
+    : The grid the shape of the pump is resolved on. Default: 32 × 32 × 16. A finer grid follows an
+      `Analytic` pump more closely; with a `Const` pump the grid has no effect.
+
 `Spectral-Gain`
 : An unsaturated gain that depends on the wavelength, computed from the cross sections and the dopant
   density of the material. See
@@ -115,7 +119,7 @@ that names the material.
 
 `Small-Signal-Gain` and `Spectral-Gain` read how the medium is pumped. For them the editor offers the
 setting **Pump**, which states only the *shape* of the inversion, β between 0 and 1. How strong the
-inversion is belongs to the gain model.
+inversion is, and the grid it is resolved on, belong to the gain model.
 
 `Unpumped`
 : No inversion. With `Small-Signal-Gain` the component does not amplify; with `Spectral-Gain` it absorbs
@@ -155,10 +159,6 @@ inversion is belongs to the gain model.
 
         `Pumped from`
         : `Forward`: the pump enters at the front of the component. `Backward`: it enters at the rear.
-
-    `Cells x`, `Cells y`, `Cells z`
-    : The grid the shape is resolved on for `Small-Signal-Gain`. Default: 128 × 128 × 16.
-      `Spectral-Gain` uses its own grid instead.
 
 ## Which components can amplify
 

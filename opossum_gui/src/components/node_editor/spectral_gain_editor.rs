@@ -4,10 +4,11 @@
 //! As in the pump source editor beside it, every change hands the parent a complete, valid model.
 
 use crate::components::node_editor::{
+    gain_model_fields::MediumGridFields,
     inputs::{
         input_components::{
             LabeledOptionalQuantityInput, LabeledQuantityInput, LabeledSelect,
-            NodeConfigPlainF64Input, NodeConfigUsizeInput,
+            NodeConfigPlainF64Input,
         },
         select_options_from_enum_iterator,
     },
@@ -83,25 +84,10 @@ pub fn SpectralGainFields(
             default_unit: "nm",
             onchange: move |wavelength: Option<Length>| rebuilt(level, wavelength, grid),
         }
-        div { class: "ssg-params-grid",
-            NodeConfigUsizeInput {
-                id: format!("{id_prefix}-cells-x"),
-                label: "Cells x".to_string(),
-                value: grid.0,
-                onchange: move |v| rebuilt(level, wavelength, (v, grid.1, grid.2)),
-            }
-            NodeConfigUsizeInput {
-                id: format!("{id_prefix}-cells-y"),
-                label: "Cells y".to_string(),
-                value: grid.1,
-                onchange: move |v| rebuilt(level, wavelength, (grid.0, v, grid.2)),
-            }
-            NodeConfigUsizeInput {
-                id: format!("{id_prefix}-cells-z"),
-                label: "Cells z".to_string(),
-                value: grid.2,
-                onchange: move |v| rebuilt(level, wavelength, (grid.0, grid.1, v)),
-            }
+        MediumGridFields {
+            id_prefix,
+            cells: grid,
+            on_change: move |cells| rebuilt(level, wavelength, cells),
         }
     }
 }
@@ -110,7 +96,8 @@ pub fn SpectralGainFields(
 #[component]
 pub fn InversionSummaryView(summary: InversionSummary) -> Element {
     rsx! {
-        div { class: "amp-config-block amp-card-sub",
+        div { class: "amp-config-block amp-card-sub amp-summary",
+            div { class: "fw-bold", "Resulting inversion" }
             SummaryLine::<Length> {
                 label: "Reference wavelength",
                 value: summary.reference_wavelength,

@@ -954,14 +954,20 @@ body {
     font-size: 12px;
 }
 
-/* One level in from the block: the parameters of a profile the user picked inside it, set off by a
-   rule so it reads as belonging to the dropdown above rather than to the pump as a whole. */
-.amp-pump-nested {
+/* One level in: the parameters of what the dropdown above selects, a gain model, a pump or a profile
+   of the pump, set off by a rule so they read as belonging to it. */
+.amp-nested {
     display: flex;
     flex-direction: column;
     gap: 4px;
     padding-left: 8px;
     border-left: 2px solid rgb(90, 90, 90);
+}
+
+/* What the settings above amount to, read only and therefore set apart from them. */
+.amp-summary {
+    border-top: 1px solid rgb(60, 60, 60);
+    padding-top: 6px;
 }
 
 
