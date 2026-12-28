@@ -491,8 +491,9 @@ impl Extraction for SpectralGain {
         let absorption: ReciprocalLength = sigma_a * spectroscopy.dopant_density();
         let sigma = sigma_e + sigma_a;
         Ok(shape
-            .populations_along(body, ray)
+            .segments_along(body, ray)
             .into_iter()
+            .filter_map(|(cell, ds)| Some((shape.population(cell)?, ds)))
             .fold(0.0, |exponent, (beta, ds)| {
                 exponent + ((sigma * peak * beta - absorption) * ds).value
             }))

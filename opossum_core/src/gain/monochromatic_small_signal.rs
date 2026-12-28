@@ -232,16 +232,15 @@ impl Extraction for MonochromaticSmallSignalGain {
                 }
                 _ => 0.0,
             },
-            Some(Inversion::Field(field)) => {
-                field
-                    .populations_along(body, ray)
-                    .into_iter()
-                    .fold(0.0, |exponent, (beta, ds)| {
-                        (self.peak_gain_coefficient() * ds)
-                            .value
-                            .mul_add(beta, exponent)
-                    })
-            }
+            Some(Inversion::Field(field)) => field
+                .segments_along(body, ray)
+                .into_iter()
+                .filter_map(|(cell, ds)| Some((field.population(cell)?, ds)))
+                .fold(0.0, |exponent, (beta, ds)| {
+                    (self.peak_gain_coefficient() * ds)
+                        .value
+                        .mul_add(beta, exponent)
+                }),
             Some(Inversion::Population { .. }) => {
                 return Err(OpossumError::Analysis(
                     "the medium holds absolute populations, which the small-signal gain does not \

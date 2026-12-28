@@ -434,11 +434,17 @@ impl InversionField {
             return Vec::new();
         }
 
-        // The cell the ray enters first. Floating-point nudge is absorbed by `cell_at`'s floor.
+        // The cell the ray enters first. The entry lies on the boundary of the grid or inside it, so
+        // only rounding can put it outside, where it would belong to no cell.
+        let entry_on = |position: Length, component: f64, range: &Range<Length>| {
+            (position + component * Length::new::<meter>(t_enter))
+                .max(range.start)
+                .min(range.end)
+        };
         let entry = Point3::new(
-            origin.x + dir[0] * Length::new::<meter>(t_enter),
-            origin.y + dir[1] * Length::new::<meter>(t_enter),
-            origin.z + dir[2] * Length::new::<meter>(t_enter),
+            entry_on(origin.x, dir[0], &x_range),
+            entry_on(origin.y, dir[1], &y_range),
+            entry_on(origin.z, dir[2], &z_range),
         );
         let Some(start_cell) = self.cell_at(&entry) else {
             return Vec::new();
@@ -510,18 +516,13 @@ impl InversionField {
 
         result
     }
-    /// Return the cells a ray crosses inside the body, each with its normalized inversion β and the
-    /// length the ray travels in it.
+    /// Return the cells a ray crosses inside the body, each with the length the ray travels in it.
     ///
     /// This is the walk every grid-based gain model integrates over: a model weights each length
-    /// with its own gain per length at β. The lengths are clipped to the chord through the body, so
-    /// a cell cut by a curved surface counts only with the part inside the medium: the exit cell is
-    /// trimmed at the exit surface, and an entrance cell whose center lies outside the body counts
-    /// if the midpoint of its clipped part lies inside.
-    ///
-    /// If the walk from the ray's start finds no cell, as for a ray starting exactly on the lower
-    /// boundary of the grid and travelling outward, the cells are taken in the opposite direction.
-    /// That is right only for a model that reads the medium without depleting it.
+    /// with its own gain per length at the population of the cell. The lengths are clipped to the
+    /// chord through the body, so a cell cut by a curved surface counts only with the part inside
+    /// the medium: the exit cell is trimmed at the exit surface, and an entrance cell whose center
+    /// lies outside the body counts if the midpoint of its clipped part lies inside.
     ///
     /// # Arguments
     ///
@@ -530,9 +531,9 @@ impl InversionField {
     ///
     /// # Returns
     ///
-    /// The pairs (β, length) in the order the ray crosses the cells. The list is empty if the ray
-    /// has no direction or does not pass through the body.
-    pub(crate) fn populations_along(&self, body: &dyn Body, ray: &Ray) -> Vec<(f64, Length)> {
+    /// The pairs (cell, length) in the order the ray crosses the cells. The list is empty if the
+    /// ray has no direction or does not pass through the body.
+    pub(crate) fn segments_along(&self, body: &dyn Body, ray: &Ray) -> Vec<(CellIndex, Length)> {
         use uom::si::length::meter;
 
         // The walk needs a unit direction, so that parametric distances equal arc lengths.
@@ -550,11 +551,6 @@ impl InversionField {
             _ => return Vec::new(),
         };
         let cells = self.traverse(&local_origin, &local_dir);
-        let cells = if cells.is_empty() {
-            self.traverse(&local_origin, &(-local_dir))
-        } else {
-            cells
-        };
         let mut segments = Vec::with_capacity(cells.len());
         let mut t_cur = 0.0_f64;
         for (cell, ds) in cells {
@@ -564,21 +560,14 @@ impl InversionField {
             if t_hi <= t_lo {
                 continue;
             }
-            let beta = if self.is_inside(cell) {
-                self.population(cell)
-            } else {
-                // The center of the cell lies outside, but its clipped part may still lie inside.
+            // Where the center of the cell lies outside, its clipped part may still lie inside.
+            let holds_medium = || {
                 let t_mid = f64::midpoint(t_lo, t_hi);
                 let displacement = local_dir.map(|v| Length::new::<meter>(v * t_mid));
-                let world_mid = iso.transform_point(&(local_origin + displacement));
-                if body.contains(&world_mid) {
-                    self.population(cell)
-                } else {
-                    None
-                }
+                body.contains(&iso.transform_point(&(local_origin + displacement)))
             };
-            if let Some(beta) = beta {
-                segments.push((beta, Length::new::<meter>(t_hi - t_lo)));
+            if self.is_inside(cell) || holds_medium() {
+                segments.push((cell, Length::new::<meter>(t_hi - t_lo)));
             }
         }
         segments
@@ -635,9 +624,10 @@ impl InversionField {
         )?;
         let length = body.path_length_inside(&axis).ok_or_else(not_through)?;
         let beta_length = self
-            .populations_along(body, &axis)
+            .segments_along(body, &axis)
             .into_iter()
-            .fold(Length::zero(), |sum, (beta, ds)| sum + ds * beta);
+            .filter_map(|(cell, ds)| Some(ds * self.population(cell)?))
+            .fold(Length::zero(), |sum, beta_length| sum + beta_length);
         Ok((beta_length, length))
     }
     /// Return the integral of β over the cells that hold medium, `Σ β · V_cell`.
@@ -1077,6 +1067,48 @@ mod test {
             field.set_population(cell, 1.0)?;
         }
         Ok(field)
+    }
+
+    /// Every ray entering a placed disk through either face finds the cells of its whole chord,
+    /// starting with the layer at the face it entered through.
+    ///
+    /// Regression test: moving a start on a face into the frame of the grid rounds it to one side
+    /// of the boundary or the other. A start just outside found no cell, and the ray passed the
+    /// medium without gain. The coordinates are of order 0.1 m, so their rounding stays near
+    /// 10⁻¹⁷ m and the summed lengths agree with the chord to 10⁻¹⁵ m.
+    #[test]
+    fn a_ray_entering_through_either_face_finds_its_whole_chord() -> OpmResult<()> {
+        let placement = Isometry::new(
+            millimeter!(20.0, -5.0, 100.0),
+            Point3::new(degree!(15.0), degree!(-10.0), degree!(30.0)),
+        )?;
+        let body = disk(millimeter!(10.0), millimeter!(5.0), placement)?;
+        let field = filled(&body, (8, 8, 5))?;
+        let mut mismatches = Vec::new();
+        for (z, direction, first_layer) in [(0.0, 1.0, 0), (10.0, -1.0, 4)] {
+            for (i, j) in (-3..=3).flat_map(|i| (-3..=3).map(move |j| (i, j))) {
+                let start = millimeter!(f64::from(i) * 0.9, f64::from(j) * 0.9, z);
+                let ray = Ray::new(
+                    placement.transform_point(&start),
+                    placement.transform_vector_f64(&Vector3::new(0.05, 0.02, direction)),
+                    Length::new::<nanometer>(1054.0),
+                    Energy::new::<joule>(1.0),
+                )?;
+                let chord = body
+                    .path_length_inside(&ray)
+                    .ok_or_else(|| OpossumError::Other("the ray misses the disk".into()))?;
+                let segments = field.segments_along(&body, &ray);
+                let found = segments
+                    .iter()
+                    .fold(Length::zero(), |sum, (_, ds)| sum + *ds);
+                let layer = segments.first().map(|((_, _, k), _)| *k);
+                if (found - chord).value.abs() > 1e-15 || layer != Some(first_layer) {
+                    mismatches.push((z, i, j, found.value, chord.value, layer));
+                }
+            }
+        }
+        assert!(mismatches.is_empty(), "{mismatches:#?}");
+        Ok(())
     }
 
     /// The crystal axis of a moved and tilted disk 10 mm thick runs through it from face to face:
