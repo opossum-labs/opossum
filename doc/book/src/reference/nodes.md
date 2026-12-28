@@ -1,6 +1,6 @@
 # Nodes
 
-Nodes form the building blocks of the optical model and normally represent optical components. Nodes are configured through properties (see below) and can be connected by edges. Furthermore, nodes might contain an "inner state" (which cannot be modified directly). This is interesting (in the future) for simulating effects like depletion or simply accumulating energy on an energy meter during multiple passes etc... In addition, there are three special nodes
+Nodes form the building blocks of the optical model and normally represent optical components. Nodes are configured through properties (see below) and can be connected by edges. During an analysis, a node may also hold an inner state, which cannot be modified directly: the medium of an amplifier holds its inversion, which the light depletes from pass to pass (see [Pump scenarios](pump_scenarios.md#gain-models)). In addition, there are three special nodes
 
 - [Group](./nodes/node_group.md)
 

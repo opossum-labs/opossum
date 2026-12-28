@@ -39,7 +39,7 @@ and from what uses the result; the rest of this page explains each box.
 3. **Used.**
    - Ray tracing and ghost focus analysis intersect rays with the faces and let the surface act on them. A node
      finds the face under the port the light arrives at or leaves through.
-   - Gain and absorption act in the body: along the chord of each ray in a ray trace, and without rays in an energy
+   - Gain and absorption act in the body: along the path of each ray in a ray trace, and without rays in an energy
      flow analysis.
    - The alignment run traces the axis ray through the faces. Where the ray leaves a node, carried on by the distance
      of the connection, is the automatic position of the next node.
@@ -515,9 +515,12 @@ does two things:
       bundles and follows this chain: `Geometry::propagate_rays` → `Geometry::interact_with_rays` →
       `Geometry::intersect(face 0, ray)` → `Refraction::act_at` → `Ray::refract_at(&hit, coating, n)`. The index
       is that of the material the body of the runtime geometry holds.
-   2. `Body::propagate_inside` applies gain and absorption along the chord through the body of the medium: the gain
-      model the operating point runs the node with, and the absorption of the body's material. It does not move the
-      rays, and a positioning run skips it.
+   2. `propagate_inside`, a method of `dyn Body`, applies gain and absorption in the body of the medium: the gain model
+      the operating point runs the node with, and the absorption of the body's material. The model gets all rays of the
+      pass at once (`Extraction::amplify_rays`). One that leaves the medium unchanged scales each ray along its chord
+      (`scale_rays_along_chords`). `SpectralGain` follows the rays from cell to cell in the order they arrive and
+      depletes the inversion of the body (`gain/depletion.rs`). What makes a pass unreliable comes back as
+      `PassWarning`s, which the node logs under its name. Nothing here moves the rays, and a positioning run skips it.
    3. `pass_through_surface_generic("output_1", &Refraction(Some(ambient index)), ..)` runs the same chain at face 1,
       the rear plane.
 
@@ -670,6 +673,9 @@ placement and runs steps 3 and 4 itself. Then the bounce passes follow.
 - Every surface is passed in every pass, also where no light arrives: a node without arriving light gets empty
   bundles at its inputs, so that the ghosts waiting at it leave.
 - A reflection without energy, as of an `IdealAR` coating, is not kept.
+- Only the first pass, that of the main beam, depletes the inversion of a medium
+  (`PropagationStrategy::depletes_inversion`). For the ghosts, `Inversion::Population` keeps the inversion the pump
+  left (`pumped`) beside what is left of it (`left`).
 
 ## Part 3: Where to change what
 

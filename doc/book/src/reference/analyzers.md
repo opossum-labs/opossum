@@ -87,6 +87,8 @@ back, the light reflected once more runs forward again, and so on, up to `Max Bo
 - A ghost runs back the way its light came. A component that the light passes twice, once more
   through a [reference](nodes/reference_node.md), keeps the ghosts of both passages apart: each runs
   back along its own way.
+- In an amplifier whose gain saturates, only the main beam depletes the medium. The ghosts gain as if it had
+  not (see [Pump scenarios](pump_scenarios.md#effect-on-the-individual-analyses)).
 
 `Max Bounces`
 : The largest number of reflections followed, 1 by default. With 0, only the main beam is traced,
@@ -111,7 +113,9 @@ or a grating is judged by the light it receives, whatever share of it its coatin
 ### Report
 
 The report shows the paths of all rays in a ray propagation plot of its own, seen from above (the x-z
-plane), with one series per number of reflections. For each critical fluence it gives:
+plane), with one series per number of reflections. If ghosts are followed and the light depletes an amplifier
+of the scenario, a line `Gain of the ghosts` next to the plot says that this gain is an upper limit. For each
+critical fluence the report gives:
 
 - a title counting the critical fluences and naming the surface and the node, e.g. *1st critical
   fluence on surface 'front surface' of node 'lens'*; a component inside a group is named by its path through the groups, e.g.

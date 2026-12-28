@@ -49,8 +49,8 @@ edited independently. Duplicating is undoable.
       `Analytic` pump more closely; with a `Const` pump the grid has no effect.
 
 `Spectral-Gain`
-: An unsaturated gain that depends on the wavelength, computed from the cross sections and the dopant
-  density of the material. See
+: A gain that depends on the wavelength and saturates: the light depletes the medium. It is computed from
+  the cross sections and the dopant density of the material. See
   [Amplification](../concepts/amplification.md#the-spectral-gain-model). The material needs
   [spectroscopic properties](./materials.md#spectroscopic-properties); without them the model cannot be
   selected.
@@ -75,12 +75,28 @@ edited independently. Duplicating is undoable.
 
     `Cells x`, `Cells y`, `Cells z`
     : The grid the medium is resolved on, whatever the pump. Default: 32 × 32 × 16. A finer grid
-      follows the shape of the pump and the edge of the medium more closely.
+      follows the shape of the pump and the edge of the medium more closely. If the light depletes the
+      medium, a finer grid across the beam also needs more rays. The tooltip of the three fields says how
+      many: 4022 for the default grid and a beam that fills a round aperture, fewer for a narrower beam
+      in proportion to its area (see [Warnings of an analysis](#warnings-of-an-analysis)).
+
+    `Light depletes the medium`
+    : Whether the light uses up the inversion, so that the later parts of a pulse and later passes find
+      what the earlier ones left. On by default. Turned off, every pass finds the medium as the pump left
+      it and gains the small signal gain, whatever its energy. In an `.opm` file: `depletion`.
+
+    `Max. fluence per step (share of F_sat)`
+    : How much light a cell sees before its inversion is brought up to date, as a share of the saturation
+      fluence. Must lie between 0 and 1. Default: 0.01. Shown only while the light depletes the medium. In
+      a medium that amplifies, the energy behind a pass comes out too high, with the default grid by at
+      most about half the step: 0.5 % at the default step. With only a few cells along z it can be more.
+      Half the step halves the error and doubles the computing time. In an `.opm` file: `fluence_step`.
 
 ### Quantities that follow from the inversion
 
 Below the settings of a `Spectral-Gain`, the editor shows what they amount to. The values follow every
-change to the model, the pump, the material and the geometry of the component.
+change to the model, the pump, the material and the geometry of the component. They describe the medium as
+the pump leaves it, before any light depletes it.
 
 | Shown as | Meaning |
 |---|---|
@@ -90,7 +106,7 @@ change to the model, the pump, the material and the geometry of the component.
 | Gain coefficient at the pump peak | $\sigma_e N_{2,\mathrm{max}} - \sigma_a (N_\mathrm{tot} - N_{2,\mathrm{max}})$; negative where the medium absorbs |
 | Saturation fluence | $h\nu/(\sigma_e + \sigma_a)$ |
 | Stored energy | $h\nu\,N_2$ summed over the medium |
-| Axial gain G₀ | the gain of one pass along the crystal axis; below 1 where the medium absorbs |
+| Axial gain G₀ | the small signal gain of one pass along the crystal axis; below 1 where the medium absorbs |
 | Stored fluence on the axis | $h\nu \int N_2\,\mathrm{d}s$ along the crystal axis |
 
 If the crystal axis misses the medium, as in a component with a central bore, the last two do not exist.
@@ -114,6 +130,29 @@ log names the component and the reason:
 
 In an analysis, a ray whose wavelength lies outside a cross section table stops the run with an error
 that names the material.
+
+### Warnings of an analysis
+
+While the light depletes the medium, an analysis may run through although its result is unreliable. The log
+then names the component and the pass, e.g. `amplifier 'head' (lens): in pass 1, only 1.3 rays share a cell
+of the medium`. The passes through a component are counted from 1 in every run.
+
+| Message | Effect | What to do |
+|---|---|---|
+| in pass …, only … rays share a cell of the medium | below 5 rays per cell, the energy comes out too low | use more rays or a coarser grid |
+| in pass …, only … cells of the medium cover the radius of the beam | below 3 cells, the energy comes out too high | use a finer grid, which needs more rays |
+| pass … begins … before pass … has left the medium | the passes are computed one after the other, so the saturation is wrong where they meet | take the result as an estimate; OPOSSUM cannot compute overlapping passes yet |
+
+- **Rays per cell** is an average, weighted by the energy. What counts is the number of points the rays of a
+  source start at. The rays that leave one point for several wavelengths or moments of a pulse count as one.
+- **The radius of the beam** is twice the standard deviation of its energy, for a Gaussian beam the radius at
+  which the fluence has fallen to 1/e². It is taken where the beam enters the medium, along the x or the y
+  axis of the component, whichever has fewer cells across it.
+- **Two passes overlap** only if they cross the same cells. The first and the last 0.5 % of the energy of a
+  pass do not count. How long a pulse lasts is known only if its source gives it a duration, by a
+  [spectral phase](./source_distributions/spectral_phase.md) or as a
+  [narrowband pulse](./source_distributions/spectral_distributions.md#narrowband-pulse). Without one, all
+  light starts at the same moment, and an overlap due to the length of the pulse goes unnoticed.
 
 ## Pump
 
@@ -187,8 +226,8 @@ Each analyzer carries a list of the scenarios it is run in, alongside its own co
   model at different operating points are told apart by their title.
 - **An empty list means a single passive run** — the behaviour of every analyzer before scenarios
   existed. This is not an error and needs no scenario to be defined.
-- Every run starts from the same model state, so scenarios do not influence one another regardless of
-  the order they are listed in.
+- Every run starts from the same model state and with a freshly pumped medium, so scenarios do not
+  influence one another regardless of the order they are listed in.
 - Deleting a scenario removes it from the selection of every analyzer that referred to it. An
   analyzer pointing at a scenario that does not exist is reported as an error before the analysis
   starts, rather than silently running passively.
@@ -218,8 +257,14 @@ Energy Analysis
 
 Ray Tracing Analysis
 : The gain factor for each ray is computed by integrating the local gain coefficient along the ray's
-  actual path through the medium, for `Spectral-Gain` at the wavelength of the ray. Rays that do not intersect the medium's volume are unaffected.
+  actual path through the medium, for `Spectral-Gain` at the wavelength of the ray. Rays that do not
+  intersect the medium's volume are unaffected. If the light depletes the medium, the rays act on it in the
+  order they arrive, and each finds the inversion that the light before it left, in the same pass and in
+  earlier ones.
 
 Ghost Focus Analysis
-: As in ray tracing, computed independently on every pass — including reflected ghost paths. A
-  ghost that traverses a pumped component picks up gain on each crossing.
+: As in ray tracing, on every pass — including reflected ghost paths. A ghost that traverses a pumped
+  component picks up gain on each crossing. If the light depletes the medium, only the main beam does so.
+  The ghosts leave the medium as it is and gain from the inversion the pump left, not from what the main
+  beam left of it. In a medium that amplifies, their gain is therefore an upper limit, and the report
+  [says so](./analyzers.md#report).

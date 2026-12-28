@@ -52,7 +52,7 @@ available today:
 | Depends on where a ray crosses the pumped region | no | yes | yes |
 | Depends on the wavelength | no | no | yes |
 | Needs spectroscopic data of the material | no | no | yes |
-| Saturates | no | no | no |
+| Saturates | no | no | yes, unless turned off |
 | Usable in an energy flow analysis | yes | no, refused | no, refused |
 
 ### The "ideal" amplifier
@@ -107,7 +107,7 @@ incorrect result.
 **Still ideal.** This model is called *small signal* because it assumes the signal is too weak to
 change the inversion. The gain field is built from the pump alone and is not modified as rays pass
 through. That overstates the gain for strong pulses, where the first pass depletes the medium for
-subsequent ones.
+subsequent ones. The spectral gain model lifts this as well.
 
 ### The spectral gain model
 
@@ -120,8 +120,9 @@ per length
 $$g(\lambda) = \sigma_e(\lambda)\,N_2 - \sigma_a(\lambda)\,(N_\mathrm{tot} - N_2) .$$
 
 The pump source again gives only the shape β. The model adds the scale: $N_2 = N_{2,\mathrm{max}}\,\beta$,
-where $N_{2,\mathrm{max}}$ is the density of excited ions at the peak of the pump. The gain of a pass is
-$\exp(\int g\,\mathrm{d}s)$ along the path of the ray, as in the small signal model.
+where $N_{2,\mathrm{max}}$ is the density of excited ions at the peak of the pump. A ray gains
+$\exp(\int g\,\mathrm{d}s)$ along its path, as in the small signal model, but with the inversion it finds
+there when it arrives.
 
 **One number sets the inversion.** $N_{2,\mathrm{max}}$ is rarely known. What is known of an amplifier is
 usually its small signal gain or its stored energy, so the model takes one of these two:
@@ -183,25 +184,35 @@ its full width at half maximum. Computed as $G^{\sigma_e(\lambda)/\sigma_e(794\,
 medium attenuates light its ions absorb. This differs from a component without a gain model: there the
 ions are not modeled at all, and only the absorption model of the material acts.
 
-**Still a small signal.** As in the small signal gain model, the inversion does not change while light
-passes. The result holds as long as the fluence stays far below $F_\mathrm{sat}$. An energy flow analysis
-refuses this model for the same reason as the small signal model.
+**The light depletes the medium.** The inversion that a part of a pulse has used up is missing for the light
+behind it. The front of a strong pulse therefore gains more than its tail, and a later pass less than an
+earlier one. OPOSSUM lets the rays act on the medium in the order they arrive and brings the inversion up to
+date on the way. For light of one wavelength, the gain then follows the solution of Frantz and Nodvik: it
+depends not only on the inversion the pump left, but also on the fluence that has already passed. The
+depletion can be turned off. Every pass then gains the small signal gain, which is right as long as the
+fluence stays far below $F_\mathrm{sat}$.
+
+An energy flow analysis refuses this model for the same reason as the small signal model.
 
 ## Every pass through the medium counts
 
 Whichever model applies, the gain acts once per traversal of the medium, not once per analysis: the
 constant factor, or the factor exp(∫ g ds) along the path of that pass. Sending light through
 the same head several times — a multipass amplifier, modeled with
-[reference nodes](../reference/nodes/reference_node.md) — applies it once per pass. No model
-lets a pass deplete the medium, so a later pass sees the same medium as the first: a ray that
-crosses the head three times along the same path picks up the single-pass gain three times.
+[reference nodes](../reference/nodes/reference_node.md) — applies it once per pass. With the constant
+and the small signal model, a later pass sees the same medium as the first: a ray that crosses the head
+three times along the same path picks up the single-pass gain three times. With the spectral gain model, a
+later pass finds only the inversion the earlier ones left, and gains less.
 
 The same is true in a [ghost focus analysis](../reference/analyzers.md). A stray reflection that
 runs back through a pumped head picks up the gain on that pass just like the main beam. This matters
 more than it may sound: a ghost is dangerous because of the fluence it carries onto a surface, and a
 ghost that has crossed an amplifier more often than the main beam carries correspondingly more of
 it. Counting those passes as unamplified would understate exactly the hazard the analysis exists to
-find.
+find. With the spectral gain model, only the main beam depletes the medium. A ghost gains from the inversion
+the pump left, so in a medium that amplifies its gain is an upper limit.
+
+The figure shows the gain without depletion:
 
 ![A multipass amplifier and a ghost both pick up the gain on every pass through the head](../images/amplification_every_pass.svg)
 
@@ -213,9 +224,11 @@ while the [**absorption**](./absorption.md) is a property of the surrounding **h
 real amplifier head the doped glass still absorbs at the signal wavelength; representing that
 faithfully means letting the two coexist.
 
-OPOSSUM applies them together on a single traversal of the medium. Both act multiplicatively on the
-ray energy and commute, so the net factor over one pass is simply their product — the gain
-exp(∫ g ds) from the dopant times the transmittance T(λ, L) of the host material.
+OPOSSUM applies them together on a single traversal of the medium. As long as the light does not deplete
+the medium, both act multiplicatively on the ray energy and commute, so the net factor over one pass is
+simply their product — the gain exp(∫ g ds) from the dopant times the transmittance T(λ, L) of the host
+material. With depletion, what a ray extracts at a place depends on the energy it still has there. Gain and
+absorption then act together in every cell along the path.
 
 A component may carry either effect, both, or neither. With neither it is the passive optic it always
 was; with only a host-material absorption it attenuates but does not amplify; with a gain model named
@@ -224,14 +237,6 @@ by the scenario *and* an absorbing host material it does both at once.
 With the spectral gain model, the absorption by the dopant itself is part of the gain, through $\sigma_a$.
 The absorption model of the material must then hold the losses of the host only; a measured absorption
 spectrum of the doped crystal would count the absorption of the dopant twice.
-
-## What comes next
-
-All models so far assume a signal too weak to deplete the medium. Saturation lifts that: a strong pulse
-changes the inversion as it passes through. The first part of the pulse sees more gain than the last,
-because the inversion the front extracted is no longer available to the tail. The Frantz–Nodvik model
-describes this depletion — the gain is then a function of the fluence the pulse has already delivered,
-not just of the local inversion.
 
 *Next: with the model, the light and what the components do to it in place,
 [What is measured?](./measuring.md) turns to what an analysis gives back.*

@@ -22,8 +22,10 @@ how long its chord through it is. That is appropriate for chain layout and first
 
 `Monochromatic Small Signal Gain` is an *unsaturated* model: extracting energy does not draw the
 inversion down. It holds as long as the extracted fluence is small compared with the stored
-fluence in the medium. For saturating amplifiers the next gain stage (Frantz–Nodvik) will be the
-right tool.
+fluence in the medium. For a saturating amplifier use `Spectral-Gain`, whose medium the light depletes.
+It takes the same pump profiles but needs a material with
+[spectroscopic properties](../reference/materials.md#spectroscopic-properties); see
+[Pump scenarios](../reference/pump_scenarios.md#gain-models).
 
 ## Setting it up in code
 
