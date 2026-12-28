@@ -33,6 +33,7 @@ use super::{
     inversion_summary::{AxisSummary, InversionSummary},
     medium_grid::MediumGrid,
     pass_warning::{MIN_RAYS_PER_CELL, PassWarning},
+    population::Population,
     pump_source::{AnalyticPump, PumpSource},
     scenario::PumpConfig,
 };
@@ -461,6 +462,50 @@ impl SpectralGain {
         let peak = self.peak_density(&shape, body, name, spectroscopy)?;
         Ok((shape, peak))
     }
+    /// State what the inversion of a populated medium amounts to.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - the medium.
+    /// * `shape`, `peak` - its inversion, as [`Self::populate`] returns it.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the medium has no spectroscopic properties, if no reference
+    /// wavelength is set and the material does not emit, or if the reference wavelength lies outside
+    /// a cross section or both are zero there.
+    fn summarize(
+        &self,
+        body: &dyn Body,
+        shape: &InversionField,
+        peak: VolumetricNumberDensity,
+    ) -> OpmResult<InversionSummary> {
+        let (name, spectroscopy) = spectroscopy(body.material())?;
+        let wavelength = self.reference_wavelength_in(name, spectroscopy)?;
+        let (sigma_e, sigma_a) = cross_sections(name, spectroscopy, wavelength)?;
+        let sigma = sigma_e + sigma_a;
+        let doped = spectroscopy.dopant_density();
+        let photon = photon_energy(wavelength);
+        // The only error here is an axis that misses the medium, which leaves the rest defined.
+        let axis = shape
+            .along_axis(body)
+            .ok()
+            .map(|(beta_length, length)| AxisSummary {
+                gain: (sigma * peak * beta_length - sigma_a * doped * length)
+                    .value
+                    .exp(),
+                stored_fluence: photon * peak * beta_length,
+            });
+        Ok(InversionSummary {
+            reference_wavelength: wavelength,
+            peak_density: peak,
+            peak_fraction: (peak / doped).value,
+            peak_gain_coefficient: sigma * peak - sigma_a * doped,
+            saturation_fluence: spectroscopy.saturation_fluence(wavelength)?,
+            stored_energy: photon * peak * shape.volume_integral(),
+            axis,
+        })
+    }
 }
 
 /// Return the name and the spectroscopic properties of the material filling a medium.
@@ -533,13 +578,9 @@ impl Extraction for SpectralGain {
         let (mut field, peak) = self.populate(body, config, &|cells| {
             InversionField::from_body(body, cells)
         })?;
-        let (_, spectroscopy) = spectroscopy(body.material())?;
-        field.rescale((peak / spectroscopy.dopant_density()).value);
-        Ok(Some(Inversion::Population {
-            pumped: field.clone(),
-            left: field,
-            passes: Vec::new(),
-        }))
+        let summary = self.summarize(body, &field, peak)?;
+        field.rescale(summary.peak_fraction);
+        Ok(Some(Inversion::Population(Population::new(field, summary))))
     }
     /// Derive the summary from the same populations an analysis runs with.
     fn inversion_summary(
@@ -549,31 +590,7 @@ impl Extraction for SpectralGain {
         lay_grid: &dyn Fn(CellIndex) -> OpmResult<InversionField>,
     ) -> OpmResult<Option<InversionSummary>> {
         let (shape, peak) = self.populate(body, config, lay_grid)?;
-        let (name, spectroscopy) = spectroscopy(body.material())?;
-        let wavelength = self.reference_wavelength_in(name, spectroscopy)?;
-        let (sigma_e, sigma_a) = cross_sections(name, spectroscopy, wavelength)?;
-        let sigma = sigma_e + sigma_a;
-        let doped = spectroscopy.dopant_density();
-        let photon = photon_energy(wavelength);
-        // The only error here is an axis that misses the medium, which leaves the rest defined.
-        let axis = shape
-            .along_axis(body)
-            .ok()
-            .map(|(beta_length, length)| AxisSummary {
-                gain: (sigma * peak * beta_length - sigma_a * doped * length)
-                    .value
-                    .exp(),
-                stored_fluence: photon * peak * beta_length,
-            });
-        Ok(Some(InversionSummary {
-            reference_wavelength: wavelength,
-            peak_density: peak,
-            peak_fraction: (peak / doped).value,
-            peak_gain_coefficient: sigma * peak - sigma_a * doped,
-            saturation_fluence: spectroscopy.saturation_fluence(wavelength)?,
-            stored_energy: photon * peak * shape.volume_integral(),
-            axis,
-        }))
+        self.summarize(body, &shape, peak).map(Some)
     }
     fn amplify_rays(
         &self,
@@ -583,11 +600,12 @@ impl Extraction for SpectralGain {
         depletes: bool,
     ) -> OpmResult<Vec<PassWarning>> {
         let depletes = depletes && self.depletion;
-        let Some(Inversion::Population {
+        let Some(Population {
             pumped,
             left,
             passes,
-        }) = body.inversion()
+            ..
+        }) = body.inversion().and_then(Inversion::as_population)
         else {
             return Err(OpossumError::Analysis(
                 "the spectral gain reads the share of excited ions, which the medium does not hold"
@@ -619,11 +637,11 @@ impl Extraction for SpectralGain {
         let warnings = pass.warnings(body, left, passes);
         let record = pass.record();
         let excited = pass.run(Some(self.fluence_step))?;
-        if let Some(Inversion::Population { left, passes, .. }) = body.inversion_mut() {
+        if let Some(Inversion::Population(population)) = body.inversion_mut() {
             for (cell, share) in excited {
-                left.set_population(cell, share)?;
+                population.left.set_population(cell, share)?;
             }
-            passes.push(record);
+            population.passes.push(record);
         }
         Ok(warnings)
     }
@@ -768,7 +786,7 @@ pub(crate) mod test {
     }
     /// The density of excited ions in the most inverted cell of a prepared body, in cm⁻³.
     fn peak_of(body: &Extruded) -> f64 {
-        let Some(Inversion::Population { pumped, .. }) = body.inversion() else {
+        let Some(Inversion::Population(Population { pumped, .. })) = body.inversion() else {
             panic!(
                 "expected absolute populations, found {:?}",
                 body.inversion()

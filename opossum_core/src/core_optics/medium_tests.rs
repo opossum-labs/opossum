@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     absorption::absorption_model::AbsorptionModel,
     analyzers::{
-        Analyzer, GhostFocusConfig, RayTraceConfig,
+        Analyzable, Analyzer, AnalyzerKind, GhostFocusConfig, RayTraceConfig,
         energy::{AnalysisEnergy, EnergyAnalyzer, EnergyConfig},
         ghostfocus::{AnalysisGhostFocus, GhostFocusAnalyzer},
         raytrace::{AnalysisRayTrace, RayTracingAnalyzer},
@@ -36,13 +36,14 @@ use crate::{
         assert_ray_bundle_snapshot, placed_geometry, ray_bundle_snapshot,
     },
     nodes::{
-        EnergyMeter, Lens, NodeGroup, NodeReference, SourcePort, SpotDiagram, ThinMirror,
-        create_node_ref, node_types, round_collimated_ray_builder,
+        CylindricLens, EnergyMeter, Lens, NodeGroup, NodeReference, SourcePort, SpotDiagram,
+        ThinMirror, Wedge, create_node_ref, node_types, round_collimated_ray_builder,
     },
     percent,
     properties::{Proptype, proptype::AssetRef},
     reciprocal_centimeter,
     refractive_index::RefrIndexConst,
+    reporting::node_report::NodeReportResult,
     utils::{
         geom_transformation::Isometry,
         physical_constants::photon_energy,
@@ -663,6 +664,55 @@ fn spectral_head() -> OpmResult<(Lens, GainModel)> {
     let level = InversionLevel::AxialGain(SPECTRAL_GAIN);
     let model = SpectralGain::new(level, Some(nanometer!(1000.0)), (8, 8, 8))?;
     Ok((head, model.into()))
+}
+/// Every kind of node that encloses a medium reports on its inversion if the model computes with an
+/// absolute population. A passive node and the models that know no such population report nothing.
+#[test]
+fn only_an_absolute_population_is_reported() -> OpmResult<()> {
+    let material = || flat(3e-19, 2e-20, 3e19);
+    let plane = millimeter!(f64::INFINITY);
+    let thickness = millimeter!(HEAD_THICKNESS);
+    let nodes: [Box<dyn Analyzable>; 3] = [
+        Box::new(Lens::new("lens", plane, plane, thickness, material()?)?),
+        Box::new(CylindricLens::new(
+            "cylindric lens",
+            plane,
+            plane,
+            thickness,
+            material()?,
+        )?),
+        Box::new(Wedge::new("wedge", thickness, degree!(1.0), material()?)?),
+    ];
+    let (_, spectral) = spectral_head()?;
+    let small_signal = MonochromaticSmallSignalGain::new(head_gain_coefficient())?;
+    for mut node in nodes {
+        node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
+        for (model, reports) in [
+            (GainModel::None, false),
+            (GainModel::Const(ConstGain::new(2.0)?), false),
+            (small_signal.into(), false),
+            (spectral, true),
+        ] {
+            let mut config = RayTraceConfig::default();
+            let scenario = scenario_with_model(node.node_attr().uuid(), model, PumpSource::Const);
+            config.set_active_pump_scenario(Some(scenario));
+            node.reset_data();
+            node.prepare_volume(&config)?;
+            let report = node.node_report("uuid", AnalyzerKind::RayTrace)?;
+            let what = format!("{} with the gain model {model}: {report:?}", node.name());
+            match report {
+                NodeReportResult::Report(report) => {
+                    assert!(reports, "{what}");
+                    assert_eq!(report.name(), node.name());
+                    assert_eq!(report.node_type(), node.node_type());
+                    assert_eq!(report.uuid(), "uuid");
+                }
+                NodeReportResult::None => assert!(!reports, "{what}"),
+                NodeReportResult::Incompatible(_) => panic!("{what}"),
+            }
+        }
+    }
+    Ok(())
 }
 /// A ghost gains as if the main beam had not depleted the medium, however strong the main beam is.
 ///

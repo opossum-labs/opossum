@@ -15,7 +15,8 @@ use crate::{
         observable::ObservableDescriptor,
     },
     error::{OpmResult, OpossumError},
-    geometry::{FaceIndex, Geometry},
+    gain::Inversion,
+    geometry::{FaceIndex, Geometry, body::Body},
     light::LightData,
     nodes::{EdgeThickness, fluence_detector::Fluence},
     reporting::node_report::NodeReportResult,
@@ -239,14 +240,26 @@ pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
 
     /// Return [`NodeReportResult`] of the current state of this [`OpticNode`].
     ///
-    /// Override this function in detector nodes to provide analysis output.
-    /// By default, [`NodeReportResult::None`] is returned.
+    /// Override this function in detector nodes to provide analysis output. By default, a node whose
+    /// medium holds an absolute [`Population`](crate::gain::Population) of excited ions reports on
+    /// it, so that every amplifier of that kind does without a report of its own. Any other node
+    /// returns [`NodeReportResult::None`].
     ///
     /// # Errors
     ///
     /// Returns an error if the concrete report calculation fails.
-    fn node_report(&self, _uuid: &str, _analyzer: AnalyzerKind) -> OpmResult<NodeReportResult> {
-        Ok(NodeReportResult::None)
+    fn node_report(&self, uuid: &str, _analyzer: AnalyzerKind) -> OpmResult<NodeReportResult> {
+        let node_attr = self.node_attr();
+        node_attr
+            .runtime_geometry()
+            .and_then(|geometry| geometry.kind().as_body())
+            .and_then(Body::inversion)
+            .and_then(Inversion::as_population)
+            .map_or(Ok(NodeReportResult::None), |population| {
+                population
+                    .node_report(self.node_type(), self.name(), uuid)
+                    .map(NodeReportResult::from)
+            })
     }
     /// Returns observable metrics available for the specified analyzer kind.
     /// Returns an empty vector if this node cannot record data for this analysis mode.

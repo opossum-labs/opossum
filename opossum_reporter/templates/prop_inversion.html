@@ -1,0 +1,13 @@
+<table class="table table-sm table-striped table-bordered w-auto mb-0 bg-white">
+  <tbody>
+    {% for (label, value) in quantities %}
+    <tr>
+      <td>{{ label }}</td>
+      <td class="text-end font-monospace">{{ value }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if !crystal_axis_in_medium %}
+<div class="small text-muted">The crystal axis does not pass through the medium, so there is no axial gain.</div>
+{% endif %}

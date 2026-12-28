@@ -4,7 +4,8 @@
 //! an energy in J is a fluence in J/cm² and the closed forms of Frantz and Nodvik apply. Those hold
 //! for any profile along the ray, as only `∫N₂ dz` counts, so the cells along the ray add no error.
 use super::{
-    GainModel, Inversion, InversionLevel, PassWarning, PumpConfig, PumpSource, SpectralGain,
+    GainModel, Inversion, InversionLevel, PassWarning, Population, PumpConfig, PumpSource,
+    SpectralGain,
     inversion_field::cells,
     spectral::test::{block, flat, medium, table},
 };
@@ -98,7 +99,7 @@ fn frantz_nodvik(fluence: f64, gain: f64, sigma: f64) -> f64 {
 }
 /// The share of excited ions in each cell of the medium.
 fn excited(body: &Extruded) -> Vec<f64> {
-    let Some(Inversion::Population { left, .. }) = body.inversion() else {
+    let Some(Inversion::Population(Population { left, .. })) = body.inversion() else {
         panic!("the medium holds no populations");
     };
     cells(left.dimensions())
@@ -107,7 +108,7 @@ fn excited(body: &Extruded) -> Vec<f64> {
 }
 /// The number of excited ions in the medium.
 fn excited_ions(body: &Extruded) -> f64 {
-    let Some(Inversion::Population { left, .. }) = body.inversion() else {
+    let Some(Inversion::Population(Population { left, .. })) = body.inversion() else {
         panic!("the medium holds no populations");
     };
     DOPANTS * left.volume_integral().get::<cubic_centimeter>()

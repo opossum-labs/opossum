@@ -3,6 +3,7 @@ use askama::Template;
 use log::{info, warn};
 use opossum_core::{
     core_optics::node_attr::HasNodeAttr,
+    gain::InversionSummary,
     nodes::WavefrontDecomposition,
     properties::{
         Properties, Proptype,
@@ -17,8 +18,14 @@ use opossum_core::{
 };
 use std::{fs, path::Path};
 use uom::si::{
-    Unit, energy::joule, f64::Length, length::meter, radiant_exposure::joule_per_square_centimeter,
+    Unit,
+    energy::joule,
+    f64::{Length, RadiantExposure},
+    length::{meter, nanometer},
+    radiant_exposure::joule_per_square_centimeter,
+    reciprocal_length::reciprocal_centimeter,
     time::second,
+    volumetric_number_density::per_cubic_centimeter,
 };
 
 use crate::{
@@ -139,6 +146,63 @@ fn render_decomposition_html(decomp_data: &WavefrontDecomposition) -> askama::Re
     template.render()
 }
 
+#[derive(Template)]
+#[template(path = "prop_inversion.html")]
+struct HtmlInversionTemplate {
+    /// What each quantity is, and its value with its unit.
+    quantities: Vec<(&'static str, String)>,
+    crystal_axis_in_medium: bool,
+}
+
+/// Render what the inversion of an amplifier amounts to as a table, with the quantities named as
+/// the editor of the pump scenario names them.
+///
+/// # Errors
+///
+/// This function returns an error if the template cannot be rendered.
+fn render_inversion_html(summary: &InversionSummary) -> askama::Result<String> {
+    let fluence =
+        |value: RadiantExposure| format!("{:.3} J/cm²", value.get::<joule_per_square_centimeter>());
+    let mut quantities = vec![
+        (
+            "Reference wavelength",
+            format!("{:.3} nm", summary.reference_wavelength.get::<nanometer>()),
+        ),
+        (
+            "Excited ions at the pump peak",
+            format!("{:.3} %", 100.0 * summary.peak_fraction),
+        ),
+        (
+            "Their density",
+            format!(
+                "{:.3e} cm⁻³",
+                summary.peak_density.get::<per_cubic_centimeter>()
+            ),
+        ),
+        (
+            "Gain coefficient at the pump peak",
+            format!(
+                "{:.3} 1/cm",
+                summary.peak_gain_coefficient.get::<reciprocal_centimeter>()
+            ),
+        ),
+        ("Saturation fluence", fluence(summary.saturation_fluence)),
+        (
+            "Stored energy",
+            format_quantity(joule, summary.stored_energy),
+        ),
+    ];
+    if let Some(axis) = summary.axis {
+        quantities.push(("Axial gain G₀", format!("{:.3}", axis.gain)));
+        quantities.push(("Stored fluence on the axis", fluence(axis.stored_fluence)));
+    }
+    HtmlInversionTemplate {
+        quantities,
+        crystal_axis_in_medium: summary.axis.is_some(),
+    }
+    .render()
+}
+
 /// Convert a [`Proptype`] into an HTML string representation.
 ///
 /// # Errors
@@ -185,6 +249,8 @@ pub fn proptype_to_html(
             .render()
             .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}"))),
         Proptype::WavefrontDecomposition(decomp) => render_decomposition_html(decomp)
+            .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}"))),
+        Proptype::InversionSummary(summary) => render_inversion_html(summary)
             .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}"))),
         Proptype::Fluence(value) => Ok(format!(
             "{}{}",
@@ -743,6 +809,53 @@ mod test {
         assert!(nested_html.contains("sub_key"));
         assert!(nested_html.contains("sub_val"));
 
+        Ok(())
+    }
+
+    /// The inversion of an amplifier is a table of all its quantities in the units the editor shows
+    /// them in. A medium whose crystal axis misses it lacks the two on the axis and says why.
+    #[test]
+    fn an_inversion_is_a_table_of_its_quantities() -> ReporterResult<()> {
+        use opossum_core::gain::AxisSummary;
+        use uom::si::f64::{ReciprocalLength, VolumetricNumberDensity};
+
+        let mut summary = InversionSummary {
+            reference_wavelength: nanometer!(794.0),
+            peak_density: VolumetricNumberDensity::new::<per_cubic_centimeter>(1.4876e18),
+            peak_fraction: 0.04467,
+            peak_gain_coefficient: ReciprocalLength::new::<reciprocal_centimeter>(0.34657),
+            saturation_fluence: J_per_m2!(1.0736e4),
+            stored_energy: joule!(0.7442),
+            axis: Some(AxisSummary {
+                gain: 2.0,
+                stored_fluence: J_per_m2!(7.4416e3),
+            }),
+        };
+        let table = |summary| proptype_to_html(&Proptype::InversionSummary(summary), "", "", 0);
+        let html = table(summary)?;
+        for (label, value) in [
+            ("Reference wavelength", "794.000 nm"),
+            ("Excited ions at the pump peak", "4.467 %"),
+            ("Their density", "1.488e18 cm⁻³"),
+            ("Gain coefficient at the pump peak", "0.347 1/cm"),
+            ("Saturation fluence", "1.074 J/cm²"),
+            ("Stored energy", "744.200 mJ"),
+            ("Axial gain G₀", "2.000"),
+            ("Stored fluence on the axis", "0.744 J/cm²"),
+        ] {
+            let (_, behind) = html
+                .split_once(&format!("<td>{label}</td>"))
+                .unwrap_or_else(|| panic!("'{label}' is missing in {html}"));
+            let row = behind.split("</tr>").next().unwrap_or_default();
+            assert!(row.contains(value), "{label}: {row}");
+        }
+        assert!(!html.contains("no axial gain"), "{html}");
+
+        summary.axis = None;
+        let html = table(summary)?;
+        assert!(html.contains("Stored energy"), "{html}");
+        assert!(!html.contains("on the axis"), "{html}");
+        assert!(html.contains("no axial gain"), "{html}");
         Ok(())
     }
 

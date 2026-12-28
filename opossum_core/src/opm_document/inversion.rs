@@ -140,13 +140,16 @@ impl OpmDocument {
 mod test {
     use super::*;
     use crate::{
+        analyzers::{AnalyzerType, RayTraceConfig},
         apertures::{CircleShape, OpticShape},
         core_optics::{NodeAttrExt, OpticNode},
         gain::{AnalyticPump, InversionLevel, PumpSource, SpectralGain},
         geometry::body::OPTIC_SHAPE,
+        joule,
         material::{CrossSection, MATERIAL, Material, SpectroscopicProperties},
         millimeter, nanometer,
-        nodes::Lens,
+        nodes::{Lens, NodeGroup, SourcePort, round_collimated_ray_builder},
+        properties::Proptype,
         refractive_index::RefrIndexConst,
     };
     use approx::assert_relative_eq;
@@ -231,6 +234,86 @@ mod test {
         mark(&document);
         set_gain(&mut document, 25.0)?;
         assert_relative_eq!(fraction(&document)?, 0.20744, max_relative = 1e-4);
+        Ok(())
+    }
+
+    /// The report of an analysis states the inversion the editor shows, also for an amplifier in a
+    /// group: here two crystals of different thickness, the second of them in a group.
+    ///
+    /// The editor computes it for the medium in its own frame, the analysis where the medium
+    /// stands, so the two differ by rounding: 10⁻¹².
+    #[test]
+    fn the_report_states_the_inversion_the_editor_shows() -> OpmResult<()> {
+        let mut group = NodeGroup::new("second stage");
+        let grouped = group.add_node(crystal(40.0)?)?;
+        group.map_input_port(grouped, "input_1", "input_1")?;
+        group.map_output_port(grouped, "output_1", "output_1")?;
+        let mut scenery = NodeGroup::default();
+        let source = scenery.add_node(SourcePort::default())?;
+        let first = scenery.add_node(crystal(20.0)?)?;
+        let group = scenery.add_node(group)?;
+        scenery.connect_nodes(source, "output_1", first, "input_1", millimeter!(100.0))?;
+        scenery.connect_nodes(first, "output_1", group, "input_1", millimeter!(100.0))?;
+        let mut document = OpmDocument::new(scenery);
+        let scenario = document.add_pump_scenario("pumped");
+        for (node, gain) in [(first, 5.0), (grouped, 2.0)] {
+            let model = SpectralGain::new(InversionLevel::AxialGain(gain), None, (8, 8, 8))?;
+            document
+                .pump_scenario_mut(scenario)
+                .expect("the scenario was just added")
+                .set_config(node, PumpConfig::new(model.into(), PumpSource::Const));
+        }
+        let mut config = RayTraceConfig::default();
+        config.map_source(
+            source,
+            round_collimated_ray_builder(millimeter!(1.0), joule!(1e-3), 1)?,
+        );
+        let analyzer = document.add_analyzer(AnalyzerType::RayTrace(config));
+        document
+            .analyzer_mut(analyzer)
+            .expect("the analyzer was just added")
+            .set_pump_scenarios(vec![scenario]);
+
+        let reports = document.analyze()?;
+        let [of_first, of_group] = reports[0].node_reports() else {
+            panic!("expected a report of the crystal and one of the group: {reports:?}");
+        };
+        let Proptype::NodeReport(of_grouped) = of_group.properties().get("crystal")? else {
+            panic!("the group reports on the crystal in it");
+        };
+        for (node, report) in [(first, of_first), (grouped, of_grouped)] {
+            let property = report.properties().get("Inversion after pumping")?;
+            let Proptype::InversionSummary(reported) = property else {
+                panic!("the inversion is reported as {property:?}");
+            };
+            let shown = document.inversion_summary(scenario, node)?;
+            let shown = shown.expect("a spectral gain has one");
+            let (reported_axis, shown_axis) = (reported.axis.unwrap(), shown.axis.unwrap());
+            for (reported, shown) in [
+                (
+                    reported.reference_wavelength.value,
+                    shown.reference_wavelength.value,
+                ),
+                (reported.peak_density.value, shown.peak_density.value),
+                (reported.peak_fraction, shown.peak_fraction),
+                (
+                    reported.peak_gain_coefficient.value,
+                    shown.peak_gain_coefficient.value,
+                ),
+                (
+                    reported.saturation_fluence.value,
+                    shown.saturation_fluence.value,
+                ),
+                (reported.stored_energy.value, shown.stored_energy.value),
+                (reported_axis.gain, shown_axis.gain),
+                (
+                    reported_axis.stored_fluence.value,
+                    shown_axis.stored_fluence.value,
+                ),
+            ] {
+                assert_relative_eq!(reported, shown, epsilon = 0.0, max_relative = 1e-12);
+            }
+        }
         Ok(())
     }
 

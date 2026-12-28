@@ -21,10 +21,11 @@
 //! the excited share `b` into `b·(1 − s) + s_a`. As `s_a ≤ s < 1`, the share stays between 0 and 1.
 
 use super::{
-    inversion_field::{CellIndex, InversionField, MediumPass},
+    inversion_field::{CellIndex, InversionField},
     pass_warning::{
         MIN_CELLS_PER_RADIUS, MIN_CELLS_PER_RADIUS_MULTIPASS, MIN_RAYS_PER_CELL, PassWarning,
     },
+    population::MediumPass,
 };
 use crate::{
     error::{OpmResult, OpossumError},

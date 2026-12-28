@@ -214,7 +214,7 @@ impl MonochromaticSmallSignalGain {
                         .value
                         .mul_add(beta, exponent)
                 }),
-            Some(Inversion::Population { .. }) => {
+            Some(Inversion::Population(_)) => {
                 return Err(OpossumError::Analysis(
                     "the medium holds absolute populations, which the small-signal gain does not \
                      read"

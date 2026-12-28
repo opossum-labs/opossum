@@ -39,6 +39,7 @@
 //! evaluated, so every later read or write is a plain index into an owned, mutable array rather than
 //! a fresh query against the body.
 
+use super::population::Population;
 use crate::{
     error::{OpmResult, OpossumError},
     geometry::body::{Body, BoundingBox},
@@ -51,7 +52,7 @@ use rayon::prelude::*;
 use std::ops::Range;
 use uom::si::{
     energy::joule,
-    f64::{Energy, Length, Time, Volume},
+    f64::{Energy, Length, Volume},
     length::nanometer,
 };
 
@@ -76,26 +77,20 @@ pub enum Inversion {
     Uniform(f64),
     /// A normalized inversion `β` resolved on a grid, as a shaped pump produces it.
     Field(InversionField),
-    /// The share `N₂/N_tot` of the dopant ions that is excited, resolved on a grid, for a model that
-    /// computes with absolute populations. An unpumped medium holds 0 everywhere, and no cell can
-    /// hold more than 1.
-    Population {
-        /// The share the pump left, for light that does not deplete the medium.
-        pumped: InversionField,
-        /// The share that is left after the light so far.
-        left: InversionField,
-        /// The passes that depleted the medium so far, in the order they were computed.
-        passes: Vec<MediumPass>,
-    },
+    /// The share of the dopant ions that is excited, for a model that computes with absolute
+    /// populations.
+    Population(Population),
 }
-
-/// When and where a pass depleted a medium, to notice another one that meets it there.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MediumPass {
-    /// When the light of the pass has left the medium.
-    pub(crate) leaves: Time,
-    /// The cells the light crossed, sorted.
-    pub(crate) cells: Vec<CellIndex>,
+impl Inversion {
+    /// Return the absolute population of excited ions, or `None` for an inversion that is only a
+    /// shape.
+    #[must_use]
+    pub const fn as_population(&self) -> Option<&Population> {
+        match self {
+            Self::Population(population) => Some(population),
+            Self::Uniform(_) | Self::Field(_) => None,
+        }
+    }
 }
 
 /// The inversion of an active medium, sampled on a grid over the medium's [`Body`].

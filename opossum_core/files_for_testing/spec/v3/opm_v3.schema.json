@@ -737,6 +737,19 @@
             "PulseData"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "What the inversion of an amplifier amounts to before light passes it",
+          "type": "object",
+          "properties": {
+            "InversionSummary": {
+              "$ref": "#/definitions/InversionSummary"
+            }
+          },
+          "required": [
+            "InversionSummary"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -3859,6 +3872,81 @@
         "time",
         "wavelength",
         "energy"
+      ]
+    },
+    "InversionSummary": {
+      "description": "What the inversion of a medium amounts to before light passes it.\n\nA model with an absolute population takes one number, such as an axial gain or a stored energy.\nThis states all the others that follow from it, so that a user can judge whether the operating\npoint is plausible. All values are in SI units when serialized.",
+      "type": "object",
+      "properties": {
+        "reference_wavelength": {
+          "description": "The wavelength the gains and the photon energy refer to, in m.",
+          "type": "number",
+          "format": "double"
+        },
+        "peak_density": {
+          "description": "The density `N₂,max` of excited ions where the pump reaches its peak, in 1/m³.",
+          "type": "number",
+          "format": "double"
+        },
+        "peak_fraction": {
+          "description": "The share `N₂,max / N_tot` of the dopant ions excited there, between 0 and 1.",
+          "type": "number",
+          "format": "double"
+        },
+        "peak_gain_coefficient": {
+          "description": "The small-signal gain coefficient there, in 1/m; negative if the medium absorbs.",
+          "type": "number",
+          "format": "double"
+        },
+        "saturation_fluence": {
+          "description": "The saturation fluence `hν/(σ_e + σ_a)`, in J/m².",
+          "type": "number",
+          "format": "double"
+        },
+        "stored_energy": {
+          "description": "The energy `hν·N₂` stored in the whole medium, in J.",
+          "type": "number",
+          "format": "double"
+        },
+        "axis": {
+          "description": "What one pass along the crystal axis finds, or `None` if that axis misses the medium, as in\na medium with a central bore.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AxisSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "reference_wavelength",
+        "peak_density",
+        "peak_fraction",
+        "peak_gain_coefficient",
+        "saturation_fluence",
+        "stored_energy"
+      ]
+    },
+    "AxisSummary": {
+      "description": "What one pass along the crystal axis of an inverted medium finds.",
+      "type": "object",
+      "properties": {
+        "gain": {
+          "description": "The small-signal energy gain factor of the pass; below one if the medium absorbs.",
+          "type": "number",
+          "format": "double"
+        },
+        "stored_fluence": {
+          "description": "The energy `hν·∫N₂ ds` stored along the axis per area, in J/m².",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "gain",
+        "stored_fluence"
       ]
     },
     "NodePositioning": {
