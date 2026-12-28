@@ -1,13 +1,13 @@
 # Visualizing the pump profile in the output fluence
 
-This guide shows what happens when a collimated beam with a uniform energy distribution passes
-through a medium whose pump spot does not fill the full aperture. Because the gain is stronger
-where the pump is most intense, the output fluence map at the detector reproduces the transversal
-pump profile — even though the input beam was flat. The complete, runnable program is
-`opossum_core/examples/amplifier_gaussian_pump_fluence.rs`; run it with
+This guide shows what happens when a collimated beam with a flat top passes through a medium whose
+pump spot does not fill the full aperture. Because the gain is stronger where the pump is most
+intense, the output fluence map at the detector follows the transversal pump profile — even though
+the input beam was flat. The complete, runnable program is
+`opossum_core/examples/tutorial_12_amplifier_gaussian_pump_fluence.rs`; run it with
 
 ```bash
-cargo run -p opossum_core --example amplifier_gaussian_pump_fluence
+cargo run -p opossum_core --example tutorial_12_amplifier_gaussian_pump_fluence
 ```
 
 ## The setup
@@ -75,9 +75,10 @@ profile, see [Shaped pump profiles](./shaped_pump_profile.md).
 ## Source and detector
 
 The input source uses 10 000 rays distributed on a Fibonacci grid, which tiles a circular aperture
-of radius 10 mm without clustering. The energy distribution is a high-order Super-Gaussian (order
-8 ≈ flat-top): every ray starts with roughly the same energy per unit area, so any fluence
-variation at the output is entirely due to position-dependent gain, not to the input beam shape.
+of radius 10 mm without clustering. The energy distribution is a high-order Super-Gaussian (order 8,
+σ = 5 mm), a flat top. Up to a radius of 5 mm, its fluence varies by less than 1 %, so any larger
+variation at the output comes from the gain, not from the shape of the input beam. Then the beam ends:
+at 7 mm the input fluence has fallen to 43 %, and beyond 8 mm there is practically no light.
 
 The output detector is a [`FluenceDetector`](../reference/nodes/fluence_detector.md) using the
 Voronoi estimator, which spreads the energy of each ray over the area it stands for at the source,
@@ -90,16 +91,20 @@ have nearly equal area, giving a low-noise estimate.
 Open the `.opm` file in the GUI, select the `Gaussian pump` scenario in the pump-scenarios panel,
 and run the analysis. The fluence map at the output detector should show:
 
-- A bright circular spot in the centre where the Gaussian pump profile is strongest, and where
-  the gain is highest.
-- A smooth radial fall-off that mirrors the pump's σ = 5 mm half-width. At a radius of 5 mm the
-  fluence has dropped to 1/e of its axial value.
-- Near-zero fluence beyond the pump spot (r ≫ σ): rays there barely see the pump and leave the
-  medium essentially unamplified.
+- A bright circular spot in the center, where the pump is strongest. On the axis, the fluence is
+  7.4 times that of the input beam.
+- A smooth radial fall-off that follows the pump. The gain depends on the pump exponentially,
+  $G(r) = \exp\bigl(2\,\mathrm{e}^{-r^2/2\sigma^2}\bigr)$. At $r = \sigma = 5$ mm, the pump has fallen
+  to 61 % of its peak and the gain from 7.4 to 3.4, so the fluence is 45 % of its value on the axis.
+- A steep edge between 6 and 8 mm. It is the edge of the input beam, not that of the pump, which still
+  amplifies by a factor of 2 there.
 
-If you switch the gain model to `Const` with the same overall factor for a quick comparison, the
-fluence map becomes uniform across the aperture — the spatial information that `MonochromaticSmallSignalGain`
-preserves is lost.
+A weak pump alone does not make the map dark. Where it no longer reaches, the gain is 1, and light leaves
+the medium with the fluence it entered with. In a wider input beam, that would be 1/7.4 = 14 % of the
+fluence on the axis.
+
+If you switch the gain model to `Const` with a factor of 7.4 for a quick comparison, the fluence map shows
+the flat top of the input beam again: the constant gain does not depend on where a ray crosses the medium.
 
 ## When to use a flat longitudinal profile
 

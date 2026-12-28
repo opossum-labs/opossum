@@ -2,15 +2,15 @@
 
 This guide shows how to move beyond a constant gain factor and model an amplifier head where the
 pump beam itself is shaped: it has a transversal intensity profile across the aperture and it is
-partially absorbed along the optical axis. The [`amplifier_chain.rs`](model_an_amplifier.md)
+partially absorbed along the optical axis. The [`tutorial_11_amplifier_const_gain.rs`](model_an_amplifier.md)
 example covers the simpler `Const` model; here the gain field depends on position inside the
 medium, so two parallel rays through the same slab leave with different gain factors.
 
-## When to use `Monochromatic Small Signal Gain` instead of `Const`
+## When to use `Small-Signal-Gain` instead of `Const`
 
 `Const` assigns one factor to the whole ray bundle regardless of where a ray enters the medium or
 how long its chord through it is. That is appropriate for chain layout and first estimates. Use
-`Monochromatic Small Signal Gain` when any of the following matters:
+`Small-Signal-Gain` when any of the following matters:
 
 - The pump spot does not cover the full aperture — rays near the edge are less pumped than axial
   ones.
@@ -18,9 +18,9 @@ how long its chord through it is. That is appropriate for chain layout and first
   inverted than the far face.
 - Oblique rays travel longer chords and therefore accumulate more gain than on-axis ones.
 - The analysis needs to be run in ray tracing or ghost focus mode (energy flow cannot use
-  `Small Signal Gain` because it carries no per-ray geometry).
+  `Small-Signal-Gain` because it carries no per-ray geometry).
 
-`Monochromatic Small Signal Gain` is an *unsaturated* model: extracting energy does not draw the
+`Small-Signal-Gain` is an *unsaturated* model: extracting energy does not draw the
 inversion down. It holds as long as the extracted fluence is small compared with the stored
 fluence in the medium. For a saturating amplifier use `Spectral-Gain`, whose medium the light depletes.
 It takes the same pump profiles but needs a material with
@@ -30,10 +30,10 @@ It takes the same pump profiles but needs a material with
 ## Setting it up in code
 
 The complete, runnable program that shows these concepts with a fluence detector is
-`opossum_core/examples/amplifier_gaussian_pump_fluence.rs`; run it with
+`opossum_core/examples/tutorial_12_amplifier_gaussian_pump_fluence.rs`; run it with
 
 ```bash
-cargo run -p opossum_core --example amplifier_gaussian_pump_fluence
+cargo run -p opossum_core --example tutorial_12_amplifier_gaussian_pump_fluence
 ```
 
 That example uses a flat longitudinal profile to isolate the transversal effect. The code
@@ -112,14 +112,14 @@ discretization of the pump profile onto the grid introduces approximation. Rules
   α = 0.5 cm⁻¹ over 40 mm, roughly 16–32 slices are sufficient for < 1 % error.
 - Make `cells_x` and `cells_y` fine enough to resolve the transversal profile: a Super-Gaussian
   with σ = 5 mm over a 20 mm aperture needs around 32–64 cells to be well-sampled.
-- Finer grids cost proportionally more memory but no additional traversal time per ray.
+- Finer grids cost proportionally more memory, and each ray takes longer, as it crosses more cells.
 
 With a constant pump (`PumpSource::Const`) there is no shape to resolve, so the grid has no effect:
 the model integrates over the exact chord the ray travels through the body.
 
 ## Running the analysis
 
-`Monochromatic Small Signal Gain` requires a ray-tracing or ghost-focus analysis; an energy-flow
+`Small-Signal-Gain` requires a ray-tracing or ghost-focus analysis; an energy-flow
 analysis is refused because it carries no per-ray geometry and cannot integrate g₀ along a path. Configuring
 one is the same as for any other model:
 
@@ -146,17 +146,20 @@ fraction of its peak.
 
 ## What to look for in the result
 
-Open the `amplifier_gaussian_pump_fluence.opm` file in the GUI, run the analysis in the
+Open the `tutorial_12_amplifier_gaussian_pump_fluence.opm` file in the GUI, run the analysis in the
 `Gaussian pump` scenario, and open the fluence detector report. The fluence map shows:
 
 - A bright central spot where the Gaussian pump profile is strongest and gain is highest.
-- A smooth radial fall-off that mirrors the pump's σ = 5 mm half-width.
-- Near-zero fluence beyond the pump spot (r ≫ σ): rays there barely see the pump.
+- A smooth radial fall-off that follows the pump: at r = σ = 5 mm, the fluence is 45 % of its value on the
+  axis.
+- A steep edge between 6 and 8 mm, where the input beam ends.
 
-To see the Lambert-Beer longitudinal effect on top of a transversal profile, configure the
-pump source as shown above (Super-Gaussian × Lambert-Beer) and compare the fluence map with
-the flat-profile result: oblique rays and axial rays at the same radius will carry slightly
-different energies because they enter the slab at different longitudinal inversion gradients.
+[Pump profile in output fluence](./small_signal_gain_fluence.md#what-to-look-for) explains these values.
+
+To see the effect of the Lambert-Beer profile, configure the pump source as shown above
+(Super-Gaussian × Lambert-Beer) and compare the fluence map with that of a flat longitudinal profile. The
+inversion decays along the slab, so every ray gains less. On the axis, the length L = 4 cm counts only as
+(1 − exp(−αL))/α = 1.73 cm: the gain is exp(0.3 × 1.73) = 1.7 instead of exp(0.3 × 4) = 3.3.
 
 For parameter definitions and the full list of transversal and longitudinal profile options see
 [Pump scenarios](../reference/pump_scenarios.md).
