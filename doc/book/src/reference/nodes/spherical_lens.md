@@ -12,7 +12,7 @@ Energy
 : The spectrum loses at the `front surface` and at the `rear surface` what their coatings reflect,
   wavelength by wavelength at normal incidence between the ambient medium and the lens material: an
   uncoated surface (`Fresnel`) of a glass with an index of 1.5 loses 4 %. In between, a gain model of
-  the operating point amplifies the spectrum; a small signal gain is refused. The absorption of the
+  the operating point amplifies the spectrum; any but `Const` is refused. The absorption of the
   material is not applied, and the `optic shape` does not cut the light.
 
 Ray tracing

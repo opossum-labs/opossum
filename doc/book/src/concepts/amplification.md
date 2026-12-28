@@ -43,16 +43,17 @@ which is why adding amplification to OPOSSUM changed no existing model's result.
 
 ## Gain models
 
-The gain model a scenario assigns to a component decides what the gain may depend on. Two models are
+The gain model a scenario assigns to a component decides what the gain may depend on. Three models are
 available today:
 
-| | Constant gain | Monochromatic small signal gain |
-|---|---|---|
-| Depends on the path through the medium | no | yes |
-| Depends on where a ray crosses the pumped region | no | yes |
-| Depends on the wavelength | no | no |
-| Saturates | no | no |
-| Usable in an energy flow analysis | yes | no, refused |
+| | Constant gain | Monochromatic small signal gain | Spectral gain |
+|---|---|---|---|
+| Depends on the path through the medium | no | yes | yes |
+| Depends on where a ray crosses the pumped region | no | yes | yes |
+| Depends on the wavelength | no | no | yes |
+| Needs spectroscopic data of the material | no | no | yes |
+| Saturates | no | no | no |
+| Usable in an energy flow analysis | yes | no, refused | no, refused |
 
 ### The "ideal" amplifier
 
@@ -94,8 +95,7 @@ profile (flat or Lambert-Beer along the propagation axis, for end-pumped or side
 geometries), resolved onto a grid stated on the pump itself.
 
 **Monochromatic.** The gain coefficient g₀ is wavelength-independent — all wavelengths in a
-polychromatic beam receive the same gain. A wavelength-dependent gain (gain bandwidth, lineshape)
-is a separate model that builds on this one.
+polychromatic beam receive the same gain. The [spectral gain model](#the-spectral-gain-model) lifts this.
 
 **Why energy analysis is excluded.** The gain a ray accumulates depends on the path it takes —
 an off-axis ray through the edge of a Gaussian gain profile picks up less than an on-axis ray.
@@ -109,12 +109,90 @@ change the inversion. The gain field is built from the pump alone and is not mod
 through. That overstates the gain for strong pulses, where the first pass depletes the medium for
 subsequent ones.
 
+### The spectral gain model
+
+The spectral gain model computes the gain from what the medium is made of. It reads the emission and
+absorption cross sections $\sigma_e(\lambda)$ and $\sigma_a(\lambda)$ and the dopant density
+$N_\mathrm{tot}$ from the [spectroscopic properties](../reference/materials.md#spectroscopic-properties)
+of the material. Where $N_2$ of the ions per volume are excited, a ray of the wavelength $\lambda$ gains
+per length
+
+$$g(\lambda) = \sigma_e(\lambda)\,N_2 - \sigma_a(\lambda)\,(N_\mathrm{tot} - N_2) .$$
+
+The pump source again gives only the shape β. The model adds the scale: $N_2 = N_{2,\mathrm{max}}\,\beta$,
+where $N_{2,\mathrm{max}}$ is the density of excited ions at the peak of the pump. The gain of a pass is
+$\exp(\int g\,\mathrm{d}s)$ along the path of the ray, as in the small signal model.
+
+**One number sets the inversion.** $N_{2,\mathrm{max}}$ is rarely known. What is known of an amplifier is
+usually its small signal gain or its stored energy, so the model takes one of these two:
+
+![An axial gain refers to one pass along the crystal axis, a stored energy to all excited ions of the medium](../images/amplification_inversion_level.svg)
+
+- The **axial gain** $G_0$ is the small signal gain of one pass along the crystal axis: through the
+  middle of the aperture, along the local z axis of the component, over the length $L$ it runs in the
+  medium. At a reference wavelength it fixes the density by
+  $$\ln G_0 = (\sigma_e + \sigma_a)\,N_{2,\mathrm{max}} \int \beta\,\mathrm{d}s - \sigma_a\,N_\mathrm{tot}\,L .$$
+- The **stored energy** is the photon energy at the reference wavelength times the number of excited
+  ions in the whole medium:
+  $$E_\mathrm{sto} = h\nu\,N_{2,\mathrm{max}} \int \beta\,\mathrm{d}V .$$
+
+The reference wavelength is the peak of the emission cross section unless another one is set.
+
+**What follows from it.** With $N_{2,\mathrm{max}}$ known, all other quantities follow, and the user
+interface shows them below the settings. They tell whether an operating point is plausible. Take a
+Ti:sapphire crystal, 2 cm long and 1 cm in diameter, with $3.33 \cdot 10^{19}$ ions per cm³, pumped
+uniformly to $G_0 = 5$. At the emission peak of 794 nm, $\sigma_e$ is $2.33 \cdot 10^{-19}$ cm² and
+reabsorption is negligible:
+
+| Quantity | Relation | Value |
+|---|---|---|
+| Gain coefficient | $g_0 = \ln G_0 / L$ | 0.805 cm⁻¹ |
+| Density of excited ions | $N_{2,\mathrm{max}} = g_0/\sigma_e$ | 3.45 · 10¹⁸ cm⁻³ |
+| Share of excited ions | $N_{2,\mathrm{max}}/N_\mathrm{tot}$ | 10.4 % |
+| Saturation fluence | $F_\mathrm{sat} = h\nu/(\sigma_e+\sigma_a)$ | 1.07 J/cm² |
+| Stored fluence on the axis | $h\nu\,N_{2,\mathrm{max}}\,L = F_\mathrm{sat} \ln G_0$ | 1.73 J/cm² |
+| Stored energy | stored fluence × cross section | 1.36 J |
+
+**There are only so many ions.** No more than all of them can be excited, so
+$N_{2,\mathrm{max}} \le N_\mathrm{tot}$. A gain or an energy beyond that is refused when it is entered, and
+the message states the largest value possible. The same holds for a change to the component: thinning a
+crystal until it can no longer reach the gain set for it is refused as well.
+
+**Gain narrowing.** The gain enters the exponent, so the wavelengths at the peak of the cross section
+gain far more than those beside it, and a broad spectrum becomes narrower the more it is amplified. For a
+Gaussian spectrum of the width $s_\mathrm{in}$ (standard deviation in frequency) centered on the peak,
+and a cross section that falls off there as $\sigma_e \approx \sigma_0\,(1 - \Delta\nu^2/2\Gamma^2)$, the
+width behind the gain $G$ is
+
+$$\frac{1}{s_\mathrm{out}^2} = \frac{1}{s_\mathrm{in}^2} + \frac{\ln G}{\Gamma^2} .$$
+
+A narrower spectrum also limits how short the pulse can be compressed afterwards.
+
+![A Gaussian spectrum of 100 nm width narrows to 53 nm behind a gain of a million in Ti:sapphire](../images/amplification_gain_narrowing.svg)
+
+<script type="application/json" class="book-plot">
+{{#include ../plots/amplification_gain_narrowing.json}}
+</script>
+
+*A Gaussian spectrum of 100 nm full width at half maximum around 800 nm, behind different small signal
+gains $G$ at the emission peak of Ti:sapphire. Each curve is scaled to its own maximum; the legend gives
+its full width at half maximum. Computed as $G^{\sigma_e(\lambda)/\sigma_e(794\,\mathrm{nm})}$ from
+[OPOSSUM's Ti:sapphire data](../reference/ti_sapphire_data.md), without reabsorption.*
+
+**An unpumped medium absorbs.** With no ion excited, the second term of $g(\lambda)$ remains, and the
+medium attenuates light its ions absorb. This differs from a component without a gain model: there the
+ions are not modeled at all, and only the absorption model of the material acts.
+
+**Still a small signal.** As in the small signal gain model, the inversion does not change while light
+passes. The result holds as long as the fluence stays far below $F_\mathrm{sat}$. An energy flow analysis
+refuses this model for the same reason as the small signal model.
+
 ## Every pass through the medium counts
 
 Whichever model applies, the gain acts once per traversal of the medium, not once per analysis: the
-constant factor, or the factor exp(∫ g₀ × β ds) along the path of that pass. Sending light through
+constant factor, or the factor exp(∫ g ds) along the path of that pass. Sending light through
 the same head several times — a multipass amplifier, modeled with
-[reference nodes](../reference/nodes/reference_node.md) — applies it once per pass. Neither model
+[reference nodes](../reference/nodes/reference_node.md) — applies it once per pass. No model
 lets a pass deplete the medium, so a later pass sees the same medium as the first: a ray that
 crosses the head three times along the same path picks up the single-pass gain three times.
 
@@ -137,25 +215,23 @@ faithfully means letting the two coexist.
 
 OPOSSUM applies them together on a single traversal of the medium. Both act multiplicatively on the
 ray energy and commute, so the net factor over one pass is simply their product — the gain
-exp(∫ g₀ × β ds) from the dopant times the transmittance T(λ, L) of the host material.
+exp(∫ g ds) from the dopant times the transmittance T(λ, L) of the host material.
 
 A component may carry either effect, both, or neither. With neither it is the passive optic it always
 was; with only a host-material absorption it attenuates but does not amplify; with a gain model named
 by the scenario *and* an absorbing host material it does both at once.
 
+With the spectral gain model, the absorption by the dopant itself is part of the gain, through $\sigma_a$.
+The absorption model of the material must then hold the losses of the host only; a measured absorption
+spectrum of the doped crystal would count the absorption of the dopant twice.
+
 ## What comes next
 
-The monochromatic small signal model has two idealizations: the signal is too weak to deplete the
-medium, and the gain does not depend on wavelength. Later models lift one at a time.
-
-Spectral gain first: a real gain medium amplifies some wavelengths more than others. This is
-manifested in the
-[spectroscopic properties](../reference/materials.md#spectroscopic-properties) of a material.
-
-Saturation second: a strong pulse changes the inversion as it passes through. The first part of the
-pulse sees more gain than the last, because the population inversion the front extracted is no
-longer available to the tail. The Frantz–Nodvik model captures this depletion — the gain is then a
-function of the fluence the pulse has already delivered, not just of the local inversion.
+All models so far assume a signal too weak to deplete the medium. Saturation lifts that: a strong pulse
+changes the inversion as it passes through. The first part of the pulse sees more gain than the last,
+because the inversion the front extracted is no longer available to the tail. The Frantz–Nodvik model
+describes this depletion — the gain is then a function of the fluence the pulse has already delivered,
+not just of the local inversion.
 
 *Next: with the model, the light and what the components do to it in place,
 [What is measured?](./measuring.md) turns to what an analysis gives back.*

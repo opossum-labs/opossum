@@ -13,7 +13,7 @@ model (see [Amplification](../../concepts/amplification.md)).
 Energy
 : The spectrum loses at the `front surface` and at the `rear surface` what their coatings reflect,
   wavelength by wavelength at normal incidence between the ambient medium and the lens material. In
-  between, a gain model of the operating point amplifies it; a small signal gain is refused. The
+  between, a gain model of the operating point amplifies it; any but `Const` is refused. The
   absorption of the material is not applied, and the `optic shape` does not cut the light.
 
 Ray tracing

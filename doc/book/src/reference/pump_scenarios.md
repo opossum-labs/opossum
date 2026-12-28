@@ -6,7 +6,7 @@ any node, and are stored in the `.opm` file. For the reasoning behind that split
 [Amplification](../concepts/amplification.md); for the steps to set one up, see
 [Model an amplifier](../howto%20guides/model_an_amplifier.md).
 
-A scenario consists of a name and, per node, a gain model. A node no scenario mentions is analyzed
+A scenario consists of a name and, per node, a gain model and a pump. A node no scenario mentions is analyzed
 exactly like the passive component it is.
 
 ## Managing scenarios
@@ -35,83 +35,130 @@ edited independently. Duplicating is undoable.
       extracted — see [Amplification](../concepts/amplification.md) for what this model is and is not
       good for.
 
-`Small Signal Gain`
-: A monochromatic, unsaturated gain model. A pump source fills the component's volume with a
-  spatial gain field; each ray accumulates gain along the actual path it takes through the medium.
-  The gain coefficient g₀ is wavelength-independent — all wavelengths in the beam receive the same
-  gain. For the underlying concepts see [Amplification](../concepts/amplification.md).
+`Small-Signal-Gain`
+: An unsaturated gain with one coefficient for all wavelengths. Each ray accumulates the gain
+  exp(∫ g₀ β ds) along its path through the medium, where β is the shape the [pump](#pump) gives. See
+  [Amplification](../concepts/amplification.md#the-monochromatic-small-signal-gain-model).
 
-    `grid` (n_x × n_y × n_z)
-    : Number of cells in the discretized gain field, along x, y (transversal) and z (longitudinal).
-      The ray traverses each cell exactly (Amanatides–Woo algorithm), so finer grids resolve
-      spatial structure in the pump profile more accurately without any additional step count.
-      All three must be at least 1. Default: 16 × 16 × 16.
+    `Peak gain g₀`
+    : The gain coefficient where the pump is strongest, e.g. in `1/m` or `1/cm`. Must be finite; a
+      negative value describes an absorbing medium. Default: 0, which changes no result.
 
-    **Pump source**
+`Spectral-Gain`
+: An unsaturated gain that depends on the wavelength, computed from the cross sections and the dopant
+  density of the material. See
+  [Amplification](../concepts/amplification.md#the-spectral-gain-model). The material needs
+  [spectroscopic properties](./materials.md#spectroscopic-properties); without them the model cannot be
+  selected.
 
-    The pump source defines the spatial distribution of the small-signal gain coefficient g₀ across
-    the medium's volume.
+    `Inversion given by`
+    : `Axial gain` or `Stored energy`, the quantity that sets how strongly the medium is inverted.
+      Switching converts the current inversion to the other quantity, so it changes no result. If no ion
+      is excited, for example in an unpumped medium, the new quantity starts at a gain of 1 or an energy
+      of 0.
 
-    `None`
-    : No pumping. The gain field is zero everywhere; the component behaves passively.
+    `Axial gain G₀`
+    : The small signal energy gain of one pass along the crystal axis at the reference wavelength.
+      Must be positive. Default: 1.
 
-    `Const`
-    : A spatially uniform g₀.
+    `Stored energy`
+    : The energy stored in all excited ions of the medium, counted with the photon energy at the
+      reference wavelength. Must not be negative.
 
-        `peak gain coefficient` (g₀)
-        : The small-signal gain coefficient, uniform across the volume. Must be finite. Negative
-          values model an absorbing medium. Unit: m⁻¹ (or cm⁻¹).
+    `Reference wavelength`
+    : The wavelength the axial gain or the stored energy refers to. Empty means the peak of the emission
+      cross section. It must lie within both cross section tables of the material.
 
-    `Analytic`
-    : A spatially profiled g₀, composed of independent transversal and longitudinal factors. The
-      coefficient at each point is g₀ × T(x, y) × L(z), where T and L are each peak-normalized
-      to 1 at the profile center or inlet.
+    `Cells x`, `Cells y`, `Cells z`
+    : The grid the medium is resolved on, whatever the pump. Default: 32 × 32 × 16. A finer grid
+      follows the shape of the pump and the edge of the medium more closely.
 
-        `peak gain coefficient` (g₀)
-        : The peak value of the profile, at the center of the transversal profile and the inlet of
-          the longitudinal one. Same rules as for `Const`.
+### Quantities that follow from the inversion
 
-        Transversal profile — across the aperture (x–y plane):
+Below the settings of a `Spectral-Gain`, the editor shows what they amount to. The values follow every
+change to the model, the pump, the material and the geometry of the component.
 
-        `Flat`
-        : Uniform across the aperture; T(x, y) = 1 everywhere.
+| Shown as | Meaning |
+|---|---|
+| Reference wavelength | the wavelength in use, also when the field is empty |
+| Excited ions at the pump peak | share $N_{2,\mathrm{max}}/N_\mathrm{tot}$ of the dopant ions |
+| Their density | $N_{2,\mathrm{max}}$ |
+| Gain coefficient at the pump peak | $\sigma_e N_{2,\mathrm{max}} - \sigma_a (N_\mathrm{tot} - N_{2,\mathrm{max}})$; negative where the medium absorbs |
+| Saturation fluence | $h\nu/(\sigma_e + \sigma_a)$ |
+| Stored energy | $h\nu\,N_2$ summed over the medium |
+| Axial gain G₀ | the gain of one pass along the crystal axis; below 1 where the medium absorbs |
+| Stored fluence on the axis | $h\nu \int N_2\,\mathrm{d}s$ along the crystal axis |
 
-        `Super-Gaussian`
-        : A generalized Gaussian, peak-normalized to 1 at the center.
+If the crystal axis misses the medium, as in a component with a central bore, the last two do not exist.
+The inversion can then only be given as a stored energy.
 
-            `center` (x, y)
-            : Center of the profile in the component's local frame. Unit: length. Default: (0, 0).
+### Refused settings
 
-            `sigma` (x, y)
-            : 1/e² half-widths along x and y. Must be positive.
+A `Spectral-Gain` that the medium cannot provide is refused when it is set, and so is a change to the
+pump, the material or the geometry that makes it impossible. The model keeps its previous state, and the
+log names the component and the reason:
 
-            `power`
-            : Gaussian order (≥ 1). 1 gives an ordinary Gaussian; higher values give a flatter
-              top with steeper edges (top-hat limit).
+| Message | What to do |
+|---|---|
+| material … has no spectroscopic properties | choose a laser material, or add the data in the Material Editor |
+| the cross section is tabulated from … to …, not at … | choose a reference wavelength within both tables |
+| both cross sections of material … are zero at … | choose a reference wavelength at which the ions emit or absorb |
+| an axial gain of … needs … % of the dopant ions … excited | stay below the gain the message names, or use a longer or more highly doped medium |
+| a stored energy of … needs … % of the dopant ions … excited | stay below the energy the message names, or use a larger or more highly doped medium |
+| an axial gain of … is less than the unpumped medium transmits | choose a gain above the transmission the message names |
+| the pump does not reach the crystal axis | give the stored energy instead |
 
-            `theta`
-            : Rotation of the ellipse in the transversal plane.
+In an analysis, a ray whose wavelength lies outside a cross section table stops the run with an error
+that names the material.
 
-            `rectangular`
-            : If enabled, the profile is the product T_x(x) × T_y(y) instead of an elliptical
-              function of the radial distance — useful for rectangular pump beams.
+## Pump
 
-        Longitudinal profile — along the propagation direction (z):
+`Small-Signal-Gain` and `Spectral-Gain` read how the medium is pumped. For them the editor offers the
+setting **Pump**, which states only the *shape* of the inversion, β between 0 and 1. How strong the
+inversion is belongs to the gain model.
 
-        `Flat`
-        : Uniform along z; L(z) = 1 everywhere.
+`Unpumped`
+: No inversion. With `Small-Signal-Gain` the component does not amplify; with `Spectral-Gain` it absorbs
+  as its ions do. This is the default, so a pump has to be chosen before a component amplifies.
 
-        `Lambert-Beer`
-        : Exponential absorption of the pump: L(z) = exp(−α × z), where z is measured from the
-          surface the pump enters.
+`Const`
+: The medium is inverted uniformly, β = 1.
 
-            `absorption coefficient` (α)
-            : Absorption coefficient of the pump light in the medium. Must be positive and finite.
-              Unit: m⁻¹ (or cm⁻¹).
+`Analytic`
+: β is the product of a transversal and a longitudinal profile, each with a maximum of 1.
 
-            `direction`
-            : `Forward` — pump enters from the input surface (z = 0 there). `Backward` — pump
-              enters from the output surface (z = 0 at the rear face).
+    `Transversal profile`
+    : Across the aperture. `Flat` is uniform. `SuperGaussian` is a spot
+      $\exp\bigl(-(r^2/2\sigma^2)^p\bigr)$, elliptical where σx and σy differ:
+
+        `σx`, `σy`
+        : The standard deviations of the spot for an order of 1. Must be positive.
+
+        `Center x`, `Center y`
+        : The center of the spot relative to the axis of the component.
+
+        `Order (1 = Gaussian)`
+        : The exponent $p$. Larger values give a flatter top with steeper edges. Must be positive.
+
+        `Rotation`
+        : The angle the spot is turned by.
+
+        `Rectangular flanks`
+        : Makes the spot the product of a profile along x and one along y, for rectangular pump beams.
+
+    `Longitudinal profile`
+    : Along the axis of the component. `Flat` is uniform. `LambertBeer` decays as $\exp(-\alpha z)$ from
+      the end the pump enters through:
+
+        `Absorption α`
+        : The absorption coefficient of the medium for the pump light. Must be finite and not negative.
+
+        `Pumped from`
+        : `Forward`: the pump enters at the front of the component. `Backward`: it enters at the rear.
+
+    `Cells x`, `Cells y`, `Cells z`
+    : The grid the shape is resolved on for `Small-Signal-Gain`. Default: 128 × 128 × 16.
+      `Spectral-Gain` uses its own grid instead.
 
 ## Which components can amplify
 
@@ -161,17 +208,17 @@ Ghost Focus Analysis
 : As in ray tracing, and applied on every pass — including the reflected paths. A ghost that crosses
   a pumped medium twice more than the main beam is amplified twice more.
 
-`Small Signal Gain` is evaluated in ray tracing and ghost focus analysis only:
+`Small-Signal-Gain` and `Spectral-Gain` are evaluated in ray tracing and ghost focus analysis only:
 
 Energy Analysis
 : **Not supported.** The gain depends on the path each ray takes through the medium; an energy
   flow analysis carries no spatial or geometric information about individual rays and cannot
-  determine it. A model that assigns Small Signal Gain to a component returns an error when an
+  determine it. A model that assigns one of the two to a component returns an error when an
   Energy Analysis is run on it.
 
 Ray Tracing Analysis
-: The gain factor for each ray is computed by integrating g₀ along the ray's actual path through
-  the medium. Rays that do not intersect the medium's volume are unaffected.
+: The gain factor for each ray is computed by integrating the local gain coefficient along the ray's
+  actual path through the medium, for `Spectral-Gain` at the wavelength of the ray. Rays that do not intersect the medium's volume are unaffected.
 
 Ghost Focus Analysis
 : As in ray tracing, computed independently on every pass — including reflected ghost paths. A

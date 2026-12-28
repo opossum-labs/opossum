@@ -46,7 +46,7 @@ A wavelength or path length outside a model's valid range (for instance a wavele
 
 ## Spectroscopic properties
 
-A laser medium needs more than a refractive index and an absorption model: how strongly its active ions emit and absorb light of each wavelength, and how many of them there are. These spectroscopic properties are an optional section of a material. A material without them, such as a glass, stays as it is. No analysis reads them yet; they are the data a saturating, spectral gain model will compute its gain from (see [Amplification → What comes next](../concepts/amplification.md#what-comes-next)).
+A laser medium needs more than a refractive index and an absorption model: how strongly its active ions emit and absorb light of each wavelength, and how many of them there are. These spectroscopic properties are an optional section of a material. A material without them, such as a glass, stays as it is. The `Spectral-Gain` model computes its gain from them (see [Amplification → The spectral gain model](../concepts/amplification.md#the-spectral-gain-model)); no other model or analysis reads them.
 
 They are set under **Spectroscopic properties** in the Material Editor:
 

@@ -41,8 +41,8 @@ arrives where:
   incidence between the ambient medium and its material, and a gain model of the operating point
   amplifies the spectrum in between. The absorption of the material is not applied.
 - Every other node passes the spectrum on unchanged. No `optic shape` cuts the light.
-- A model with a [bored mirror](nodes/bored_mirror.md) or with a small signal gain is refused, since
-  both need to know where the light runs.
+- A model with a [bored mirror](nodes/bored_mirror.md) or with a gain model other than `Const` is
+  refused, since these need to know where the light runs.
 
 The energy analysis has no settings besides those common to every analyzer. Its source definition:
 
