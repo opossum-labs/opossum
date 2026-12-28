@@ -142,7 +142,7 @@ A single ray may be off by more than the pulse as a whole. Within one slice, the
 
 ## What is exact
 
-OPOSSUM's tests check these cases to the accuracy of the arithmetic, the first two for media pumped evenly, pumped from one end, reabsorbing and unpumped:
+[Pulses through a saturated amplifier](./saturated_pulses.md) compares whole pulses with the exact solution. OPOSSUM's tests check these cases to the accuracy of the arithmetic, the first two for media pumped evenly, pumped from one end, reabsorbing and unpumped:
 
 - **One slice** changes $\ln G$ by $-(G-1)\,\Delta F/F_\mathrm{sat}$.
 - **Strong light** of 40 $F_\mathrm{sat}$ extracts $F_\mathrm{sat} \ln G_0$, also with a step as coarse as 0.2.

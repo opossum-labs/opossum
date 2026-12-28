@@ -197,7 +197,8 @@ scale for weak and strong is the [saturation fluence](../reference/materials.md#
 $F_\mathrm{sat}$. Of the three gain models, only the spectral gain describes saturation.
 
 The examples of this section use the Ti:sapphire crystal from above. It is pumped to $G_0 = 2$, saturates at
-$F_\mathrm{sat} = 1.07$ J/cm² and stores 0.74 J/cm² along its axis.
+$F_\mathrm{sat} = 1.07$ J/cm² and stores 0.74 J/cm² along its axis. The curves are the exact solution;
+[Pulses through a saturated amplifier](../reference/derivations/saturated_pulses.md) shows that OPOSSUM follows it.
 
 ### From pass to pass
 

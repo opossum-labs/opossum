@@ -73,6 +73,7 @@
     - [Group delay](./reference/derivations/group_delay.md)
     - [Pulse profile](./reference/derivations/pulse_profile.md)
     - [Saturation of an amplifier](./reference/derivations/saturation.md)
+    - [Pulses through a saturated amplifier](./reference/derivations/saturated_pulses.md)
   - [For developers](./reference/developers.md)
     - [Component geometry](./reference/developers/component_geometry.md)
     - [3D view data flow](./reference/developers/scene_data_flow.md)
