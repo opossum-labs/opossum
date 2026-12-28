@@ -214,6 +214,7 @@ impl Extraction for MonochromaticSmallSignalGain {
         &self,
         _body: &dyn Body,
         _config: &PumpConfig,
+        _lay_grid: &dyn Fn(CellIndex) -> OpmResult<InversionField>,
     ) -> OpmResult<Option<InversionSummary>> {
         // The coefficient is given without a cross section, so no density follows from it.
         Ok(None)

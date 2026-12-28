@@ -34,6 +34,7 @@ pub use spectral::{InversionLevel, SpectralGain};
 
 use crate::{
     error::OpmResult,
+    gain::inversion_field::CellIndex,
     generic_validators::{AllFinite, AllPositive},
     geometry::body::Body,
     light::{Ray, Spectrum},
@@ -153,6 +154,7 @@ impl Extraction for ConstGain {
         &self,
         _body: &dyn Body,
         _config: &PumpConfig,
+        _lay_grid: &dyn Fn(CellIndex) -> OpmResult<InversionField>,
     ) -> OpmResult<Option<InversionSummary>> {
         Ok(None)
     }

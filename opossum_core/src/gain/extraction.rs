@@ -15,7 +15,10 @@
 use super::scenario::PumpConfig;
 use crate::{
     error::OpmResult,
-    gain::{inversion_field::Inversion, inversion_summary::InversionSummary},
+    gain::{
+        inversion_field::{CellIndex, Inversion, InversionField},
+        inversion_summary::InversionSummary,
+    },
     geometry::body::Body,
     light::{Ray, Spectrum},
 };
@@ -74,6 +77,9 @@ pub trait Extraction {
     ///
     /// * `body` - the volume of the medium; no inversion has to be prepared in it.
     /// * `config` - the operating point of the node, as for [`Extraction::build_inversion`].
+    /// * `lay_grid` - lays an unpumped grid of the given size over the body. A model that needs a
+    ///   grid gets it from here, so that the caller can keep one: laying it takes long, and it
+    ///   depends on neither the model nor the pump.
     ///
     /// # Returns
     ///
@@ -87,6 +93,7 @@ pub trait Extraction {
         &self,
         body: &dyn Body,
         config: &PumpConfig,
+        lay_grid: &dyn Fn(CellIndex) -> OpmResult<InversionField>,
     ) -> OpmResult<Option<InversionSummary>>;
     /// Gain exponent accumulated along the whole chord a ray travels through the medium.
     ///

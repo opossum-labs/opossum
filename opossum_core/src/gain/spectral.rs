@@ -337,6 +337,7 @@ impl SpectralGain {
     ///
     /// * `body` - the medium.
     /// * `config` - the operating point, whose pump shapes the inversion.
+    /// * `lay_grid` - lays an unpumped grid of the given size over the medium.
     ///
     /// # Returns
     ///
@@ -350,9 +351,10 @@ impl SpectralGain {
         &self,
         body: &dyn Body,
         config: &PumpConfig,
+        lay_grid: &dyn Fn(CellIndex) -> OpmResult<InversionField>,
     ) -> OpmResult<(InversionField, VolumetricNumberDensity)> {
         let (name, spectroscopy) = spectroscopy(body.material())?;
-        let mut shape = InversionField::from_body(body, self.grid())?;
+        let mut shape = lay_grid(self.grid())?;
         let pump = match config.pump() {
             PumpSource::Unpumped => return Ok((shape, VolumetricNumberDensity::zero())),
             // a uniform pump is the shaped one that is flat both ways
@@ -431,7 +433,9 @@ impl Extraction for SpectralGain {
         body: &dyn Body,
         config: &PumpConfig,
     ) -> OpmResult<Option<Inversion>> {
-        let (shape, peak) = self.populate(body, config)?;
+        let (shape, peak) = self.populate(body, config, &|cells| {
+            InversionField::from_body(body, cells)
+        })?;
         Ok(Some(Inversion::Population { shape, peak }))
     }
     /// Derive the summary from the same populations an analysis runs with.
@@ -439,8 +443,9 @@ impl Extraction for SpectralGain {
         &self,
         body: &dyn Body,
         config: &PumpConfig,
+        lay_grid: &dyn Fn(CellIndex) -> OpmResult<InversionField>,
     ) -> OpmResult<Option<InversionSummary>> {
-        let (shape, peak) = self.populate(body, config)?;
+        let (shape, peak) = self.populate(body, config, lay_grid)?;
         let (name, spectroscopy) = spectroscopy(body.material())?;
         let wavelength = self.reference_wavelength_in(name, spectroscopy)?;
         let (sigma_e, sigma_a) = cross_sections(name, spectroscopy, wavelength)?;
@@ -626,6 +631,16 @@ mod test {
             Some(Inversion::Population { peak, .. }) => peak.get::<per_cubic_centimeter>(),
             other => panic!("expected absolute populations, found {other:?}"),
         }
+    }
+    /// The summary of the body for the model and the pump.
+    fn summary_of(
+        model: &SpectralGain,
+        body: &Extruded,
+        config: &PumpConfig,
+    ) -> OpmResult<InversionSummary> {
+        let lay_grid = |cells| InversionField::from_body(body, cells);
+        let summary = model.inversion_summary(body, config, &lay_grid)?;
+        Ok(summary.expect("a spectral gain has a summary"))
     }
     /// The message of an error.
     fn message<T: std::fmt::Debug>(result: OpmResult<T>) -> String {
@@ -991,18 +1006,15 @@ mod test {
     fn the_summary_of_a_block_matches_the_hand_calculation() -> OpmResult<()> {
         let body = block(flat(3e-19, 1e-20, 3e19)?)?;
         let config = pumped(PumpSource::Const);
-        let from_gain = axial(5.0, Some(800.0))?
-            .inversion_summary(&body, &config)?
-            .unwrap();
+        let from_gain = summary_of(&axial(5.0, Some(800.0))?, &body, &config)?;
         let from_energy = SpectralGain::new(
             InversionLevel::StoredEnergy {
                 energy: from_gain.stored_energy,
             },
             Some(nanometer!(800.0)),
             (8, 8, 8),
-        )?
-        .inversion_summary(&body, &config)?
-        .unwrap();
+        )?;
+        let from_energy = summary_of(&from_energy, &body, &config)?;
         let photon = HC / 800e-9;
         let density = (5.0_f64.ln() + 0.3) / 3.1e-19;
         for summary in [from_gain, from_energy] {
@@ -1034,7 +1046,7 @@ mod test {
         let energy = InversionLevel::default_from_name("Stored energy").unwrap();
         let summary_of = |level, pump| -> OpmResult<InversionSummary> {
             let model = SpectralGain::new(level, Some(nanometer!(800.0)), (8, 8, 8))?;
-            Ok(model.inversion_summary(&body, &pumped(pump))?.unwrap())
+            summary_of(&model, &body, &pumped(pump))
         };
         let start = summary_of(InversionLevel::AxialGain(5.0), PumpSource::Const)?;
         let as_energy = energy.restating(Some(&start));
@@ -1091,7 +1103,7 @@ mod test {
             Some(nanometer!(800.0)),
             grid,
         )?;
-        let summary = model.inversion_summary(&body, &config)?.unwrap();
+        let summary = summary_of(&model, &body, &config)?;
         assert_relative_eq!(summary.stored_energy.value, 0.2, max_relative = 1e-12);
         let gain = summary.axis.unwrap().gain;
         let traced = exponent(&model, &mut body, &config, &ray(0.0, 800.0)?)?.exp();
@@ -1106,9 +1118,8 @@ mod test {
     #[test]
     fn the_summary_of_an_unpumped_medium_states_its_absorption() -> OpmResult<()> {
         let body = block(flat(3e-19, 1e-20, 3e19)?)?;
-        let summary = axial(5.0, Some(800.0))?
-            .inversion_summary(&body, &pumped(PumpSource::Unpumped))?
-            .unwrap();
+        let model = axial(5.0, Some(800.0))?;
+        let summary = summary_of(&model, &body, &pumped(PumpSource::Unpumped))?;
         let axis = summary.axis.unwrap();
         assert_eq!(summary.peak_fraction, 0.0);
         assert_eq!(summary.stored_energy, Energy::zero());
@@ -1144,15 +1155,14 @@ mod test {
             )?,
             flat(3e-19, 0.0, 3e19)?,
         )?;
-        let summary = SpectralGain::new(
+        let model = SpectralGain::new(
             InversionLevel::StoredEnergy {
                 energy: Energy::new::<joule>(0.5),
             },
             None,
             (8, 8, 8),
-        )?
-        .inversion_summary(&body, &pumped(PumpSource::Const))?
-        .unwrap();
+        )?;
+        let summary = summary_of(&model, &body, &pumped(PumpSource::Const))?;
         assert_eq!(summary.axis, None);
         assert_relative_eq!(summary.stored_energy.value, 0.5, max_relative = 1e-12);
         Ok(())

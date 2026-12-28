@@ -3,7 +3,7 @@ use super::OpmDocument;
 use crate::{
     core_optics::NodeAttrExt,
     error::{OpmResult, OpossumError},
-    gain::{InversionSummary, PumpConfig},
+    gain::{InversionField, InversionSummary, PumpConfig, inversion_field::CellIndex},
     geometry::Geometry,
 };
 use std::{
@@ -12,45 +12,60 @@ use std::{
 };
 use uuid::Uuid;
 
-/// The last summary computed for an amplifier, with all it was computed from.
-#[derive(Debug)]
-struct KnownInversion {
-    config: PumpConfig,
-    geometry: Geometry,
-    summary: Option<InversionSummary>,
-}
-
-/// The last known summary of each amplifier, by scenario and node.
+/// The last value computed for each amplifier, by scenario and node, with all it was computed from.
 ///
-/// Laying a fine grid over a medium takes long, and the same summary is asked for when an edit is
-/// checked, when it is shown, and again after edits elsewhere. An entry counts only while the
-/// configuration and the geometry, which includes the material, are those it was computed from.
-/// It therefore never goes stale, and copies of a document may share it.
-#[derive(Debug, Clone, Default)]
-pub(super) struct KnownInversions(Arc<Mutex<HashMap<(Uuid, Uuid), KnownInversion>>>);
+/// A value counts only while it would be computed from the same again. It therefore never goes
+/// stale, and copies of a document may share it.
+#[derive(Debug, Clone)]
+struct LastKnown<Basis, Value>(Arc<Mutex<HashMap<(Uuid, Uuid), (Basis, Value)>>>);
 
-impl KnownInversions {
-    /// Return the summary known for this very configuration and geometry, if there is one.
-    fn get(
+impl<Basis, Value> Default for LastKnown<Basis, Value> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+impl<Basis: PartialEq, Value: Clone> LastKnown<Basis, Value> {
+    /// Return the value for an amplifier, computed only if the last one had another basis.
+    ///
+    /// # Arguments
+    ///
+    /// * `amplifier` - the scenario and the node.
+    /// * `basis` - all the value depends on.
+    /// * `compute` - computes the value from it.
+    ///
+    /// # Errors
+    ///
+    /// This function returns the error of `compute`. The last value is kept then.
+    fn get_or_compute(
         &self,
         amplifier: (Uuid, Uuid),
-        config: &PumpConfig,
-        geometry: &Geometry,
-    ) -> Option<Option<InversionSummary>> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        basis: Basis,
+        compute: impl FnOnce(&Basis) -> OpmResult<Value>,
+    ) -> OpmResult<Value> {
+        let lock = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = lock()
             .get(&amplifier)
-            .filter(|known| known.config == *config && known.geometry == *geometry)
-            .map(|known| known.summary)
+            .filter(|(known_basis, _)| *known_basis == basis)
+            .map(|(_, value)| value.clone());
+        if let Some(value) = known {
+            return Ok(value);
+        }
+        let value = compute(&basis)?;
+        lock().insert(amplifier, (basis, value.clone()));
+        Ok(value)
     }
-    /// Keep a summary in place of the last one of the amplifier.
-    fn insert(&self, amplifier: (Uuid, Uuid), known: KnownInversion) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(amplifier, known);
-    }
+}
+
+/// What is known of the inversion of each amplifier.
+///
+/// The same summary is asked for when an edit is checked, when it is shown, and again after edits
+/// elsewhere. Most of its time goes into laying a grid over the medium, which an edit of the gain
+/// model or the pump leaves as it is, so the grid is kept as well. The geometry includes the
+/// material.
+#[derive(Debug, Clone, Default)]
+pub(super) struct KnownInversions {
+    summaries: LastKnown<(PumpConfig, Geometry), Option<InversionSummary>>,
+    grids: LastKnown<(Geometry, CellIndex), InversionField>,
 }
 
 impl OpmDocument {
@@ -93,29 +108,31 @@ impl OpmDocument {
         let Some(geometry) = node.create_geometry()? else {
             return Ok(None);
         };
-        let Some(body) = geometry.kind().as_body() else {
-            return Ok(None);
-        };
         let amplifier = (scenario_id, node_id);
-        if let Some(summary) = self.known_inversions.get(amplifier, &config, &geometry) {
-            return Ok(summary);
-        }
-        let summary = model.inversion_summary(body, &config).map_err(|e| {
-            OpossumError::Other(format!(
-                "amplifier '{}' ({}): {e}",
-                node.name(),
-                model.name()
-            ))
-        })?;
-        self.known_inversions.insert(
-            amplifier,
-            KnownInversion {
-                config,
-                geometry,
-                summary,
-            },
-        );
-        Ok(summary)
+        let known = &self.known_inversions;
+        known
+            .summaries
+            .get_or_compute(amplifier, (config, geometry), |(config, geometry)| {
+                let Some(body) = geometry.kind().as_body() else {
+                    return Ok(None);
+                };
+                let lay_grid = |cells| {
+                    known
+                        .grids
+                        .get_or_compute(amplifier, (geometry.clone(), cells), |_| {
+                            InversionField::from_body(body, cells)
+                        })
+                };
+                model
+                    .inversion_summary(body, config, &lay_grid)
+                    .map_err(|e| {
+                        OpossumError::Other(format!(
+                            "amplifier '{}' ({}): {e}",
+                            node.name(),
+                            model.name()
+                        ))
+                    })
+            })
     }
 }
 
@@ -123,14 +140,17 @@ impl OpmDocument {
 mod test {
     use super::*;
     use crate::{
-        core_optics::NodeAttrExt,
-        gain::{InversionLevel, PumpSource, SpectralGain},
+        apertures::{CircleShape, OpticShape},
+        core_optics::{NodeAttrExt, OpticNode},
+        gain::{AnalyticPump, InversionLevel, PumpSource, SpectralGain},
+        geometry::body::OPTIC_SHAPE,
         material::{CrossSection, MATERIAL, Material, SpectroscopicProperties},
         millimeter, nanometer,
         nodes::Lens,
         refractive_index::RefrIndexConst,
     };
     use approx::assert_relative_eq;
+    use std::f64::consts::PI;
     use uom::si::{
         area::square_centimeter,
         f64::{Area, Time, VolumetricNumberDensity},
@@ -193,9 +213,9 @@ mod test {
             Ok(summary.expect("a spectral gain has one").peak_fraction)
         };
         let mark = |document: &OpmDocument| {
-            let mut known = document.known_inversions.0.lock().unwrap();
-            let entry = known.get_mut(&(scenario, node)).expect("it is kept");
-            entry.summary.as_mut().expect("it has one").peak_fraction = 7.0;
+            let mut known = document.known_inversions.summaries.0.lock().unwrap();
+            let (_, summary) = known.get_mut(&(scenario, node)).expect("it is kept");
+            summary.as_mut().expect("it has one").peak_fraction = 7.0;
         };
 
         set_gain(&mut document, 5.0)?;
@@ -211,6 +231,64 @@ mod test {
         mark(&document);
         set_gain(&mut document, 25.0)?;
         assert_relative_eq!(fraction(&document)?, 0.20744, max_relative = 1e-4);
+        Ok(())
+    }
+
+    /// An edit of the gain model or the pump reuses the grid laid over the medium, one of the
+    /// geometry or the number of cells lays a new one.
+    ///
+    /// The kept grid is marked by one laid over a crystal of half the radius: with the same gain
+    /// along the axis, it stores a quarter of the energy. Counting 8 cells across a disk misses the
+    /// area by a few percent, far less than the factor of four, so 10 % tell the two apart.
+    #[test]
+    fn a_kept_grid_serves_every_gain_and_pump_over_the_same_medium() -> OpmResult<()> {
+        let mut document = OpmDocument::default();
+        let node = document.scenery_mut().add_node(crystal(20.0)?)?;
+        let scenario = document.add_pump_scenario("pumped");
+        let configure = |document: &mut OpmDocument, gain, cells, pump| -> OpmResult<()> {
+            let model = SpectralGain::new(InversionLevel::AxialGain(gain), None, cells)?;
+            document
+                .pump_scenario_mut(scenario)
+                .expect("the scenario was just added")
+                .set_config(node, PumpConfig::new(model.into(), pump));
+            Ok(())
+        };
+        // In units of what the whole crystal stores at a gain of e: E = F_sat·ln G₀·A.
+        let stored = |document: &OpmDocument, gain: f64| -> OpmResult<f64> {
+            let summary = document.inversion_summary(scenario, node)?;
+            let summary = summary.expect("a spectral gain has one");
+            let area = PI * millimeter!(12.5) * millimeter!(12.5);
+            Ok((summary.stored_energy / (summary.saturation_fluence * area)).value / gain.ln())
+        };
+        let mark = |document: &OpmDocument| -> OpmResult<()> {
+            let mut narrow = crystal(20.0)?;
+            let half: OpticShape = CircleShape::new(millimeter!(6.25))?.into();
+            narrow.set_property(OPTIC_SHAPE, half.into())?;
+            let geometry = narrow.create_geometry()?.expect("a lens has a geometry");
+            let body = geometry.kind().as_body().expect("a lens has a volume");
+            let mut known = document.known_inversions.grids.0.lock().unwrap();
+            let (_, grid) = known.get_mut(&(scenario, node)).expect("it is kept");
+            *grid = InversionField::from_body(body, grid.dimensions())?;
+            Ok(())
+        };
+        let (coarse, fine) = ((8, 8, 8), (9, 9, 8));
+        let flat = PumpSource::Analytic(AnalyticPump::default());
+
+        configure(&mut document, 3.0, coarse, PumpSource::Const)?;
+        assert_relative_eq!(stored(&document, 3.0)?, 1.0, max_relative = 0.1);
+        mark(&document)?;
+        configure(&mut document, 5.0, coarse, PumpSource::Const)?;
+        assert_relative_eq!(stored(&document, 5.0)?, 0.25, max_relative = 0.1);
+        configure(&mut document, 5.0, coarse, flat)?;
+        assert_relative_eq!(stored(&document, 5.0)?, 0.25, max_relative = 0.1);
+
+        configure(&mut document, 5.0, fine, flat)?;
+        assert_relative_eq!(stored(&document, 5.0)?, 1.0, max_relative = 0.1);
+        mark(&document)?;
+        document.scenery_mut().with_node_attr_mut(node, |attr| {
+            attr.set_property("center thickness", millimeter!(40.0).into())
+        })??;
+        assert_relative_eq!(stored(&document, 5.0)?, 1.0, max_relative = 0.1);
         Ok(())
     }
 }

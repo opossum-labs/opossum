@@ -381,7 +381,7 @@ mod test {
     use super::*;
     use crate::{
         apertures::Outline,
-        gain::{InversionSummary, PumpConfig},
+        gain::{InversionField, InversionSummary, PumpConfig, inversion_field::CellIndex},
         geometry::{Extruded, Face, SurfaceShape},
         joule,
         light::Spectrum,
@@ -407,6 +407,7 @@ mod test {
             &self,
             _body: &dyn Body,
             _config: &PumpConfig,
+            _lay_grid: &dyn Fn(CellIndex) -> OpmResult<InversionField>,
         ) -> OpmResult<Option<InversionSummary>> {
             Ok(None)
         }
