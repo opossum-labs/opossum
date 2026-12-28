@@ -34,7 +34,8 @@ resources = [
     "../target/opm_examples/tutorial_10_ghostfocus.opm",
     "../target/opm_examples/tutorial_11_amplifier_const_gain.opm",
     "../target/opm_examples/tutorial_12_amplifier_gaussian_pump_fluence.opm",
-    "../target/opm_examples/tutorial_13_position_distributions.opm"
+    "../target/opm_examples/tutorial_13_position_distributions.opm",
+    "../target/opm_examples/tutorial_14_ti_sapphire_multipass.opm"
 ]
 
 # Sidecar binaries staged inside the workspace target directory (Workaround for Dioxus bundling)

@@ -22,6 +22,7 @@ const EXAMPLES: &[&str] = &[
     "tutorial_11_amplifier_const_gain",
     "tutorial_12_amplifier_gaussian_pump_fluence",
     "tutorial_13_position_distributions",
+    "tutorial_14_ti_sapphire_multipass",
 ];
 
 #[derive(Parser)]
