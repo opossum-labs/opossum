@@ -36,8 +36,8 @@ use crate::{
         assert_ray_bundle_snapshot, placed_geometry, ray_bundle_snapshot,
     },
     nodes::{
-        CylindricLens, EnergyMeter, Lens, NodeGroup, NodeReference, SourcePort, SpotDiagram,
-        ThinMirror, Wedge, create_node_ref, node_types, round_collimated_ray_builder,
+        CylindricLens, EnergyMeter, Lens, Metertype, NodeGroup, NodeReference, SourcePort,
+        SpotDiagram, ThinMirror, Wedge, create_node_ref, node_types, round_collimated_ray_builder,
     },
     percent,
     properties::{Proptype, proptype::AssetRef},
@@ -1598,6 +1598,99 @@ fn each_pass_of_a_multipass_amplifier_finds_less_gain() -> OpmResult<()> {
         assert!(factor < last_factor - 0.1, "pass {passes} gains {factor}");
         gain *= ((energy - leaving) / saturation).exp();
         (energy, last_factor) = (leaving, factor);
+    }
+    Ok(())
+}
+/// The report of a multipass amplifier lists its passes with the energies that meters in front of the
+/// head and behind every pass measure, as its faces reflect nothing: also those of the passes through
+/// a [`NodeReference`]. The factors of the rays round to 10⁻¹².
+///
+/// The first pass runs along the axis, so it finds the gain set for it. One cell covers the medium
+/// across the beam, so all light finds the same inversion: each pass gains less than the small-signal
+/// gain it finds, and more than the next one finds.
+#[test]
+fn the_passes_are_reported_with_the_energies_meters_measure() -> OpmResult<()> {
+    let (mut head, _) = spectral_head()?;
+    head.set_optic_shape(RectangleShape::new(millimeter!(10.0), millimeter!(10.0))?)?;
+    let level = InversionLevel::AxialGain(SPECTRAL_GAIN);
+    let gain_model = SpectralGain::new(level, Some(nanometer!(1000.0)), (1, 1, 8))?;
+    let mut model = NodeGroup::default();
+    let source = model.add_node(SourcePort::default())?;
+    let meter = model.add_node(EnergyMeter::new("meter 0", Metertype::default())?)?;
+    let head = model.add_node(head)?;
+    model.connect_nodes(source, "output_1", meter, "input_1", millimeter!(10.0))?;
+    model.connect_nodes(meter, "output_1", head, "input_1", millimeter!(10.0))?;
+    let mut last = (head, "output_1");
+    for nth in 1..=3 {
+        let meter = EnergyMeter::new(&format!("meter {nth}"), Metertype::default())?;
+        let meter = model.add_node(meter)?;
+        model.connect_nodes(last.0, last.1, meter, "input_1", millimeter!(10.0))?;
+        if nth == 3 {
+            break;
+        }
+        let mirror = ThinMirror::new("fold").with_tilt(degree!(0.5, 0.0, 0.0))?;
+        let mirror = model.add_node(mirror)?;
+        model.connect_nodes(meter, "output_1", mirror, "input_1", millimeter!(10.0))?;
+        let mut further_pass = NodeReference::from_node(&model.node(head)?)?;
+        let backwards = nth % 2 == 1;
+        further_pass.set_inverted(backwards)?;
+        let further_pass = model.add_node(further_pass)?;
+        let (enter, leave) = if backwards {
+            ("output_1", "input_1")
+        } else {
+            ("input_1", "output_1")
+        };
+        model.connect_nodes(mirror, "output_1", further_pass, enter, millimeter!(20.0))?;
+        last = (further_pass, leave);
+    }
+    let mut config = RayTraceConfig::default();
+    config.map_source(
+        source,
+        round_collimated_ray_builder(millimeter!(2.0), joule!(0.05), 6)?,
+    );
+    config.set_active_pump_scenario(Some(scenario_with_model(
+        head,
+        gain_model.into(),
+        PumpSource::Const,
+    )));
+    let analyzer = RayTracingAnalyzer::new(config);
+    reposition_in_vacuum(&mut model)?;
+    analyzer.analyze(&mut model)?;
+    let report = analyzer.report(&model)?;
+    let property = |node: &str, name: &str| -> OpmResult<Proptype> {
+        let mut reports = report.node_reports().iter();
+        let report = reports
+            .find(|report| report.name() == node)
+            .ok_or_else(|| OpossumError::Other(format!("no report of '{node}'")))?;
+        report.properties().get(name).cloned()
+    };
+    let measured = |nth: usize| -> OpmResult<f64> {
+        let energy = property(&format!("meter {nth}"), "Energy")?;
+        Ok(energy.as_f64().expect("a meter reports an energy"))
+    };
+    let Proptype::AmplifierPasses(reported) = property("spectral head", "Passes")? else {
+        panic!("the passes are reported as something else");
+    };
+    assert_eq!(reported.passes.len(), 3);
+    let mut found = SPECTRAL_GAIN;
+    for (nth, pass) in reported.passes.iter().enumerate() {
+        assert_relative_eq!(pass.energy_in.value, measured(nth)?, max_relative = 1e-12);
+        assert_relative_eq!(
+            pass.energy_out.value,
+            measured(nth + 1)?,
+            max_relative = 1e-12
+        );
+        let small_signal_gain = pass
+            .small_signal_gain
+            .expect("the light crosses the medium");
+        if nth == 0 {
+            assert_relative_eq!(small_signal_gain, SPECTRAL_GAIN, max_relative = 1e-12);
+        } else {
+            assert!(small_signal_gain < found, "{reported:?}");
+        }
+        let gain = pass.gain().expect("there is light");
+        assert!((1.0..small_signal_gain).contains(&gain), "{reported:?}");
+        found = gain;
     }
     Ok(())
 }

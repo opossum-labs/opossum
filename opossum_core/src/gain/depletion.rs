@@ -36,7 +36,7 @@ use crate::{
         to_f64,
     },
 };
-use nalgebra::Vector3;
+use nalgebra::{Point3, Vector3};
 use num_traits::Zero;
 use rayon::prelude::*;
 use std::{
@@ -70,6 +70,8 @@ struct Passage<'a> {
     arrival: Time,
     /// The energy that has left the medium so far.
     leaving: Energy,
+    /// The energy the ray has taken from the ions so far.
+    extracted: Energy,
 }
 impl Passage<'_> {
     /// Compare two rays by what they are, so that the order they are given in does not count.
@@ -108,15 +110,7 @@ impl Passage<'_> {
     ///
     /// * `cells` - the cells of the pass.
     /// * `dopant_density` - the density of all dopant ions.
-    ///
-    /// # Returns
-    ///
-    /// The energy that leaves the medium, and what each crossed cell sees of the ray.
-    fn cross(
-        &self,
-        cells: &[CrossedCell],
-        dopant_density: VolumetricNumberDensity,
-    ) -> (Energy, Vec<CellLoad>) {
+    fn cross(&self, cells: &[CrossedCell], dopant_density: VolumetricNumberDensity) -> Crossing {
         let Interaction {
             emission,
             reabsorption,
@@ -124,6 +118,7 @@ impl Passage<'_> {
         } = self.interaction;
         let photon = photon_energy(self.ray.wavelength());
         let mut energy = self.ray.energy();
+        let mut extracted = Energy::zero();
         let loads = self
             .segments
             .iter()
@@ -140,6 +135,7 @@ impl Passage<'_> {
                 };
                 // the photons that pass the cell, per area
                 let photons = energy * length * mean_factor / photon / cell.volume;
+                extracted += energy * (gain * length * mean_factor);
                 energy *= exponent.exp();
                 CellLoad {
                     fluence: ((emission + reabsorption) * photons).value,
@@ -147,8 +143,22 @@ impl Passage<'_> {
                 }
             })
             .collect();
-        (energy, loads)
+        Crossing {
+            leaving: energy,
+            extracted,
+            loads,
+        }
     }
+}
+
+/// What becomes of a whole ray in the medium as it is.
+struct Crossing {
+    /// The energy that leaves the medium.
+    leaving: Energy,
+    /// The energy the ray takes from the ions.
+    extracted: Energy,
+    /// What each crossed cell sees of the ray.
+    loads: Vec<CellLoad>,
 }
 
 /// A cell of the medium that a ray of the pass crosses.
@@ -176,12 +186,30 @@ impl CellLoad {
     }
 }
 
+/// What a pass did to the light and to the cells it crossed.
+pub(super) struct PassOutcome {
+    /// When the light has left the medium.
+    pub leaves: Time,
+    /// The energy of the light where it enters the medium.
+    pub energy_in: Energy,
+    /// The energy of the light where it leaves the medium.
+    pub energy_out: Energy,
+    /// The energy the light took from the ions.
+    pub extracted: Energy,
+    /// The crossed cells, sorted, with the share of excited ions the pass leaves in them.
+    pub excited: Vec<(CellIndex, f64)>,
+}
+
 /// The rays of one pass through a medium and the cells they cross.
 ///
 /// See the [module documentation](self) for how they act on each other.
 pub(super) struct Pass<'a> {
     /// The rays in the order they arrive.
     passages: Vec<Passage<'a>>,
+    /// The center of the light where it enters the medium, weighted with its energy.
+    center: Point3<Length>,
+    /// The mean direction of the light, or zero without one.
+    direction: Vector3<f64>,
     cells: Vec<CrossedCell>,
     dopant_density: VolumetricNumberDensity,
     /// How far the arrivals of rays may lie apart by rounding alone.
@@ -237,6 +265,7 @@ impl<'a> Pass<'a> {
                 ray,
                 arrival: Time::zero(),
                 leaving: Energy::zero(),
+                extracted: Energy::zero(),
             });
         }
         let cells = crossed
@@ -249,6 +278,8 @@ impl<'a> Pass<'a> {
             .collect();
         let mut pass = Self {
             passages,
+            center: Point3::origin(),
+            direction: Vector3::zeros(),
             cells,
             dopant_density,
             rounding: Time::zero(),
@@ -277,14 +308,15 @@ impl<'a> Pass<'a> {
             direction += along * (weight / along.norm());
             center += ray.position().coords.map(|c| c * weight);
         }
-        let direction = direction.try_normalize(0.0).unwrap_or_else(Vector3::zeros);
+        self.center = center.into();
+        self.direction = direction.try_normalize(0.0).unwrap_or_else(Vector3::zeros);
         let mut arrivals = HashMap::new();
         for passage in &mut self.passages {
             let ray = &passage.ray;
-            let from_center = ray.position().coords - center;
+            let from_center = ray.position() - self.center;
             let ahead: Length = from_center
                 .iter()
-                .zip(&direction)
+                .zip(&self.direction)
                 .map(|(distance, component)| *distance * *component)
                 .sum();
             let lead: Time = ahead * ray.group_index() / speed_of_light_in_vacuum();
@@ -360,16 +392,43 @@ impl<'a> Pass<'a> {
         }
         warnings
     }
-    /// Return when and where this pass depletes the medium, for the passes after it.
-    pub(super) fn record(&self) -> MediumPass {
-        MediumPass {
-            leaves: self.time_reached(1.0 - FAINT_SHARE, |passage| {
-                let delay = length_of(&passage.segments) * passage.ray.group_index()
-                    / speed_of_light_in_vacuum();
-                passage.ray.time() + delay
-            }),
-            cells: self.cells.iter().map(|cell| cell.index).collect(),
-        }
+    /// Return the small-signal gain the light finds, before this pass is run: that along the line
+    /// through its center, in its mean direction.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - the volume of the medium.
+    /// * `field` - the share of excited ions in the cells of the medium.
+    /// * `emission`, `reabsorption` - the cross sections at the wavelength the gain is asked for.
+    ///
+    /// # Returns
+    ///
+    /// The gain, without the absorption of the host, or `None` without light or if the line does not
+    /// pass through the medium.
+    pub(super) fn small_signal_gain(
+        &self,
+        body: &dyn Body,
+        field: &InversionField,
+        emission: Area,
+        reabsorption: Area,
+    ) -> Option<f64> {
+        let frame = body.isometry();
+        let (excited, length) = field.along_line(
+            body,
+            &frame.inverse_transform_point(&self.center),
+            &frame.inverse_transform_vector_f64(&self.direction),
+        )?;
+        let exponent =
+            ((emission + reabsorption) * excited - reabsorption * length) * self.dopant_density;
+        Some(exponent.value.exp())
+    }
+    /// Return when the light of this pass has left the medium.
+    fn leaves(&self) -> Time {
+        self.time_reached(1.0 - FAINT_SHARE, |passage| {
+            let delay = length_of(&passage.segments) * passage.ray.group_index()
+                / speed_of_light_in_vacuum();
+            passage.ray.time() + delay
+        })
     }
     /// Return how many rays share a cell, as the light of this pass meets it on average.
     ///
@@ -453,15 +512,12 @@ impl<'a> Pass<'a> {
     ///   to date, as a share of the saturation fluence, between 0 and 1; or `None` to leave the
     ///   medium as it is for all rays.
     ///
-    /// # Returns
-    ///
-    /// The crossed cells with the share of excited ions the pass leaves in them.
-    ///
     /// # Errors
     ///
     /// This function returns an error if the light is too strong to be split into slices, or if the
     /// energy of a ray would not stay finite.
-    pub(super) fn run(mut self, fluence_step: Option<f64>) -> OpmResult<Vec<(CellIndex, f64)>> {
+    pub(super) fn run(mut self, fluence_step: Option<f64>) -> OpmResult<PassOutcome> {
+        let leaves = self.leaves();
         let limit = fluence_step.unwrap_or(f64::INFINITY);
         let mut slice = vec![CellLoad::default(); self.cells.len()];
         let mut slice_is_empty = true;
@@ -478,8 +534,8 @@ impl<'a> Pass<'a> {
                     .collect();
                 // Summed on one thread, so that the rounding does not depend on their number.
                 let mut group_load = vec![CellLoad::default(); self.cells.len()];
-                for (passage, (_, loads)) in group.iter().zip(&crossings) {
-                    for ((number, _), load) in passage.segments.iter().zip(loads) {
+                for (passage, crossing) in group.iter().zip(&crossings) {
+                    for ((number, _), load) in passage.segments.iter().zip(&crossing.loads) {
                         group_load[*number].add(*load, 1.0);
                     }
                 }
@@ -503,8 +559,9 @@ impl<'a> Pass<'a> {
                 for (taken, load) in slice.iter_mut().zip(&group_load) {
                     taken.add(*load, share);
                 }
-                for (passage, (energy, _)) in group.iter_mut().zip(&crossings) {
-                    passage.leaving += *energy * share;
+                for (passage, crossing) in group.iter_mut().zip(&crossings) {
+                    passage.leaving += crossing.leaving * share;
+                    passage.extracted += crossing.extracted * share;
                 }
                 slice_is_empty = false;
                 remaining -= share;
@@ -518,17 +575,24 @@ impl<'a> Pass<'a> {
         if fluence_step.is_some() {
             deplete(&mut self.cells, &mut slice);
         }
+        let outcome = PassOutcome {
+            leaves,
+            energy_in: self.passages.iter().map(|p| p.ray.energy()).sum(),
+            energy_out: self.passages.iter().map(|p| p.leaving).sum(),
+            extracted: self.passages.iter().map(|p| p.extracted).sum(),
+            excited: self
+                .cells
+                .into_iter()
+                .map(|cell| (cell.index, cell.excited))
+                .collect(),
+        };
         for passage in self.passages {
             let factor = (passage.leaving / passage.ray.energy()).value;
             passage
                 .ray
                 .scale_energy_along(factor, length_of(&passage.segments))?;
         }
-        Ok(self
-            .cells
-            .into_iter()
-            .map(|cell| (cell.index, cell.excited))
-            .collect())
+        Ok(outcome)
     }
 }
 

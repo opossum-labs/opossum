@@ -19,6 +19,7 @@ pub mod inversion_field;
 pub mod inversion_summary;
 pub mod medium_grid;
 pub mod monochromatic_small_signal;
+pub mod pass_summary;
 pub mod pass_warning;
 pub mod population;
 pub mod pump_source;
@@ -29,6 +30,7 @@ pub use inversion_field::{Inversion, InversionField};
 pub use inversion_summary::{AxisSummary, InversionSummary};
 pub use medium_grid::MediumGrid;
 pub use monochromatic_small_signal::MonochromaticSmallSignalGain;
+pub use pass_summary::{AmplifierPasses, PassSummary};
 pub use pass_warning::PassWarning;
 pub use population::Population;
 pub use pump_source::{

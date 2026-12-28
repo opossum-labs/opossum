@@ -1,0 +1,20 @@
+<div class="table-responsive">
+  <table class="table table-sm table-striped table-hover table-bordered w-auto mb-0 bg-white">
+    <thead class="table-light">
+      <tr>
+        {% for (label, description) in columns %}
+        <th scope="col" class="text-end"><abbr title="{{ description }}">{{ label }}</abbr></th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        {% for cell in row %}
+        <td class="text-end font-monospace">{{ cell }}</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

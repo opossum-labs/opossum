@@ -599,14 +599,7 @@ impl Extraction for SpectralGain {
         rays_bundle: &mut [Rays],
         depletes: bool,
     ) -> OpmResult<Vec<PassWarning>> {
-        let depletes = depletes && self.depletion;
-        let Some(Population {
-            pumped,
-            left,
-            passes,
-            ..
-        }) = body.inversion().and_then(Inversion::as_population)
-        else {
+        let Some(population) = body.inversion().and_then(Inversion::as_population) else {
             return Err(OpossumError::Analysis(
                 "the spectral gain reads the share of excited ions, which the medium does not hold"
                     .into(),
@@ -623,25 +616,29 @@ impl Extraction for SpectralGain {
                 host_absorption: -transmittance.ln() / path,
             })
         };
-        let pass = Pass::new(
-            body,
-            if depletes { left } else { pumped },
-            spectroscopy.dopant_density(),
-            rays_bundle,
-            interaction,
-        )?;
+        let field = if depletes {
+            &population.left
+        } else {
+            &population.pumped
+        };
+        let doped = spectroscopy.dopant_density();
+        let pass = Pass::new(body, field, doped, rays_bundle, interaction)?;
         if !depletes {
             pass.run(None)?;
             return Ok(Vec::new());
         }
-        let warnings = pass.warnings(body, left, passes);
-        let record = pass.record();
-        let excited = pass.run(Some(self.fluence_step))?;
+        // Without depletion the pass is entered as well, and leaves the medium as it was.
+        let warnings = if self.depletion {
+            pass.warnings(body, field, &population.passes)
+        } else {
+            Vec::new()
+        };
+        let reference = population.summary.reference_wavelength;
+        let (emission, reabsorption) = cross_sections(name, spectroscopy, reference)?;
+        let small_signal_gain = pass.small_signal_gain(body, field, emission, reabsorption);
+        let outcome = pass.run(self.depletion.then_some(self.fluence_step))?;
         if let Some(Inversion::Population(population)) = body.inversion_mut() {
-            for (cell, share) in excited {
-                population.left.set_population(cell, share)?;
-            }
-            population.passes.push(record);
+            population.add_pass(outcome, small_signal_gain, doped)?;
         }
         Ok(warnings)
     }

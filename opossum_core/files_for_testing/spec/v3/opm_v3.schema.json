@@ -750,6 +750,19 @@
             "InversionSummary"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "What each pass through an amplifier did to the light and to the medium",
+          "type": "object",
+          "properties": {
+            "AmplifierPasses": {
+              "$ref": "#/definitions/AmplifierPasses"
+            }
+          },
+          "required": [
+            "AmplifierPasses"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -3947,6 +3960,68 @@
       "required": [
         "gain",
         "stored_fluence"
+      ]
+    },
+    "AmplifierPasses": {
+      "description": "The passes through an amplifier in an analysis.",
+      "type": "object",
+      "properties": {
+        "stored_energy": {
+          "description": "The energy stored in the medium before the first pass, in J.",
+          "type": "number",
+          "format": "double"
+        },
+        "passes": {
+          "description": "The passes in the order they were computed.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PassSummary"
+          }
+        }
+      },
+      "required": [
+        "stored_energy",
+        "passes"
+      ]
+    },
+    "PassSummary": {
+      "description": "What one pass through an amplifier did to the light and to the medium.\n\nThe energies are those in the medium: behind the face the light enters by and in front of the one\nit leaves by, so what the faces reflect is not part of them. Light that does not cross the medium\ntakes no part. All values are in SI units when serialized.",
+      "type": "object",
+      "properties": {
+        "energy_in": {
+          "description": "The energy of the light where it enters the medium, in J.",
+          "type": "number",
+          "format": "double"
+        },
+        "energy_out": {
+          "description": "The energy of the light where it leaves the medium, in J.",
+          "type": "number",
+          "format": "double"
+        },
+        "small_signal_gain": {
+          "description": "The small-signal gain the pass found: at the reference wavelength of the inversion, along the\nline through the center of the light, without the absorption of the host. `None` without\nlight, or if that line misses the medium. Behind passes that depleted the center more than\nits surroundings, the light as a whole may gain more than this.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "extracted": {
+          "description": "The energy the light took from the ions, in J; negative if they absorbed more than they\nemitted. It is what the light gained and what the host absorbed of it on the way.",
+          "type": "number",
+          "format": "double"
+        },
+        "stored_energy_left": {
+          "description": "The energy stored in the medium behind the pass, in J, counted like that of the\n[`InversionSummary`](super::InversionSummary).",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "energy_in",
+        "energy_out",
+        "extracted",
+        "stored_energy_left"
       ]
     },
     "NodePositioning": {

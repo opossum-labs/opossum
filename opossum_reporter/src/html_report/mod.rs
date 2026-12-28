@@ -3,7 +3,7 @@ use askama::Template;
 use log::{info, warn};
 use opossum_core::{
     core_optics::node_attr::HasNodeAttr,
-    gain::InversionSummary,
+    gain::{AmplifierPasses, InversionSummary},
     nodes::WavefrontDecomposition,
     properties::{
         Properties, Proptype,
@@ -20,7 +20,7 @@ use std::{fs, path::Path};
 use uom::si::{
     Unit,
     energy::joule,
-    f64::{Length, RadiantExposure},
+    f64::{Energy, Length, RadiantExposure},
     length::{meter, nanometer},
     radiant_exposure::joule_per_square_centimeter,
     reciprocal_length::reciprocal_centimeter,
@@ -203,6 +203,77 @@ fn render_inversion_html(summary: &InversionSummary) -> askama::Result<String> {
     .render()
 }
 
+/// What stands in a table where there is no value.
+const NO_VALUE: &str = "–";
+
+#[derive(Template)]
+#[template(path = "prop_table.html")]
+struct HtmlTableTemplate {
+    /// The label of each column and what it means.
+    columns: Vec<(&'static str, &'static str)>,
+    rows: Vec<Vec<String>>,
+}
+
+/// Render the passes through an amplifier as a table with a row for each pass, below one for the
+/// medium as the pump left it.
+///
+/// # Errors
+///
+/// This function returns an error if the template cannot be rendered.
+fn render_passes_html(passes: &AmplifierPasses) -> askama::Result<String> {
+    let energy = |value: Energy| format_quantity(joule, value);
+    let factor = |value: Option<f64>| value.map_or_else(|| NO_VALUE.into(), |v| format!("{v:.3}"));
+    let mut rows = vec![vec![
+        "pumped".into(),
+        NO_VALUE.into(),
+        NO_VALUE.into(),
+        NO_VALUE.into(),
+        NO_VALUE.into(),
+        NO_VALUE.into(),
+        energy(passes.stored_energy),
+    ]];
+    rows.extend((1..).zip(&passes.passes).map(|(number, pass)| {
+        vec![
+            format!("{number}"),
+            energy(pass.energy_in),
+            energy(pass.energy_out),
+            factor(pass.gain()),
+            factor(pass.small_signal_gain),
+            energy(pass.extracted),
+            energy(pass.stored_energy_left),
+        ]
+    }));
+    HtmlTableTemplate {
+        columns: vec![
+            ("Pass", "in the order the passes were computed"),
+            (
+                "Energy in",
+                "energy of the light in the medium, behind the face it enters by",
+            ),
+            (
+                "Energy out",
+                "energy of the light in the medium, in front of the face it leaves by",
+            ),
+            ("Gain", "energy out divided by energy in"),
+            (
+                "Small signal gain G₀",
+                "gain the pass found in the center of the light, at the reference wavelength and \
+                 without the absorption of the host material",
+            ),
+            (
+                "Extracted",
+                "energy the light took from the ions, also what the host material absorbed of it",
+            ),
+            (
+                "Stored energy left",
+                "energy stored in the medium behind the pass, counted at the reference wavelength",
+            ),
+        ],
+        rows,
+    }
+    .render()
+}
+
 /// Convert a [`Proptype`] into an HTML string representation.
 ///
 /// # Errors
@@ -251,6 +322,8 @@ pub fn proptype_to_html(
         Proptype::WavefrontDecomposition(decomp) => render_decomposition_html(decomp)
             .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}"))),
         Proptype::InversionSummary(summary) => render_inversion_html(summary)
+            .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}"))),
+        Proptype::AmplifierPasses(passes) => render_passes_html(passes)
             .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}"))),
         Proptype::Fluence(value) => Ok(format!(
             "{}{}",
@@ -856,6 +929,58 @@ mod test {
         assert!(html.contains("Stored energy"), "{html}");
         assert!(!html.contains("on the axis"), "{html}");
         assert!(html.contains("no axial gain"), "{html}");
+        Ok(())
+    }
+
+    /// The passes of an amplifier are a table: first the medium as pumped, then a row for each pass.
+    /// A pass without light has no gain.
+    #[test]
+    fn the_passes_of_an_amplifier_are_a_table() -> ReporterResult<()> {
+        use opossum_core::gain::PassSummary;
+
+        let pass = PassSummary {
+            energy_in: joule!(0.005),
+            energy_out: joule!(0.009),
+            small_signal_gain: Some(1.98765),
+            extracted: joule!(0.0042),
+            stored_energy_left: joule!(0.74),
+        };
+        let dark = PassSummary {
+            energy_in: joule!(0.0),
+            energy_out: joule!(0.0),
+            small_signal_gain: None,
+            extracted: joule!(0.0),
+            ..pass
+        };
+        let passes = AmplifierPasses {
+            stored_energy: joule!(0.7442),
+            passes: vec![pass, dark],
+        };
+        let html = proptype_to_html(&Proptype::AmplifierPasses(passes), "", "", 0)?;
+        let cells = |row: &str| -> Vec<String> {
+            row.split("<td")
+                .skip(1)
+                .filter_map(|cell| Some(cell.split_once('>')?.1.split_once('<')?.0.trim().into()))
+                .collect()
+        };
+        let rows: Vec<Vec<String>> = html.split("<tr>").skip(2).map(cells).collect();
+        assert_eq!(
+            rows,
+            [
+                ["pumped", "–", "–", "–", "–", "–", "744.200 mJ"],
+                [
+                    "1",
+                    "5.000 mJ",
+                    "9.000 mJ",
+                    "1.800",
+                    "1.988",
+                    "4.200 mJ",
+                    "740.000 mJ"
+                ],
+                ["2", "0.000 J", "0.000 J", "–", "–", "0.000 J", "740.000 mJ"],
+            ]
+        );
+        assert_eq!(html.matches("<th scope=\"col\"").count(), 7);
         Ok(())
     }
 

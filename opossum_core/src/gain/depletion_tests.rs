@@ -12,6 +12,7 @@ use super::{
 use crate::{
     absorption::absorption_model::AbsorptionModel,
     analyzers::{RayTraceConfig, raytrace::AnalysisRayTrace},
+    apertures::{Bore, CircleShape, Outline, RectangleShape},
     core_optics::{
         OpticNode,
         node_attr::{HasNodeAttr, NodePositioning},
@@ -19,16 +20,19 @@ use crate::{
     degree,
     error::OpmResult,
     gain::{
-        AnalyticPump, Extraction, LambertBeerProfile, LongitudinalProfile, PumpDirection,
-        PumpScenario, TransversalProfile,
+        AnalyticPump, Extraction, LambertBeerProfile, LongitudinalProfile, PassSummary,
+        PumpDirection, PumpScenario, TransversalProfile,
     },
-    geometry::{Extruded, body::Body},
+    geometry::{Extruded, Face, GeometryKind, SurfaceShape, body::Body},
     light::{LightData, LightResult, Ray, Rays, SourceSample},
     material::Material,
     millimeter, nanometer,
     nodes::Lens,
     reciprocal_centimeter,
-    utils::{geom_transformation::Isometry, physical_constants::photon_energy},
+    utils::{
+        geom_transformation::Isometry, physical_constants::photon_energy,
+        super_gaussian::SuperGaussianShape,
+    },
 };
 use approx::{assert_abs_diff_eq, assert_relative_eq};
 use nalgebra::Vector3;
@@ -112,6 +116,13 @@ fn excited_ions(body: &Extruded) -> f64 {
         panic!("the medium holds no populations");
     };
     DOPANTS * left.volume_integral().get::<cubic_centimeter>()
+}
+/// What the passes through the medium did so far.
+fn summaries(body: &Extruded) -> Vec<PassSummary> {
+    let Some(Inversion::Population(Population { passes, .. })) = body.inversion() else {
+        panic!("the medium holds no populations");
+    };
+    passes.iter().map(|pass| pass.summary).collect()
 }
 /// The medium without reabsorption, with the given absorption of its host.
 fn absorbing(absorption: AbsorptionModel) -> OpmResult<Material> {
@@ -314,6 +325,190 @@ fn the_host_absorbs_without_exciting_ions() -> OpmResult<()> {
         extracted,
         max_relative = 1e-10
     );
+    // The summary sums over eight cells, and its gain leaves the host out.
+    let summary = summaries(&body)[0];
+    assert_relative_eq!(
+        summary.extracted.get::<joule>(),
+        extracted,
+        max_relative = 1e-12
+    );
+    assert_relative_eq!(
+        summary.small_signal_gain.unwrap(),
+        5.0,
+        max_relative = 1e-12
+    );
+    Ok(())
+}
+/// The summary of a pass agrees with what goes in and comes out, and that of the next pass follows
+/// from it: with the energy `E` extracted over 1 cm², `ln G₀` falls by `E/F_sat` and the stored
+/// energy by `E`. That holds at any fluence step, as every photon counts. The medium reabsorbs, and
+/// all light has the reference wavelength. The sums over some hundred slices round to 10⁻¹².
+///
+/// A ghost, which leaves the medium as it is, is not among the passes.
+#[test]
+fn the_summary_of_a_pass_follows_from_the_last_one() -> OpmResult<()> {
+    let model = amplifier(5.0)?;
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 2e-20, DOPANTS)?)?;
+    let saturation = saturation_fluence(SIGMA_E + 2e-20);
+    let photon = photon_energy(nanometer!(800.0)).get::<joule>();
+    let (mut gain, mut stored) = (5.0_f64, photon * excited_ions(&body));
+    for (number, energies) in [[0.1, 0.2], [0.15, 0.05]].iter().enumerate() {
+        let rays = vec![
+            arriving(energies[0], 0.0, 0.0)?,
+            arriving(energies[1], 5.0, 0.0)?,
+        ];
+        let leaving: f64 = pass(&model, &mut body, rays)?.iter().sum();
+        let entering: f64 = energies.iter().sum();
+        let summary = summaries(&body)[number];
+        let extracted = leaving - entering;
+        for (value, expected) in [
+            (summary.energy_in.get::<joule>(), entering),
+            (summary.energy_out.get::<joule>(), leaving),
+            (summary.gain().unwrap(), leaving / entering),
+            (summary.extracted.get::<joule>(), extracted),
+            (summary.small_signal_gain.unwrap(), gain),
+            (
+                summary.stored_energy_left.get::<joule>(),
+                stored - extracted,
+            ),
+        ] {
+            assert_relative_eq!(value, expected, max_relative = 1e-12);
+        }
+        gain *= (-extracted / saturation).exp();
+        stored -= extracted;
+    }
+    let ghost: &mut dyn Body = &mut body;
+    ghost.propagate_inside(
+        Some(&model),
+        &mut [Rays::from(vec![arriving(0.1, 0.0, 0.0)?])],
+        false,
+    )?;
+    assert_eq!(summaries(&body).len(), 2);
+    Ok(())
+}
+/// With the depletion turned off, the passes are summarized as well, so that the two can be
+/// compared: each finds G₀ and leaves the stored energy as it was. A product of eight cells: 10⁻¹².
+#[test]
+fn passes_without_depletion_are_summarized_too() -> OpmResult<()> {
+    let model = amplifier(5.0)?.with_depletion(false);
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    let stored = photon_energy(nanometer!(800.0)).get::<joule>() * excited_ions(&body);
+    for _ in 0..2 {
+        pass(&model, &mut body, vec![arriving(1.0, 0.0, 0.0)?])?;
+    }
+    let summaries = summaries(&body);
+    assert_eq!(summaries.len(), 2);
+    for summary in summaries {
+        for (value, expected) in [
+            (summary.energy_out.get::<joule>(), 5.0),
+            (summary.extracted.get::<joule>(), 4.0),
+            (summary.small_signal_gain.unwrap(), 5.0),
+            (summary.stored_energy_left.get::<joule>(), stored),
+        ] {
+            assert_relative_eq!(value, expected, max_relative = 1e-12);
+        }
+    }
+    Ok(())
+}
+/// The small-signal gain of a pass is that of the line its light runs along: a weak ray gains just
+/// that, wherever and in whatever direction it crosses a moved and tilted medium with a pump spot
+/// that decays along the axis. The rays gain between 1 and 5, so the test tells the lines apart.
+///
+/// A ray of 10⁻¹² J in a cell of 1.25 mm × 1.25 mm lowers its gain by a share of some 10⁻¹⁰: 10⁻⁹.
+#[test]
+fn a_weak_ray_gains_the_small_signal_gain_of_its_line() -> OpmResult<()> {
+    let pump = PumpSource::Analytic(AnalyticPump::new(
+        TransversalProfile::SuperGaussian(SuperGaussianShape::new(
+            millimeter!(1.0, 0.0),
+            millimeter!(2.0, 1.5),
+            1.0,
+            degree!(0.0),
+            false,
+        )?),
+        LongitudinalProfile::LambertBeer(LambertBeerProfile::new(
+            reciprocal_centimeter!(2.0),
+            PumpDirection::Forward,
+        )?),
+    ));
+    let model = SpectralGain::new(
+        InversionLevel::AxialGain(5.0),
+        Some(nanometer!(800.0)),
+        (8, 8, 8),
+    )?;
+    let mut body = prepared(&model, pump, flat(SIGMA_E, 2e-20, DOPANTS)?)?;
+    let placement = Isometry::new(millimeter!(20.0, -5.0, 100.0), degree!(15.0, -10.0, 30.0))?;
+    body.move_by(&placement);
+    let mut gains = Vec::new();
+    for (start, direction) in [
+        (millimeter!(0.1, 0.1, 0.0), Vector3::z()),
+        (millimeter!(3.1, 1.1, 0.0), Vector3::z()),
+        (millimeter!(-2.0, 0.3, 0.0), Vector3::new(0.3, 0.1, 1.0)),
+        (millimeter!(1.0, -1.1, 10.0), Vector3::new(-0.1, 0.2, -1.0)),
+    ] {
+        let ray = Ray::new(
+            placement.transform_point(&start),
+            placement.transform_vector_f64(&direction),
+            nanometer!(800.0),
+            Energy::new::<joule>(1e-12),
+        )?;
+        let gain = pass(&model, &mut body, vec![ray])?[0] / 1e-12;
+        let summary = *summaries(&body).last().unwrap();
+        assert_relative_eq!(
+            summary.small_signal_gain.unwrap(),
+            gain,
+            max_relative = 1e-9
+        );
+        gains.push(gain);
+    }
+    for (i, gain) in gains.iter().enumerate() {
+        assert!((1.0..5.5).contains(gain), "{gains:?}");
+        for other in &gains[i + 1..] {
+            assert!((gain / other - 1.0).abs() > 0.01, "{gains:?}");
+        }
+    }
+    Ok(())
+}
+/// Light around the bore of a medium has its center where there is no medium, so the pass has
+/// energies but no small-signal gain. A pass without light has neither gain and changes nothing.
+#[test]
+fn a_pass_may_have_no_small_signal_gain() -> OpmResult<()> {
+    let bore = Bore::new(
+        CircleShape::new(millimeter!(2.0))?,
+        millimeter!(0.0, 0.0),
+        degree!(0.0),
+    );
+    let mut body = Extruded::new(
+        Isometry::identity(),
+        Face::new(SurfaceShape::Plane, Isometry::identity()),
+        Face::new(
+            SurfaceShape::Plane,
+            Isometry::new_along_z(millimeter!(10.0))?,
+        ),
+        Outline::new(
+            RectangleShape::new(millimeter!(10.0), millimeter!(10.0))?,
+            Some(bore),
+        )?,
+        flat(SIGMA_E, 0.0, DOPANTS)?,
+    )?;
+    let level = InversionLevel::StoredEnergy {
+        energy: Energy::new::<joule>(0.5),
+    };
+    let model = SpectralGain::new(level, Some(nanometer!(800.0)), (8, 8, 8))?;
+    let config = PumpConfig::new(GainModel::None, PumpSource::Const);
+    let inversion = model.build_inversion(&body, &config)?;
+    *body.inversion_mut() = inversion;
+    let ring = vec![arriving(1e-3, 0.0, -4.0)?, arriving(1e-3, 0.0, 4.0)?];
+    pass(&model, &mut body, ring)?;
+    pass(&model, &mut body, Vec::new())?;
+    let summaries = summaries(&body);
+    let [around, dark] = summaries[..] else {
+        panic!("expected two passes: {summaries:?}");
+    };
+    assert_eq!(around.small_signal_gain, None);
+    assert!(around.gain().unwrap() > 1.0, "{around:?}");
+    assert_eq!((dark.small_signal_gain, dark.gain()), (None, None));
+    assert_eq!(dark.energy_out.value, 0.0);
+    assert_eq!(dark.stored_energy_left, around.stored_energy_left);
     Ok(())
 }
 /// Absorption acts where the light is, cell by cell: strong light leaves with more than if the host

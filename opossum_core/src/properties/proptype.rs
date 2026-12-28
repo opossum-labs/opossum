@@ -9,7 +9,7 @@ use crate::{
         hit_map::{HitMap, fluence_estimator::FluenceEstimator},
     },
     error::{OpmResult, OpossumError},
-    gain::InversionSummary,
+    gain::{AmplifierPasses, InversionSummary},
     light::{
         Spectrum,
         lightdata::{
@@ -265,6 +265,8 @@ pub enum Proptype {
     PulseData(PulseData),
     /// What the inversion of an amplifier amounts to before light passes it
     InversionSummary(InversionSummary),
+    /// What each pass through an amplifier did to the light and to the medium
+    AmplifierPasses(AmplifierPasses),
 }
 impl Proptype {
     /// Generate a html representation of a Proptype.

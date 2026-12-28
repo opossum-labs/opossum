@@ -451,36 +451,14 @@ impl InversionField {
             y_range.start.value,
             z_range.start.value,
         ];
-        let hi = [x_range.end.value, y_range.end.value, z_range.end.value];
         let org = [origin.x.value, origin.y.value, origin.z.value];
         let dir = [direction.x, direction.y, direction.z];
 
-        // Slab-clip one axis: returns (t_enter, t_exit) in metres from the ray origin,
-        // or `None` if the ray misses the slab entirely.
-        let slab = |oc: f64, dc: f64, lo_v: f64, hi_v: f64| -> Option<(f64, f64)> {
-            if dc == 0.0 {
-                // Ray is parallel to this axis: inside iff the origin lies within the slab.
-                (oc >= lo_v && oc < hi_v).then_some((f64::NEG_INFINITY, f64::INFINITY))
-            } else {
-                let (t1, t2) = ((lo_v - oc) / dc, (hi_v - oc) / dc);
-                Some(if t1 <= t2 { (t1, t2) } else { (t2, t1) })
-            }
-        };
-
-        let Some((tx0, tx1)) = slab(org[0], dir[0], lo[0], hi[0]) else {
+        let Some((t_bounds, t_exit)) = self.clip(origin, direction) else {
             return Vec::new();
         };
-        let Some((ty0, ty1)) = slab(org[1], dir[1], lo[1], hi[1]) else {
-            return Vec::new();
-        };
-        let Some((tz0, tz1)) = slab(org[2], dir[2], lo[2], hi[2]) else {
-            return Vec::new();
-        };
-
-        // Entry is the latest of the three per-axis entries (and no earlier than the ray start).
-        // Exit is the earliest of the three per-axis exits.
-        let t_enter = tx0.max(ty0).max(tz0).max(0.0);
-        let t_exit = tx1.min(ty1).min(tz1);
+        // The walk begins no earlier than the ray does.
+        let t_enter = t_bounds.max(0.0);
         if t_enter >= t_exit {
             return Vec::new();
         }
@@ -641,45 +619,101 @@ impl InversionField {
     ///
     /// This function returns an error if the axis does not pass through the body.
     pub(crate) fn along_axis(&self, body: &dyn Body) -> OpmResult<(Length, Length)> {
+        self.along_line(body, &Point3::origin(), &Vector3::z())
+            .ok_or_else(|| {
+                OpossumError::Other("the crystal axis does not pass through the medium".into())
+            })
+    }
+    /// Return the integral of β along a straight line and the length of that line in the body.
+    ///
+    /// The line has no beginning: it is followed from where it enters the body to where it leaves it,
+    /// wherever on it the given point lies.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - the body this field was laid over.
+    /// * `point` - a point of the line, in the optic's frame.
+    /// * `direction` - the unit direction of the line, in the optic's frame.
+    ///
+    /// # Returns
+    ///
+    /// The pair (∫β ds, length) along the line, or `None` if it does not pass through the body.
+    pub(super) fn along_line(
+        &self,
+        body: &dyn Body,
+        point: &Point3<Length>,
+        direction: &Vector3<f64>,
+    ) -> Option<(Length, Length)> {
+        use uom::si::length::meter;
+
         // The entrance is searched coarsely, then refined by bisection to well below a nanometer.
         const SAMPLES: usize = 64;
         const BISECTIONS: usize = 60;
         let iso = body.isometry();
-        let z_range = self.bounds.z_range();
-        let on_axis =
-            |z: Length| iso.transform_point(&Point3::new(Length::zero(), Length::zero(), z));
-        let at = |i: usize| z_range.start + extent(&z_range) * (to_f64(i) / to_f64(SAMPLES));
-        let not_through =
-            || OpossumError::Other("the crystal axis does not pass through the medium".into());
-        let first_inside = (0..=SAMPLES)
-            .find(|i| body.contains(&on_axis(at(*i))))
-            .ok_or_else(not_through)?;
+        let (t_enter, t_exit) = self.clip(point, direction)?;
+        let on_line =
+            |t: f64| iso.transform_point(&(point + direction.map(|c| Length::new::<meter>(c * t))));
+        let at = |i: usize| (t_exit - t_enter).mul_add(to_f64(i) / to_f64(SAMPLES), t_enter);
+        let first_inside = (0..=SAMPLES).find(|i| body.contains(&on_line(at(*i))))?;
         let mut inside = at(first_inside);
         if first_inside > 0 {
             let mut outside = at(first_inside - 1);
             for _ in 0..BISECTIONS {
-                let middle = (outside + inside) * 0.5;
-                if body.contains(&on_axis(middle)) {
+                let middle = f64::midpoint(outside, inside);
+                if body.contains(&on_line(middle)) {
                     inside = middle;
                 } else {
                     outside = middle;
                 }
             }
         }
-        let axis = Ray::new(
-            on_axis(inside),
-            iso.transform_vector_f64(&Vector3::z()),
+        let line = Ray::new(
+            on_line(inside),
+            iso.transform_vector_f64(direction),
             // the walk does not depend on the colour or the energy of the ray
             Length::new::<nanometer>(1000.0),
             Energy::new::<joule>(1.0),
-        )?;
-        let length = body.path_length_inside(&axis).ok_or_else(not_through)?;
+        )
+        .ok()?;
+        let length = body.path_length_inside(&line)?;
         let beta_length = self
-            .segments_along(body, &axis)
+            .segments_along(body, &line)
             .into_iter()
             .filter_map(|(cell, ds)| Some(ds * self.population(cell)?))
             .fold(Length::zero(), |sum, beta_length| sum + beta_length);
-        Ok((beta_length, length))
+        Some((beta_length, length))
+    }
+    /// Return where a line enters and leaves the box the grid spans.
+    ///
+    /// # Arguments
+    ///
+    /// * `origin`, `direction` - as for [`InversionField::traverse`].
+    ///
+    /// # Returns
+    ///
+    /// The two distances from the origin along the line in meters, negative behind it, or `None` if
+    /// the line misses the box or has no direction.
+    fn clip(&self, origin: &Point3<Length>, direction: &Vector3<f64>) -> Option<(f64, f64)> {
+        let ranges = [
+            self.bounds.x_range(),
+            self.bounds.y_range(),
+            self.bounds.z_range(),
+        ];
+        let (mut enters, mut leaves) = (f64::NEG_INFINITY, f64::INFINITY);
+        for ((range, start), component) in ranges.iter().zip(&origin.coords).zip(direction) {
+            if *component == 0.0 {
+                // The line runs along this side of the box: all of it lies between the ends or none.
+                if range.contains(start) {
+                    continue;
+                }
+                return None;
+            }
+            let to = |end: Length| (end - *start).value / component;
+            let (one, other) = (to(range.start), to(range.end));
+            enters = enters.max(one.min(other));
+            leaves = leaves.min(one.max(other));
+        }
+        (enters < leaves && leaves.is_finite()).then_some((enters, leaves))
     }
     /// Return the integral of β over the medium, `Σ β · V_cell` weighted with how much of each cell
     /// is medium.
@@ -1269,6 +1303,58 @@ mod test {
         let (beta_length, length) = filled(&body, (8, 8, 8))?.along_axis(&body)?;
         assert_abs_diff_eq!(length.value, millimeter!(10.0).value, epsilon = 1e-15);
         assert_abs_diff_eq!(beta_length.value, millimeter!(10.0).value, epsilon = 1e-15);
+        Ok(())
+    }
+
+    /// A line that crosses a placed medium obliquely is followed through all of it, whether the point
+    /// it is given by lies in front of the medium, in it or behind it. With β = 1, the integral and
+    /// the length are the chord of a ray that comes from far in front, which meets the curved front
+    /// and the flat rear face without any search. The coordinates are of order 0.1 m, so rounding
+    /// stays near 10⁻¹⁷ m: 10⁻¹⁵ m.
+    ///
+    /// A line beside the medium has no such integral, and neither has one without a direction.
+    #[test]
+    fn a_line_is_followed_through_the_whole_medium() -> OpmResult<()> {
+        let placement = Isometry::new(
+            millimeter!(20.0, -5.0, 100.0),
+            Point3::new(degree!(15.0), degree!(-10.0), degree!(30.0)),
+        )?;
+        let body = Extruded::new(
+            placement,
+            Face::new(
+                SurfaceShape::Sphere(crate::geometry::Sphere::new(millimeter!(-20.0))?),
+                Isometry::identity(),
+            ),
+            Face::new(
+                SurfaceShape::Plane,
+                Isometry::new_along_z(millimeter!(10.0))?,
+            ),
+            Outline::new(CircleShape::new(millimeter!(9.0))?, None)?,
+            Material::default(),
+        )?;
+        let field = filled(&body, (8, 8, 8))?;
+        let direction = Vector3::new(0.2, 0.1, 1.0).normalize();
+        let on_line =
+            |mm: f64| millimeter!(1.0, -2.0, 5.0) + direction.map(|c| millimeter!(c * mm));
+        let ray = Ray::new(
+            placement.transform_point(&on_line(-30.0)),
+            placement.transform_vector_f64(&direction),
+            Length::new::<nanometer>(1054.0),
+            Energy::new::<joule>(1.0),
+        )?;
+        let chord = body
+            .path_length_inside(&ray)
+            .expect("the ray hits both faces");
+        for mm in [-30.0, 0.0, 30.0] {
+            let along = field.along_line(&body, &on_line(mm), &direction);
+            let (beta_length, length) = along.expect("the line runs through the medium");
+            assert_abs_diff_eq!(length.value, chord.value, epsilon = 1e-15);
+            assert_abs_diff_eq!(beta_length.value, chord.value, epsilon = 1e-15);
+        }
+        let beside = millimeter!(20.0, 0.0, 5.0);
+        assert_eq!(field.along_line(&body, &beside, &Vector3::z()), None);
+        let nowhere = field.along_line(&body, &on_line(0.0), &Vector3::zeros());
+        assert_eq!(nowhere, None);
         Ok(())
     }
 
