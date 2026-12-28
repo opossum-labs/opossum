@@ -50,9 +50,9 @@ rays.
 What counts is the number of points the rays start at. The rays that leave one point for several wavelengths or
 moments of a pulse count as one.
 
-**3. The log.** An analysis measures both numbers in every pass and warns below 5 rays per cell and below 3 cells per
-beam radius (see [Warnings of an analysis](./pump_scenarios.md#warnings-of-an-analysis)). It does not know how many
-passes follow, so it does not warn between 3 and 5 cells per radius.
+**3. The log.** An analysis measures both numbers in every pass (see
+[Warnings of an analysis](./pump_scenarios.md#warnings-of-an-analysis)). It warns below 5 rays per cell, below 3 cells
+per beam radius in the first pass, and below 5 cells per radius in every later pass through the same cells.
 
 ## Too few rays
 
@@ -71,14 +71,20 @@ peak fluence is half the saturation fluence. The gray band is ±1 %.*
 
 How many rays are enough depends on the grid, as the upper plot shows. Counted per cell, as in the lower plot, it is
 the same for every grid. Two rays per cell are enough here. The rule asks for five, which leaves room for a higher
-gain and for several passes. The 8 × 8 cells stay 1 % too high with any number of rays: they are too coarse.
+gain and for several passes.
+
+More rays do not bring the error to zero. Each curve levels off at the error of its own grid: +1 % for 8 × 8 cells,
++0.3 % for 16 × 16. That part comes from the width of the cells, and only a finer grid reduces it (see
+[Too coarse cells](#too-coarse-cells)). With few rays, the 8 × 8 cells look better than they are, because the two
+errors cancel.
 
 The rays of these plots start in a Fibonacci pattern. A hexapolar pattern gives nearly the same result.
 
 ## Too coarse cells
 
-All light in a cell finds the same inversion. Where the fluence of the beam changes across a cell, its bright side
-uses up inversion that its dark side should still find, and the other way round. In sum, the beam extracts too much.
+All light in a cell finds the same inversion, that which the mean fluence in the cell leaves. In an amplifier, the energy
+then always comes out too high: the medium saturates, so the fluence behind it grows less and less with that in front. On
+such a curve, a mean fluence gives more than the bright and the dark side of the cell give on average.
 
 ![The error of the energy falls with the square of the number of cells per beam radius, that of a single ray in proportion to it](../images/amplifier_resolution_cells.svg)
 

@@ -22,7 +22,9 @@
 
 use super::{
     inversion_field::{CellIndex, InversionField, MediumPass},
-    pass_warning::{MIN_CELLS_PER_RADIUS, MIN_RAYS_PER_CELL, PassWarning},
+    pass_warning::{
+        MIN_CELLS_PER_RADIUS, MIN_CELLS_PER_RADIUS_MULTIPASS, MIN_RAYS_PER_CELL, PassWarning,
+    },
 };
 use crate::{
     error::{OpmResult, OpossumError},
@@ -327,18 +329,27 @@ impl<'a> Pass<'a> {
                 rays_per_cell,
             });
         }
+        let meets = |other: &MediumPass| {
+            let crosses = |cell: &CrossedCell| other.cells.binary_search(&cell.index).is_ok();
+            self.cells.iter().any(crosses)
+        };
+        let needed = if earlier.iter().any(meets) {
+            MIN_CELLS_PER_RADIUS_MULTIPASS
+        } else {
+            MIN_CELLS_PER_RADIUS
+        };
         let cells_per_radius = self.cells_per_radius(body, field);
-        if cells_per_radius < MIN_CELLS_PER_RADIUS {
+        if cells_per_radius < needed {
             warnings.push(PassWarning::CoarseCells {
                 pass,
                 cells_per_radius,
+                needed,
             });
         }
         let begins = self.time_reached(FAINT_SHARE, |passage| passage.ray.time());
         for (number, other) in (1..).zip(earlier) {
             let by = other.leaves - begins;
-            let meets = |cell: &CrossedCell| other.cells.binary_search(&cell.index).is_ok();
-            if by > self.rounding && self.cells.iter().any(meets) {
+            if by > self.rounding && meets(other) {
                 warnings.push(PassWarning::Overlap {
                     pass,
                     earlier: number,

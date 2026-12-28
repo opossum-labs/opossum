@@ -145,12 +145,11 @@ of the medium`. The passes through a component are counted from 1 in every run.
 | Message | Effect | What to do |
 |---|---|---|
 | in pass …, only … rays share a cell of the medium | below 5 rays per cell, the energy comes out too low | use more rays or a coarser grid |
-| in pass …, only … cells of the medium cover the radius of the beam | below 3 cells, the energy comes out too high | use a finer grid, which needs more rays |
+| in pass …, only … cells of the medium cover the radius of the beam | below 3 cells, or 5 if an earlier pass crossed the same cells, the energy comes out too high | use a finer grid, which needs more rays |
 | pass … begins … before pass … has left the medium | the passes are computed one after the other, so the saturation is wrong where they meet | take the result as an estimate; OPOSSUM cannot compute overlapping passes yet |
 
-How many rays and cells a beam needs is described in
-[Rays and cells of a saturating amplifier](./amplifier_resolution.md). An amplifier that a beam passes several times
-needs more cells than the warning asks for.
+How many rays and cells a beam needs, and why, is described in
+[Rays and cells of a saturating amplifier](./amplifier_resolution.md).
 
 - **Rays per cell** is an average, weighted by the energy. What counts is the number of points the rays of a
   source start at. The rays that leave one point for several wavelengths or moments of a pulse count as one.

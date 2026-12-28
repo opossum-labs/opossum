@@ -12,8 +12,13 @@ pub const MIN_RAYS_PER_CELL: f64 = 5.0;
 /// How many cells the radius of a beam (1/e²) needs for an energy within 1 % behind one pass.
 ///
 /// Measured as [`MIN_RAYS_PER_CELL`]: the energy errs by 7 % divided by the square of that number.
-/// Behind several passes along the same path it is some 22 %, so an energy within 1 % takes 5 cells.
 pub const MIN_CELLS_PER_RADIUS: f64 = 3.0;
+/// How many cells the radius of a beam (1/e²) needs for an energy within 1 % behind several passes
+/// through the same cells.
+///
+/// The passes add up their errors. Measured with chains of 4 to 16 passes at gains of 1.5 to 5: the
+/// energy errs by up to 25 % divided by the square of that number.
+pub const MIN_CELLS_PER_RADIUS_MULTIPASS: f64 = 5.0;
 
 /// A reason why the energy or the inversion a pass leaves may be wrong, although the pass could be
 /// computed.
@@ -35,6 +40,8 @@ pub enum PassWarning {
         pass: usize,
         /// The number of cells across the radius of the beam, where it is narrower.
         cells_per_radius: f64,
+        /// How many of them this pass needs.
+        needed: f64,
     },
     /// The pass begins before an earlier one has left the medium.
     Overlap {
@@ -60,10 +67,11 @@ impl Display for PassWarning {
             Self::CoarseCells {
                 pass,
                 cells_per_radius,
+                needed,
             } => write!(
                 f,
                 "in pass {pass}, only {cells_per_radius:.1} cells of the medium cover the radius of \
-                 the beam. Below {MIN_CELLS_PER_RADIUS}, the energy comes out too high. Use a finer \
+                 the beam. Below {needed}, the energy comes out too high. Use a finer \
                  grid."
             ),
             Self::Overlap { pass, earlier, by } => write!(

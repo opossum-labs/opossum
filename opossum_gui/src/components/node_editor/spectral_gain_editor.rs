@@ -17,7 +17,10 @@ use crate::components::node_editor::{
 use dioxus::prelude::*;
 use dioxus_uom_input::{NumberFormat, QuantityDisplay, UnitDisplayMode, UnitQuantity};
 use opossum_core::{
-    gain::{InversionLevel, InversionSummary, SpectralGain, pass_warning::MIN_CELLS_PER_RADIUS},
+    gain::{
+        InversionLevel, InversionSummary, SpectralGain,
+        pass_warning::{MIN_CELLS_PER_RADIUS, MIN_CELLS_PER_RADIUS_MULTIPASS},
+    },
     utils::default_from_name::DefaultFromName,
 };
 use uom::si::{
@@ -42,7 +45,8 @@ fn grid_tooltip(model: &SpectralGain) -> String {
                 "For an energy within 1 %, this grid needs at least {rays} rays in a beam that fills a \
                  round aperture, and fewer in a narrower beam, in proportion to its area. Count the \
                  rays of one wavelength at one moment. The radius of the beam should cover at least \
-                 {MIN_CELLS_PER_RADIUS} cells."
+                 {MIN_CELLS_PER_RADIUS} cells, and at least {MIN_CELLS_PER_RADIUS_MULTIPASS} if it \
+                 passes the same cells several times."
             )
         })
 }
@@ -227,7 +231,10 @@ mod test {
         let model = SpectralGain::default();
         let tooltip = grid_tooltip(&model);
         assert!(tooltip.contains("at least 4022 rays"), "{tooltip}");
-        assert!(tooltip.contains("at least 3 cells"), "{tooltip}");
+        assert!(
+            tooltip.contains("at least 3 cells, and at least 5 if"),
+            "{tooltip}"
+        );
         assert_eq!(grid_tooltip(&model.with_depletion(false)), "");
     }
 }

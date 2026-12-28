@@ -733,17 +733,15 @@ fn warnings_of(
     let body: &mut dyn Body = body;
     body.propagate_inside(Some(model), &mut [Rays::from(rays)], true)
 }
-/// The warnings about the first pass of a beam through the block, on 8 × 8 cells of 1.25 mm. The beam
-/// is a rectangle of `width` mm of evenly spaced rays, `nx` by `ny` of them, each sent as a pulse of
-/// `samples` moments.
-fn warnings_of_beam(
+/// A beam that enters the block at the given time in ps: a square of `width` mm, `x` mm beside the
+/// axis, of evenly spaced rays, `nx` by `ny` of them, each sent as a pulse of `samples` moments.
+fn even_beam(
+    x: f64,
     width: f64,
     (nx, ny): (u32, u32),
     samples: usize,
-) -> OpmResult<Vec<PassWarning>> {
-    let level = InversionLevel::AxialGain(5.0);
-    let model = SpectralGain::new(level, Some(nanometer!(800.0)), (8, 8, 1))?;
-    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    time: f64,
+) -> OpmResult<Vec<Ray>> {
     let at = |i: u32, n: u32| width * ((f64::from(i) + 0.5) / f64::from(n) - 0.5);
     let bundle = Uuid::new_v4();
     let mut rays = Vec::new();
@@ -753,17 +751,29 @@ fn warnings_of_beam(
     {
         for sample in 0..samples {
             let mut ray = Ray::new(
-                millimeter!(at(i, nx), at(j, ny), 0.0),
+                millimeter!(x + at(i, nx), at(j, ny), 0.0),
                 Vector3::z(),
                 nanometer!(800.0),
                 Energy::new::<joule>(1e-4),
             )?;
             let tag = SourceSample::new(bundle, beamlet, sample)?;
-            ray.set_start(Time::default(), Length::default(), tag);
+            ray.set_start(Time::new::<picosecond>(time), Length::default(), tag);
             rays.push(ray);
         }
     }
-    warnings_of(&model, &mut body, rays)
+    Ok(rays)
+}
+/// The warnings about the first pass of an [`even_beam`] along the axis of the block, on 8 × 8 cells
+/// of 1.25 mm.
+fn warnings_of_beam(width: f64, rays: (u32, u32), samples: usize) -> OpmResult<Vec<PassWarning>> {
+    let level = InversionLevel::AxialGain(5.0);
+    let model = SpectralGain::new(level, Some(nanometer!(800.0)), (8, 8, 1))?;
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    warnings_of(
+        &model,
+        &mut body,
+        even_beam(0.0, width, rays, samples, 0.0)?,
+    )
 }
 /// Four rays in every cell are too few and six are enough, however many moments of a pulse each of
 /// them is sent out for. At five, the limit itself, the rounding of the mean decides.
@@ -792,6 +802,7 @@ fn a_beam_too_narrow_for_the_cells_is_warned_about() -> OpmResult<()> {
         PassWarning::CoarseCells {
             pass: 1,
             cells_per_radius,
+            needed: 3.0,
         },
     ] = warnings[..]
     else {
@@ -799,6 +810,46 @@ fn a_beam_too_narrow_for_the_cells_is_warned_about() -> OpmResult<()> {
     };
     let expected = 2.0 * 6.4 / 12.0_f64.sqrt() * (1.0 - 1.0 / 2304.0_f64).sqrt() / 1.25;
     assert_relative_eq!(cells_per_radius, expected, max_relative = 1e-12);
+    Ok(())
+}
+/// A beam that crosses the same cells once more needs five cells per radius instead of three, and
+/// the warning says so. Beside the first beam, three are enough again.
+///
+/// On 16 × 16 cells of 0.625 mm, a radius (see [`a_beam_too_narrow_for_the_cells_is_warned_about`])
+/// covers 4.90 cells for a width of 5.3 mm, 5.08 for 5.5 mm and 3.14 for 3.4 mm. The second pass
+/// enters after the 33 ps the first one takes, so the two do not overlap in time.
+#[test]
+fn another_pass_through_the_same_cells_needs_more_of_them() -> OpmResult<()> {
+    let level = InversionLevel::AxialGain(5.0);
+    let model = SpectralGain::new(level, Some(nanometer!(800.0)), (16, 16, 1))?;
+    let of_two_passes = |width: f64, x: [f64; 2]| -> OpmResult<[Vec<PassWarning>; 2]> {
+        let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+        let mut warnings = |x, time| {
+            let rays = even_beam(x, width, (48, 48), 1, time)?;
+            warnings_of(&model, &mut body, rays)
+        };
+        Ok([warnings(x[0], 0.0)?, warnings(x[1], 100.0)?])
+    };
+    assert_eq!(of_two_passes(5.5, [0.0, 0.0])?, [vec![], vec![]]);
+    assert_eq!(of_two_passes(3.4, [-2.5, 2.5])?, [vec![], vec![]]);
+    let [first, second] = of_two_passes(5.3, [0.0, 0.0])?;
+    assert_eq!(first, []);
+    assert!(
+        matches!(
+            second[..],
+            [PassWarning::CoarseCells {
+                pass: 2,
+                needed: 5.0,
+                ..
+            }]
+        ),
+        "{second:?}"
+    );
+    let message = second[0].to_string();
+    assert!(
+        message.contains("only 4.9 cells") && message.contains("Below 5"),
+        "{message}"
+    );
     Ok(())
 }
 /// A pass that begins before an earlier one has left the medium is warned about, if both cross the
