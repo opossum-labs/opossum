@@ -43,6 +43,10 @@ pub struct GhostFocusConfig {
     /// the analysis for its run; not saved to file.
     #[serde(skip)]
     ray_tubes: bool,
+    /// The pass the analysis is in: 0 for the main beam, `n` for the ghosts of `n` reflections. Set
+    /// by the analysis; not saved to file.
+    #[serde(skip)]
+    pass: usize,
     /// Which references lead to the node the analysis passes right now: none when it passes the
     /// node itself, the id of the reference when it passes the node through one, and one id per
     /// reference when references are nested, the outer one first. A ghost is stored under this
@@ -89,6 +93,10 @@ impl GhostFocusConfig {
     /// [`RayMesh`](crate::light::RayMesh)).
     pub const fn set_ray_tubes(&mut self, ray_tubes: bool) {
         self.ray_tubes = ray_tubes;
+    }
+    /// Sets the pass the analysis is in: 0 for the main beam, `n` for the ghosts of `n` reflections.
+    pub const fn set_pass(&mut self, pass: usize) {
+        self.pass = pass;
     }
     /// Maps an ray data builder to the given source UUID
     ///
@@ -160,6 +168,7 @@ impl Default for GhostFocusConfig {
             ambient_material: AssetRef::Inline(Material::vacuum()),
             active_pump_scenario: ActiveScenario::default(),
             ray_tubes: false,
+            pass: 0,
             references_passed: Vec::new(),
         }
     }
@@ -179,6 +188,14 @@ impl PropagationStrategy for GhostFocusConfig {
     /// A ghost focus run is always an analysis.
     fn spreads_energy_over_cells(&self) -> bool {
         true
+    }
+    /// Only the main beam does. The passes follow the number of reflections, not time, so what a
+    /// ghost finds in a medium when it arrives is not known. It gains from the inversion the pump
+    /// left, which is the most it can find.
+    ///
+    /// The bounces of a ray do not tell a ghost: a total reflection of the main beam counts as one.
+    fn depletes_inversion(&self) -> bool {
+        self.pass == 0
     }
     /// The ghosts the surface reflected in the last pass of the same way.
     fn take_ghosts(&self, surf: &mut OpticSurface) -> Vec<Rays> {

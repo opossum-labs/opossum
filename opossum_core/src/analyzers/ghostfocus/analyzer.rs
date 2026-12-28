@@ -142,6 +142,7 @@ impl Analyzer for GhostFocusAnalyzer {
         );
         scenery.clear_edges();
         for bounce in 0..=config.max_bounces() {
+            config.set_pass(bounce);
             let mut ray_collection = Vec::<Rays>::new();
             if bounce % 2 == 0 {
                 scenery.set_inverted(false)?;

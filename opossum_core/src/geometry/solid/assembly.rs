@@ -406,7 +406,7 @@ mod test {
         let mut cube = cube()?;
         let body: &mut dyn Body = &mut cube;
         let error = body
-            .propagate_inside(None, &mut [])
+            .propagate_inside(None, &mut [], true)
             .expect_err("an assembly was propagated through as one medium");
         assert!(error.to_string().contains("no single material"), "{error}");
         Ok(())

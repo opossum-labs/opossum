@@ -79,7 +79,12 @@ pub enum Inversion {
     /// The share `N₂/N_tot` of the dopant ions that is excited, resolved on a grid, for a model that
     /// computes with absolute populations. An unpumped medium holds 0 everywhere, and no cell can
     /// hold more than 1.
-    Population(InversionField),
+    Population {
+        /// The share the pump left, for light that does not deplete the medium.
+        pumped: InversionField,
+        /// The share that is left after the light so far.
+        left: InversionField,
+    },
 }
 
 /// The inversion of an active medium, sampled on a grid over the medium's [`Body`].

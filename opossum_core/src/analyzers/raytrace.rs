@@ -304,6 +304,10 @@ impl PropagationStrategy for RayTraceConfig {
     fn spreads_energy_over_cells(&self) -> bool {
         matches!(self.purpose, TracePurpose::Analysis { .. })
     }
+    /// A ray trace follows the main beam alone, one pass through a medium after the other.
+    fn depletes_inversion(&self) -> bool {
+        true
+    }
     fn on_surface_interaction(
         &self,
         _surf: &mut OpticSurface,

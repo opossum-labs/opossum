@@ -115,6 +115,8 @@ pub trait Extraction {
     ///   nothing.
     /// * `rays_bundle` - all ray bundles of the pass, starting where they enter the body. Their
     ///   energies are modified in place.
+    /// * `depletes` - whether these rays may deplete the inversion. If not, they find the one the
+    ///   pump left, and the model leaves the body as it is.
     ///
     /// # Errors
     ///
@@ -126,6 +128,7 @@ pub trait Extraction {
         body: &mut dyn Body,
         absorption: &AbsorptionModel,
         rays_bundle: &mut [Rays],
+        depletes: bool,
     ) -> OpmResult<()>;
     /// Amplify the spectral energy passing through the medium.
     ///

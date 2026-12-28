@@ -109,6 +109,12 @@ pub trait PropagationStrategy {
     /// in an analysis they do, while light that is only drawn is sent out as it is built.
     fn spreads_energy_over_cells(&self) -> bool;
 
+    /// Whether the light the analysis sends through a medium right now depletes its inversion.
+    ///
+    /// Only light that is followed in the order it arrives can do so. Light that does not deplete a
+    /// medium finds the inversion the pump left in it, however much other light has taken from it.
+    fn depletes_inversion(&self) -> bool;
+
     /// Takes the ghosts a surface kept from the last pass for this one, before the surface acts
     /// on the bundles of the pass: a ghost focus analysis sends each ghost on once (see
     /// [`OpticSurface::take_ghosts`]). The default takes none.

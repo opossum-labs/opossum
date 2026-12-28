@@ -101,6 +101,10 @@ impl PropagationStrategy for EnergyConfig {
     fn spreads_energy_over_cells(&self) -> bool {
         false
     }
+    /// An energy analysis knows neither the fluence in a medium nor the path through it.
+    fn depletes_inversion(&self) -> bool {
+        false
+    }
 }
 /// Analyzer for simulating a simple energy flow
 #[derive(Debug, Default)]

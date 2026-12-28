@@ -167,6 +167,7 @@ impl Extraction for ConstGain {
         body: &mut dyn Body,
         absorption: &AbsorptionModel,
         rays_bundle: &mut [Rays],
+        _depletes: bool,
     ) -> OpmResult<()> {
         // A fixed factor whatever the path: the exponent of every chord is ln(gain).
         body.scale_rays_along_chords(absorption, rays_bundle, |_| Ok(self.gain().ln()))

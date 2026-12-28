@@ -320,6 +320,8 @@ impl dyn Body + '_ {
     /// * `extraction` - the gain model the operating point runs this medium with, or `None` for a
     ///   passive one. A saturating model reads and depletes the inversion of this body.
     /// * `rays_bundle` - all ray bundles of the pass, inside the medium, modified in place.
+    /// * `depletes` - whether these rays deplete the inversion (see
+    ///   [`PropagationStrategy::depletes_inversion`](crate::analyzers::propagation_strategy::PropagationStrategy::depletes_inversion)).
     ///
     /// # Errors
     ///
@@ -329,6 +331,7 @@ impl dyn Body + '_ {
         &mut self,
         extraction: Option<&dyn Extraction>,
         rays_bundle: &mut [Rays],
+        depletes: bool,
     ) -> OpmResult<()> {
         // Cloned, so that a gain model can change the body.
         let absorption = self
@@ -340,7 +343,7 @@ impl dyn Body + '_ {
             .absorption
             .clone();
         match extraction {
-            Some(extraction) => extraction.amplify_rays(self, &absorption, rays_bundle),
+            Some(extraction) => extraction.amplify_rays(self, &absorption, rays_bundle, depletes),
             None if absorption.is_none() => Ok(()),
             None => self.scale_rays_along_chords(&absorption, rays_bundle, |_| Ok(0.0)),
         }

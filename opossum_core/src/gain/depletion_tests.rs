@@ -79,7 +79,7 @@ fn arriving(energy: f64, time: f64, x: f64) -> OpmResult<Ray> {
 fn pass(model: &SpectralGain, body: &mut Extruded, rays: Vec<Ray>) -> OpmResult<Vec<f64>> {
     let mut bundle = [Rays::from(rays)];
     let body: &mut dyn Body = body;
-    body.propagate_inside(Some(model), &mut bundle)?;
+    body.propagate_inside(Some(model), &mut bundle, true)?;
     Ok(bundle[0]
         .iter()
         .map(|ray| ray.energy().get::<joule>())
@@ -94,19 +94,19 @@ fn frantz_nodvik(fluence: f64, gain: f64, sigma: f64) -> f64 {
 }
 /// The share of excited ions in each cell of the medium.
 fn excited(body: &Extruded) -> Vec<f64> {
-    let Some(Inversion::Population(field)) = body.inversion() else {
+    let Some(Inversion::Population { left, .. }) = body.inversion() else {
         panic!("the medium holds no populations");
     };
-    cells(field.dimensions())
-        .filter_map(|cell| field.population(cell))
+    cells(left.dimensions())
+        .filter_map(|cell| left.population(cell))
         .collect()
 }
 /// The number of excited ions in the medium.
 fn excited_ions(body: &Extruded) -> f64 {
-    let Some(Inversion::Population(field)) = body.inversion() else {
+    let Some(Inversion::Population { left, .. }) = body.inversion() else {
         panic!("the medium holds no populations");
     };
-    DOPANTS * field.volume_integral().get::<cubic_centimeter>()
+    DOPANTS * left.volume_integral().get::<cubic_centimeter>()
 }
 /// The medium without reabsorption, with the given absorption of its host.
 fn absorbing(absorption: AbsorptionModel) -> OpmResult<Material> {
@@ -527,16 +527,15 @@ fn saturation_fluence(sigma: f64) -> f64 {
 /// `d(ln G)/dF = −(G − 1)/F_sat`, says for the gain it finds. The slices are steps along that law,
 /// so infinitely thin ones follow it, however the medium is pumped and divided into cells.
 ///
-/// The light fills at most 0.9 of the fluence step, so it is a single slice. The gain it leaves is read
-/// with a ray that depletes nothing. Only rounding remains: 10⁻¹².
+/// The light fills at most 0.9 of the fluence step, so it is a single slice. The gain it leaves is
+/// read with 10⁻¹⁴ J, which change it by some 10⁻¹⁴. Only rounding remains: 10⁻¹².
 #[test]
 fn a_slice_is_a_step_along_the_law_of_frantz_and_nodvik() -> OpmResult<()> {
     for (pump, sigma_a, gain) in media()? {
         let model = amplifier(5.0)?;
         let mut body = prepared(&model, pump, flat(SIGMA_E, sigma_a, DOPANTS)?)?;
         let read_gain = |body: &mut Extruded| -> OpmResult<f64> {
-            let probe = model.with_depletion(false);
-            Ok(pass(&probe, body, vec![arriving(1.0, 0.0, 0.0)?])?[0])
+            Ok(pass(&model, body, vec![arriving(1e-14, 0.0, 0.0)?])?[0] / 1e-14)
         };
         assert_relative_eq!(read_gain(&mut body)?, gain, max_relative = 1e-12);
         let fluence = 0.0015;

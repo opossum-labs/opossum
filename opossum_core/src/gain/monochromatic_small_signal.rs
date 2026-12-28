@@ -270,6 +270,7 @@ impl Extraction for MonochromaticSmallSignalGain {
         body: &mut dyn Body,
         absorption: &AbsorptionModel,
         rays_bundle: &mut [Rays],
+        _depletes: bool,
     ) -> OpmResult<()> {
         let body: &dyn Body = body;
         body.scale_rays_along_chords(absorption, rays_bundle, |ray| self.path_exponent(body, ray))
@@ -353,7 +354,7 @@ mod test {
         ray: &Ray,
     ) -> OpmResult<f64> {
         let mut bundle = [Rays::from(ray.clone())];
-        body.propagate_inside(Some(model), &mut bundle)?;
+        body.propagate_inside(Some(model), &mut bundle, true)?;
         Ok((bundle[0].total_energy() / ray.energy()).value)
     }
     /// A copy of the body holding the given inversion.

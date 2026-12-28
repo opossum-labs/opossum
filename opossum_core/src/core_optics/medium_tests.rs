@@ -9,7 +9,7 @@ use crate::{
         raytrace::{AnalysisRayTrace, RayTracingAnalyzer},
     },
     apertures::{Bore, CircleShape, OpticShape, Outline, RectangleShape},
-    coatings::CoatingConstantR,
+    coatings::{CoatingConstantR, IdealAR},
     core_optics::{
         Alignable,
         node_attr::{HasNodeAttr, NodePositioning},
@@ -17,8 +17,13 @@ use crate::{
     },
     degree,
     error::{OpmResult, OpossumError},
-    gain::{ConstGain, GainModel, MonochromaticSmallSignalGain, PumpScenario, PumpSource},
-    geometry::{Extruded, FaceIndex, body::OPTIC_SHAPE},
+    gain::{
+        ConstGain, GainModel, Inversion, InversionLevel, MonochromaticSmallSignalGain,
+        PumpScenario, PumpSource, SpectralGain, spectral::test::flat,
+    },
+    geometry::{
+        Extruded, Face, FaceIndex, Geometry, SurfaceGeometry, SurfaceShape, body::OPTIC_SHAPE,
+    },
     joule,
     light::{
         LightData, LightRays, LightResult, Ray, Rays, Spectrum,
@@ -582,7 +587,15 @@ fn ghost_energies_per_bounce(
     pump: PumpSource,
     max_bounces: usize,
 ) -> OpmResult<Vec<f64>> {
-    let mut head = amplifier_head()?;
+    Ok(ghost_run(amplifier_head()?, gain_model, pump, max_bounces)?.0)
+}
+/// A source, the given head with both faces reflecting [`GHOST_REFLECTIVITY`], and an energy meter
+/// in a row.
+///
+/// # Returns
+///
+/// The scenery, and the ids of the source and of the head in it.
+fn ghost_scenery(mut head: Lens) -> OpmResult<(NodeGroup, Uuid, Uuid)> {
     for face in [Extruded::FRONT, Extruded::REAR] {
         head.set_coating(
             face,
@@ -592,10 +605,20 @@ fn ghost_energies_per_bounce(
     let mut model = NodeGroup::default();
     let source = model.add_node(SourcePort::default())?;
     let head = model.add_node(head)?;
-    let screen = model.add_node(SpotDiagram::default())?;
+    let meter = model.add_node(EnergyMeter::default())?;
     model.connect_nodes(source, "output_1", head, "input_1", millimeter!(30.0))?;
-    model.connect_nodes(head, "output_1", screen, "input_1", millimeter!(30.0))?;
-
+    model.connect_nodes(head, "output_1", meter, "input_1", millimeter!(30.0))?;
+    Ok((model, source, head))
+}
+/// Run [`ghost_energies_per_bounce`] with the given head, and also return the inversion the
+/// analysis leaves in it.
+fn ghost_run(
+    head: Lens,
+    gain_model: GainModel,
+    pump: PumpSource,
+    max_bounces: usize,
+) -> OpmResult<(Vec<f64>, Option<Inversion>)> {
+    let (mut model, source, head) = ghost_scenery(head)?;
     let mut config = GhostFocusConfig::default();
     config.set_max_bounces(max_bounces);
     config.map_source(
@@ -606,7 +629,7 @@ fn ghost_energies_per_bounce(
 
     let analyzer = GhostFocusAnalyzer::new(config);
     analyzer.analyze(&mut model)?;
-    Ok(model
+    let energies = model
         .accumulated_rays()
         .iter()
         .map(|bundles| {
@@ -615,7 +638,166 @@ fn ghost_energies_per_bounce(
                 .map(|rays| rays.total_energy().value)
                 .sum::<f64>()
         })
-        .collect())
+        .collect();
+    let head = model.node(head)?;
+    let inversion = head
+        .node_attr()
+        .runtime_geometry()
+        .and_then(|geometry| geometry.kind().as_body()?.inversion().cloned());
+    Ok((energies, inversion))
+}
+/// The small-signal gain of the [`spectral_head`] along its axis.
+const SPECTRAL_GAIN: f64 = 5.0;
+/// A plane-parallel head of [`HEAD_THICKNESS`] whose dopant emits and reabsorbs alike at every
+/// wavelength, and the model that depletes it, pumped to [`SPECTRAL_GAIN`].
+fn spectral_head() -> OpmResult<(Lens, GainModel)> {
+    let plane = millimeter!(f64::INFINITY);
+    let head = Lens::new(
+        "spectral head",
+        plane,
+        plane,
+        millimeter!(HEAD_THICKNESS),
+        flat(3e-19, 2e-20, 3e19)?,
+    )?;
+    let level = InversionLevel::AxialGain(SPECTRAL_GAIN);
+    let model = SpectralGain::new(level, Some(nanometer!(1000.0)), (8, 8, 8))?;
+    Ok((head, model.into()))
+}
+/// A ghost gains as if the main beam had not depleted the medium, however strong the main beam is.
+///
+/// The analysis follows the light by its reflections, not by time, so it does not know what the
+/// main beam has left when a ghost arrives. The inversion the pump left gives the largest gain the
+/// ghost can find. Each further reflection therefore multiplies the energy by `R·G₀`, starting from
+/// the main beam behind the medium, and the front face adds its own reflection `R` to bounce 1. Some
+/// tens of roundings of 1.1·10⁻¹⁶ make 10⁻¹².
+#[test]
+fn ghosts_gain_as_before_the_main_beam() -> OpmResult<()> {
+    let (head, model) = spectral_head()?;
+    let (energies, _) = ghost_run(head, model, PumpSource::Const, 3)?;
+    let (r, main) = (GHOST_REFLECTIVITY, energies[0]);
+    let t = 1.0 - r;
+    assert!(
+        main < 0.5 * t * SPECTRAL_GAIN * t,
+        "the main beam does not deplete the medium: {main} J"
+    );
+    let per_bounce = r * SPECTRAL_GAIN;
+    let expected = [
+        main,
+        main.mul_add(per_bounce, r),
+        main * per_bounce.powi(2),
+        main * per_bounce.powi(3),
+    ];
+    assert_eq!(energies.len(), expected.len());
+    for (energy, expected) in energies.iter().zip(&expected) {
+        assert_relative_eq!(energy, expected, max_relative = 1e-12);
+    }
+    Ok(())
+}
+/// The ghosts leave the medium as they find it: after three bounces it holds, bit for bit, what the
+/// main beam left. The main beam itself depletes it.
+#[test]
+fn ghosts_do_not_deplete_the_medium() -> OpmResult<()> {
+    let inversion_after = |max_bounces: usize, depletion: bool| -> OpmResult<Option<Inversion>> {
+        let (head, model) = spectral_head()?;
+        let GainModel::SpectralGain(model) = model else {
+            panic!("the spectral head runs a spectral gain");
+        };
+        let model = model.with_depletion(depletion).into();
+        Ok(ghost_run(head, model, PumpSource::Const, max_bounces)?.1)
+    };
+    let left_by_the_main_beam = inversion_after(0, true)?;
+    // compared without printing the hundreds of cells
+    assert!(left_by_the_main_beam.is_some());
+    assert!(
+        left_by_the_main_beam != inversion_after(0, false)?,
+        "the main beam left the medium as the pump did"
+    );
+    assert!(
+        left_by_the_main_beam == inversion_after(3, true)?,
+        "the ghosts changed the medium"
+    );
+    Ok(())
+}
+/// The main beam of a ghost focus analysis depletes the medium as in a ray trace, so both measure
+/// the same energy behind it. The rays are the same, so only the rounding of their sum differs: 10⁻¹².
+#[test]
+fn the_main_beam_depletes_as_in_a_ray_trace() -> OpmResult<()> {
+    let (head, gain_model) = spectral_head()?;
+    let (energies, _) = ghost_run(head.clone(), gain_model, PumpSource::Const, 1)?;
+    let (mut model, source, head) = ghost_scenery(head)?;
+    let mut config = RayTraceConfig::default();
+    config.map_source(
+        source,
+        round_collimated_ray_builder(millimeter!(1.0), joule!(1.0), 1)?,
+    );
+    config.set_active_pump_scenario(Some(scenario_with_model(
+        head,
+        gain_model,
+        PumpSource::Const,
+    )));
+    let analyzer = RayTracingAnalyzer::new(config);
+    reposition_in_vacuum(&mut model)?;
+    analyzer.analyze(&mut model)?;
+    assert_relative_eq!(
+        metered_energy(&analyzer.report(&model)?)?,
+        energies[0],
+        max_relative = 1e-12
+    );
+    Ok(())
+}
+/// A ray of the main beam depletes the medium also after a total reflection, which counts as a bounce
+/// like the reflection of a ghost: it gains what a ray without a bounce does. The
+/// turned direction is rounded: 10⁻¹².
+#[test]
+fn a_main_beam_after_a_total_reflection_depletes() -> OpmResult<()> {
+    let glass = RefrIndexConst::new(HEAD_INDEX)?.into();
+    let straight = |energy| -> OpmResult<Ray> {
+        let mut ray = Ray::new(
+            millimeter!(0.0, 0.0, -10.0),
+            Vector3::z(),
+            nanometer!(1000.0),
+            energy,
+        )?;
+        ray.set_refractive_index(&glass)?;
+        Ok(ray)
+    };
+    // A plane behind the ray, square to it, turned by 45° towards the ray that arrives along x.
+    let mut reflected = Ray::new(
+        millimeter!(0.0, 0.0, -10.0),
+        Vector3::x(),
+        nanometer!(1000.0),
+        joule!(1.0),
+    )?;
+    reflected.set_refractive_index(&glass)?;
+    let mirror = Isometry::new(millimeter!(0.0, 0.0, -10.0), degree!(0.0, 135.0, 0.0))?;
+    let hit = Geometry::from(Face::new(SurfaceShape::Plane, mirror))
+        .intersect(SurfaceGeometry::FACE, &reflected)
+        .expect("the ray starts on the plane");
+    let air = RefrIndexConst::new(1.0)?.into();
+    reflected.refract_at(&hit, &IdealAR, Some(&air))?;
+    assert_eq!(reflected.number_of_bounces(), 1);
+    assert_relative_eq!(reflected.direction().z, 1.0, max_relative = 1e-12);
+
+    let leaving = |ray: Ray| -> OpmResult<f64> {
+        let (mut head, model) = spectral_head()?;
+        head.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
+        let mut config = GhostFocusConfig::default();
+        let node_id = head.node_attr().uuid();
+        config.set_active_pump_scenario(Some(scenario_with_model(
+            node_id,
+            model,
+            PumpSource::Const,
+        )));
+        head.prepare_volume(&config)?;
+        let incoming = LightRays::from([("input_1".into(), vec![Rays::from(ray)])]);
+        let outgoing =
+            AnalysisGhostFocus::analyze(&mut head, incoming, &config, &mut Vec::new(), 0)?;
+        Ok(outgoing["output_1"][0].total_energy().value)
+    };
+    let unbounced = leaving(straight(joule!(1.0))?)?;
+    assert!(unbounced < 0.5 * SPECTRAL_GAIN, "{unbounced} J");
+    assert_relative_eq!(leaving(reflected)?, unbounced, max_relative = 1e-12);
+    Ok(())
 }
 /// Every traversal of a pumped medium multiplies by the gain - the ghost paths included.
 ///

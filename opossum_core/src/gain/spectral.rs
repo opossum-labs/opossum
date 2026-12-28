@@ -22,7 +22,8 @@
 //! **The light depletes the medium.** What a pass extracts is missing for the light behind it and
 //! for later passes; what the ions absorb excites them. How the rays of a pass share the ions is
 //! described in `depletion`. The depletion can be turned off, and the model then gives the
-//! small-signal gain at any energy, to compare the two.
+//! small-signal gain at any energy, to compare the two. The ghosts of a ghost focus analysis never
+//! deplete the medium and gain from the inversion the pump left, which is the most they can find.
 
 use super::{
     depletion::{Interaction, Pass},
@@ -499,7 +500,10 @@ impl Extraction for SpectralGain {
         })?;
         let (_, spectroscopy) = spectroscopy(body.material())?;
         field.rescale((peak / spectroscopy.dopant_density()).value);
-        Ok(Some(Inversion::Population(field)))
+        Ok(Some(Inversion::Population {
+            pumped: field.clone(),
+            left: field,
+        }))
     }
     /// Derive the summary from the same populations an analysis runs with.
     fn inversion_summary(
@@ -540,8 +544,10 @@ impl Extraction for SpectralGain {
         body: &mut dyn Body,
         absorption: &AbsorptionModel,
         rays_bundle: &mut [Rays],
+        depletes: bool,
     ) -> OpmResult<()> {
-        let Some(Inversion::Population(field)) = body.inversion() else {
+        let depletes = depletes && self.depletion;
+        let Some(Inversion::Population { pumped, left }) = body.inversion() else {
             return Err(OpossumError::Analysis(
                 "the spectral gain reads the share of excited ions, which the medium does not hold"
                     .into(),
@@ -560,15 +566,15 @@ impl Extraction for SpectralGain {
         };
         let excited = Pass::new(
             body,
-            field,
+            if depletes { left } else { pumped },
             spectroscopy.dopant_density(),
             rays_bundle,
             interaction,
         )?
-        .run(self.depletion.then_some(self.fluence_step))?;
-        if let Some(Inversion::Population(field)) = body.inversion_mut() {
+        .run(depletes.then_some(self.fluence_step))?;
+        if depletes && let Some(Inversion::Population { left, .. }) = body.inversion_mut() {
             for (cell, share) in excited {
-                field.set_population(cell, share)?;
+                left.set_population(cell, share)?;
             }
         }
         Ok(())
@@ -584,7 +590,7 @@ impl Extraction for SpectralGain {
 }
 
 #[cfg(test)]
-pub(super) mod test {
+pub(crate) mod test {
     use super::*;
     use crate::{
         apertures::{Bore, CircleShape, Outline, RectangleShape},
@@ -637,11 +643,7 @@ pub(super) mod test {
         Ok(material)
     }
     /// A medium whose cross sections (cm²) are the same at every wavelength from 600 to 1100 nm.
-    pub(in crate::gain) fn flat(
-        emission: f64,
-        absorption: f64,
-        per_cm3: f64,
-    ) -> OpmResult<Material> {
+    pub(crate) fn flat(emission: f64, absorption: f64, per_cm3: f64) -> OpmResult<Material> {
         medium(
             table(&[(600.0, emission), (1100.0, emission)])?,
             table(&[(600.0, absorption), (1100.0, absorption)])?,
@@ -710,20 +712,20 @@ pub(super) mod test {
         let frozen = model.with_depletion(false);
         let mut bundle = [Rays::from(ray.clone())];
         let body: &mut dyn Body = body;
-        body.propagate_inside(Some(&frozen), &mut bundle)?;
+        body.propagate_inside(Some(&frozen), &mut bundle, true)?;
         Ok((bundle[0].total_energy() / ray.energy()).value.ln())
     }
     /// The density of excited ions in the most inverted cell of a prepared body, in cm⁻³.
     fn peak_of(body: &Extruded) -> f64 {
-        let Some(Inversion::Population(field)) = body.inversion() else {
+        let Some(Inversion::Population { pumped, .. }) = body.inversion() else {
             panic!(
                 "expected absolute populations, found {:?}",
                 body.inversion()
             );
         };
         let (_, spectroscopy) = spectroscopy(body.material()).expect("the medium amplifies");
-        let excited = cells(field.dimensions())
-            .filter_map(|cell| field.population(cell))
+        let excited = cells(pumped.dimensions())
+            .filter_map(|cell| pumped.population(cell))
             .fold(0.0, f64::max);
         excited * spectroscopy.dopant_density().get::<per_cubic_centimeter>()
     }
@@ -950,7 +952,7 @@ pub(super) mod test {
         *other.inversion_mut() = inversion;
         let factor = |model: &dyn Extraction, body: &mut dyn Body| -> OpmResult<f64> {
             let mut bundle = [Rays::from(oblique.clone())];
-            body.propagate_inside(Some(model), &mut bundle)?;
+            body.propagate_inside(Some(model), &mut bundle, true)?;
             Ok((bundle[0].total_energy() / oblique.energy()).value)
         };
         assert_relative_eq!(
@@ -1012,7 +1014,7 @@ pub(super) mod test {
         *disk.inversion_mut() = inversion;
         let mut bundle = [Rays::from(vec![ray(0.0, 800.0)?, ray(0.0, 1200.0)?])];
         let body: &mut dyn Body = &mut disk;
-        let error = message(body.propagate_inside(Some(&model), &mut bundle));
+        let error = message(body.propagate_inside(Some(&model), &mut bundle, true));
         assert!(
             error.contains("test medium") && error.contains("1200.0 nm"),
             "{error}"
