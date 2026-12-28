@@ -36,13 +36,15 @@ use crate::{
     geometry::body::Body,
     light::{Ray, Spectrum},
     material::{Material, SpectroscopicProperties},
-    utils::physical_constants::photon_energy,
+    utils::{default_from_name::DefaultFromName, physical_constants::photon_energy},
     validated,
 };
 use num_traits::Zero;
 use opm_macros_lib::EnsureValidated;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::fmt::Display;
+use strum::EnumIter;
 use uom::si::{
     energy::joule,
     f64::{Area, Energy, Length, ReciprocalLength, Volume, VolumetricNumberDensity},
@@ -58,7 +60,7 @@ const DEFAULT_LONGITUDINAL_CELLS: usize = 16;
 /// How strongly the medium is inverted, stated as one number for the whole pump shape.
 ///
 /// See the [module documentation](self) for how the density of excited ions follows from it.
-#[derive(Serialize, Deserialize, ToSchema, Debug, Clone, Copy, PartialEq, JsonSchema)]
+#[derive(Serialize, Deserialize, ToSchema, Debug, Clone, Copy, PartialEq, EnumIter, JsonSchema)]
 pub enum InversionLevel {
     /// The small-signal gain `G₀` of one pass along the crystal axis at the reference wavelength:
     /// through the middle of the aperture, along the local z axis, from the front to the rear face.
@@ -72,6 +74,40 @@ pub enum InversionLevel {
         #[schemars(with = "f64")]
         energy: Energy,
     },
+}
+impl Display for InversionLevel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AxialGain(_) => write!(f, "Axial gain"),
+            Self::StoredEnergy { .. } => write!(f, "Stored energy"),
+        }
+    }
+}
+impl DefaultFromName for InversionLevel {}
+impl InversionLevel {
+    /// Return the level of the same kind as this one that states the inversion of the given
+    /// summary, so that a user can change the kind and keep the inversion.
+    ///
+    /// # Arguments
+    ///
+    /// * `summary` - what the inversion amounts to now, if that is known.
+    ///
+    /// # Returns
+    ///
+    /// The level. Without an inversion to restate, which is also the case in a medium without
+    /// excited ions, it is a gain of one or no stored energy.
+    #[must_use]
+    pub fn restating(self, summary: Option<&InversionSummary>) -> Self {
+        let inverted = summary.filter(|s| s.peak_density > VolumetricNumberDensity::zero());
+        match self {
+            Self::AxialGain(_) => {
+                Self::AxialGain(inverted.and_then(|s| s.axis).map_or(1.0, |axis| axis.gain))
+            }
+            Self::StoredEnergy { .. } => Self::StoredEnergy {
+                energy: inverted.map_or_else(Energy::zero, |s| s.stored_energy),
+            },
+        }
+    }
 }
 
 /// Deserialization shim for [`SpectralGain`].
@@ -1012,6 +1048,46 @@ mod test {
             ] {
                 assert_relative_eq!(value, by_hand, epsilon = 0.0, max_relative = 1e-12);
             }
+        }
+        Ok(())
+    }
+
+    /// Picking a kind of level by its name and restating the inversion with it keeps the inversion:
+    /// from G₀ = 5 to the stored energy and back. The two summaries differ by rounding: 10⁻¹².
+    /// Without excited ions, or without a summary, the level is the neutral one of its kind.
+    #[test]
+    fn a_level_of_the_other_kind_restates_the_same_inversion() -> OpmResult<()> {
+        let body = block(flat(3e-19, 1e-20, 3e19)?)?;
+        let gain = InversionLevel::default_from_name("Axial gain").unwrap();
+        let energy = InversionLevel::default_from_name("Stored energy").unwrap();
+        let summary_of = |level, pump| -> OpmResult<InversionSummary> {
+            let model = SpectralGain::new(level, Some(nanometer!(800.0)), (8, 8, 8))?;
+            Ok(model.inversion_summary(&body, &pumped(pump))?.unwrap())
+        };
+        let start = summary_of(InversionLevel::AxialGain(5.0), PumpSource::Const)?;
+        let as_energy = energy.restating(Some(&start));
+        assert_eq!(
+            as_energy,
+            InversionLevel::StoredEnergy {
+                energy: start.stored_energy
+            }
+        );
+        let InversionLevel::AxialGain(back) =
+            gain.restating(Some(&summary_of(as_energy, PumpSource::Const)?))
+        else {
+            panic!("an axial gain must stay one");
+        };
+        assert_relative_eq!(back, 5.0, max_relative = 1e-12);
+
+        let empty = summary_of(InversionLevel::AxialGain(5.0), PumpSource::Unpumped)?;
+        for nothing in [None, Some(&empty)] {
+            assert_eq!(gain.restating(nothing), InversionLevel::AxialGain(1.0));
+            assert_eq!(
+                energy.restating(nothing),
+                InversionLevel::StoredEnergy {
+                    energy: Energy::zero()
+                }
+            );
         }
         Ok(())
     }

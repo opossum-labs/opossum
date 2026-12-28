@@ -1,5 +1,5 @@
 use crate::{
-    ACTIVE_PUMP_SCENARIO, OPOSSUM_UI_LOGS, PUMP_SCENARIO_LIST_REFRESH, api,
+    ACTIVE_PUMP_SCENARIO, NODE_DETAILS_REFRESH, OPOSSUM_UI_LOGS, PUMP_SCENARIO_LIST_REFRESH, api,
     components::{
         node_editor::{
             inputs::{
@@ -9,6 +9,7 @@ use crate::{
                 select_options_from_enum_iterator,
             },
             pump_source_editor::PumpSourceEditor,
+            spectral_gain_editor::{InversionSummaryView, SpectralGainFields},
         },
         scenery_editor::GraphsWorkspaceAction,
     },
@@ -16,7 +17,7 @@ use crate::{
 use dioxus::prelude::*;
 use dioxus_free_icons::{Icon, icons::fa_solid_icons::FaCopy};
 use opossum_core::{
-    gain::{ConstGain, GainModel, MonochromaticSmallSignalGain, PumpScenario},
+    gain::{ConstGain, GainModel, MonochromaticSmallSignalGain, PumpScenario, SpectralGain},
     reciprocal_meter,
     types::api_types::ScenarioAmplifierDto,
     utils::default_from_name::DefaultFromName,
@@ -481,6 +482,17 @@ fn ScenarioAmplifierRow(
         dirty_count,
     });
     let mut is_collapsed = use_signal(|| true);
+    // Follows the scenario as well as the properties of the nodes, as the material and the geometry
+    // of the medium enter too. Fetched only while the row is open.
+    let summary = use_resource(move || async move {
+        PUMP_SCENARIO_LIST_REFRESH();
+        NODE_DETAILS_REFRESH();
+        if is_collapsed() {
+            return Ok(None);
+        }
+        api::get_amplifier_inversion_summary(scenario_id, uuid).await
+    });
+    let summary = summary.read_unchecked().clone().unwrap_or(Ok(None));
     let mut gain_val = use_signal(|| gain_f64(gain_model));
     let mut ssg_g0_val = use_signal(|| ssg_g0_f64(gain_model));
     let mut last_gain_model = use_signal(|| gain_model);
@@ -576,6 +588,14 @@ fn ScenarioAmplifierRow(
                             },
                         }
                     }
+                    if let GainModel::SpectralGain(model) = gain_model {
+                        SpectralGainFields {
+                            id_prefix: format!("amp-{uuid}"),
+                            model,
+                            summary: summary.clone().ok().flatten(),
+                            on_change: move |model: SpectralGain| set_model(model.into()),
+                        }
+                    }
                 }
                 // Pumping only means anything to a model that reads the medium's inversion. For one
                 // that works from its own parameters - a fixed factor, or none at all - these
@@ -594,6 +614,15 @@ fn ScenarioAmplifierRow(
                                 });
                         },
                     }
+                }
+                match summary {
+                    Ok(Some(summary)) => rsx! {
+                        InversionSummaryView { summary }
+                    },
+                    Ok(None) => rsx! {},
+                    Err(reason) => rsx! {
+                        div { class: "amp-empty", "{reason}" }
+                    },
                 }
             }
             div {

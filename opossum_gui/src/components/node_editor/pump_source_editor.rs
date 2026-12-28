@@ -286,11 +286,12 @@ fn LambertBeerFields(
     }
 }
 
-fn save<T: 'static>(rebuilt: opossum_core::error::OpmResult<T>, on_change: EventHandler<T>) {
+/// Hands a rebuilt value on, or logs why the core refuses it.
+pub fn save<T: 'static>(rebuilt: opossum_core::error::OpmResult<T>, on_change: EventHandler<T>) {
     match rebuilt {
         Ok(value) => on_change.call(value),
         Err(err) => OPOSSUM_UI_LOGS
             .write()
-            .add_log(&format!("cannot apply that pump setting: {err}")),
+            .add_log(&format!("cannot apply that setting: {err}")),
     }
 }

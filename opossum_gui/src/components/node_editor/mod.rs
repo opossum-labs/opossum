@@ -5,6 +5,7 @@ pub mod optical_node_editor;
 mod pump_scenario_editor;
 mod pump_source_editor;
 mod setup_editor;
+mod spectral_gain_editor;
 pub use node_config_editor::NodeConfigEditor;
 pub use pump_scenario_editor::PumpScenarioEditor;
 pub use setup_editor::SetupEditor;

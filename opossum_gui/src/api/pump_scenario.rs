@@ -2,7 +2,7 @@
 
 use crate::HTTP_API_CLIENT;
 use opossum_core::{
-    gain::{GainModel, PumpScenario, PumpSource},
+    gain::{GainModel, InversionSummary, PumpScenario, PumpSource},
     types::api_types::{
         EncodedDocumentDelta, MutationResult, NewPumpScenario, PumpScenarioItemDto,
         ScenarioAmplifierDto, SetScenarioGainModel, SetScenarioPumpSource,
@@ -44,6 +44,24 @@ pub async fn get_pump_scenario(uuid: Uuid) -> Result<PumpScenario, String> {
 pub async fn get_pump_scenario_amplifiers(uuid: Uuid) -> Result<Vec<ScenarioAmplifierDto>, String> {
     HTTP_API_CLIENT()
         .get::<Vec<ScenarioAmplifierDto>>(&format!("/api/pump_scenarios/{uuid}/amplifiers"))
+        .await
+}
+
+/// Get what the inversion of a node's medium amounts to in a pump scenario, or `None` if its gain
+/// model knows no absolute population.
+///
+/// # Errors
+///
+/// This function will return an error if the request fails, a UUID is not found, the gain model
+/// cannot build its inversion, or the response cannot be deserialized.
+pub async fn get_amplifier_inversion_summary(
+    scenario_id: Uuid,
+    node_id: Uuid,
+) -> Result<Option<InversionSummary>, String> {
+    HTTP_API_CLIENT()
+        .get::<Option<InversionSummary>>(&format!(
+            "/api/pump_scenarios/{scenario_id}/amplifiers/{node_id}/inversion_summary"
+        ))
         .await
 }
 
