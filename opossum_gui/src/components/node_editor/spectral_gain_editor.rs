@@ -96,8 +96,8 @@ pub fn SpectralGainFields(
 #[component]
 pub fn InversionSummaryView(summary: InversionSummary) -> Element {
     rsx! {
-        div { class: "amp-config-block amp-card-sub amp-summary",
-            div { class: "fw-bold", "Resulting inversion" }
+        div { class: "amp-summary",
+            div { class: "amp-summary-title", "Resulting inversion" }
             SummaryLine::<Length> {
                 label: "Reference wavelength",
                 value: summary.reference_wavelength,
@@ -142,7 +142,7 @@ pub fn InversionSummaryView(summary: InversionSummary) -> Element {
                     unit: "J/cm²",
                 }
             } else {
-                div { "The crystal axis does not pass through the medium, so there is no axial gain." }
+                div { class: "amp-summary-line", "The crystal axis does not pass through the medium, so there is no axial gain." }
             }
         }
     }
@@ -158,7 +158,7 @@ fn SummaryLine<Q: UnitQuantity>(
     #[props(default)] number_format: NumberFormat,
 ) -> Element {
     rsx! {
-        div { class: "d-flex justify-content-between",
+        div { class: "amp-summary-line",
             span { "{label}" }
             QuantityDisplay::<Q> {
                 value,
