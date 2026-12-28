@@ -70,8 +70,8 @@ struct Passage<'a> {
     arrival: Time,
     /// The energy that has left the medium so far.
     leaving: Energy,
-    /// The energy the ray has taken from the ions so far.
-    extracted: Energy,
+    /// The energy the host has absorbed so far.
+    lost_to_host: Energy,
 }
 impl Passage<'_> {
     /// Compare two rays by what they are, so that the order they are given in does not count.
@@ -118,7 +118,7 @@ impl Passage<'_> {
         } = self.interaction;
         let photon = photon_energy(self.ray.wavelength());
         let mut energy = self.ray.energy();
-        let mut extracted = Energy::zero();
+        let mut lost_to_host = Energy::zero();
         let loads = self
             .segments
             .iter()
@@ -135,7 +135,12 @@ impl Passage<'_> {
                 };
                 // the photons that pass the cell, per area
                 let photons = energy * length * mean_factor / photon / cell.volume;
-                extracted += energy * (gain * length * mean_factor);
+                // An opaque host has no coefficient to integrate: it takes all there is.
+                lost_to_host += if host_absorption.is_finite() {
+                    energy * (host_absorption * length * mean_factor)
+                } else {
+                    energy
+                };
                 energy *= exponent.exp();
                 CellLoad {
                     fluence: ((emission + reabsorption) * photons).value,
@@ -145,7 +150,7 @@ impl Passage<'_> {
             .collect();
         Crossing {
             leaving: energy,
-            extracted,
+            lost_to_host,
             loads,
         }
     }
@@ -155,8 +160,8 @@ impl Passage<'_> {
 struct Crossing {
     /// The energy that leaves the medium.
     leaving: Energy,
-    /// The energy the ray takes from the ions.
-    extracted: Energy,
+    /// The energy the host absorbs.
+    lost_to_host: Energy,
     /// What each crossed cell sees of the ray.
     loads: Vec<CellLoad>,
 }
@@ -194,10 +199,26 @@ pub(super) struct PassOutcome {
     pub energy_in: Energy,
     /// The energy of the light where it leaves the medium.
     pub energy_out: Energy,
-    /// The energy the light took from the ions.
+    /// The energy the light took from the ions: what it gained and what the host absorbed of it.
     pub extracted: Energy,
     /// The crossed cells, sorted, with the share of excited ions the pass leaves in them.
     pub excited: Vec<(CellIndex, f64)>,
+    /// The number of slices the light passed in.
+    pub slices: usize,
+    /// The photons the light gained less the ions the medium lost, as a share of the photons and the
+    /// excited ions there were before. It is zero but for rounding, and has no meaning if the medium
+    /// was left as it was.
+    pub photon_balance: f64,
+}
+
+/// How finely the rays and the cells resolve the light of a pass.
+#[derive(Clone, Copy)]
+pub(super) struct Resolution {
+    /// The number of rays that share a cell, as the light of the pass meets it on average.
+    pub rays_per_cell: f64,
+    /// The number of cells across the radius of the beam where it enters the medium, along the one
+    /// of the two axes across the medium that has fewer.
+    pub cells_per_radius: f64,
 }
 
 /// The rays of one pass through a medium and the cells they cross.
@@ -265,7 +286,7 @@ impl<'a> Pass<'a> {
                 ray,
                 arrival: Time::zero(),
                 leaving: Energy::zero(),
-                extracted: Energy::zero(),
+                lost_to_host: Energy::zero(),
             });
         }
         let cells = crossed
@@ -340,22 +361,36 @@ impl<'a> Pass<'a> {
         self.passages
             .sort_by(|one, other| one.arrival.value.total_cmp(&other.arrival.value));
     }
-    /// Return what makes the result of this pass unreliable, before it is run.
+    /// Return how finely the rays and the cells resolve the light of this pass, or `None` without
+    /// light.
     ///
     /// # Arguments
     ///
     /// * `body` - the volume of the medium.
     /// * `field` - the grid laid over it.
+    pub(super) fn resolution(&self, body: &dyn Body, field: &InversionField) -> Option<Resolution> {
+        (!self.passages.is_empty()).then(|| Resolution {
+            rays_per_cell: self.rays_per_cell(),
+            cells_per_radius: self.cells_per_radius(body, field),
+        })
+    }
+    /// Return what makes the result of this pass unreliable, before it is run.
+    ///
+    /// # Arguments
+    ///
+    /// * `resolution` - how finely the light of this pass is resolved.
     /// * `earlier` - the passes that depleted the medium before.
     pub(super) fn warnings(
         &self,
-        body: &dyn Body,
-        field: &InversionField,
+        resolution: Resolution,
         earlier: &[MediumPass],
     ) -> Vec<PassWarning> {
+        let Resolution {
+            rays_per_cell,
+            cells_per_radius,
+        } = resolution;
         let pass = earlier.len() + 1;
         let mut warnings = Vec::new();
-        let rays_per_cell = self.rays_per_cell();
         if rays_per_cell < MIN_RAYS_PER_CELL {
             warnings.push(PassWarning::FewRays {
                 pass,
@@ -371,7 +406,6 @@ impl<'a> Pass<'a> {
         } else {
             MIN_CELLS_PER_RADIUS
         };
-        let cells_per_radius = self.cells_per_radius(body, field);
         if cells_per_radius < needed {
             warnings.push(PassWarning::CoarseCells {
                 pass,
@@ -421,6 +455,11 @@ impl<'a> Pass<'a> {
         let exponent =
             ((emission + reabsorption) * excited - reabsorption * length) * self.dopant_density;
         Some(exponent.value.exp())
+    }
+    /// Return the number of excited ions in the crossed cells.
+    fn excited_ions(&self) -> f64 {
+        let ions = |cell: &CrossedCell| (self.dopant_density * cell.volume).value * cell.excited;
+        self.cells.iter().map(ions).sum()
     }
     /// Return when the light of this pass has left the medium.
     fn leaves(&self) -> Time {
@@ -517,8 +556,9 @@ impl<'a> Pass<'a> {
     /// This function returns an error if the light is too strong to be split into slices, or if the
     /// energy of a ray would not stay finite.
     pub(super) fn run(mut self, fluence_step: Option<f64>) -> OpmResult<PassOutcome> {
-        let leaves = self.leaves();
+        let (leaves, ions) = (self.leaves(), self.excited_ions());
         let limit = fluence_step.unwrap_or(f64::INFINITY);
+        let mut slices = 0;
         let mut slice = vec![CellLoad::default(); self.cells.len()];
         let mut slice_is_empty = true;
         let rounding = self.rounding;
@@ -561,7 +601,7 @@ impl<'a> Pass<'a> {
                 }
                 for (passage, crossing) in group.iter_mut().zip(&crossings) {
                     passage.leaving += crossing.leaving * share;
-                    passage.extracted += crossing.extracted * share;
+                    passage.lost_to_host += crossing.lost_to_host * share;
                 }
                 slice_is_empty = false;
                 remaining -= share;
@@ -570,16 +610,26 @@ impl<'a> Pass<'a> {
                 }
                 deplete(&mut self.cells, &mut slice);
                 slice_is_empty = true;
+                slices += 1;
             }
         }
         if fluence_step.is_some() {
             deplete(&mut self.cells, &mut slice);
         }
+        let ions_lost = ions - self.excited_ions();
+        let photons = |energy: &dyn Fn(&Passage) -> Energy| -> f64 {
+            let of = |p: &Passage| (energy(p) / photon_energy(p.ray.wavelength())).value;
+            self.passages.iter().map(of).sum()
+        };
+        let extracted = |p: &Passage| p.leaving - p.ray.energy() + p.lost_to_host;
         let outcome = PassOutcome {
             leaves,
             energy_in: self.passages.iter().map(|p| p.ray.energy()).sum(),
             energy_out: self.passages.iter().map(|p| p.leaving).sum(),
-            extracted: self.passages.iter().map(|p| p.extracted).sum(),
+            extracted: self.passages.iter().map(extracted).sum(),
+            slices: slices + usize::from(!slice_is_empty),
+            photon_balance: (photons(&extracted) - ions_lost)
+                / (ions + photons(&|p| p.ray.energy())),
             excited: self
                 .cells
                 .into_iter()

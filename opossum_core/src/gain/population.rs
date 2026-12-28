@@ -1,13 +1,19 @@
 #![warn(missing_docs)]
 //! The excited ions of a medium in absolute terms, and what becomes of them in an analysis.
 use super::{
-    depletion::PassOutcome,
+    depletion::{PassOutcome, Resolution},
     inversion_field::{CellIndex, InversionField},
     inversion_summary::InversionSummary,
-    pass_summary::{AmplifierPasses, PassSummary},
+    pass_summary::{AmplifierPasses, PassReliability, PassSummary},
+    pass_warning::PassWarning,
 };
 use crate::{
-    error::OpmResult, properties::Properties, reporting::node_report::NodeReport,
+    error::OpmResult,
+    properties::Properties,
+    reporting::{
+        node_report::NodeReport,
+        report_note::{ReportLevel, ReportNote},
+    },
     utils::physical_constants::photon_energy,
 };
 use uom::si::f64::{Time, VolumetricNumberDensity};
@@ -25,8 +31,12 @@ pub struct Population {
     /// The passes through the medium so far, in the order they were computed. Those of ghosts, which
     /// leave the medium as it is, are not among them.
     pub(super) passes: Vec<MediumPass>,
+    /// What makes the results of these passes unreliable.
+    pub(super) warnings: Vec<PassWarning>,
     /// What the share the pump left amounts to.
     pub(super) summary: InversionSummary,
+    /// Whether the light depletes the medium.
+    depletes: bool,
 }
 impl Population {
     /// Create the [`Population`] of a medium no light has passed yet.
@@ -35,13 +45,16 @@ impl Population {
     ///
     /// * `pumped` - the share of excited ions the pump left.
     /// * `summary` - what that share amounts to.
+    /// * `depletes` - whether the light depletes the medium.
     #[must_use]
-    pub fn new(pumped: InversionField, summary: InversionSummary) -> Self {
+    pub fn new(pumped: InversionField, summary: InversionSummary, depletes: bool) -> Self {
         Self {
             left: pumped.clone(),
             pumped,
             passes: Vec::new(),
+            warnings: Vec::new(),
             summary,
+            depletes,
         }
     }
     /// Take over what a pass did to the medium.
@@ -50,6 +63,7 @@ impl Population {
     ///
     /// * `outcome` - what the pass did to the light and to the cells it crossed.
     /// * `small_signal_gain` - the small-signal gain the pass found.
+    /// * `resolution` - how finely the light of the pass was resolved, if it depleted the medium.
     /// * `dopant_density` - the density of all dopant ions.
     ///
     /// # Errors
@@ -60,6 +74,7 @@ impl Population {
         &mut self,
         outcome: PassOutcome,
         small_signal_gain: Option<f64>,
+        resolution: Option<Resolution>,
         dopant_density: VolumetricNumberDensity,
     ) -> OpmResult<()> {
         let mut cells = Vec::with_capacity(outcome.excited.len());
@@ -77,11 +92,18 @@ impl Population {
                 small_signal_gain,
                 extracted: outcome.extracted,
                 stored_energy_left: photon * dopant_density * self.left.volume_integral(),
+                reliability: resolution.map(|resolution| PassReliability {
+                    rays_per_cell: resolution.rays_per_cell,
+                    cells_per_radius: resolution.cells_per_radius,
+                    slices: outcome.slices,
+                    photon_balance: outcome.photon_balance,
+                }),
             },
         });
         Ok(())
     }
-    /// Report what the inversion of the medium amounts to and what the passes through it did.
+    /// Report what the inversion of the medium amounts to, what the passes through it did, and what
+    /// makes their results unreliable.
     ///
     /// # Arguments
     ///
@@ -111,7 +133,21 @@ impl Population {
             }
             .into(),
         )?;
-        Ok(NodeReport::new(node_type, name, uuid, properties))
+        let mut report = NodeReport::new(node_type, name, uuid, properties);
+        if !self.depletes {
+            report.add_note(ReportNote::new(
+                ReportLevel::Info,
+                "The depletion of the medium is turned off: every pass finds the inversion the pump \
+                 left, and the energy the light takes is not missing in the medium.",
+            ));
+        }
+        for warning in &self.warnings {
+            report.add_note(ReportNote::new(
+                ReportLevel::Warning,
+                &format!("Unreliable result: {warning}"),
+            ));
+        }
+        Ok(report)
     }
 }
 

@@ -31,7 +31,28 @@ pub struct PassSummary {
     /// [`InversionSummary`](super::InversionSummary).
     #[schemars(with = "f64")]
     pub stored_energy_left: Energy,
+    /// How reliable the pass is, or `None` without light or if the light does not deplete the medium:
+    /// every ray then finds the inversion of the pump, whatever the others do.
+    pub reliability: Option<PassReliability>,
 }
+
+/// The numbers that tell how reliable the computation of a pass is that depletes the medium.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PassReliability {
+    /// The number of rays that share a cell, as the light meets it on average. With too few, the
+    /// energy comes out too low (see [`MIN_RAYS_PER_CELL`](super::pass_warning::MIN_RAYS_PER_CELL)).
+    pub rays_per_cell: f64,
+    /// The number of cells across the radius of the beam, where it is narrower. With too few, the
+    /// energy comes out too high (see
+    /// [`MIN_CELLS_PER_RADIUS`](super::pass_warning::MIN_CELLS_PER_RADIUS)).
+    pub cells_per_radius: f64,
+    /// The number of slices the light passed in, between which the medium was brought up to date.
+    pub slices: usize,
+    /// The photons the light gained less the ions the medium lost, as a share of the photons and the
+    /// excited ions there were before. More than rounding here is an error of the program.
+    pub photon_balance: f64,
+}
+
 impl PassSummary {
     /// Return the factor the energy of the light grew by, or `None` without light.
     #[must_use]

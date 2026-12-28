@@ -16,7 +16,7 @@ use opossum_core::{
     },
     utils::file_utils::sanitize_filename,
 };
-use std::{fs, path::Path};
+use std::{fs, iter, path::Path};
 use uom::si::{
     Unit,
     energy::joule,
@@ -209,18 +209,74 @@ const NO_VALUE: &str = "–";
 #[derive(Template)]
 #[template(path = "prop_table.html")]
 struct HtmlTableTemplate {
+    caption: &'static str,
     /// The label of each column and what it means.
     columns: Vec<(&'static str, &'static str)>,
     rows: Vec<Vec<String>>,
 }
 
-/// Render the passes through an amplifier as a table with a row for each pass, below one for the
-/// medium as the pump left it.
+/// Render the passes through an amplifier: what each did, and how reliable it is if the light
+/// depletes the medium.
 ///
 /// # Errors
 ///
-/// This function returns an error if the template cannot be rendered.
+/// This function returns an error if a template cannot be rendered.
 fn render_passes_html(passes: &AmplifierPasses) -> askama::Result<String> {
+    let mut html = pass_energies_table(passes).render()?;
+    if passes.passes.iter().any(|pass| pass.reliability.is_some()) {
+        html += &pass_reliability_table(passes).render()?;
+    }
+    Ok(html)
+}
+
+/// Tabulate how reliable the passes through an amplifier are, with a row for each pass.
+fn pass_reliability_table(passes: &AmplifierPasses) -> HtmlTableTemplate {
+    let rows = (1..).zip(&passes.passes).map(|(number, pass)| {
+        let values = pass.reliability.map_or_else(
+            || vec![NO_VALUE.into(); 4],
+            |reliability| {
+                vec![
+                    format!("{:.1}", reliability.rays_per_cell),
+                    format!("{:.1}", reliability.cells_per_radius),
+                    format!("{}", reliability.slices),
+                    format!("{:.0e}", reliability.photon_balance.abs()),
+                ]
+            },
+        );
+        iter::once(format!("{number}")).chain(values).collect()
+    });
+    HtmlTableTemplate {
+        caption: "How reliable each pass is",
+        columns: vec![
+            ("Pass", "in the order the passes were computed"),
+            (
+                "Rays per cell",
+                "rays that share a cell of the medium, on average; with too few, the energy comes \
+                 out too low",
+            ),
+            (
+                "Cells per beam radius",
+                "cells across the radius of the beam, where it is narrower; with too few, the \
+                 energy comes out too high",
+            ),
+            (
+                "Slices",
+                "parts the light was split into, between which the medium was brought up to date; \
+                 a smaller fluence step gives more of them",
+            ),
+            (
+                "Photon balance",
+                "photons the light gained less ions the medium lost, relative to all there were; \
+                 only rounding may be left",
+            ),
+        ],
+        rows: rows.collect(),
+    }
+}
+
+/// Tabulate what the passes through an amplifier did, with a row for each pass below one for the
+/// medium as the pump left it.
+fn pass_energies_table(passes: &AmplifierPasses) -> HtmlTableTemplate {
     let energy = |value: Energy| format_quantity(joule, value);
     let factor = |value: Option<f64>| value.map_or_else(|| NO_VALUE.into(), |v| format!("{v:.3}"));
     let mut rows = vec![vec![
@@ -244,6 +300,7 @@ fn render_passes_html(passes: &AmplifierPasses) -> askama::Result<String> {
         ]
     }));
     HtmlTableTemplate {
+        caption: "What each pass did",
         columns: vec![
             ("Pass", "in the order the passes were computed"),
             (
@@ -271,7 +328,6 @@ fn render_passes_html(passes: &AmplifierPasses) -> askama::Result<String> {
         ],
         rows,
     }
-    .render()
 }
 
 /// Convert a [`Proptype`] into an HTML string representation.
@@ -933,10 +989,11 @@ mod test {
     }
 
     /// The passes of an amplifier are a table: first the medium as pumped, then a row for each pass.
-    /// A pass without light has no gain.
+    /// A second table tells how reliable each is, unless none of them depletes the medium. A pass
+    /// without light has no gain and nothing to rely on.
     #[test]
-    fn the_passes_of_an_amplifier_are_a_table() -> ReporterResult<()> {
-        use opossum_core::gain::PassSummary;
+    fn the_passes_of_an_amplifier_are_two_tables() -> ReporterResult<()> {
+        use opossum_core::gain::{PassReliability, PassSummary};
 
         let pass = PassSummary {
             energy_in: joule!(0.005),
@@ -944,28 +1001,48 @@ mod test {
             small_signal_gain: Some(1.98765),
             extracted: joule!(0.0042),
             stored_energy_left: joule!(0.74),
+            reliability: Some(PassReliability {
+                rays_per_cell: 5.04,
+                cells_per_radius: 6.38,
+                slices: 57,
+                photon_balance: -3.2e-16,
+            }),
         };
         let dark = PassSummary {
             energy_in: joule!(0.0),
             energy_out: joule!(0.0),
             small_signal_gain: None,
             extracted: joule!(0.0),
+            reliability: None,
             ..pass
         };
-        let passes = AmplifierPasses {
-            stored_energy: joule!(0.7442),
-            passes: vec![pass, dark],
+        // The rows of each table, without its head.
+        let tables = |passes: Vec<PassSummary>| -> ReporterResult<Vec<Vec<Vec<String>>>> {
+            let stored_energy = joule!(0.7442);
+            let passes = AmplifierPasses {
+                stored_energy,
+                passes,
+            };
+            let html = proptype_to_html(&Proptype::AmplifierPasses(passes), "", "", 0)?;
+            let cell = |cell: &str| Some(cell.split_once('>')?.1.split_once('<')?.0.trim().into());
+            let row = |row: &str| row.split("<td").skip(1).filter_map(cell).collect();
+            let rows = |table: &str| table.split("<tr>").skip(2).map(row).collect();
+            Ok(html.split("<table").skip(1).map(rows).collect())
         };
-        let html = proptype_to_html(&Proptype::AmplifierPasses(passes), "", "", 0)?;
-        let cells = |row: &str| -> Vec<String> {
-            row.split("<td")
-                .skip(1)
-                .filter_map(|cell| Some(cell.split_once('>')?.1.split_once('<')?.0.trim().into()))
-                .collect()
+        assert_eq!(tables(vec![dark])?.len(), 1);
+        let both = tables(vec![pass, dark])?;
+        let [energies, reliability] = &both[..] else {
+            panic!("expected two tables: {both:?}");
         };
-        let rows: Vec<Vec<String>> = html.split("<tr>").skip(2).map(cells).collect();
         assert_eq!(
-            rows,
+            *reliability,
+            [
+                ["1", "5.0", "6.4", "57", "3e-16"],
+                ["2", "–", "–", "–", "–"]
+            ]
+        );
+        assert_eq!(
+            *energies,
             [
                 ["pumped", "–", "–", "–", "–", "–", "744.200 mJ"],
                 [
@@ -980,7 +1057,6 @@ mod test {
                 ["2", "0.000 J", "0.000 J", "–", "–", "0.000 J", "740.000 mJ"],
             ]
         );
-        assert_eq!(html.matches("<th scope=\"col\"").count(), 7);
         Ok(())
     }
 

@@ -29,6 +29,7 @@ use crate::{
     millimeter, nanometer,
     nodes::Lens,
     reciprocal_centimeter,
+    reporting::report_note::{ReportLevel, ReportNote},
     utils::{
         geom_transformation::Isometry, physical_constants::photon_energy,
         super_gaussian::SuperGaussianShape,
@@ -103,7 +104,8 @@ fn frantz_nodvik(fluence: f64, gain: f64, sigma: f64) -> f64 {
 }
 /// The share of excited ions in each cell of the medium.
 fn excited(body: &Extruded) -> Vec<f64> {
-    let Some(Inversion::Population(Population { left, .. })) = body.inversion() else {
+    let population = body.inversion().and_then(Inversion::as_population);
+    let Some(Population { left, .. }) = population else {
         panic!("the medium holds no populations");
     };
     cells(left.dimensions())
@@ -112,14 +114,16 @@ fn excited(body: &Extruded) -> Vec<f64> {
 }
 /// The number of excited ions in the medium.
 fn excited_ions(body: &Extruded) -> f64 {
-    let Some(Inversion::Population(Population { left, .. })) = body.inversion() else {
+    let population = body.inversion().and_then(Inversion::as_population);
+    let Some(Population { left, .. }) = population else {
         panic!("the medium holds no populations");
     };
     DOPANTS * left.volume_integral().get::<cubic_centimeter>()
 }
 /// What the passes through the medium did so far.
 fn summaries(body: &Extruded) -> Vec<PassSummary> {
-    let Some(Inversion::Population(Population { passes, .. })) = body.inversion() else {
+    let population = body.inversion().and_then(Inversion::as_population);
+    let Some(Population { passes, .. }) = population else {
         panic!("the medium holds no populations");
     };
     passes.iter().map(|pass| pass.summary).collect()
@@ -506,7 +510,9 @@ fn a_pass_may_have_no_small_signal_gain() -> OpmResult<()> {
     };
     assert_eq!(around.small_signal_gain, None);
     assert!(around.gain().unwrap() > 1.0, "{around:?}");
+    assert!(around.reliability.is_some(), "{around:?}");
     assert_eq!((dark.small_signal_gain, dark.gain()), (None, None));
+    assert_eq!(dark.reliability, None);
     assert_eq!(dark.energy_out.value, 0.0);
     assert_eq!(dark.stored_energy_left, around.stored_energy_left);
     Ok(())
@@ -549,6 +555,7 @@ fn a_fixed_attenuation_acts_with_the_spectral_gain() -> OpmResult<()> {
     let leaving = pass(&model, &mut opaque, vec![arriving(1.0, 0.0, 0.0)?])?;
     assert_eq!(leaving[0], 0.0);
     assert_eq!(excited(&opaque), before);
+    assert_eq!(summaries(&opaque)[0].extracted.value, 0.0);
     Ok(())
 }
 /// The result does not depend, bit for bit, on the order the rays are given in, on the random
@@ -1131,5 +1138,117 @@ fn the_grid_tells_how_many_rays_a_beam_needs() -> OpmResult<()> {
     let longer = model.with_inversion(level, None, (32, 32, 99))?;
     assert_eq!(longer.rays_for_round_beam(), Some(4022.0));
     assert_eq!(model.with_depletion(false).rays_for_round_beam(), None);
+    Ok(())
+}
+/// The photons the light gains are the ions the medium loses, also where a tilted face cuts the
+/// cells, for two wavelengths and with absorption by the dopant and the host. The balance compares
+/// the energies of the rays with the grid, relative to all photons and excited ions there were, so
+/// it also holds for light too weak to change the medium. The sums over some hundred slices round to
+/// 10⁻¹⁴: 10⁻¹².
+///
+/// The strong light extracts more than 1 % of these photons and ions, so an error of 10⁻¹⁰ in what it
+/// extracts would show.
+#[test]
+fn the_photon_balance_of_a_pass_closes() -> OpmResult<()> {
+    let mut material = flat(SIGMA_E, 2e-20, DOPANTS)?;
+    material.optical.absorption =
+        AbsorptionModel::new_lambert_beer_constant(LinearNumberDensity::new::<per_meter>(20.0))?;
+    let rear = Isometry::new(millimeter!(0.0, 0.0, 10.0), degree!(0.0, 10.0, 0.0))?;
+    let mut body = Extruded::new(
+        Isometry::identity(),
+        Face::new(SurfaceShape::Plane, Isometry::identity()),
+        Face::new(SurfaceShape::Plane, rear),
+        Outline::new(
+            RectangleShape::new(millimeter!(10.0), millimeter!(10.0))?,
+            None,
+        )?,
+        material,
+    )?;
+    let level = InversionLevel::AxialGain(5.0);
+    let model = SpectralGain::new(level, Some(nanometer!(800.0)), (8, 8, 8))?;
+    let config = PumpConfig::new(GainModel::None, PumpSource::Const);
+    let inversion = model.build_inversion(&body, &config)?;
+    *body.inversion_mut() = inversion;
+    for energy in [0.01, 1e-12] {
+        let mut rays = Vec::new();
+        for (number, x) in (0_u8..).zip([-4.4, -3.1, -1.9, -0.3, 0.9, 2.2, 3.4, 4.6]) {
+            for nm in [800.0, 900.0] {
+                rays.push(arriving_at(nm, energy, f64::from(number), x)?);
+            }
+        }
+        pass(&model, &mut body, rays)?;
+        let summary = *summaries(&body).last().unwrap();
+        let balance = summary.reliability.unwrap().photon_balance;
+        assert!(balance.abs() < 1e-12, "{summary:?}");
+        if energy > 1e-3 {
+            let photon = photon_energy(nanometer!(800.0)).get::<joule>();
+            let ions = excited_ions(&body) + 0.16 / photon;
+            let turned_over = summary.extracted.get::<joule>() / photon;
+            assert!(turned_over > 0.01 * ions, "{turned_over} of {ions}");
+        }
+    }
+    Ok(())
+}
+/// In a medium without excited ions and without absorption the light stays as it is, so a cell sees
+/// the fluence `F/F_sat` of the light alone, and the slices can be counted by hand. At a step of 0.1,
+/// 0.35 in one pulse takes 4 slices, and so do 0.17 and 0.18 one after the other. The second slice
+/// then holds the end of the first pulse and the beginning of the second.
+#[test]
+fn the_slices_of_a_pass_are_counted() -> OpmResult<()> {
+    let model = amplifier(1.0)?.with_fluence_step(0.1)?;
+    let saturation = saturation_fluence(SIGMA_E);
+    for (pulses, slices) in [(&[0.35][..], 4), (&[0.17, 0.18][..], 4), (&[0.05][..], 1)] {
+        let mut body = prepared(&model, PumpSource::Unpumped, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+        let rays = (0_u8..)
+            .zip(pulses)
+            .map(|(time, share)| arriving(share * saturation, f64::from(time), 0.0))
+            .collect::<OpmResult<Vec<_>>>()?;
+        pass(&model, &mut body, rays)?;
+        let reliability = summaries(&body)[0].reliability.unwrap();
+        assert_eq!(reliability.slices, slices, "{pulses:?}");
+    }
+    Ok(())
+}
+/// The report states how finely a pass is resolved. An even beam of 8 × 32 rays that fills 8 × 8 cells
+/// has 4 rays in every cell, and the smaller radius along x, where `n = 8` rays cover `d = 8` cells:
+/// `2·d/√12·√(1 − 1/n²)` (see [`a_beam_too_narrow_for_the_cells_is_warned_about`]).
+///
+/// Every warning of the passes is a note in the report as well: too few rays and too few cells for
+/// two passes along the same path, of which the second begins before the first has left. Without
+/// depletion there is nothing to warn about, and one note says that it is turned off. Rounding: 10⁻¹².
+#[test]
+fn the_report_tells_how_reliable_the_passes_are() -> OpmResult<()> {
+    let level = InversionLevel::AxialGain(5.0);
+    let model = SpectralGain::new(level, Some(nanometer!(800.0)), (8, 8, 1))?;
+    let notes_of = |body: &Extruded| -> OpmResult<Vec<ReportNote>> {
+        let population = body.inversion().and_then(Inversion::as_population).unwrap();
+        let report = population.node_report("lens", "head", "uuid")?;
+        Ok(report.notes().to_vec())
+    };
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    let mut warnings = warnings_of(&model, &mut body, even_beam(0.0, 10.0, (8, 32), 1, 0.0)?)?;
+    let reliability = summaries(&body)[0].reliability.unwrap();
+    let radius = 2.0 * 8.0 / 12.0_f64.sqrt() * (1.0 - 1.0 / 64.0_f64).sqrt();
+    assert_relative_eq!(reliability.rays_per_cell, 4.0, max_relative = 1e-12);
+    assert_relative_eq!(reliability.cells_per_radius, radius, max_relative = 1e-12);
+
+    let narrow = even_beam(0.0, 2.5, (4, 4), 1, 10.0)?;
+    warnings.extend(warnings_of(&model, &mut body, narrow)?);
+    assert_eq!(warnings.len(), 4, "{warnings:?}");
+    let notes = notes_of(&body)?;
+    assert_eq!(notes.len(), 4, "{notes:?}");
+    for (note, warning) in notes.iter().zip(&warnings) {
+        assert_eq!(note.level, ReportLevel::Warning);
+        assert_eq!(note.message, format!("Unreliable result: {warning}"));
+    }
+
+    let frozen = model.with_depletion(false);
+    let mut body = prepared(&frozen, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    pass(&frozen, &mut body, vec![arriving(1.0, 0.0, 0.0)?])?;
+    assert_eq!(summaries(&body)[0].reliability, None);
+    let notes = notes_of(&body)?;
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].level, ReportLevel::Info);
+    assert!(notes[0].message.contains("turned off"), "{notes:?}");
     Ok(())
 }

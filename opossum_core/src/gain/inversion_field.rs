@@ -79,7 +79,7 @@ pub enum Inversion {
     Field(InversionField),
     /// The share of the dopant ions that is excited, for a model that computes with absolute
     /// populations.
-    Population(Population),
+    Population(Box<Population>),
 }
 impl Inversion {
     /// Return the absolute population of excited ions, or `None` for an inversion that is only a

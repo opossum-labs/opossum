@@ -580,7 +580,8 @@ impl Extraction for SpectralGain {
         })?;
         let summary = self.summarize(body, &field, peak)?;
         field.rescale(summary.peak_fraction);
-        Ok(Some(Inversion::Population(Population::new(field, summary))))
+        let population = Population::new(field, summary, self.depletion);
+        Ok(Some(Inversion::Population(Box::new(population))))
     }
     /// Derive the summary from the same populations an analysis runs with.
     fn inversion_summary(
@@ -627,18 +628,21 @@ impl Extraction for SpectralGain {
             pass.run(None)?;
             return Ok(Vec::new());
         }
-        // Without depletion the pass is entered as well, and leaves the medium as it was.
-        let warnings = if self.depletion {
-            pass.warnings(body, field, &population.passes)
-        } else {
-            Vec::new()
-        };
+        // Without depletion every ray finds the inversion of the pump, however few there are.
+        let resolution = self
+            .depletion
+            .then(|| pass.resolution(body, field))
+            .flatten();
+        let warnings = resolution.map_or_else(Vec::new, |resolution| {
+            pass.warnings(resolution, &population.passes)
+        });
         let reference = population.summary.reference_wavelength;
         let (emission, reabsorption) = cross_sections(name, spectroscopy, reference)?;
         let small_signal_gain = pass.small_signal_gain(body, field, emission, reabsorption);
         let outcome = pass.run(self.depletion.then_some(self.fluence_step))?;
         if let Some(Inversion::Population(population)) = body.inversion_mut() {
-            population.add_pass(outcome, small_signal_gain, doped)?;
+            population.add_pass(outcome, small_signal_gain, resolution, doped)?;
+            population.warnings.extend_from_slice(&warnings);
         }
         Ok(warnings)
     }
@@ -783,7 +787,8 @@ pub(crate) mod test {
     }
     /// The density of excited ions in the most inverted cell of a prepared body, in cm⁻³.
     fn peak_of(body: &Extruded) -> f64 {
-        let Some(Inversion::Population(Population { pumped, .. })) = body.inversion() else {
+        let population = body.inversion().and_then(Inversion::as_population);
+        let Some(Population { pumped, .. }) = population else {
             panic!(
                 "expected absolute populations, found {:?}",
                 body.inversion()

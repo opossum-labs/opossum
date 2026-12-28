@@ -30,7 +30,7 @@ pub use inversion_field::{Inversion, InversionField};
 pub use inversion_summary::{AxisSummary, InversionSummary};
 pub use medium_grid::MediumGrid;
 pub use monochromatic_small_signal::MonochromaticSmallSignalGain;
-pub use pass_summary::{AmplifierPasses, PassSummary};
+pub use pass_summary::{AmplifierPasses, PassReliability, PassSummary};
 pub use pass_warning::PassWarning;
 pub use population::Population;
 pub use pump_source::{
