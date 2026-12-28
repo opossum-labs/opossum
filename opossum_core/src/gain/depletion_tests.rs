@@ -508,3 +508,101 @@ fn an_impossible_fluence_step_is_refused() -> OpmResult<()> {
     assert!(SpectralGain::default().with_fluence_step(0.5).is_ok());
     Ok(())
 }
+/// The media the limits of the exact solution are checked in: pumped evenly, pumped from one end,
+/// pumped and reabsorbing, and unpumped and absorbing. Each comes with its cross section for
+/// absorption in cm² and its small-signal gain.
+fn media() -> OpmResult<[(PumpSource, f64, f64); 4]> {
+    Ok([
+        (PumpSource::Const, 0.0, 5.0),
+        (decaying_pump()?, 0.0, 5.0),
+        (PumpSource::Const, 2e-20, 5.0),
+        (PumpSource::Unpumped, 2e-20, (-2e-20 * DOPANTS).exp()),
+    ])
+}
+/// The saturation fluence at 800 nm in J/cm² for the sum of the cross sections in cm².
+fn saturation_fluence(sigma: f64) -> f64 {
+    photon_energy(nanometer!(800.0)).get::<joule>() / sigma
+}
+/// A single slice changes the gain exactly as the law behind the solution of Frantz and Nodvik,
+/// `d(ln G)/dF = −(G − 1)/F_sat`, says for the gain it finds. The slices are steps along that law,
+/// so infinitely thin ones follow it, however the medium is pumped and divided into cells.
+///
+/// The light fills at most 0.9 of the fluence step, so it is a single slice. The gain it leaves is read
+/// with a ray that depletes nothing. Only rounding remains: 10⁻¹².
+#[test]
+fn a_slice_is_a_step_along_the_law_of_frantz_and_nodvik() -> OpmResult<()> {
+    for (pump, sigma_a, gain) in media()? {
+        let model = amplifier(5.0)?;
+        let mut body = prepared(&model, pump, flat(SIGMA_E, sigma_a, DOPANTS)?)?;
+        let read_gain = |body: &mut Extruded| -> OpmResult<f64> {
+            let probe = model.with_depletion(false);
+            Ok(pass(&probe, body, vec![arriving(1.0, 0.0, 0.0)?])?[0])
+        };
+        assert_relative_eq!(read_gain(&mut body)?, gain, max_relative = 1e-12);
+        let fluence = 0.0015;
+        pass(&model, &mut body, vec![arriving(fluence, 0.0, 0.0)?])?;
+        let change = -(gain - 1.0) * fluence / saturation_fluence(SIGMA_E + sigma_a);
+        assert_relative_eq!(
+            read_gain(&mut body)?.ln(),
+            gain.ln() + change,
+            max_relative = 1e-12
+        );
+    }
+    Ok(())
+}
+/// With a vanishing fluence step the extracted energy is that of Frantz and Nodvik.
+///
+/// The error is `c₁·δ + O(δ²)`, so `2·E(δ/2) − E(δ)` is the energy at a step of zero up to `O(δ²)`.
+/// For δ = 10⁻³ that leaves 10⁻⁶, where the energy at that step itself errs by some 10⁻⁴.
+#[test]
+fn a_vanishing_fluence_step_gives_the_exact_solution() -> OpmResult<()> {
+    for (pump, sigma_a, gain) in media()? {
+        let extracted = |step: f64| -> OpmResult<f64> {
+            let model = amplifier(5.0)?.with_fluence_step(step)?;
+            let mut body = prepared(&model, pump, flat(SIGMA_E, sigma_a, DOPANTS)?)?;
+            Ok(pass(&model, &mut body, vec![arriving(0.3, 0.0, 0.0)?])?[0])
+        };
+        assert_relative_eq!(
+            2.0 * extracted(5e-4)? - extracted(1e-3)?,
+            frantz_nodvik(0.3, gain, SIGMA_E + sigma_a),
+            max_relative = 1e-6
+        );
+    }
+    Ok(())
+}
+/// Light far above the saturation fluence takes all the medium can give, `F_sat·ln G₀`, or gives all
+/// it can absorb. That does not depend on how the light is split, so it holds at any fluence step.
+///
+/// After 40 saturation fluences the share e⁻⁴⁰ of it is left. The energy is summed from some 4000
+/// slices, which round by up to 2·10⁻¹¹ J of the 33 J: 10⁻¹⁰ of the 0.5 to 1.3 J exchanged.
+#[test]
+fn very_strong_light_takes_all_that_is_stored() -> OpmResult<()> {
+    for (pump, sigma_a, gain) in media()? {
+        for step in [0.01, 0.2] {
+            let model = amplifier(5.0)?.with_fluence_step(step)?;
+            let mut body = prepared(&model, pump, flat(SIGMA_E, sigma_a, DOPANTS)?)?;
+            let saturation = saturation_fluence(SIGMA_E + sigma_a);
+            let energy = 40.0 * saturation;
+            let leaving = pass(&model, &mut body, vec![arriving(energy, 0.0, 0.0)?])?[0];
+            assert_relative_eq!(
+                leaving - energy,
+                saturation * gain.ln(),
+                max_relative = 1e-10
+            );
+        }
+    }
+    Ok(())
+}
+/// A medium pumped to transparency emits as much as it absorbs: strong light leaves as it came, and
+/// the share of excited ions stays σ_a/(σ_e + σ_a) = 1/16. The sums of some 40 slices round to 10⁻¹².
+#[test]
+fn a_transparent_medium_passes_strong_light_unchanged() -> OpmResult<()> {
+    let model = amplifier(1.0)?;
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 2e-20, DOPANTS)?)?;
+    let leaving = pass(&model, &mut body, vec![arriving(0.3, 0.0, 0.0)?])?[0];
+    assert_relative_eq!(leaving, 0.3, max_relative = 1e-12);
+    for share in excited(&body) {
+        assert_relative_eq!(share, 1.0 / 16.0, max_relative = 1e-12);
+    }
+    Ok(())
+}
