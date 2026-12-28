@@ -196,6 +196,25 @@ pub enum DocumentDelta {
 }
 
 impl DocumentDelta {
+    /// Return the nodes whose amplification this delta may change when applied forward.
+    ///
+    /// A property of a node changes its medium (material, thickness, outline), and a patched pump
+    /// scenario changes the operating point of every node whose configuration differs between the
+    /// old and the new scenario. A batch touches what its parts touch. Other deltas leave what an
+    /// amplifier builds its inversion from unchanged.
+    fn amplifiers_touched(&self) -> BTreeSet<Uuid> {
+        match self {
+            Self::PatchProperty { uuid, .. } => BTreeSet::from([*uuid]),
+            Self::PatchPumpScenario { old, new, .. } => new
+                .amplifiers()
+                .chain(old.amplifiers())
+                .filter(|(id, _)| old.config(*id) != new.config(*id))
+                .map(|(id, _)| id)
+                .collect(),
+            Self::Batch(deltas) => deltas.iter().flat_map(Self::amplifiers_touched).collect(),
+            _ => BTreeSet::new(),
+        }
+    }
     /// Collapses a list of deltas into a single [`DocumentDelta`], returning `None` if empty.
     #[must_use]
     pub fn from_vec(mut deltas: Vec<Self>) -> Option<Self> {
@@ -326,8 +345,46 @@ impl OpmDocument {
         direction: DeltaDirection,
     ) -> OpmResult<DocumentDelta> {
         let updated = self.apply_delta_inner(delta, direction)?;
+        if direction == DeltaDirection::Redo
+            && let Err(error) = self.check_amplifiers(&delta.amplifiers_touched())
+        {
+            // An edit that leaves an amplifier unable to build its inversion is taken back whole.
+            self.apply_delta_inner(delta, DeltaDirection::Undo)?;
+            self.scenery_mut().graph_mut().refresh_reference_ports()?;
+            return Err(error);
+        }
         self.scenery_mut().graph_mut().refresh_reference_ports()?;
         Ok(updated)
+    }
+
+    /// Check that every pump scenario can run the given nodes: each gain model a scenario sets for
+    /// one of them builds its inversion in the node's medium.
+    ///
+    /// This is where an edit that makes an amplifier invalid is refused while it is made, rather
+    /// than first when it is analyzed: a material without spectroscopic data, or a crystal made so
+    /// thin that the requested gain would need more excited ions than it holds. Nodes no scenario
+    /// amplifies, and nodes no longer in the model, are skipped.
+    ///
+    /// # Errors
+    ///
+    /// This function returns the first error a gain model reports, naming the node and the model.
+    fn check_amplifiers(&mut self, nodes: &BTreeSet<Uuid>) -> OpmResult<()> {
+        if nodes.is_empty() {
+            return Ok(());
+        }
+        let configs: Vec<_> = self
+            .pump_scenarios
+            .values()
+            .flat_map(PumpScenario::amplifiers)
+            .filter(|(id, config)| nodes.contains(id) && config.gain_model().is_active())
+            .collect();
+        for (id, config) in configs {
+            if self.scenery().exists(id) {
+                self.scenery_mut()
+                    .with_node_mut(id, |node| node.prepare_medium(&config))??;
+            }
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_lines)]

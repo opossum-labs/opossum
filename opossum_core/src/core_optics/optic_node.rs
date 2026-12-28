@@ -15,6 +15,7 @@ use crate::{
         observable::ObservableDescriptor,
     },
     error::{OpmResult, OpossumError},
+    gain::PumpConfig,
     geometry::{FaceIndex, Geometry},
     light::LightData,
     nodes::{EdgeThickness, fluence_detector::Fluence},
@@ -122,11 +123,31 @@ pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
     /// Returns an error if the node's geometry cannot be derived, if its surfaces cannot be
     /// installed, or if building the inversion field fails.
     fn prepare_volume(&mut self, strategy: &dyn PropagationStrategy) -> OpmResult<()> {
+        let config = strategy.pump_config(self.node_attr().uuid());
+        self.prepare_medium(&config)
+    }
+
+    /// Prepare this node's medium for the given operating point, as
+    /// [`prepare_volume`](OpticNode::prepare_volume) does for the one an analysis runs with.
+    ///
+    /// It is also how a document checks an operating point when it is set: a gain model that
+    /// cannot build its inversion in this medium, for instance because the material lacks data or
+    /// the requested gain would need more excited ions than there are, fails here.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - the gain model and the pump this node's medium runs with.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the node's geometry cannot be derived, if its surfaces cannot be
+    /// installed, or if the gain model cannot build its inversion; that message names the node and
+    /// the model.
+    fn prepare_medium(&mut self, config: &PumpConfig) -> OpmResult<()> {
         if !self.encloses_volume()? {
             return Ok(());
         }
         self.update_surfaces()?;
-        let config = strategy.pump_config(self.node_attr().uuid());
         let name = self.name().to_owned();
         let Some(body) = self
             .node_attr_mut()
@@ -139,7 +160,9 @@ pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
         };
         // The inversion is gain-specific: only build it when the gain model reads one.
         if let Some(model) = config.gain_model().as_extraction() {
-            let inversion = model.build_inversion(body, &config)?;
+            let inversion = model.build_inversion(body, config).map_err(|e| {
+                OpossumError::Other(format!("amplifier '{name}' ({}): {e}", model.name()))
+            })?;
             *body.inversion_mut() = inversion;
         }
         Ok(())

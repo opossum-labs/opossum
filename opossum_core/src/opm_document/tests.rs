@@ -1027,3 +1027,179 @@ fn a_run_stopped_by_light_tells_no_unplaceable_reason() -> OpmResult<()> {
     assert_eq!(run.unplaceable_reason(), None);
     Ok(())
 }
+
+/// Tests of the check that refuses an edit leaving an amplifier unable to build its inversion.
+mod amplifier_check {
+    use super::*;
+    use crate::{
+        core_optics::NodeAttrExt,
+        gain::{InversionLevel, PumpConfig, PumpSource, SpectralGain},
+        material::{CrossSection, MATERIAL, SpectroscopicProperties},
+        opm_document::delta::{DeltaDirection, DocumentDelta},
+        prelude::Proptype,
+        refractive_index::RefrIndexConst,
+    };
+    use uom::si::{
+        area::square_centimeter,
+        f64::{Area, Time, VolumetricNumberDensity},
+        time::microsecond,
+        volumetric_number_density::per_cubic_centimeter,
+    };
+
+    /// A medium like Ti:sapphire with flat cross sections: σ_e = 2.33·10⁻¹⁹ cm², no reabsorption,
+    /// 3.33·10¹⁹ ions per cm³.
+    fn laser_medium() -> OpmResult<Material> {
+        let flat = |cm2: f64| {
+            CrossSection::new(&[
+                (nanometer!(600.0), Area::new::<square_centimeter>(cm2)),
+                (nanometer!(1100.0), Area::new::<square_centimeter>(cm2)),
+            ])
+        };
+        let mut material = Material::from(RefrIndexConst::new(1.76)?);
+        material.spectroscopic = Some(SpectroscopicProperties::new(
+            flat(2.33e-19)?,
+            flat(0.0)?,
+            VolumetricNumberDensity::new::<per_cubic_centimeter>(3.33e19),
+            Time::new::<microsecond>(3.15),
+        )?);
+        Ok(material)
+    }
+    /// A document with a lens named "crystal" of the given center thickness in mm and material,
+    /// and an empty pump scenario.
+    fn document_with(thickness: f64, material: Material) -> OpmResult<(OpmDocument, Uuid, Uuid)> {
+        let mut lens = Lens::new(
+            "crystal",
+            millimeter!(1000.0),
+            millimeter!(-1000.0),
+            millimeter!(thickness),
+            RefrIndexConst::new(1.76)?,
+        )?;
+        lens.set_property(MATERIAL, material.into())?;
+        let mut document = OpmDocument::default();
+        let lens_id = document.scenery_mut().add_node(lens)?;
+        let scenario_id = document.add_pump_scenario("pumped");
+        Ok((document, lens_id, scenario_id))
+    }
+    /// The delta that sets the gain model of the lens in the scenario, with a uniform pump.
+    fn set_model(
+        document: &OpmDocument,
+        scenario: Uuid,
+        lens: Uuid,
+        model: GainModel,
+    ) -> DocumentDelta {
+        let old = document.pump_scenario(scenario).unwrap().clone();
+        let mut new = old.clone();
+        new.set_config(lens, PumpConfig::new(model, PumpSource::Const));
+        DocumentDelta::PatchPumpScenario {
+            id: scenario,
+            old,
+            new,
+        }
+    }
+    /// The delta that sets a property of the lens.
+    fn set_property(
+        document: &OpmDocument,
+        lens: Uuid,
+        name: &str,
+        value: Proptype,
+    ) -> OpmResult<DocumentDelta> {
+        let old = document
+            .scenery()
+            .with_node_attr(lens, |attr| attr.get_property(name).cloned())??;
+        Ok(DocumentDelta::PatchProperty {
+            uuid: lens,
+            parent_group_id: document.scenery().node_attr().uuid(),
+            prop_name: name.into(),
+            old: Box::new(old),
+            new: Box::new(value),
+        })
+    }
+    fn axial_gain(gain: f64) -> OpmResult<GainModel> {
+        Ok(SpectralGain::new(InversionLevel::AxialGain(gain), None, (8, 8, 8))?.into())
+    }
+
+    #[test]
+    fn a_spectral_gain_on_a_glass_is_refused_and_the_scenario_kept() -> OpmResult<()> {
+        let (mut document, lens, scenario) = document_with(20.0, Material::default())?;
+        let delta = set_model(&document, scenario, lens, axial_gain(2.0)?);
+        let error = document
+            .apply_delta(&delta, DeltaDirection::Redo)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("amplifier 'crystal' (Spectral-Gain)")
+                && error.contains("has no spectroscopic properties"),
+            "{error}"
+        );
+        assert_eq!(
+            document.pump_scenario(scenario).unwrap().gain_model(lens),
+            GainModel::None
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_glass_replacing_the_laser_medium_is_refused_and_the_material_kept() -> OpmResult<()> {
+        let medium = laser_medium()?;
+        let (mut document, lens, scenario) = document_with(20.0, medium.clone())?;
+        let delta = set_model(&document, scenario, lens, axial_gain(2.0)?);
+        document.apply_delta(&delta, DeltaDirection::Redo)?;
+        let to_glass = set_property(&document, lens, MATERIAL, Material::default().into())?;
+        let error = document
+            .apply_delta(&to_glass, DeltaDirection::Redo)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("has no spectroscopic properties"), "{error}");
+        let kept = document
+            .scenery()
+            .with_node_attr(lens, |attr| attr.get_property(MATERIAL).cloned())??;
+        assert_eq!(kept, medium.into());
+        Ok(())
+    }
+
+    /// G₀ = 5 needs ln 5/(σ_e·N_tot·L) = 10 % of the ions in 20 mm of the medium, but 104 % in
+    /// 2 mm, where full inversion gains only exp(2.33·10⁻¹⁹·3.33·10¹⁹·0.2) = 4.72. Thinning the
+    /// crystal that far is refused and the thickness kept.
+    #[test]
+    fn thinning_the_crystal_below_full_inversion_is_refused() -> OpmResult<()> {
+        let (mut document, lens, scenario) = document_with(20.0, laser_medium()?)?;
+        let delta = set_model(&document, scenario, lens, axial_gain(5.0)?);
+        document.apply_delta(&delta, DeltaDirection::Redo)?;
+        let thinner = set_property(&document, lens, "center thickness", millimeter!(2.0).into())?;
+        let error = document
+            .apply_delta(&thinner, DeltaDirection::Redo)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("with all of them excited"), "{error}");
+        let kept = document
+            .scenery()
+            .with_node_attr(lens, |attr| attr.get_property("center thickness").cloned())??;
+        assert_eq!(kept, millimeter!(20.0).into());
+        Ok(())
+    }
+
+    #[test]
+    fn a_constant_gain_needs_no_spectroscopy() -> OpmResult<()> {
+        let (mut document, lens, scenario) = document_with(20.0, Material::default())?;
+        let delta = set_model(&document, scenario, lens, ConstGain::new(2.0)?.into());
+        document.apply_delta(&delta, DeltaDirection::Redo)?;
+        let thinner = set_property(&document, lens, "center thickness", millimeter!(2.0).into())?;
+        document.apply_delta(&thinner, DeltaDirection::Redo)?;
+        Ok(())
+    }
+
+    /// Undo restores an earlier state, which was checked when it was made, so it is not checked
+    /// again: taking back the model leaves the scenario empty.
+    #[test]
+    fn undo_is_not_checked() -> OpmResult<()> {
+        let (mut document, lens, scenario) = document_with(20.0, laser_medium()?)?;
+        let delta = set_model(&document, scenario, lens, axial_gain(5.0)?);
+        document.apply_delta(&delta, DeltaDirection::Redo)?;
+        document.apply_delta(&delta, DeltaDirection::Undo)?;
+        assert_eq!(
+            document.pump_scenario(scenario).unwrap().gain_model(lens),
+            GainModel::None
+        );
+        Ok(())
+    }
+}
