@@ -793,11 +793,12 @@ mod test {
         for gain in [
             GainModel::Const(ConstGain::new(2.5).unwrap()),
             axial_gain(5.0),
-            // none of the settings of the light may get lost on the way
+            // none of the settings may get lost on the way
             SpectralGain::default()
                 .with_fluence_step(0.05)
                 .unwrap()
                 .with_depletion(false)
+                .with_inversion_maps(true)
                 .into(),
         ] {
             let req = test::TestRequest::put()

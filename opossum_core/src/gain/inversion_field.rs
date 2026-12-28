@@ -722,10 +722,27 @@ impl InversionField {
     /// everywhere to the peak of the pump.
     #[must_use]
     pub(crate) fn volume_integral(&self) -> Volume {
-        let cell_volume = self.cell_volume();
-        cells(self.dimensions())
-            .filter_map(|cell| Some(self.population(cell)? * self.filled_fraction(cell)))
-            .fold(Volume::zero(), |sum, beta| sum + cell_volume * beta)
+        self.cell_volume() * self.excited_and_total_medium(cells(self.dimensions())).0
+    }
+    /// Add up how much medium the given cells hold and how much of it is excited.
+    ///
+    /// # Arguments
+    ///
+    /// * `cells` - the cells; one that is not part of the grid holds no medium.
+    ///
+    /// # Returns
+    ///
+    /// The sum of β, weighted with how much of each cell is medium, and the medium, both counted in
+    /// full cells.
+    pub(super) fn excited_and_total_medium(
+        &self,
+        cells: impl Iterator<Item = CellIndex>,
+    ) -> (f64, f64) {
+        cells
+            .filter_map(|cell| Some((self.population(cell)?, self.filled_fraction(cell))))
+            .fold((0.0, 0.0), |(excited, medium), (beta, filled)| {
+                (beta.mul_add(filled, excited), medium + filled)
+            })
     }
 }
 

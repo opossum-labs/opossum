@@ -3,6 +3,7 @@
 use super::{
     depletion::{PassOutcome, Resolution},
     inversion_field::{CellIndex, InversionField},
+    inversion_map::InversionMap,
     inversion_summary::InversionSummary,
     pass_summary::{AmplifierPasses, PassReliability, PassSummary},
     pass_warning::PassWarning,
@@ -35,8 +36,12 @@ pub struct Population {
     pub(super) warnings: Vec<PassWarning>,
     /// What the share the pump left amounts to.
     pub(super) summary: InversionSummary,
+    /// The density of all dopant ions.
+    dopant_density: VolumetricNumberDensity,
     /// Whether the light depletes the medium.
     depletes: bool,
+    /// Whether the report shows maps of the inversion.
+    maps: bool,
 }
 impl Population {
     /// Create the [`Population`] of a medium no light has passed yet.
@@ -45,16 +50,26 @@ impl Population {
     ///
     /// * `pumped` - the share of excited ions the pump left.
     /// * `summary` - what that share amounts to.
+    /// * `dopant_density` - the density of all dopant ions.
     /// * `depletes` - whether the light depletes the medium.
+    /// * `maps` - whether the report shows maps of the inversion.
     #[must_use]
-    pub fn new(pumped: InversionField, summary: InversionSummary, depletes: bool) -> Self {
+    pub fn new(
+        pumped: InversionField,
+        summary: InversionSummary,
+        dopant_density: VolumetricNumberDensity,
+        depletes: bool,
+        maps: bool,
+    ) -> Self {
         Self {
             left: pumped.clone(),
             pumped,
             passes: Vec::new(),
             warnings: Vec::new(),
             summary,
+            dopant_density,
             depletes,
+            maps,
         }
     }
     /// Take over what a pass did to the medium.
@@ -64,7 +79,6 @@ impl Population {
     /// * `outcome` - what the pass did to the light and to the cells it crossed.
     /// * `small_signal_gain` - the small-signal gain the pass found.
     /// * `resolution` - how finely the light of the pass was resolved, if it depleted the medium.
-    /// * `dopant_density` - the density of all dopant ions.
     ///
     /// # Errors
     ///
@@ -75,7 +89,6 @@ impl Population {
         outcome: PassOutcome,
         small_signal_gain: Option<f64>,
         resolution: Option<Resolution>,
-        dopant_density: VolumetricNumberDensity,
     ) -> OpmResult<()> {
         let mut cells = Vec::with_capacity(outcome.excited.len());
         for (cell, share) in outcome.excited {
@@ -91,7 +104,7 @@ impl Population {
                 energy_out: outcome.energy_out,
                 small_signal_gain,
                 extracted: outcome.extracted,
-                stored_energy_left: photon * dopant_density * self.left.volume_integral(),
+                stored_energy_left: photon * self.dopant_density * self.left.volume_integral(),
                 reliability: resolution.map(|resolution| PassReliability {
                     rays_per_cell: resolution.rays_per_cell,
                     cells_per_radius: resolution.cells_per_radius,
@@ -102,8 +115,8 @@ impl Population {
         });
         Ok(())
     }
-    /// Report what the inversion of the medium amounts to, what the passes through it did, and what
-    /// makes their results unreliable.
+    /// Report what the inversion of the medium amounts to, what the passes through it did, what makes
+    /// their results unreliable and, on request, how the inversion is distributed.
     ///
     /// # Arguments
     ///
@@ -133,6 +146,9 @@ impl Population {
             }
             .into(),
         )?;
+        if self.maps {
+            self.add_maps(&mut properties)?;
+        }
         let mut report = NodeReport::new(node_type, name, uuid, properties);
         if !self.depletes {
             report.add_note(ReportNote::new(
@@ -148,6 +164,34 @@ impl Population {
             ));
         }
         Ok(report)
+    }
+    /// Add maps of the inversion the pump left and of the one the passes so far left.
+    ///
+    /// # Arguments
+    ///
+    /// * `properties` - the properties of the report.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if one of the maps cannot be added.
+    fn add_maps(&self, properties: &mut Properties) -> OpmResult<()> {
+        const FLUENCE: &str = "energy stored per area through the whole medium, seen along the \
+                               crystal axis";
+        const SHARE: &str = "share of the dopant ions that is excited, in the plane y = 0";
+        let states = [&self.pumped, &self.left];
+        let photon = photon_energy(self.summary.reference_wavelength);
+        let [fluence, fluence_left] =
+            InversionMap::stored_fluence(states, photon, self.dopant_density);
+        let [share, share_left] = InversionMap::excited_share(states);
+        for (name, description, map) in [
+            ("Stored fluence after pumping", FLUENCE, fluence),
+            ("Stored fluence after the last pass", FLUENCE, fluence_left),
+            ("Excited ions after pumping", SHARE, share),
+            ("Excited ions after the last pass", SHARE, share_left),
+        ] {
+            properties.create(name, description, map.into())?;
+        }
+        Ok(())
     }
 }
 

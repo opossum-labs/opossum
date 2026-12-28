@@ -127,6 +127,9 @@ struct NonValidatedSpectralGain {
     grid: MediumGrid,
     fluence_step: f64,
     depletion: bool,
+    // Older files lack it, and it changes no result.
+    #[serde(default)]
+    inversion_maps: bool,
 }
 impl TryFrom<NonValidatedSpectralGain> for SpectralGain {
     type Error = String;
@@ -137,7 +140,11 @@ impl TryFrom<NonValidatedSpectralGain> for SpectralGain {
             helper.grid.cells(),
         )
         .and_then(|model| model.with_fluence_step(helper.fluence_step))
-        .map(|model| model.with_depletion(helper.depletion))
+        .map(|model| {
+            model
+                .with_depletion(helper.depletion)
+                .with_inversion_maps(helper.inversion_maps)
+        })
         .map_err(|e| e.to_string())
     }
 }
@@ -162,6 +169,8 @@ pub struct SpectralGain {
     fluence_step: f64,
     #[validate(skip)]
     depletion: bool,
+    #[validate(skip)]
+    inversion_maps: bool,
 }
 
 impl Default for SpectralGain {
@@ -178,6 +187,7 @@ impl Default for SpectralGain {
             grid: MediumGrid::default(),
             fluence_step: 0.01,
             depletion: true,
+            inversion_maps: false,
         }
     }
 }
@@ -204,8 +214,7 @@ impl SpectralGain {
     ) -> OpmResult<Self> {
         Self::default().with_inversion(level, reference_wavelength, grid)
     }
-    /// Return this model with another inversion, and with the fluence step and the depletion as they
-    /// are.
+    /// Return this model with another inversion, and with all other settings as they are.
     ///
     /// # Arguments
     ///
@@ -270,6 +279,19 @@ impl SpectralGain {
     pub const fn with_depletion(self, depletion: bool) -> Self {
         Self { depletion, ..self }
     }
+    /// Return this model with the maps of the inversion turned on or off.
+    ///
+    /// # Arguments
+    ///
+    /// * `inversion_maps` - whether the report of an analysis shows how the inversion is
+    ///   distributed, before the first and after the last pass. This changes no result.
+    #[must_use]
+    pub const fn with_inversion_maps(self, inversion_maps: bool) -> Self {
+        Self {
+            inversion_maps,
+            ..self
+        }
+    }
     /// Return how strongly the medium is inverted.
     #[must_use]
     pub const fn level(&self) -> InversionLevel {
@@ -291,6 +313,11 @@ impl SpectralGain {
     #[must_use]
     pub const fn depletion(&self) -> bool {
         self.depletion
+    }
+    /// Return whether the report of an analysis shows maps of the inversion.
+    #[must_use]
+    pub const fn inversion_maps(&self) -> bool {
+        self.inversion_maps
     }
     /// Return how many rays a beam needs on this grid for an energy within 1 %, if it fills a round
     /// aperture.
@@ -580,7 +607,14 @@ impl Extraction for SpectralGain {
         })?;
         let summary = self.summarize(body, &field, peak)?;
         field.rescale(summary.peak_fraction);
-        let population = Population::new(field, summary, self.depletion);
+        let (_, spectroscopy) = spectroscopy(body.material())?;
+        let population = Population::new(
+            field,
+            summary,
+            spectroscopy.dopant_density(),
+            self.depletion,
+            self.inversion_maps,
+        );
         Ok(Some(Inversion::Population(Box::new(population))))
     }
     /// Derive the summary from the same populations an analysis runs with.
@@ -641,7 +675,7 @@ impl Extraction for SpectralGain {
         let small_signal_gain = pass.small_signal_gain(body, field, emission, reabsorption);
         let outcome = pass.run(self.depletion.then_some(self.fluence_step))?;
         if let Some(Inversion::Population(population)) = body.inversion_mut() {
-            population.add_pass(outcome, small_signal_gain, resolution, doped)?;
+            population.add_pass(outcome, small_signal_gain, resolution)?;
             population.warnings.extend_from_slice(&warnings);
         }
         Ok(warnings)
@@ -721,7 +755,7 @@ pub(crate) mod test {
         )
     }
     /// A plane-parallel disk, 5 mm in radius, of the given thickness in mm.
-    fn disk(thickness: f64, material: Material) -> OpmResult<Extruded> {
+    pub(in crate::gain) fn disk(thickness: f64, material: Material) -> OpmResult<Extruded> {
         Extruded::new(
             Isometry::identity(),
             Face::new(SurfaceShape::Plane, Isometry::identity()),

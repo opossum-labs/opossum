@@ -4,6 +4,7 @@
 mod aperture;
 mod fluence;
 mod hit_map;
+mod inversion;
 mod pulse;
 mod ray_history;
 mod spectrum;

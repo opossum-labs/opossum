@@ -34,6 +34,9 @@ const TOOLTIP_FLUENCE_STEP: &str = "How much light a cell sees before its invers
      a share of the saturation fluence F_sat (0.01 = 1 %). On the default grid, the energy errs by at \
      most about half the step in one pass, and by little more than the step over many. Half the step \
      halves the error and doubles the computing time";
+const TOOLTIP_INVERSION_MAPS: &str = "Whether the report shows where the medium is inverted, after pumping and \
+     after the last pass: the energy stored per area across the beam, and the share of excited ions along \
+     the crystal axis. This changes no result";
 
 /// What the grid of the model asks of the light, or nothing if the light does not deplete the
 /// medium.
@@ -52,7 +55,8 @@ fn grid_tooltip(model: &SpectralGain) -> String {
 }
 
 /// The parameters of a [`SpectralGain`]: how strongly the medium is inverted, the wavelength that
-/// refers to, the grid the medium is resolved on, and how the light depletes the medium.
+/// refers to, the grid the medium is resolved on, how the light depletes the medium, and whether the
+/// report shows maps of the inversion.
 ///
 /// `summary` holds the quantities that follow from the current model, if they are known. Picking
 /// the other kind of level restates the current inversion with it, so that the pick alone changes
@@ -137,6 +141,18 @@ pub fn SpectralGainFields(
                     value: model.fluence_step(),
                     onchange: move |step: f64| save(model.with_fluence_step(step), on_change),
                 }
+            }
+        }
+        div { title: TOOLTIP_INVERSION_MAPS,
+            LabeledCheckboxInput {
+                id: format!("{id_prefix}-inversion-maps"),
+                label: "Show inversion maps in the report".to_string(),
+                value: model.inversion_maps().to_string(),
+                onchange: move |e: Event<FormData>| {
+                    if let Ok(maps) = e.value().parse::<bool>() {
+                        on_change.call(model.with_inversion_maps(maps));
+                    }
+                },
             }
         }
     }

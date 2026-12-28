@@ -4,8 +4,8 @@
 //! an energy in J is a fluence in J/cm² and the closed forms of Frantz and Nodvik apply. Those hold
 //! for any profile along the ray, as only `∫N₂ dz` counts, so the cells along the ray add no error.
 use super::{
-    GainModel, Inversion, InversionLevel, PassWarning, Population, PumpConfig, PumpSource,
-    SpectralGain,
+    GainModel, Inversion, InversionLevel, MappedQuantity, PassWarning, Population, PumpConfig,
+    PumpSource, SpectralGain,
     inversion_field::cells,
     spectral::test::{block, flat, medium, table},
 };
@@ -28,8 +28,12 @@ use crate::{
     material::Material,
     millimeter, nanometer,
     nodes::Lens,
+    properties::Proptype,
     reciprocal_centimeter,
-    reporting::report_note::{ReportLevel, ReportNote},
+    reporting::{
+        node_report::NodeReport,
+        report_note::{ReportLevel, ReportNote},
+    },
     utils::{
         geom_transformation::Isometry, physical_constants::photon_energy,
         super_gaussian::SuperGaussianShape,
@@ -1113,18 +1117,20 @@ fn a_pass_without_depletion_is_not_warned_about() -> OpmResult<()> {
     }
     Ok(())
 }
-/// Another inversion or grid leaves the treatment of the light as it was set, so that an editor can
-/// change one without resetting the other.
+/// Another inversion or grid leaves the treatment of the light and the maps in the report as they
+/// were set, so that an editor can change one without resetting the other.
 #[test]
-fn another_inversion_keeps_the_fluence_step_and_the_depletion() -> OpmResult<()> {
+fn another_inversion_keeps_the_other_settings() -> OpmResult<()> {
     let model = amplifier(5.0)?
         .with_fluence_step(0.05)?
-        .with_depletion(false);
+        .with_depletion(false)
+        .with_inversion_maps(true);
     let level = InversionLevel::AxialGain(3.0);
     let other = model.with_inversion(level, None, (4, 5, 6))?;
     assert_eq!((other.level(), other.grid()), (level, (4, 5, 6)));
     assert_eq!(other.reference_wavelength(), None);
     assert_eq!((other.fluence_step(), other.depletion()), (0.05, false));
+    assert!(other.inversion_maps());
     assert!(model.with_inversion(level, None, (0, 5, 6)).is_err());
     Ok(())
 }
@@ -1250,5 +1256,98 @@ fn the_report_tells_how_reliable_the_passes_are() -> OpmResult<()> {
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert_eq!(notes[0].level, ReportLevel::Info);
     assert!(notes[0].message.contains("turned off"), "{notes:?}");
+    Ok(())
+}
+/// The report shows how the inversion is distributed only on request, across the beam and along the
+/// axis, before the first and after the last pass. The maps across the beam add up to the energies
+/// the tables of the report state.
+/// Rounding: 10⁻¹².
+///
+/// Two pulses pass the same cells, 1 mm beside the axis, so only the energy above these falls.
+#[test]
+fn the_report_maps_the_inversion_on_request() -> OpmResult<()> {
+    let level = InversionLevel::AxialGain(5.0);
+    let plain = SpectralGain::new(level, Some(nanometer!(800.0)), (4, 4, 8))?;
+    let mapped = plain.with_inversion_maps(true);
+    let report_of = |model: &SpectralGain| -> OpmResult<NodeReport> {
+        let mut body = prepared(model, decaying_pump()?, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+        for energy in [0.05, 0.1] {
+            pass(model, &mut body, vec![arriving(energy, 0.0, 1.0)?])?;
+        }
+        let population = body.inversion().and_then(Inversion::as_population).unwrap();
+        population.node_report("lens", "head", "uuid")
+    };
+    let names = |report: &NodeReport| -> Vec<String> {
+        let properties = report.properties().iter();
+        properties.map(|(name, _)| name.clone()).collect()
+    };
+    assert_eq!(
+        names(&report_of(&plain)?),
+        ["Inversion after pumping", "Passes"]
+    );
+    let report = report_of(&mapped)?;
+    assert_eq!(
+        names(&report)[2..],
+        [
+            "Stored fluence after pumping",
+            "Stored fluence after the last pass",
+            "Excited ions after pumping",
+            "Excited ions after the last pass"
+        ]
+    );
+    let Proptype::AmplifierPasses(passes) = report.properties().get("Passes")? else {
+        panic!("the passes are reported as something else");
+    };
+    let quantity = |name: &str| -> OpmResult<MappedQuantity> {
+        let Proptype::InversionMap(map) = report.properties().get(name)? else {
+            panic!("'{name}' is not a map");
+        };
+        Ok(map.quantity.clone())
+    };
+    let fluence = |name: &str| -> OpmResult<Vec<f64>> {
+        let MappedQuantity::StoredFluence { cells, .. } = quantity(name)? else {
+            panic!("'{name}' is not a fluence");
+        };
+        Ok(cells
+            .iter()
+            .flatten()
+            .map(|fluence| fluence.value)
+            .collect())
+    };
+    let pumped = fluence("Stored fluence after pumping")?;
+    let left = fluence("Stored fluence after the last pass")?;
+    let left_in_table = passes.passes[1].stored_energy_left;
+    for (map, stored) in [(&pumped, passes.stored_energy), (&left, left_in_table)] {
+        let mapped = map.iter().sum::<f64>() * 0.0025_f64.powi(2);
+        assert_relative_eq!(mapped, stored.value, max_relative = 1e-12);
+    }
+    // Along x, the light passes the third of four cells.
+    let depleted = pumped
+        .iter()
+        .zip(&left)
+        .map(|(before, after)| after < before);
+    assert_eq!(depleted.filter(|depleted| *depleted).count(), 1);
+
+    let share = |name: &str| -> OpmResult<f64> {
+        let MappedQuantity::ExcitedShare { cells, .. } = quantity(name)? else {
+            panic!("'{name}' is not a share");
+        };
+        Ok(cells[(2, 0)].unwrap())
+    };
+    assert!(share("Excited ions after the last pass")? < share("Excited ions after pumping")?);
+    Ok(())
+}
+/// A file that does not say whether to show maps of the inversion is read without them, as they
+/// change no result, and one that does is read as written.
+#[test]
+fn a_file_may_leave_out_the_maps() -> OpmResult<()> {
+    let model = amplifier(2.0)?;
+    let mapped = model.with_inversion_maps(true);
+    let written = ron::to_string(&mapped).unwrap();
+    assert_eq!(ron::from_str(&written), Ok(mapped));
+    let lacking = written.replace(",inversion_maps:true", "");
+    assert_ne!(lacking, written);
+    assert_eq!(ron::from_str(&lacking), Ok(model));
+    assert!(!SpectralGain::default().inversion_maps());
     Ok(())
 }

@@ -366,7 +366,7 @@ pub fn proptype_to_html(
             ghost_hist.plot_view_direction = Some(nalgebra::Vector3::y());
             render_plotly_prop(&ghost_hist, id, property_name, report_number)
         }
-        Proptype::WaveFrontData(_) | Proptype::FluenceData(_) => {
+        Proptype::WaveFrontData(_) | Proptype::FluenceData(_) | Proptype::InversionMap(_) => {
             let src = format!("data_{report_number}/{id}_{property_name}.png");
             HtmlImageTemplate { src: &src }
                 .render()
@@ -1057,6 +1057,35 @@ mod test {
                 ["2", "0.000 J", "0.000 J", "–", "–", "0.000 J", "740.000 mJ"],
             ]
         );
+        Ok(())
+    }
+
+    /// A map of the inversion is an image in the HTML report, and the file it refers to is written
+    /// with the report.
+    #[test]
+    fn an_inversion_map_is_an_image_of_the_report() -> ReporterResult<()> {
+        use opossum_core::{gain::InversionMap, gain::MappedQuantity, millimeter};
+
+        let map = InversionMap {
+            horizontal: millimeter!(0.0)..millimeter!(20.0),
+            vertical: millimeter!(-5.0)..millimeter!(5.0),
+            quantity: MappedQuantity::ExcitedShare {
+                cells: nalgebra::DMatrix::from_element(4, 4, Some(0.05)),
+                full_scale: 0.05,
+            },
+        };
+        let mut properties = Properties::default();
+        properties.create("Excited ions after pumping", "", map.into())?;
+        let report = NodeReport::new("lens", "head", "uuid-head", properties);
+        let directory = tempfile::tempdir()?;
+        let images = directory.path().join("data_2");
+        fs::create_dir(&images)?;
+        export_node_report_plots(&report, &images)?;
+        let props = format_html_props(report.properties(), report.uuid(), 2);
+        let html = &props[0].prop_value;
+        let (_, source) = html.split_once("src=\"").expect("the map is an image");
+        let source = source.split('"').next().unwrap_or_default();
+        assert!(directory.path().join(source).is_file(), "{source}");
         Ok(())
     }
 

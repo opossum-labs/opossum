@@ -291,6 +291,18 @@ impl PlotType {
         Ok(())
     }
 
+    /// Draws the cells of a color mesh. One whose value is not finite stays blank.
+    ///
+    /// # Arguments
+    ///
+    /// * `chart` - the chart to draw into.
+    /// * `x_ax`, `y_ax` - the centers of the cells along both axes.
+    /// * `z_dat` - the value of each cell, a row per center along y.
+    /// * `cmap`, `cbounds` - the colors and the values their ends stand for.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the backend fails to draw.
     fn draw_2d_colormesh<T: DrawingBackend>(
         chart: &mut ChartContext<'_, T, Cartesian2d<RangedCoordf64, RangedCoordf64>>,
         x_ax: &MatrixXx1<f64>,
@@ -319,6 +331,10 @@ impl PlotType {
                 y_ax[y_idx + 1] - y_center
             };
             for x_idx in 0..xx_points {
+                let value = z_dat[(y_idx, x_idx)];
+                if !value.is_finite() {
+                    continue;
+                }
                 let x_center = x_ax[x_idx];
                 let x_dist = if xx_points == 1 {
                     1.0
@@ -330,7 +346,7 @@ impl PlotType {
                 let norm_val = if z_span.abs() < f64::EPSILON {
                     0.0
                 } else {
-                    (z_dat[(y_idx, x_idx)] - z_min) / z_span
+                    (value - z_min) / z_span
                 };
                 let cor = cmap.eval_continuous(norm_val);
                 let color = RGBAColor(cor.r, cor.g, cor.b, 1.0);
@@ -1252,6 +1268,38 @@ mod test {
         distorted_plot.set_xy_axes_ranges_equal();
         assert_relative_eq!(distorted_plot.bounds.get_x_range().unwrap(), 100.0);
         assert_relative_eq!(distorted_plot.bounds.get_y_range().unwrap(), 1.0);
+        Ok(())
+    }
+
+    /// A cell without a value stays white, and all others keep their color: two color meshes that
+    /// differ in one value only differ where that cell is.
+    #[test]
+    fn a_cell_without_a_value_stays_blank() -> ReporterResult<()> {
+        let image_of = |center: f64| -> ReporterResult<RgbImage> {
+            let axis = linspace(0.0, 4.0, 5)?;
+            let mut values = DMatrix::from_element(5, 5, 1.0);
+            values[(2, 2)] = center;
+            let mesh = PlotData::new_colormesh(axis.clone(), axis, values)?;
+            let series = PlotSeries::new(&mesh, RGBAColor(0, 0, 0, 1.0), None);
+            let params = PlotParameters::new(&[
+                PlotArgs::Backend(PltBackEnd::Buf),
+                PlotArgs::ZLim(AxLims::new(0.0, 1.0)),
+            ])?;
+            let image = PlotType::ColorMesh(params).plot(&[series])?;
+            image.ok_or_else(|| ReporterError::Plot("no image".into()))
+        };
+        let (filled, blank) = (image_of(1.0)?, image_of(f64::NAN)?);
+        let changed: Vec<_> = filled
+            .pixels()
+            .zip(blank.pixels())
+            .filter(|(filled, blank)| filled != blank)
+            .collect();
+        assert!(!changed.is_empty());
+        // The lines of the axes show through a blank cell in shades of gray.
+        for (_, blank) in changed {
+            let [r, g, b] = blank.0;
+            assert!(r == g && g == b && r > 128, "{blank:?}");
+        }
         Ok(())
     }
 

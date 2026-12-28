@@ -763,6 +763,19 @@
             "AmplifierPasses"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "How the inversion of an amplifier is distributed",
+          "type": "object",
+          "properties": {
+            "InversionMap": {
+              "$ref": "#/definitions/InversionMap"
+            }
+          },
+          "required": [
+            "InversionMap"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -4068,6 +4081,156 @@
         "photon_balance"
       ]
     },
+    "InversionMap": {
+      "description": "A map of the inversion of a medium, cell by cell.",
+      "type": "object",
+      "properties": {
+        "horizontal": {
+          "description": "What the cells cover along the horizontal axis of the map, in the optic's frame.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Range_of_SiScalarSchema"
+            }
+          ]
+        },
+        "vertical": {
+          "description": "What the cells cover along the vertical axis of the map, in the optic's frame.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Range_of_SiScalarSchema"
+            }
+          ]
+        },
+        "quantity": {
+          "description": "What the map shows.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/MappedQuantity"
+            }
+          ]
+        }
+      },
+      "required": [
+        "horizontal",
+        "vertical",
+        "quantity"
+      ]
+    },
+    "MappedQuantity": {
+      "description": "What an [`InversionMap`] shows.\n\nThe cells have a row for each step along the vertical axis of the map and a column for each along\nthe horizontal one. A cell without medium has no value.",
+      "oneOf": [
+        {
+          "description": "The energy stored per area through the whole medium along the crystal axis, over x\n(horizontal) and y (vertical). A cell at the rim counts only the medium in it, so the map adds\nup to the stored energy.",
+          "type": "object",
+          "properties": {
+            "StoredFluence": {
+              "type": "object",
+              "properties": {
+                "cells": {
+                  "description": "The value of each cell.",
+                  "type": "array",
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "items": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/definitions/SiScalarSchema"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "type": "integer",
+                      "format": "uint",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "integer",
+                      "format": "uint",
+                      "minimum": 0
+                    }
+                  ]
+                },
+                "full_scale": {
+                  "description": "The value at the top of the color scale, the same for all maps to be compared.",
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/SiScalarSchema"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "cells",
+                "full_scale"
+              ]
+            }
+          },
+          "required": [
+            "StoredFluence"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The share of the dopant ions that is excited, in the plane y = 0, over z (horizontal) and x\n(vertical).",
+          "type": "object",
+          "properties": {
+            "ExcitedShare": {
+              "type": "object",
+              "properties": {
+                "cells": {
+                  "description": "The value of each cell.",
+                  "type": "array",
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "items": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "format": "double"
+                      }
+                    },
+                    {
+                      "type": "integer",
+                      "format": "uint",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "integer",
+                      "format": "uint",
+                      "minimum": 0
+                    }
+                  ]
+                },
+                "full_scale": {
+                  "description": "The value at the top of the color scale, the same for all maps to be compared.",
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "cells",
+                "full_scale"
+              ]
+            }
+          },
+          "required": [
+            "ExcitedShare"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "NodePositioning": {
       "description": "Defines the 3D positioning strategy of an optical node.",
       "oneOf": [
@@ -4581,6 +4744,10 @@
         },
         "depletion": {
           "type": "boolean"
+        },
+        "inversion_maps": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [

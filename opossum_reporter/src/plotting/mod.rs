@@ -37,6 +37,9 @@ pub fn export_property_plot(prop: &Property, report_path: &Path, id: &str) -> Re
         Proptype::WaveFrontData(wavefront_error_map) => {
             wavefront_error_map.to_plot(report_path, id, PltBackEnd::Bitmap)?;
         }
+        Proptype::InversionMap(map) => {
+            map.to_plot(report_path, id, PltBackEnd::Bitmap)?;
+        }
         Proptype::NodeReport(sub_report) => {
             export_node_report_plots(sub_report, report_path)?;
         }
