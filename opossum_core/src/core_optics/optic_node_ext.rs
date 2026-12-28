@@ -10,7 +10,6 @@ use crate::{
         surface_effect::{Refraction, SurfaceEffect},
     },
     error::{OpmResult, OpossumError},
-    gain::{InversionSummary, PumpConfig},
     geometry::{FaceIndex, Geometry, body::OPTIC_SHAPE},
     light::{LightData, LightRays, LightResult, LossCause, LostLight, Rays, rays::ReflectedPart},
     material::{MATERIAL, Material},
@@ -383,27 +382,6 @@ pub trait OpticNodeExt {
     ///
     /// This function returns an error if the node's geometry cannot be derived.
     fn encloses_volume(&self) -> OpmResult<bool>;
-
-    /// State what the inversion of this node's medium amounts to at the given operating point.
-    ///
-    /// It reads the current properties of the node and changes nothing, so that it can be asked
-    /// while the node is edited; an analysis prepares the medium itself (see
-    /// [`OpticNode::prepare_medium`]).
-    ///
-    /// # Arguments
-    ///
-    /// * `config` - the gain model and the pump this node's medium runs with.
-    ///
-    /// # Returns
-    ///
-    /// The summary, or `None` if the node encloses no volume, does not amplify, or runs a model
-    /// that knows no absolute population.
-    ///
-    /// # Errors
-    ///
-    /// This function returns an error if the node's geometry cannot be derived or the gain model
-    /// cannot build its inversion; the latter names the node and the model.
-    fn inversion_summary(&self, config: &PumpConfig) -> OpmResult<Option<InversionSummary>>;
 
     /// Return the refractive index of the material this node's medium is filled with.
     ///
@@ -915,24 +893,6 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
         Ok(self
             .create_geometry()?
             .is_some_and(|geometry| geometry.kind().as_body().is_some()))
-    }
-
-    fn inversion_summary(&self, config: &PumpConfig) -> OpmResult<Option<InversionSummary>> {
-        let gain_model = config.gain_model();
-        let Some(model) = gain_model.as_extraction() else {
-            return Ok(None);
-        };
-        let geometry = self.create_geometry()?;
-        let Some(body) = geometry.as_ref().and_then(|g| g.kind().as_body()) else {
-            return Ok(None);
-        };
-        model.inversion_summary(body, config).map_err(|e| {
-            OpossumError::Other(format!(
-                "amplifier '{}' ({}): {e}",
-                self.name(),
-                model.name()
-            ))
-        })
     }
 
     fn refractive_index_inside(&self) -> OpmResult<RefractiveIndexType> {

@@ -45,6 +45,7 @@ use crate::{
 };
 use nalgebra::{DMatrix, Point3, Vector3};
 use num_traits::Zero;
+use rayon::prelude::*;
 use std::ops::Range;
 use uom::si::{
     energy::joule,
@@ -130,25 +131,28 @@ impl InversionField {
         // the body's own frame and does not keep the placement around.
         let placement = body.isometry();
         let (x_range, y_range, z_range) = (bounds.x_range(), bounds.y_range(), bounds.z_range());
-        let mut slices = Vec::with_capacity(nz);
-        let mut inside = Vec::with_capacity(nz);
-        for k in 0..nz {
-            let z = cell_center(&z_range, nz, k);
-            // `DMatrix::from_vec` reads its data column by column, and one column of a transversal
-            // plane collects the cells sharing an x position. This is the layout `FluenceData` uses
-            // for its own transversal field, where the columns count x and the rows count y.
-            let mut mask = Vec::with_capacity(nx * ny);
-            for i in 0..nx {
-                let x = cell_center(&x_range, nx, i);
-                for j in 0..ny {
-                    let y = cell_center(&y_range, ny, j);
-                    let center = placement.transform_point(&Point3::new(x, y, z));
-                    mask.push(body.contains(&center));
+        // Asking a body for many points takes long, so the transversal planes are asked in parallel.
+        let inside = (0..nz)
+            .into_par_iter()
+            .map(|k| {
+                let z = cell_center(&z_range, nz, k);
+                // `DMatrix::from_vec` reads its data column by column, and one column of a
+                // transversal plane collects the cells sharing an x position. This is the layout
+                // `FluenceData` uses for its own transversal field, where the columns count x and
+                // the rows count y.
+                let mut mask = Vec::with_capacity(nx * ny);
+                for i in 0..nx {
+                    let x = cell_center(&x_range, nx, i);
+                    for j in 0..ny {
+                        let y = cell_center(&y_range, ny, j);
+                        let center = placement.transform_point(&Point3::new(x, y, z));
+                        mask.push(body.contains(&center));
+                    }
                 }
-            }
-            inside.push(DMatrix::from_vec(ny, nx, mask));
-            slices.push(DMatrix::from_element(ny, nx, 0.0));
-        }
+                DMatrix::from_vec(ny, nx, mask)
+            })
+            .collect();
+        let slices = vec![DMatrix::from_element(ny, nx, 0.0); nz];
         Ok(Self {
             slices,
             inside,

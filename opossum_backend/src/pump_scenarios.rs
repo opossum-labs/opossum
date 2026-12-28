@@ -5,7 +5,7 @@
 //! scenario wholesale (rename, set a node's gain model or pump source).
 use actix_web::{HttpRequest, HttpResponse, delete, get, post, put, web};
 use opossum_core::{
-    core_optics::{NodeAttr, NodeAttrExt, OpticNodeExt},
+    core_optics::{NodeAttr, NodeAttrExt},
     gain::InversionSummary,
     opm_document::delta::DocumentDelta,
     types::api_types::{
@@ -157,21 +157,16 @@ pub async fn get_amplifier_inversion_summary(
     path: web::Path<(Uuid, Uuid)>,
 ) -> Result<HttpResponse, BackEndErrorResponse> {
     let (uuid, node_id) = path.into_inner();
-    // The lookup hands out a deep clone of the node, so the lock is gone again before the grid is
-    // laid over its medium.
-    let (node, config) = {
-        let document = data.document.lock();
-        let config = document
-            .pump_scenario(uuid)
-            .ok_or_else(BackEndErrorResponse::pump_scenario_not_found)?
-            .config(node_id);
-        let (node, _) = document
-            .scenery()
-            .node_recursive(node_id)
-            .map_err(|_| BackEndErrorResponse::not_found())?;
-        (node, config)
-    };
-    Ok(HttpResponse::Ok().json(node.inversion_summary(&config)?))
+    let document = data.document.lock();
+    if document.pump_scenario(uuid).is_none() {
+        return Err(BackEndErrorResponse::pump_scenario_not_found());
+    }
+    if !document.scenery().exists(node_id) {
+        return Err(BackEndErrorResponse::not_found());
+    }
+    let summary = document.inversion_summary(uuid, node_id)?;
+    drop(document);
+    Ok(HttpResponse::Ok().json(summary))
 }
 
 /// Add a new, empty pump scenario to the model

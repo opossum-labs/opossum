@@ -8,6 +8,7 @@
 mod analysis;
 mod analyzer_info;
 pub mod delta;
+mod inversion;
 mod io;
 pub mod optimization;
 mod positioning_run;
@@ -80,6 +81,8 @@ pub struct OpmDocument {
     metric_store: MetricStore,
     #[serde(skip)]
     vector_metric_store: VectorMetricStore,
+    #[serde(skip)]
+    known_inversions: inversion::KnownInversions,
 }
 impl Default for OpmDocument {
     fn default() -> Self {
@@ -94,6 +97,7 @@ impl Default for OpmDocument {
             optimization_config: None,
             metric_store: HashMap::new(),
             vector_metric_store: HashMap::new(),
+            known_inversions: inversion::KnownInversions::default(),
         }
     }
 }

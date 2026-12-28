@@ -368,20 +368,12 @@ impl OpmDocument {
     /// # Errors
     ///
     /// This function returns the first error a gain model reports, naming the node and the model.
-    fn check_amplifiers(&mut self, nodes: &BTreeSet<Uuid>) -> OpmResult<()> {
-        if nodes.is_empty() {
-            return Ok(());
-        }
-        let configs: Vec<_> = self
-            .pump_scenarios
-            .values()
-            .flat_map(PumpScenario::amplifiers)
-            .filter(|(id, config)| nodes.contains(id) && config.gain_model().is_active())
-            .collect();
-        for (id, config) in configs {
-            if self.scenery().exists(id) {
-                self.scenery_mut()
-                    .with_node_mut(id, |node| node.prepare_medium(&config))??;
+    fn check_amplifiers(&self, nodes: &BTreeSet<Uuid>) -> OpmResult<()> {
+        for (scenario_id, scenario) in &self.pump_scenarios {
+            for (node_id, _) in scenario.amplifiers() {
+                if nodes.contains(&node_id) && self.scenery().exists(node_id) {
+                    self.inversion_summary(*scenario_id, node_id)?;
+                }
             }
         }
         Ok(())
