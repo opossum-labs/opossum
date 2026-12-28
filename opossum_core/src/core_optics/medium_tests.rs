@@ -1599,6 +1599,61 @@ fn absorption_and_gain_act_together_on_one_pass() -> OpmResult<()> {
     );
     Ok(())
 }
+/// A fixed attenuation multiplies with every gain, down to nothing: a transmittance or a gain factor
+/// of zero leaves exactly no energy, also where both are zero.
+///
+/// The attenuation does not follow the path, so it cannot be recovered from an absorption
+/// coefficient, and both zeros have an infinite logarithm. The factor `G·T` takes some ten
+/// roundings of 1.1·10⁻¹⁶ each: 10⁻¹⁴.
+#[test]
+fn a_fixed_attenuation_multiplies_with_every_gain() -> OpmResult<()> {
+    for transmittance in [0.8, 0.0] {
+        let mut head =
+            head_with_absorption(AbsorptionModel::new_constant_attenuation(transmittance)?)?;
+        let node_id = head.node_attr().uuid();
+        for (scenario, gain) in [
+            (None, 1.0),
+            (Some(scenario_with_gain(node_id, 2.5)?), 2.5),
+            (Some(scenario_with_gain(node_id, 0.0)?), 0.0),
+            (
+                Some(scenario_with_small_signal(node_id)?),
+                single_pass_gain(),
+            ),
+        ] {
+            let mut config = RayTraceConfig::default();
+            config.set_active_pump_scenario(scenario);
+            assert_relative_eq!(
+                traced_energy_ratio(&mut head, &config)?,
+                gain * transmittance,
+                epsilon = 0.0,
+                max_relative = 1e-14
+            );
+        }
+    }
+    Ok(())
+}
+/// A gain too large for a floating point number is accepted where the absorption brings the net
+/// factor back: only what a ray leaves with has to be finite.
+///
+/// The gain is e⁷²⁰, beyond the largest `f64` (e⁷⁰⁹·⁸), the transmittance e⁻⁷⁰⁰. Both exponents are
+/// rounded to about 10⁻¹³ (the spacing of `f64` at 720), a few times each, and the error of their
+/// sum is the relative error of the factor: 10⁻¹².
+#[test]
+fn absorption_brings_an_overflowing_gain_back() -> OpmResult<()> {
+    let mut head = absorbing_head(LinearNumberDensity::new::<per_meter>(70_000.0))?;
+    let mut config = RayTraceConfig::default();
+    config.set_active_pump_scenario(Some(scenario_with_model(
+        head.node_attr().uuid(),
+        MonochromaticSmallSignalGain::new(reciprocal_centimeter!(720.0))?.into(),
+        PumpSource::Const,
+    )));
+    assert_relative_eq!(
+        traced_energy_ratio(&mut head, &config)?,
+        f64::exp(20.0),
+        max_relative = 1e-12
+    );
+    Ok(())
+}
 /// A material whose absorption model is [`AbsorptionModel::None`] leaves the rays untouched.
 ///
 /// The passive contract for the material-bound half: an explicitly transparent material must

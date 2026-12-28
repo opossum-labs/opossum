@@ -301,40 +301,36 @@ pub trait Body: Debug + Send + Sync {
 /// What a medium does to the light travelling through it, the same for every kind of solid. It is
 /// a method of the trait object rather than a provided method, so no kind can answer it differently.
 impl dyn Body + '_ {
-    /// Apply what this medium does to the rays travelling through it, in a single traversal.
+    /// Apply what this medium does to the rays of one pass through it.
     ///
-    /// Two effects act on the same chord, and when both are present they are applied in one step,
-    /// never in two passes:
+    /// Two effects act on the same path:
     ///
-    /// * **Dopant gain** — a property of the operating point, given as `extraction`. Its exponent
-    ///   (see [`Extraction::path_exponent`], an exact Amanatides–Woo voxel walk for grid-based
-    ///   models) amplifies along the chord.
+    /// * **Dopant gain** — a property of the operating point, given as `extraction`.
     /// * **Host-material absorption** — a property of the material this body is filled with (see
-    ///   [`Body::material`]), whenever its [`AbsorptionModel`] is not [`AbsorptionModel::None`]. Its
-    ///   transmittance over the geometric chord attenuates.
+    ///   [`Body::material`]).
     ///
-    /// For each valid ray with a positive chord through the body both combine into one energy factor
-    /// `exp(∫ g₀·β ds) · T(λ, L)`. They multiply on the ray energy and commute, so the body is walked
-    /// once, not once per effect. A medium that neither amplifies nor absorbs leaves the rays
-    /// untouched. The rays are not moved: the surfaces carry them from one face to the other.
+    /// A gain model gets all rays of the pass together with the absorption: what a ray extracts from
+    /// the medium depends on the energy it still has there (see [`Extraction::amplify_rays`]).
+    /// Without a gain model only the absorption acts, and a medium that neither amplifies nor
+    /// absorbs leaves the rays untouched. The rays are not moved: the surfaces carry them from one
+    /// face to the other.
     ///
     /// # Arguments
     ///
     /// * `extraction` - the gain model the operating point runs this medium with, or `None` for a
     ///   passive one. A saturating model reads and depletes the inversion of this body.
-    /// * `rays_bundle` - the ray bundles inside the medium, modified in place.
+    /// * `rays_bundle` - all ray bundles of the pass, inside the medium, modified in place.
     ///
     /// # Errors
     ///
     /// This function returns an error if the body holds no single material, if the gain model or
-    /// the transmittance cannot be evaluated for a ray, if the combined factor is not finite, or if
-    /// a ray rejects it.
+    /// the transmittance cannot be evaluated for a ray, or if the net factor of a ray is not finite.
     pub fn propagate_inside(
         &mut self,
         extraction: Option<&dyn Extraction>,
         rays_bundle: &mut [Rays],
     ) -> OpmResult<()> {
-        // Cloned, so that the body can be walked mutably below.
+        // Cloned, so that a gain model can change the body.
         let absorption = self
             .material()
             .ok_or_else(|| {
@@ -343,10 +339,40 @@ impl dyn Body + '_ {
             .optical
             .absorption
             .clone();
-        let absorption = (absorption != AbsorptionModel::None).then_some(&absorption);
-        if extraction.is_none() && absorption.is_none() {
-            return Ok(());
+        match extraction {
+            Some(extraction) => extraction.amplify_rays(self, &absorption, rays_bundle),
+            None if absorption.is_none() => Ok(()),
+            None => self.scale_rays_along_chords(&absorption, rays_bundle, |_| Ok(0.0)),
         }
+    }
+    /// Scale the energy of each ray by the gain and the absorption along its chord through this
+    /// body, one ray at a time.
+    ///
+    /// It serves every medium a pass leaves unchanged: a passive one, and one whose gain model
+    /// draws nothing out of it. Only the energy at the end of the chord counts there, so the gain and
+    /// the absorption need no common walk: the factor of a ray is `exp(∫ g ds + ln T(λ, L))`. In one
+    /// exponent, a gain or a transmittance of zero gives no energy, and a gain too large for a
+    /// floating point number is accepted if the absorption makes up for it. A transmittance below
+    /// e⁻⁷⁴⁵ is zero as a floating point number and leaves no energy, whatever the gain.
+    ///
+    /// Invalid rays, and rays without a positive chord through the body, are left untouched.
+    ///
+    /// # Arguments
+    ///
+    /// * `absorption` - the absorption of the material this body is filled with.
+    /// * `rays_bundle` - the ray bundles inside the medium, modified in place.
+    /// * `gain_exponent` - returns `∫ g ds` over the chord of a ray, `0.0` without gain.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the gain or the transmittance cannot be evaluated for a
+    /// ray, or if the net factor of a ray is not finite.
+    pub(crate) fn scale_rays_along_chords(
+        &self,
+        absorption: &AbsorptionModel,
+        rays_bundle: &mut [Rays],
+        gain_exponent: impl Fn(&Ray) -> OpmResult<f64>,
+    ) -> OpmResult<()> {
         for rays in rays_bundle.iter_mut() {
             for ray in rays.iter_mut().filter(|ray| ray.valid()) {
                 let Some(chord) = self.path_length_inside(ray) else {
@@ -355,13 +381,9 @@ impl dyn Body + '_ {
                 if chord.value <= 0.0 {
                     continue;
                 }
-                let mut factor = 1.0_f64;
-                if let Some(extraction) = extraction {
-                    factor *= extraction.path_exponent(self, ray)?.exp();
-                }
-                if let Some(absorption) = absorption {
-                    factor *= absorption.transmittance(ray.wavelength(), chord)?;
-                }
+                let gain = gain_exponent(ray)?;
+                let transmittance = absorption.transmittance(ray.wavelength(), chord)?;
+                let factor = (gain + transmittance.ln()).exp();
                 if !factor.is_finite() {
                     return Err(OpossumError::Analysis(format!(
                         "the net medium factor over a path of {} mm through the medium is \
@@ -381,49 +403,15 @@ mod test {
     use super::*;
     use crate::{
         apertures::Outline,
-        gain::{InversionField, InversionSummary, PumpConfig, inversion_field::CellIndex},
         geometry::{Extruded, Face, SurfaceShape},
         joule,
-        light::Spectrum,
     };
 
-    /// A gain model that cannot evaluate any ray, as a model without data for a wavelength.
-    struct Unevaluable;
-    impl Extraction for Unevaluable {
-        fn name(&self) -> &'static str {
-            "Unevaluable"
-        }
-        fn needs_inversion(&self) -> bool {
-            false
-        }
-        fn build_inversion(
-            &self,
-            _body: &dyn Body,
-            _config: &PumpConfig,
-        ) -> OpmResult<Option<Inversion>> {
-            Ok(None)
-        }
-        fn inversion_summary(
-            &self,
-            _body: &dyn Body,
-            _config: &PumpConfig,
-            _lay_grid: &dyn Fn(CellIndex) -> OpmResult<InversionField>,
-        ) -> OpmResult<Option<InversionSummary>> {
-            Ok(None)
-        }
-        fn path_exponent(&self, _body: &mut dyn Body, _ray: &Ray) -> OpmResult<f64> {
-            Err(OpossumError::Analysis("no data for this wavelength".into()))
-        }
-        fn amplify_spectrum(&self, _body: &dyn Body, _spectrum: &mut Spectrum) -> OpmResult<()> {
-            Ok(())
-        }
-    }
-
-    /// A gain model that cannot evaluate a ray makes the whole pass fail with its reason, rather
-    /// than letting the ray through unamplified.
+    /// A ray the gain cannot be evaluated for makes the whole pass fail with the reason, rather
+    /// than passing unamplified.
     #[test]
-    fn a_ray_the_gain_model_cannot_evaluate_fails_the_pass() -> OpmResult<()> {
-        let mut disk = Extruded::new(
+    fn a_ray_without_a_gain_fails_the_pass() -> OpmResult<()> {
+        let disk = Extruded::new(
             Isometry::identity(),
             Face::new(SurfaceShape::Plane, Isometry::identity()),
             Face::new(
@@ -440,9 +428,11 @@ mod test {
             joule!(1.0),
         )?;
         let mut bundle = [Rays::from(vec![ray])];
-        let body: &mut dyn Body = &mut disk;
+        let body: &dyn Body = &disk;
         let message = body
-            .propagate_inside(Some(&Unevaluable), &mut bundle)
+            .scale_rays_along_chords(&AbsorptionModel::None, &mut bundle, |_| {
+                Err(OpossumError::Analysis("no data for this wavelength".into()))
+            })
             .unwrap_err()
             .to_string();
         assert!(message.contains("no data for this wavelength"), "{message}");

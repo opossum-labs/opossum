@@ -31,10 +31,11 @@ use super::{
     scenario::PumpConfig,
 };
 use crate::{
+    absorption::absorption_model::AbsorptionModel,
     error::{OpmResult, OpossumError},
     generic_validators::AllFinite,
     geometry::body::Body,
-    light::{Ray, Spectrum},
+    light::{Ray, Rays, Spectrum},
     reciprocal_centimeter, validated, validated_type,
 };
 use opm_macros_lib::EnsureValidated;
@@ -177,6 +178,51 @@ impl MonochromaticSmallSignalGain {
     ) -> OpmResult<()> {
         self.peak_gain_coefficient.set(peak_gain_coefficient)
     }
+    /// Return the exponent `∫ g₀·β ds` a ray gains over its chord through the medium.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - the volume of the medium, with the inversion this model built in it.
+    /// * `ray` - the ray, starting where it enters the body.
+    ///
+    /// # Returns
+    ///
+    /// The exponent, `0.0` without an inversion or for a ray that does not pass through the body.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the medium holds the inversion of another model.
+    fn path_exponent(&self, body: &dyn Body, ray: &Ray) -> OpmResult<f64> {
+        Ok(match body.inversion() {
+            None => 0.0,
+            // A uniform inversion needs no grid: the local gain is the same everywhere, so the
+            // exponent is the coefficient times β times the exact chord the ray travels through the
+            // body. This is what makes the const pump both cheaper and more accurate than voxelising
+            // a uniform medium would be.
+            Some(Inversion::Uniform(beta)) => match body.path_length_inside(ray) {
+                Some(chord) if chord.value > 0.0 => {
+                    (self.peak_gain_coefficient() * chord).value * *beta
+                }
+                _ => 0.0,
+            },
+            Some(Inversion::Field(field)) => field
+                .segments_along(body, ray)
+                .into_iter()
+                .filter_map(|(cell, ds)| Some((field.population(cell)?, ds)))
+                .fold(0.0, |exponent, (beta, ds)| {
+                    (self.peak_gain_coefficient() * ds)
+                        .value
+                        .mul_add(beta, exponent)
+                }),
+            Some(Inversion::Population { .. }) => {
+                return Err(OpossumError::Analysis(
+                    "the medium holds absolute populations, which the small-signal gain does not \
+                     read"
+                        .into(),
+                ));
+            }
+        })
+    }
 }
 
 impl Extraction for MonochromaticSmallSignalGain {
@@ -219,37 +265,14 @@ impl Extraction for MonochromaticSmallSignalGain {
         // The coefficient is given without a cross section, so no density follows from it.
         Ok(None)
     }
-    fn path_exponent(&self, body: &mut dyn Body, ray: &Ray) -> OpmResult<f64> {
+    fn amplify_rays(
+        &self,
+        body: &mut dyn Body,
+        absorption: &AbsorptionModel,
+        rays_bundle: &mut [Rays],
+    ) -> OpmResult<()> {
         let body: &dyn Body = body;
-        Ok(match body.inversion() {
-            None => 0.0,
-            // A uniform inversion needs no grid: the local gain is the same everywhere, so the
-            // exponent is the coefficient times β times the exact chord the ray travels through the
-            // body. This is what makes the const pump both cheaper and more accurate than voxelising
-            // a uniform medium would be.
-            Some(Inversion::Uniform(beta)) => match body.path_length_inside(ray) {
-                Some(chord) if chord.value > 0.0 => {
-                    (self.peak_gain_coefficient() * chord).value * *beta
-                }
-                _ => 0.0,
-            },
-            Some(Inversion::Field(field)) => field
-                .segments_along(body, ray)
-                .into_iter()
-                .filter_map(|(cell, ds)| Some((field.population(cell)?, ds)))
-                .fold(0.0, |exponent, (beta, ds)| {
-                    (self.peak_gain_coefficient() * ds)
-                        .value
-                        .mul_add(beta, exponent)
-                }),
-            Some(Inversion::Population { .. }) => {
-                return Err(OpossumError::Analysis(
-                    "the medium holds absolute populations, which the small-signal gain does not \
-                     read"
-                        .into(),
-                ));
-            }
-        })
+        body.scale_rays_along_chords(absorption, rays_bundle, |ray| self.path_exponent(body, ray))
     }
     fn amplify_spectrum(&self, _body: &dyn Body, _spectrum: &mut Spectrum) -> OpmResult<()> {
         Err(OpossumError::Analysis(
@@ -323,31 +346,15 @@ mod test {
             PumpSource::Analytic(AnalyticPump::new(transversal, longitudinal)),
         )
     }
-    /// Compute the gain factor a ray picks up traversing the body via the production path_exponent.
-    ///
-    /// This calls production code rather than reimplementing the integration, so the tests actually
-    /// exercise what runs in the analysis. The body, with its inversion, stays mutable so that
-    /// `the_inversion_is_frozen` can verify that [`MonochromaticSmallSignalGain`] does not write
-    /// back into it.
+    /// The factor a ray picks up in one pass through the body, propagated as an analysis does it.
     fn traverse_factor(
         body: &mut dyn Body,
         model: &MonochromaticSmallSignalGain,
         ray: &Ray,
     ) -> OpmResult<f64> {
-        let Some(chord) = body.path_length_inside(ray) else {
-            return Ok(1.0);
-        };
-        if chord.value <= 0.0 {
-            return Ok(1.0);
-        }
-        let factor = Extraction::path_exponent(model, body, ray)?.exp();
-        if factor.is_finite() {
-            Ok(factor)
-        } else {
-            Err(OpossumError::Analysis(format!(
-                "the gain factor ({factor}) is not finite"
-            )))
-        }
+        let mut bundle = [Rays::from(ray.clone())];
+        body.propagate_inside(Some(model), &mut bundle)?;
+        Ok((bundle[0].total_energy() / ray.energy()).value)
     }
     /// A copy of the body holding the given inversion.
     fn with_inversion(body: &Extruded, inversion: Inversion) -> Extruded {
@@ -628,8 +635,12 @@ mod test {
     fn a_gain_that_would_overflow_is_refused() -> OpmResult<()> {
         // An absurd operating point has to stop the analysis rather than hand an infinite energy
         // down the graph, where it would only surface much later as a meaningless report.
+        // The message names the path, which tells a wrong coefficient from a wrong thickness.
         let model = MonochromaticSmallSignalGain::new(reciprocal_centimeter!(1.0e6))?;
-        assert!(factor_through_disk(&model, &const_pump(), &ray_at(0.0, 0.0)?).is_err());
+        let message = factor_through_disk(&model, &const_pump(), &ray_at(0.0, 0.0)?)
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("over a path of 10 mm"), "{message}");
         Ok(())
     }
     #[test]
@@ -925,11 +936,8 @@ mod test {
         // Voxel exponent via the Field path with a single cell (β = 1 everywhere).
         // One cell makes the boundary error maximal: ds spans the full bounding box.
         let inv = field_with(&body, (1, 1, 1), peak, |_| Ok(peak))?;
-        let voxel_exponent = Extraction::path_exponent(
-            &model,
-            &mut with_inversion(&body, Inversion::Field(inv)),
-            &ray,
-        )?;
+        let voxel_exponent =
+            model.path_exponent(&with_inversion(&body, Inversion::Field(inv)), &ray)?;
 
         assert_relative_eq!(voxel_exponent, exact_exponent, max_relative = 1e-10);
         Ok(())
@@ -995,11 +1003,8 @@ mod test {
         // Voxel exponent via the Field path with a single cell (β = 1 everywhere).
         // One cell makes the boundary error maximal: ds spans the full bounding box.
         let inv = field_with(&body, (1, 1, 1), peak, |_| Ok(peak))?;
-        let voxel_exponent = Extraction::path_exponent(
-            &model,
-            &mut with_inversion(&body, Inversion::Field(inv)),
-            &ray,
-        )?;
+        let voxel_exponent =
+            model.path_exponent(&with_inversion(&body, Inversion::Field(inv)), &ray)?;
 
         assert_relative_eq!(voxel_exponent, exact_exponent, max_relative = 1e-10);
         Ok(())
@@ -1056,7 +1061,7 @@ mod test {
                     let mut body = body.clone();
                     let inversion = model.build_inversion(&body, config)?;
                     *body.inversion_mut() = inversion;
-                    Extraction::path_exponent(&model, &mut body, &ray)
+                    model.path_exponent(&body, &ray)
                 };
                 let (found, exact) = (exponent(&shaped)?, exponent(&const_pump())?);
                 assert!(exact > 0.0, "{name}: the ray at {x} mm misses the medium");

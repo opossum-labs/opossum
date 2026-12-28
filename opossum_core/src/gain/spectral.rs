@@ -31,10 +31,11 @@ use super::{
     scenario::PumpConfig,
 };
 use crate::{
+    absorption::absorption_model::AbsorptionModel,
     error::{OpmResult, OpossumError},
     generic_validators::{AllFinite, AllNormal, AllPositive},
     geometry::body::Body,
-    light::{Ray, Spectrum},
+    light::{Ray, Rays, Spectrum},
     material::{Material, SpectroscopicProperties},
     utils::{default_from_name::DefaultFromName, physical_constants::photon_energy},
     validated,
@@ -365,6 +366,45 @@ impl SpectralGain {
         let peak = self.peak_density(&shape, body, name, spectroscopy)?;
         Ok((shape, peak))
     }
+    /// Return the exponent `∫ g(λ) ds` a ray gains over its chord through the medium.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - the volume of the medium, with the inversion this model built in it.
+    /// * `ray` - the ray, starting where it enters the body.
+    ///
+    /// # Returns
+    ///
+    /// The exponent, `0.0` without an inversion or for a ray that does not pass through the body.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the medium holds the inversion of another model, if its
+    /// material has no spectroscopic properties, or if they do not cover the wavelength of the ray.
+    fn path_exponent(body: &dyn Body, ray: &Ray) -> OpmResult<f64> {
+        let field = match body.inversion() {
+            None => return Ok(0.0),
+            Some(Inversion::Population(field)) => field,
+            Some(_) => {
+                return Err(OpossumError::Analysis(
+                    "the spectral gain reads absolute populations, which the medium does not hold"
+                        .into(),
+                ));
+            }
+        };
+        let (name, spectroscopy) = spectroscopy(body.material())?;
+        let (sigma_e, sigma_a) = cross_sections(name, spectroscopy, ray.wavelength())?;
+        let doped = spectroscopy.dopant_density();
+        Ok(field
+            .segments_along(body, ray)
+            .into_iter()
+            .filter_map(|(cell, ds)| Some((field.population(cell)?, ds)))
+            .fold(0.0, |exponent, (excited, ds)| {
+                let gain: ReciprocalLength =
+                    (sigma_e * excited - sigma_a * (1.0 - excited)) * doped;
+                exponent + (gain * ds).value
+            }))
+    }
 }
 
 /// Return the name and the spectroscopic properties of the material filling a medium.
@@ -475,30 +515,16 @@ impl Extraction for SpectralGain {
             axis,
         }))
     }
-    fn path_exponent(&self, body: &mut dyn Body, ray: &Ray) -> OpmResult<f64> {
+    fn amplify_rays(
+        &self,
+        body: &mut dyn Body,
+        absorption: &AbsorptionModel,
+        rays_bundle: &mut [Rays],
+    ) -> OpmResult<()> {
         let body: &dyn Body = body;
-        let field = match body.inversion() {
-            None => return Ok(0.0),
-            Some(Inversion::Population(field)) => field,
-            Some(_) => {
-                return Err(OpossumError::Analysis(
-                    "the spectral gain reads absolute populations, which the medium does not hold"
-                        .into(),
-                ));
-            }
-        };
-        let (name, spectroscopy) = spectroscopy(body.material())?;
-        let (sigma_e, sigma_a) = cross_sections(name, spectroscopy, ray.wavelength())?;
-        let doped = spectroscopy.dopant_density();
-        Ok(field
-            .segments_along(body, ray)
-            .into_iter()
-            .filter_map(|(cell, ds)| Some((field.population(cell)?, ds)))
-            .fold(0.0, |exponent, (excited, ds)| {
-                let gain: ReciprocalLength =
-                    (sigma_e * excited - sigma_a * (1.0 - excited)) * doped;
-                exponent + (gain * ds).value
-            }))
+        body.scale_rays_along_chords(absorption, rays_bundle, |ray| {
+            Self::path_exponent(body, ray)
+        })
     }
     fn amplify_spectrum(&self, _body: &dyn Body, _spectrum: &mut Spectrum) -> OpmResult<()> {
         Err(OpossumError::Analysis(
@@ -628,7 +654,7 @@ mod test {
     ) -> OpmResult<f64> {
         let inversion = model.build_inversion(body, config)?;
         *body.inversion_mut() = inversion;
-        model.path_exponent(body, ray)
+        SpectralGain::path_exponent(body, ray)
     }
     /// The density of excited ions in the most inverted cell of a prepared body, in cm⁻³.
     fn peak_of(body: &Extruded) -> f64 {
@@ -857,16 +883,21 @@ mod test {
             Some(nanometer!(800.0)),
             grid,
         )?;
-        let spectral_exponent = exponent(&spectral, &mut body, &config, &oblique)?;
+        let inversion = spectral.build_inversion(&body, &config)?;
+        *body.inversion_mut() = inversion;
         let g0 = summary_of(&spectral, &body, &config)?.peak_gain_coefficient;
         let small_signal = MonochromaticSmallSignalGain::new(g0)?.with_grid(grid)?;
         let mut other = disk(10.0, flat(3e-19, 0.0, 3e19)?)?;
         let inversion = small_signal.build_inversion(&other, &config)?;
         *other.inversion_mut() = inversion;
-        let small_signal_exponent = small_signal.path_exponent(&mut other, &oblique)?;
+        let factor = |model: &dyn Extraction, body: &mut dyn Body| -> OpmResult<f64> {
+            let mut bundle = [Rays::from(oblique.clone())];
+            body.propagate_inside(Some(model), &mut bundle)?;
+            Ok((bundle[0].total_energy() / oblique.energy()).value)
+        };
         assert_relative_eq!(
-            spectral_exponent,
-            small_signal_exponent,
+            factor(&spectral, &mut body)?,
+            factor(&small_signal, &mut other)?,
             max_relative = 1e-12
         );
         Ok(())
@@ -913,15 +944,17 @@ mod test {
         Ok(())
     }
 
+    /// One ray outside the tables makes the whole pass fail, also behind one the tables cover, and
+    /// the message names the material.
     #[test]
     fn a_wavelength_outside_the_tables_names_the_material() -> OpmResult<()> {
-        let mut body = disk(10.0, flat(3e-19, 0.0, 3e19)?)?;
-        let error = message(exponent(
-            &axial(2.0, Some(800.0))?,
-            &mut body,
-            &pumped(PumpSource::Const),
-            &ray(0.0, 1200.0)?,
-        ));
+        let mut disk = disk(10.0, flat(3e-19, 0.0, 3e19)?)?;
+        let model = axial(2.0, Some(800.0))?;
+        let inversion = model.build_inversion(&disk, &pumped(PumpSource::Const))?;
+        *disk.inversion_mut() = inversion;
+        let mut bundle = [Rays::from(vec![ray(0.0, 800.0)?, ray(0.0, 1200.0)?])];
+        let body: &mut dyn Body = &mut disk;
+        let error = message(body.propagate_inside(Some(&model), &mut bundle));
         assert!(
             error.contains("test medium") && error.contains("1200.0 nm"),
             "{error}"

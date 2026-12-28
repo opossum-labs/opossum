@@ -14,13 +14,14 @@
 
 use super::scenario::PumpConfig;
 use crate::{
+    absorption::absorption_model::AbsorptionModel,
     error::OpmResult,
     gain::{
         inversion_field::{CellIndex, Inversion, InversionField},
         inversion_summary::InversionSummary,
     },
     geometry::body::Body,
-    light::{Ray, Spectrum},
+    light::{Rays, Spectrum},
 };
 
 /// How one gain model draws energy out of an active medium.
@@ -95,40 +96,37 @@ pub trait Extraction {
         config: &PumpConfig,
         lay_grid: &dyn Fn(CellIndex) -> OpmResult<InversionField>,
     ) -> OpmResult<Option<InversionSummary>>;
-    /// Gain exponent accumulated along the whole chord a ray travels through the medium.
+    /// Amplify the rays of one pass through the medium, and absorb in its host material on the way.
     ///
-    /// The medium's `propagate_inside` (see [`Body`]) calls this once per ray that passes through it
-    /// and exponentiates the result to get the gain factor: `factor = exp(path_exponent(…))`.
+    /// The medium's `propagate_inside` (see [`Body`]) calls this once per pass. A model gets all
+    /// rays of the pass at once, because rays share the medium: what one extracts, a later one no
+    /// longer finds. It gets the absorption as well, because what a ray extracts at a place depends
+    /// on the energy it still has there. A model that leaves the medium unchanged can treat
+    /// each ray on its own (`scale_rays_along_chords` of the [`Body`]).
     ///
-    /// Shaped-pump models implement this by walking the ray through the
-    /// [`InversionField`](super::InversionField) cell by cell (Amanatides–Woo exact traversal) and
-    /// summing `g_cell · Δs_cell` per cell, where `Δs_cell` is the exact arc length the ray spends
-    /// inside that cell; a [`Inversion::Uniform`] one integrates over the exact chord through the
-    /// body without a grid. A path-independent model — a constant factor — returns `ln(gain)` and
-    /// ignores the geometry.
-    ///
-    /// The body is mutable so that saturating models can deplete its inversion (see
-    /// [`Body::inversion_mut`]) as the ray passes through; models such as
-    /// [`ConstGain`](super::ConstGain) never read an inversion at all.
+    /// Rays that are not valid or do not pass through the body are to be left untouched.
     ///
     /// # Arguments
     ///
-    /// * `body` - the volume the ray travels through, with the inversion prepared by
-    ///   [`Extraction::build_inversion`]; its isometry converts global ray coordinates into the
-    ///   inversion field's own local frame.
-    /// * `ray` - the ray whose chord is being integrated; must be a valid ray (the caller has
-    ///   already confirmed it is valid and that its chord through the body is positive).
-    ///
-    /// # Returns
-    ///
-    /// The dimensionless exponent `∫ g(s) ds` for the full chord. Returns `0.0` for a ray that
-    /// contributes nothing — a degenerate direction, no inversion, or no populated cells on the path.
+    /// * `body` - the volume the rays travel through, with the inversion prepared by
+    ///   [`Extraction::build_inversion`]. It is mutable so that a saturating model can deplete that
+    ///   inversion (see [`Body::inversion_mut`]).
+    /// * `absorption` - the absorption of the host material, [`AbsorptionModel::None`] if it absorbs
+    ///   nothing.
+    /// * `rays_bundle` - all ray bundles of the pass, starting where they enter the body. Their
+    ///   energies are modified in place.
     ///
     /// # Errors
     ///
-    /// This function errors if the model cannot evaluate the gain for this ray, for instance
-    /// because the medium holds no data for the ray's wavelength.
-    fn path_exponent(&self, body: &mut dyn Body, ray: &Ray) -> OpmResult<f64>;
+    /// This function errors if the gain or the absorption cannot be evaluated for one of the rays,
+    /// for instance because the medium holds no data for its wavelength, or if the energy of a ray
+    /// would not stay finite.
+    fn amplify_rays(
+        &self,
+        body: &mut dyn Body,
+        absorption: &AbsorptionModel,
+        rays_bundle: &mut [Rays],
+    ) -> OpmResult<()>;
     /// Amplify the spectral energy passing through the medium.
     ///
     /// An energy flow analysis knows no rays and no path lengths, so a model depending on them has

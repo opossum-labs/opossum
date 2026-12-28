@@ -33,11 +33,12 @@ use schemars::JsonSchema;
 pub use spectral::{InversionLevel, SpectralGain};
 
 use crate::{
+    absorption::absorption_model::AbsorptionModel,
     error::OpmResult,
     gain::inversion_field::CellIndex,
     generic_validators::{AllFinite, AllPositive},
     geometry::body::Body,
-    light::{Ray, Spectrum},
+    light::{Rays, Spectrum},
     utils::default_from_name::DefaultFromName,
     validated, validated_type,
 };
@@ -158,10 +159,14 @@ impl Extraction for ConstGain {
     ) -> OpmResult<Option<InversionSummary>> {
         Ok(None)
     }
-    fn path_exponent(&self, _body: &mut dyn Body, _ray: &Ray) -> OpmResult<f64> {
-        // The gain is a fixed factor regardless of path length or position, so the exponent for
-        // the whole chord is ln(gain), giving factor = exp(ln(gain)) = gain.
-        Ok(self.gain().ln())
+    fn amplify_rays(
+        &self,
+        body: &mut dyn Body,
+        absorption: &AbsorptionModel,
+        rays_bundle: &mut [Rays],
+    ) -> OpmResult<()> {
+        // A fixed factor whatever the path: the exponent of every chord is ln(gain).
+        body.scale_rays_along_chords(absorption, rays_bundle, |_| Ok(self.gain().ln()))
     }
     fn amplify_spectrum(&self, _body: &dyn Body, spectrum: &mut Spectrum) -> OpmResult<()> {
         // Needing no beam path, this model is just as evaluable in an energy flow as in a ray
