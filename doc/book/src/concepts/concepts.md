@@ -14,8 +14,8 @@ order. The exact rules are in the [Reference](../reference/reference.md), the st
   the light, and how catalogs make every material traceable.
 * [**Absorption**](./absorption.md) — how the material of a component takes energy from the light on
   its way through.
-* [**Amplification**](./amplification.md) — how a pumped medium adds energy to the light, and why the
-  hardware and the operating point are kept apart.
+* [**Amplification**](./amplification.md) — how a pumped medium adds energy to the light, how a strong
+  pulse uses up its inversion, and why the hardware and the operating point are kept apart.
 * [**What is measured?**](./measuring.md) — what each analysis carries along the edges, what the
   detectors read off, and how a ghost focus analysis checks every surface.
 * [**Fluence calculations**](./fluence.md) — how OPOSSUM reconstructs the energy per area from rays,

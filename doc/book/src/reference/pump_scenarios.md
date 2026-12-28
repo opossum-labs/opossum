@@ -83,7 +83,8 @@ edited independently. Duplicating is undoable.
     `Light depletes the medium`
     : Whether the light uses up the inversion, so that the later parts of a pulse and later passes find
       what the earlier ones left. On by default. Turned off, every pass finds the medium as the pump left
-      it and gains the small signal gain, whatever its energy. In an `.opm` file: `depletion`.
+      it and gains the small signal gain, whatever its energy. What the depletion does to a pulse is shown
+      in [Saturation](../concepts/amplification.md#saturation). In an `.opm` file: `depletion`.
 
     `Max. fluence per step (share of F_sat)`
     : How much light a cell sees before its inversion is brought up to date, as a share of the saturation
@@ -149,10 +150,11 @@ of the medium`. The passes through a component are counted from 1 in every run.
   which the fluence has fallen to 1/e². It is taken where the beam enters the medium, along the x or the y
   axis of the component, whichever has fewer cells across it.
 - **Two passes overlap** only if they cross the same cells. The first and the last 0.5 % of the energy of a
-  pass do not count. How long a pulse lasts is known only if its source gives it a duration, by a
+  pass do not count. A pulse has a duration only if its source gives it one, by a
   [spectral phase](./source_distributions/spectral_phase.md) or as a
-  [narrowband pulse](./source_distributions/spectral_distributions.md#narrowband-pulse). Without one, all
-  light starts at the same moment, and an overlap due to the length of the pulse goes unnoticed.
+  [narrowband pulse](./source_distributions/spectral_distributions.md#narrowband-pulse), or if the
+  dispersion on the way stretches it. Otherwise all light travels as a single moment, and an overlap due to
+  the length of the real pulse goes unnoticed.
 
 ## Pump
 

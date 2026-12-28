@@ -142,17 +142,17 @@ The reference wavelength is the peak of the emission cross section unless anothe
 **What follows from it.** With $N_{2,\mathrm{max}}$ known, all other quantities follow, and the user
 interface shows them below the settings. They tell whether an operating point is plausible. Take a
 Ti:sapphire crystal, 2 cm long and 1 cm in diameter, with $3.33 \cdot 10^{19}$ ions per cm³, pumped
-uniformly to $G_0 = 5$. At the emission peak of 794 nm, $\sigma_e$ is $2.33 \cdot 10^{-19}$ cm² and
+uniformly to $G_0 = 2$. At the emission peak of 794 nm, $\sigma_e$ is $2.33 \cdot 10^{-19}$ cm² and
 reabsorption is negligible:
 
 | Quantity | Relation | Value |
 |---|---|---|
-| Gain coefficient | $g_0 = \ln G_0 / L$ | 0.805 cm⁻¹ |
-| Density of excited ions | $N_{2,\mathrm{max}} = g_0/\sigma_e$ | 3.45 · 10¹⁸ cm⁻³ |
-| Share of excited ions | $N_{2,\mathrm{max}}/N_\mathrm{tot}$ | 10.4 % |
+| Gain coefficient | $g_0 = \ln G_0 / L$ | 0.347 cm⁻¹ |
+| Density of excited ions | $N_{2,\mathrm{max}} = g_0/\sigma_e$ | 1.49 · 10¹⁸ cm⁻³ |
+| Share of excited ions | $N_{2,\mathrm{max}}/N_\mathrm{tot}$ | 4.5 % |
 | Saturation fluence | $F_\mathrm{sat} = h\nu/(\sigma_e+\sigma_a)$ | 1.07 J/cm² |
-| Stored fluence on the axis | $h\nu\,N_{2,\mathrm{max}}\,L = F_\mathrm{sat} \ln G_0$ | 1.73 J/cm² |
-| Stored energy | stored fluence × cross section | 1.36 J |
+| Stored fluence on the axis | $h\nu\,N_{2,\mathrm{max}}\,L = F_\mathrm{sat} \ln G_0$ | 0.74 J/cm² |
+| Stored energy | stored fluence × cross section | 0.58 J |
 
 **There are only so many ions.** No more than all of them can be excited, so
 $N_{2,\mathrm{max}} \le N_\mathrm{tot}$. A gain or an energy beyond that is refused when it is entered, and
@@ -185,14 +185,112 @@ medium attenuates light its ions absorb. This differs from a component without a
 ions are not modeled at all, and only the absorption model of the material acts.
 
 **The light depletes the medium.** The inversion that a part of a pulse has used up is missing for the light
-behind it. The front of a strong pulse therefore gains more than its tail, and a later pass less than an
-earlier one. OPOSSUM lets the rays act on the medium in the order they arrive and brings the inversion up to
-date on the way. For light of one wavelength, the gain then follows the solution of Frantz and Nodvik: it
-depends not only on the inversion the pump left, but also on the fluence that has already passed. The
-depletion can be turned off. Every pass then gains the small signal gain, which is right as long as the
-fluence stays far below $F_\mathrm{sat}$.
+behind it. [Saturation](#saturation) shows what follows from that.
 
 An energy flow analysis refuses this model for the same reason as the small signal model.
+
+## Saturation
+
+Every photon that light gains in a medium takes one ion out of the upper laser level. A weak pulse hardly
+changes the inversion, a strong one uses it up, and the gain falls while the pulse passes: it *saturates*. The
+scale for weak and strong is the [saturation fluence](../reference/materials.md#from-cross-sections-to-gain)
+$F_\mathrm{sat}$. Of the three gain models, only the spectral gain describes saturation.
+
+The examples of this section use the Ti:sapphire crystal from above. It is pumped to $G_0 = 2$, saturates at
+$F_\mathrm{sat} = 1.07$ J/cm² and stores 0.74 J/cm² along its axis.
+
+### From pass to pass
+
+What one pass extracts is missing for the next. As an example, a pulse of 0.05 J/cm² at 794 nm is sent through
+the crystal eight times, as in a multipass amplifier:
+
+![Eight passes through a crystal: the inversion is used up, and the fluence of the pulse levels off](../images/amplification_saturation_passes.svg)
+
+<script type="application/json" class="book-plot">
+{{#include ../plots/amplification_saturation_passes.json}}
+</script>
+
+*Left, the inversion left in the crystal after each pass; right, the fluence of the pulse. Pass 0 is the state
+before the first pass. Losses between the passes are left out.*
+
+In the first pass the pulse is weak, and its gain is nearly $G_0$: 1.96. From pass to pass the pulse gets
+stronger and the inversion smaller. The gain falls to 1.48 in the fourth pass and to 1.04 in the eighth. By
+then the pulse has taken up 96 % of the stored energy, and further passes add little. Without depletion, five
+passes would already give 1.6 J/cm², twice what the crystal holds.
+
+### Within a pulse
+
+The front of a pulse finds the inversion the pump left, the tail only the rest. For light of one wavelength,
+Frantz and Nodvik ([J. Appl. Phys. 34, 2346, 1963](https://doi.org/10.1063/1.1702744)) solved this in closed
+form. Once the fluence $F$ of the pulse has entered the medium, the light behind it finds the gain
+
+$$G(F) = \frac{1}{1 - \left(1 - 1/G_0\right)\,\mathrm{e}^{-F/F_\mathrm{sat}}} .$$
+
+It starts at $G_0$ and falls towards 1. As an example, a Gaussian pulse of 10 ns (FWHM) and 1 J/cm² at 794 nm
+crosses the freshly pumped crystal once:
+
+![A pulse of 10 ns loses gain from its front to its tail and leaves with a steeper front](../images/amplification_saturation_pulse.svg)
+
+<script type="application/json" class="book-plot">
+{{#include ../plots/amplification_saturation_pulse.json}}
+</script>
+
+*Left, the intensity of the pulse before (input) and behind the crystal; right, the gain that each part of the
+pulse finds.*
+
+The gain falls from 2 at the front to 1.2 at the tail, and the pulse leaves with 1.5 times its energy instead
+of twice. It also changes its shape: the peak comes 0.8 ns earlier, the front gets steeper and the tail longer.
+The energy that light of one wavelength extracts depends on its fluence only, not on this shape.
+
+The same happens across a beam. Its bright middle uses up the inversion before its edge does, so a Gaussian
+beam becomes flatter.
+
+### The colors of a chirped pulse
+
+In a chirped pulse the colors arrive one after the other, and those in front find more inversion. The spectrum
+shifts towards them. As an example, the pulse of the eight passes above gets a Gaussian spectrum of 40 nm (FWHM)
+around 800 nm, once with the red in front and once with the blue:
+
+![Behind eight passes, the spectrum of a chirped pulse has moved towards the colors that arrive first](../images/amplification_saturation_spectrum.svg)
+
+<script type="application/json" class="book-plot">
+{{#include ../plots/amplification_saturation_spectrum.json}}
+</script>
+
+*The spectrum before the first pass (input) and behind the eighth. Each curve is scaled to its own maximum; the
+legend gives its mean wavelength. Computed from [OPOSSUM's Ti:sapphire data](../reference/ti_sapphire_data.md).*
+
+With the red in front, the mean wavelength moves from 800 to 802.6 nm, with the blue in front to 796.8 nm.
+Without depletion it hardly moves; there is only the gain narrowing. The shift grows as the pulse uses up the
+inversion: behind two passes it is still below 1 nm. Which color comes first follows from the
+[spectral phase](../reference/source_distributions/spectral_phase.md) of the source and from the
+[dispersion on the way](../reference/derivations/group_delay.md), such as that of a grating pair. With a
+positive GDD, as behind a stretcher, it is the red.
+
+### How OPOSSUM computes it
+
+Each ray stands for a part of the pulse, with a place in the beam, a wavelength and a time. The rays of a pass
+act on the medium in the order they arrive. The medium is divided into cells, and the inversion of the cells is
+brought up to date each time a small share of $F_\mathrm{sat}$ has passed. The result is therefore only as
+good as the sampling: every cell the beam crosses has to be met by several rays, and several cells have to fit
+into its radius. The log warns where that is not so (see
+[Warnings of an analysis](../reference/pump_scenarios.md#warnings-of-an-analysis)).
+
+What the model leaves out:
+
+- **Passes that overlap.** The passes are computed one after the other. If a pulse is so long that its front
+  comes back before its tail has left the medium, both would share the inversion. The log warns about that too.
+- **The order in a strongly focused beam.** It is exact for parallel light and an approximation for converging
+  light.
+- **Decay and pumping during the analysis.** Between two passes the inversion stays as it is.
+- **Ghosts that deplete the medium.** Only the main beam does (see
+  [below](#every-pass-through-the-medium-counts)).
+
+If neither the source nor the way to the medium stretches the pulse, all colors arrive at once and find the
+same inversion. The spectrum then does not shift, while the energy of a single wavelength is still right.
+
+The depletion can be turned off. Every pass then gains the small signal gain, which is right as long as the
+fluence stays far below $F_\mathrm{sat}$. Comparing both runs shows how strongly an amplifier saturates.
 
 ## Every pass through the medium counts
 
@@ -202,7 +300,8 @@ the same head several times — a multipass amplifier, modeled with
 [reference nodes](../reference/nodes/reference_node.md) — applies it once per pass. With the constant
 and the small signal model, a later pass sees the same medium as the first: a ray that crosses the head
 three times along the same path picks up the single-pass gain three times. With the spectral gain model, a
-later pass finds only the inversion the earlier ones left, and gains less.
+later pass finds only the inversion the earlier ones left, and gains less (see
+[From pass to pass](#from-pass-to-pass)).
 
 The same is true in a [ghost focus analysis](../reference/analyzers.md). A stray reflection that
 runs back through a pumped head picks up the gain on that pass just like the main beam. This matters
