@@ -27,6 +27,7 @@ use super::{
     inversion_field::{CellIndex, Inversion, InversionField},
     inversion_summary::InversionSummary,
     medium_grid::MediumGrid,
+    pass_warning::PassWarning,
     pump_source::PumpSource,
     scenario::PumpConfig,
 };
@@ -271,9 +272,13 @@ impl Extraction for MonochromaticSmallSignalGain {
         absorption: &AbsorptionModel,
         rays_bundle: &mut [Rays],
         _depletes: bool,
-    ) -> OpmResult<()> {
+    ) -> OpmResult<Vec<PassWarning>> {
         let body: &dyn Body = body;
-        body.scale_rays_along_chords(absorption, rays_bundle, |ray| self.path_exponent(body, ray))
+        body.scale_rays_along_chords(absorption, rays_bundle, |ray| self.path_exponent(body, ray))?;
+        Ok(Vec::new())
+    }
+    fn depletes(&self) -> bool {
+        false
     }
     fn amplify_spectrum(&self, _body: &dyn Body, _spectrum: &mut Spectrum) -> OpmResult<()> {
         Err(OpossumError::Analysis(

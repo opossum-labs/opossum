@@ -31,6 +31,7 @@ use super::{
     inversion_field::{CellIndex, Inversion, InversionField},
     inversion_summary::{AxisSummary, InversionSummary},
     medium_grid::MediumGrid,
+    pass_warning::PassWarning,
     pump_source::{AnalyticPump, PumpSource},
     scenario::PumpConfig,
 };
@@ -503,6 +504,7 @@ impl Extraction for SpectralGain {
         Ok(Some(Inversion::Population {
             pumped: field.clone(),
             left: field,
+            passes: Vec::new(),
         }))
     }
     /// Derive the summary from the same populations an analysis runs with.
@@ -545,9 +547,14 @@ impl Extraction for SpectralGain {
         absorption: &AbsorptionModel,
         rays_bundle: &mut [Rays],
         depletes: bool,
-    ) -> OpmResult<()> {
+    ) -> OpmResult<Vec<PassWarning>> {
         let depletes = depletes && self.depletion;
-        let Some(Inversion::Population { pumped, left }) = body.inversion() else {
+        let Some(Inversion::Population {
+            pumped,
+            left,
+            passes,
+        }) = body.inversion()
+        else {
             return Err(OpossumError::Analysis(
                 "the spectral gain reads the share of excited ions, which the medium does not hold"
                     .into(),
@@ -564,20 +571,30 @@ impl Extraction for SpectralGain {
                 host_absorption: -transmittance.ln() / path,
             })
         };
-        let excited = Pass::new(
+        let pass = Pass::new(
             body,
             if depletes { left } else { pumped },
             spectroscopy.dopant_density(),
             rays_bundle,
             interaction,
-        )?
-        .run(depletes.then_some(self.fluence_step))?;
-        if depletes && let Some(Inversion::Population { left, .. }) = body.inversion_mut() {
+        )?;
+        if !depletes {
+            pass.run(None)?;
+            return Ok(Vec::new());
+        }
+        let warnings = pass.warnings(body, left, passes);
+        let record = pass.record();
+        let excited = pass.run(Some(self.fluence_step))?;
+        if let Some(Inversion::Population { left, passes, .. }) = body.inversion_mut() {
             for (cell, share) in excited {
                 left.set_population(cell, share)?;
             }
+            passes.push(record);
         }
-        Ok(())
+        Ok(warnings)
+    }
+    fn depletes(&self) -> bool {
+        self.depletion
     }
     fn amplify_spectrum(&self, _body: &dyn Body, _spectrum: &mut Spectrum) -> OpmResult<()> {
         Err(OpossumError::Analysis(

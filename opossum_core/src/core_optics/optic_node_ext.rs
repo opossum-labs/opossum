@@ -832,12 +832,16 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
                         "node '{node_name}': medium was not prepared before propagation"
                     ))
                 })?;
-            body.propagate_inside(
-                gain_model.as_extraction(),
-                rays_bundle,
-                strategy.depletes_inversion(),
-            )
-            .map_err(|e| OpossumError::Analysis(format!("node '{node_name}': {e}")))?;
+            let warnings = body
+                .propagate_inside(
+                    gain_model.as_extraction(),
+                    rays_bundle,
+                    strategy.depletes_inversion(),
+                )
+                .map_err(|e| OpossumError::Analysis(format!("node '{node_name}': {e}")))?;
+            for warning in warnings {
+                log::warn!("amplifier '{node_name}' ({}): {warning}", self.node_type());
+            }
         }
         self.pass_through_surface_generic(
             exit_surf_name,

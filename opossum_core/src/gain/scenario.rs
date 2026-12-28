@@ -304,6 +304,14 @@ impl ActiveScenario {
             .as_ref()
             .map_or_else(PumpConfig::default, |scenario| scenario.config(node_id))
     }
+    /// Return whether the light depletes the medium of any node of the operating point.
+    #[must_use]
+    pub fn depletes(&self) -> bool {
+        self.0
+            .iter()
+            .flat_map(PumpScenario::amplifiers)
+            .any(|(_, config)| config.gain_model().depletes())
+    }
     /// Return the [`GainModel`] the node with the given [`Uuid`] runs with.
     ///
     /// Derived from [`ActiveScenario::config`] rather than looked up separately, so the two cannot

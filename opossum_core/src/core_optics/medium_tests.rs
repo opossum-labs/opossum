@@ -719,6 +719,56 @@ fn ghosts_do_not_deplete_the_medium() -> OpmResult<()> {
     );
     Ok(())
 }
+/// The node warns under its own name about a pass with too few rays, here the 7 rays of the source,
+/// and only about the main beam: the ghosts do not deplete the medium.
+#[test]
+fn an_amplifier_warns_under_its_name_about_too_few_rays() -> OpmResult<()> {
+    testing_logger::setup();
+    let (head, model) = spectral_head()?;
+    ghost_run(head, model, PumpSource::Const, 2)?;
+    testing_logger::validate(|logs| {
+        let about_rays: Vec<&str> = logs
+            .iter()
+            .filter(|log| log.level == log::Level::Warn && log.body.contains("rays share a cell"))
+            .map(|log| log.body.as_str())
+            .collect();
+        assert_eq!(about_rays.len(), 1, "{about_rays:?}");
+        assert!(
+            about_rays[0].starts_with("amplifier 'spectral head' (lens): in pass 1, only "),
+            "{about_rays:?}"
+        );
+    });
+    Ok(())
+}
+/// The report of a ghost focus analysis says that the gain of the ghosts is an upper limit, if there
+/// are ghosts and the light depletes a medium, and only then.
+#[test]
+fn a_ghost_focus_report_says_that_the_gain_of_the_ghosts_is_a_limit() -> OpmResult<()> {
+    let says_so = |gain_model: GainModel, max_bounces: usize| -> OpmResult<bool> {
+        let (mut model, _, head) = ghost_scenery(spectral_head()?.0)?;
+        let mut config = GhostFocusConfig::default();
+        config.set_max_bounces(max_bounces);
+        config.set_active_pump_scenario(Some(scenario_with_model(
+            head,
+            gain_model,
+            PumpSource::Const,
+        )));
+        let analyzer = GhostFocusAnalyzer::new(config);
+        analyzer.analyze(&mut model)?;
+        let report = analyzer.report(&model)?;
+        let global = report.node_reports()[0].properties();
+        Ok(global.get("Gain of the ghosts").is_ok())
+    };
+    let (_, depleting) = spectral_head()?;
+    assert!(says_so(depleting, 1)?);
+    assert!(!says_so(depleting, 0)?);
+    let GainModel::SpectralGain(model) = depleting else {
+        panic!("the spectral head runs a spectral gain");
+    };
+    assert!(!says_so(model.with_depletion(false).into(), 1)?);
+    assert!(!says_so(GainModel::Const(ConstGain::new(2.0)?), 1)?);
+    Ok(())
+}
 /// The main beam of a ghost focus analysis depletes the medium as in a ray trace, so both measure
 /// the same energy behind it. The rays are the same, so only the rounding of their sum differs: 10⁻¹².
 #[test]

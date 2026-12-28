@@ -19,6 +19,7 @@ use crate::{
     gain::{
         inversion_field::{CellIndex, Inversion, InversionField},
         inversion_summary::InversionSummary,
+        pass_warning::PassWarning,
     },
     geometry::body::Body,
     light::{Rays, Spectrum},
@@ -118,6 +119,10 @@ pub trait Extraction {
     /// * `depletes` - whether these rays may deplete the inversion. If not, they find the one the
     ///   pump left, and the model leaves the body as it is.
     ///
+    /// # Returns
+    ///
+    /// What makes the result of this pass unreliable, for the node to warn about under its name.
+    ///
     /// # Errors
     ///
     /// This function errors if the gain or the absorption cannot be evaluated for one of the rays,
@@ -129,7 +134,12 @@ pub trait Extraction {
         absorption: &AbsorptionModel,
         rays_bundle: &mut [Rays],
         depletes: bool,
-    ) -> OpmResult<()>;
+    ) -> OpmResult<Vec<PassWarning>>;
+    /// Whether the light depletes the medium with this model, as it is set.
+    ///
+    /// If so, the gain of a pass depends on the passes before it, and a ghost focus analysis can
+    /// only give an upper limit for the gain of the ghosts.
+    fn depletes(&self) -> bool;
     /// Amplify the spectral energy passing through the medium.
     ///
     /// An energy flow analysis knows no rays and no path lengths, so a model depending on them has

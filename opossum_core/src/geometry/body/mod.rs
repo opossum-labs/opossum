@@ -27,7 +27,7 @@ use crate::{
     absorption::absorption_model::AbsorptionModel,
     apertures::{CircleShape, OpticShape, RectangleShape},
     error::{OpmResult, OpossumError},
-    gain::{Extraction, Inversion},
+    gain::{Extraction, Inversion, PassWarning},
     geometry::{FaceIndex, Side},
     light::{Ray, Rays},
     material::Material,
@@ -323,6 +323,10 @@ impl dyn Body + '_ {
     /// * `depletes` - whether these rays deplete the inversion (see
     ///   [`PropagationStrategy::depletes_inversion`](crate::analyzers::propagation_strategy::PropagationStrategy::depletes_inversion)).
     ///
+    /// # Returns
+    ///
+    /// What makes the result of this pass unreliable, for the node to warn about under its name.
+    ///
     /// # Errors
     ///
     /// This function returns an error if the body holds no single material, if the gain model or
@@ -332,7 +336,7 @@ impl dyn Body + '_ {
         extraction: Option<&dyn Extraction>,
         rays_bundle: &mut [Rays],
         depletes: bool,
-    ) -> OpmResult<()> {
+    ) -> OpmResult<Vec<PassWarning>> {
         // Cloned, so that a gain model can change the body.
         let absorption = self
             .material()
@@ -342,11 +346,13 @@ impl dyn Body + '_ {
             .optical
             .absorption
             .clone();
-        match extraction {
-            Some(extraction) => extraction.amplify_rays(self, &absorption, rays_bundle, depletes),
-            None if absorption.is_none() => Ok(()),
-            None => self.scale_rays_along_chords(&absorption, rays_bundle, |_| Ok(0.0)),
+        if let Some(extraction) = extraction {
+            return extraction.amplify_rays(self, &absorption, rays_bundle, depletes);
         }
+        if !absorption.is_none() {
+            self.scale_rays_along_chords(&absorption, rays_bundle, |_| Ok(0.0))?;
+        }
+        Ok(Vec::new())
     }
     /// Scale the energy of each ray by the gain and the absorption along its chord through this
     /// body, one ray at a time.

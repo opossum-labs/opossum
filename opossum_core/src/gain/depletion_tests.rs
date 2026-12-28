@@ -4,7 +4,7 @@
 //! an energy in J is a fluence in J/cm² and the closed forms of Frantz and Nodvik apply. Those hold
 //! for any profile along the ray, as only `∫N₂ dz` counts, so the cells along the ray add no error.
 use super::{
-    GainModel, Inversion, InversionLevel, PumpConfig, PumpSource, SpectralGain,
+    GainModel, Inversion, InversionLevel, PassWarning, PumpConfig, PumpSource, SpectralGain,
     inversion_field::cells,
     spectral::test::{block, flat, medium, table},
 };
@@ -711,6 +711,141 @@ fn a_chirped_pulse_shifts_towards_the_colors_in_front() -> OpmResult<()> {
                 assert_abs_diff_eq!(mean, centroid, epsilon = 80.0 * 1e-5);
             }
         }
+    }
+    Ok(())
+}
+/// Sends the rays through the medium in one pass and returns what the pass is warned about.
+fn warnings_of(
+    model: &SpectralGain,
+    body: &mut Extruded,
+    rays: Vec<Ray>,
+) -> OpmResult<Vec<PassWarning>> {
+    let body: &mut dyn Body = body;
+    body.propagate_inside(Some(model), &mut [Rays::from(rays)], true)
+}
+/// The warnings about the first pass of a beam through the block, on 8 × 8 cells of 1.25 mm. The beam
+/// is a rectangle of `width` mm of evenly spaced rays, `nx` by `ny` of them, each sent as a pulse of
+/// `samples` moments.
+fn warnings_of_beam(
+    width: f64,
+    (nx, ny): (u32, u32),
+    samples: usize,
+) -> OpmResult<Vec<PassWarning>> {
+    let level = InversionLevel::AxialGain(5.0);
+    let model = SpectralGain::new(level, Some(nanometer!(800.0)), (8, 8, 1))?;
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    let at = |i: u32, n: u32| width * ((f64::from(i) + 0.5) / f64::from(n) - 0.5);
+    let bundle = Uuid::new_v4();
+    let mut rays = Vec::new();
+    for (beamlet, (i, j)) in (0..nx)
+        .flat_map(|i| (0..ny).map(move |j| (i, j)))
+        .enumerate()
+    {
+        for sample in 0..samples {
+            let mut ray = Ray::new(
+                millimeter!(at(i, nx), at(j, ny), 0.0),
+                Vector3::z(),
+                nanometer!(800.0),
+                Energy::new::<joule>(1e-4),
+            )?;
+            let tag = SourceSample::new(bundle, beamlet, sample)?;
+            ray.set_start(Time::default(), Length::default(), tag);
+            rays.push(ray);
+        }
+    }
+    warnings_of(&model, &mut body, rays)
+}
+/// Four rays in every cell are too few and six are enough, however many moments of a pulse each of
+/// them is sent out for. At five, the limit itself, the rounding of the mean decides.
+#[test]
+fn few_rays_per_cell_are_warned_about() -> OpmResult<()> {
+    for samples in [1, 3] {
+        assert_eq!(
+            warnings_of_beam(10.0, (8, 32), samples)?,
+            [PassWarning::FewRays {
+                pass: 1,
+                rays_per_cell: 4.0
+            }]
+        );
+        assert_eq!(warnings_of_beam(10.0, (8, 48), samples)?, []);
+    }
+    Ok(())
+}
+/// A beam whose radius covers fewer than three cells is too narrow for the grid. The radius of an
+/// even beam of the width `d` is `2·d/√12·√(1 − 1/n²)` for `n` rays across: 3.05 cells for 6.6 mm
+/// and 2.96 cells for 6.4 mm. Rounding: 10⁻¹².
+#[test]
+fn a_beam_too_narrow_for_the_cells_is_warned_about() -> OpmResult<()> {
+    assert_eq!(warnings_of_beam(6.6, (48, 48), 1)?, []);
+    let warnings = warnings_of_beam(6.4, (48, 48), 1)?;
+    let [
+        PassWarning::CoarseCells {
+            pass: 1,
+            cells_per_radius,
+        },
+    ] = warnings[..]
+    else {
+        panic!("expected one warning about the cells: {warnings:?}");
+    };
+    let expected = 2.0 * 6.4 / 12.0_f64.sqrt() * (1.0 - 1.0 / 2304.0_f64).sqrt() / 1.25;
+    assert_relative_eq!(cells_per_radius, expected, max_relative = 1e-12);
+    Ok(())
+}
+/// A pass that begins before an earlier one has left the medium is warned about, if both cross the
+/// same cells.
+///
+/// The first pass enters over 10 ps and takes 10 mm/c = 33.36 ps through the medium, so it leaves
+/// 43.36 ps after its beginning. A faint tail of 0.1 % of its energy does not count.
+#[test]
+fn a_pass_that_meets_an_earlier_one_is_warned_about() -> OpmResult<()> {
+    let level = InversionLevel::AxialGain(5.0);
+    let model = SpectralGain::new(level, Some(nanometer!(800.0)), (2, 1, 8))?;
+    let transit = 10.0 / 0.299_792_458;
+    let overlaps = |begins: f64, x: f64| -> OpmResult<Vec<PassWarning>> {
+        let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+        let mut first = (0..=10)
+            .map(|time| arriving(0.01, f64::from(time), 2.0))
+            .collect::<OpmResult<Vec<_>>>()?;
+        first.push(arriving(1.1e-4, 100.0, 2.0)?);
+        let only_overlaps = |warnings: Vec<PassWarning>| -> Vec<PassWarning> {
+            warnings
+                .into_iter()
+                .filter(|warning| matches!(warning, PassWarning::Overlap { .. }))
+                .collect()
+        };
+        assert_eq!(only_overlaps(warnings_of(&model, &mut body, first)?), []);
+        let second = vec![arriving(0.01, begins, x)?];
+        Ok(only_overlaps(warnings_of(&model, &mut body, second)?))
+    };
+    assert_eq!(overlaps(44.0, 2.0)?, []);
+    assert_eq!(overlaps(43.0, -2.0)?, []);
+    let warnings = overlaps(43.0, 2.0)?;
+    let [
+        PassWarning::Overlap {
+            pass: 2,
+            earlier: 1,
+            by,
+        },
+    ] = warnings[..]
+    else {
+        panic!("expected one overlap: {warnings:?}");
+    };
+    assert_relative_eq!(
+        by.get::<picosecond>(),
+        10.0 + transit - 43.0,
+        max_relative = 1e-9
+    );
+    Ok(())
+}
+/// A pass that does not deplete the medium is exact with any rays, cells and times: every ray finds
+/// the inversion of the pump.
+#[test]
+fn a_pass_without_depletion_is_not_warned_about() -> OpmResult<()> {
+    let model = amplifier(5.0)?.with_depletion(false);
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    for _ in 0..2 {
+        let rays = vec![arriving(0.1, 0.0, 0.0)?];
+        assert_eq!(warnings_of(&model, &mut body, rays)?, []);
     }
     Ok(())
 }

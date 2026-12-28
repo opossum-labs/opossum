@@ -176,6 +176,14 @@ impl Analyzer for GhostFocusAnalyzer {
 
         let proptype = Proptype::from(ghost_focus_history);
         props.create("propagation", "ray propagation", proptype)?;
+        if self.config.overestimates_ghosts() {
+            props.create(
+                "Gain of the ghosts",
+                "how the ghosts gain in a medium the main beam depletes",
+                "upper limit: the ghosts gain as if the main beam had not depleted the medium"
+                    .into(),
+            )?;
+        }
 
         let mut node_report =
             NodeReport::new("ray propagation", "Global ray propagation", "global", props);

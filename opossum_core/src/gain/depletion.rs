@@ -20,19 +20,32 @@
 //! like in time. A slice of the relative fluence `s`, of which `s_a` is absorbed by the ions, turns
 //! the excited share `b` into `b·(1 − s) + s_a`. As `s_a ≤ s < 1`, the share stays between 0 and 1.
 
-use super::inversion_field::{CellIndex, InversionField};
+use super::{
+    inversion_field::{CellIndex, InversionField, MediumPass},
+    pass_warning::{MIN_CELLS_PER_RADIUS, MIN_RAYS_PER_CELL, PassWarning},
+};
 use crate::{
     error::{OpmResult, OpossumError},
     geometry::body::Body,
     light::{LightPath, Ray, Rays, ray::TIME_ROUNDING},
-    utils::physical_constants::{photon_energy, speed_of_light_in_vacuum},
+    utils::{
+        physical_constants::{photon_energy, speed_of_light_in_vacuum},
+        to_f64,
+    },
 };
 use nalgebra::Vector3;
 use num_traits::Zero;
 use rayon::prelude::*;
-use std::{cmp::Ordering, collections::HashMap};
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, HashSet},
+};
 use uom::si::f64::{Area, Energy, Length, ReciprocalLength, Time, Volume, VolumetricNumberDensity};
 use uuid::Uuid;
+
+/// The share of the light at the beginning and at the end of a pass that is not counted when two
+/// passes are asked whether they overlap: together 1 %, too little to change the gain of the other.
+const FAINT_SHARE: f64 = 0.005;
 
 /// How the medium acts on light of one wavelength.
 pub(super) struct Interaction {
@@ -291,6 +304,134 @@ impl<'a> Pass<'a> {
         }
         self.passages
             .sort_by(|one, other| one.arrival.value.total_cmp(&other.arrival.value));
+    }
+    /// Return what makes the result of this pass unreliable, before it is run.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - the volume of the medium.
+    /// * `field` - the grid laid over it.
+    /// * `earlier` - the passes that depleted the medium before.
+    pub(super) fn warnings(
+        &self,
+        body: &dyn Body,
+        field: &InversionField,
+        earlier: &[MediumPass],
+    ) -> Vec<PassWarning> {
+        let pass = earlier.len() + 1;
+        let mut warnings = Vec::new();
+        let rays_per_cell = self.rays_per_cell();
+        if rays_per_cell < MIN_RAYS_PER_CELL {
+            warnings.push(PassWarning::FewRays {
+                pass,
+                rays_per_cell,
+            });
+        }
+        let cells_per_radius = self.cells_per_radius(body, field);
+        if cells_per_radius < MIN_CELLS_PER_RADIUS {
+            warnings.push(PassWarning::CoarseCells {
+                pass,
+                cells_per_radius,
+            });
+        }
+        let begins = self.time_reached(FAINT_SHARE, |passage| passage.ray.time());
+        for (number, other) in (1..).zip(earlier) {
+            let by = other.leaves - begins;
+            let meets = |cell: &CrossedCell| other.cells.binary_search(&cell.index).is_ok();
+            if by > self.rounding && self.cells.iter().any(meets) {
+                warnings.push(PassWarning::Overlap {
+                    pass,
+                    earlier: number,
+                    by,
+                });
+            }
+        }
+        warnings
+    }
+    /// Return when and where this pass depletes the medium, for the passes after it.
+    pub(super) fn record(&self) -> MediumPass {
+        MediumPass {
+            leaves: self.time_reached(1.0 - FAINT_SHARE, |passage| {
+                let delay = length_of(&passage.segments) * passage.ray.group_index()
+                    / speed_of_light_in_vacuum();
+                passage.ray.time() + delay
+            }),
+            cells: self.cells.iter().map(|cell| cell.index).collect(),
+        }
+    }
+    /// Return how many rays share a cell, as the light of this pass meets it on average.
+    ///
+    /// Rays that a source sends out from one point, for each wavelength and moment of a pulse, count
+    /// as one: they sample the beam at the same place.
+    fn rays_per_cell(&self) -> f64 {
+        let mut beamlets = HashSet::new();
+        let mut rays = vec![0_usize; self.cells.len()];
+        let mut light = vec![0.0; self.cells.len()];
+        for passage in &self.passages {
+            let tag = passage.ray.source_sample();
+            if tag.is_some_and(|tag| !beamlets.insert((tag.bundle, tag.beamlet, tag.path))) {
+                continue;
+            }
+            for (number, length) in &passage.segments {
+                rays[*number] += 1;
+                light[*number] += (passage.ray.energy() * *length).value;
+            }
+        }
+        let total: f64 = light.iter().sum();
+        let shared = rays.iter().zip(&light).map(|(n, l)| to_f64(*n) * l);
+        shared.sum::<f64>() / total
+    }
+    /// Return how many cells cover the radius of the beam where it enters the medium, along the one
+    /// of the two axes across the medium that has fewer.
+    ///
+    /// The radius is twice the standard deviation of the energy, for a Gaussian beam that at which
+    /// the fluence falls to 1/e².
+    fn cells_per_radius(&self, body: &dyn Body, field: &InversionField) -> f64 {
+        let frame = body.isometry();
+        let widths = field.cell_widths();
+        let entries: Vec<(f64, Vector3<f64>)> = self
+            .passages
+            .iter()
+            .map(|passage| {
+                let position = frame.inverse_transform_point(&passage.ray.position());
+                let in_cells = position
+                    .coords
+                    .zip_map(&widths, |at, width| (at / width).value);
+                (passage.ray.energy().value, in_cells)
+            })
+            .collect();
+        let total: f64 = entries.iter().map(|(energy, _)| energy).sum();
+        let mean = |f: &dyn Fn(&Vector3<f64>) -> f64| {
+            entries.iter().map(|(e, at)| e * f(at)).sum::<f64>() / total
+        };
+        let radius = |axis: usize| {
+            let center = mean(&|at| at[axis]);
+            2.0 * mean(&|at| (at[axis] - center).powi(2)).sqrt()
+        };
+        radius(0).min(radius(1))
+    }
+    /// Return when the given share of the energy of this pass has reached a point that each ray
+    /// reaches at its own time.
+    ///
+    /// # Arguments
+    ///
+    /// * `share` - the share of the energy, below 1.
+    /// * `time` - when a ray reaches the point.
+    fn time_reached(&self, share: f64, time: impl Fn(&Passage) -> Time) -> Time {
+        let mut arrivals: Vec<(Time, Energy)> = self
+            .passages
+            .iter()
+            .map(|passage| (time(passage), passage.ray.energy()))
+            .collect();
+        arrivals.sort_by(|(one, _), (other, _)| one.value.total_cmp(&other.value));
+        let mut missing = arrivals.iter().map(|(_, energy)| *energy).sum::<Energy>() * share;
+        for (time, energy) in &arrivals {
+            missing -= *energy;
+            if missing < Energy::zero() {
+                return *time;
+            }
+        }
+        arrivals.last().map_or_else(Time::zero, |(time, _)| *time)
     }
     /// Send the rays through the medium and give each the energy it leaves with.
     ///

@@ -123,6 +123,13 @@ impl GhostFocusConfig {
     pub fn set_active_pump_scenario(&mut self, pump_scenario: Option<PumpScenario>) {
         self.active_pump_scenario.set(pump_scenario);
     }
+    /// Returns whether the gain of the ghosts is only an upper limit: with a model whose light
+    /// depletes the medium, they gain as if the main beam had left it untouched (see
+    /// [`PropagationStrategy::depletes_inversion`]).
+    #[must_use]
+    pub fn overestimates_ghosts(&self) -> bool {
+        self.max_bounces > 0 && self.active_pump_scenario.depletes()
+    }
     /// Removes all source mappings whose UUIDs no longer exist in the given model.
     pub fn prune_source_map(&mut self, model: &NodeGroup) {
         self.source_map.retain(|uuid, _builder| model.exists(*uuid));

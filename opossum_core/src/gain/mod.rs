@@ -19,6 +19,7 @@ pub mod inversion_field;
 pub mod inversion_summary;
 pub mod medium_grid;
 pub mod monochromatic_small_signal;
+pub mod pass_warning;
 pub mod pump_source;
 pub mod scenario;
 pub mod spectral;
@@ -27,6 +28,7 @@ pub use inversion_field::{Inversion, InversionField};
 pub use inversion_summary::{AxisSummary, InversionSummary};
 pub use medium_grid::MediumGrid;
 pub use monochromatic_small_signal::MonochromaticSmallSignalGain;
+pub use pass_warning::PassWarning;
 pub use pump_source::{
     AnalyticPump, LambertBeerProfile, LongitudinalProfile, PumpDirection, PumpSource,
     TransversalProfile,
@@ -168,9 +170,13 @@ impl Extraction for ConstGain {
         absorption: &AbsorptionModel,
         rays_bundle: &mut [Rays],
         _depletes: bool,
-    ) -> OpmResult<()> {
+    ) -> OpmResult<Vec<PassWarning>> {
         // A fixed factor whatever the path: the exponent of every chord is ln(gain).
-        body.scale_rays_along_chords(absorption, rays_bundle, |_| Ok(self.gain().ln()))
+        body.scale_rays_along_chords(absorption, rays_bundle, |_| Ok(self.gain().ln()))?;
+        Ok(Vec::new())
+    }
+    fn depletes(&self) -> bool {
+        false
     }
     fn amplify_spectrum(&self, _body: &dyn Body, spectrum: &mut Spectrum) -> OpmResult<()> {
         // Needing no beam path, this model is just as evaluable in an energy flow as in a ray
@@ -262,6 +268,11 @@ impl GainModel {
     pub fn needs_inversion(&self) -> bool {
         self.as_extraction()
             .is_some_and(Extraction::needs_inversion)
+    }
+    /// Return whether the light depletes the medium with this model (see [`Extraction::depletes`]).
+    #[must_use]
+    pub fn depletes(&self) -> bool {
+        self.as_extraction().is_some_and(Extraction::depletes)
     }
     /// Return this model's display name, or `None` if it does not amplify.
     ///

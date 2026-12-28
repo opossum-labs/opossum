@@ -51,7 +51,7 @@ use rayon::prelude::*;
 use std::ops::Range;
 use uom::si::{
     energy::joule,
-    f64::{Energy, Length, Volume},
+    f64::{Energy, Length, Time, Volume},
     length::nanometer,
 };
 
@@ -84,7 +84,18 @@ pub enum Inversion {
         pumped: InversionField,
         /// The share that is left after the light so far.
         left: InversionField,
+        /// The passes that depleted the medium so far, in the order they were computed.
+        passes: Vec<MediumPass>,
     },
+}
+
+/// When and where a pass depleted a medium, to notice another one that meets it there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediumPass {
+    /// When the light of the pass has left the medium.
+    pub(crate) leaves: Time,
+    /// The cells the light crossed, sorted.
+    pub(crate) cells: Vec<CellIndex>,
 }
 
 /// The inversion of an active medium, sampled on a grid over the medium's [`Body`].
@@ -203,10 +214,17 @@ impl InversionField {
     /// The volume one cell occupies.
     #[must_use]
     pub fn cell_volume(&self) -> Volume {
+        let widths = self.cell_widths();
+        widths.x * widths.y * widths.z
+    }
+    /// Return the widths of a cell of this [`InversionField`] along the body's x, y and z axis.
+    pub(crate) fn cell_widths(&self) -> Vector3<Length> {
         let (nx, ny, nz) = self.dimensions();
-        extent(&self.bounds.x_range()) / to_f64(nx) * extent(&self.bounds.y_range()) / to_f64(ny)
-            * extent(&self.bounds.z_range())
-            / to_f64(nz)
+        Vector3::new(
+            extent(&self.bounds.x_range()) / to_f64(nx),
+            extent(&self.bounds.y_range()) / to_f64(ny),
+            extent(&self.bounds.z_range()) / to_f64(nz),
+        )
     }
     /// Return how much of the given cell is medium.
     ///
