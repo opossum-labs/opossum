@@ -15,7 +15,7 @@
 use super::scenario::PumpConfig;
 use crate::{
     error::OpmResult,
-    gain::inversion_field::Inversion,
+    gain::{inversion_field::Inversion, inversion_summary::InversionSummary},
     geometry::body::Body,
     light::{Ray, Spectrum},
 };
@@ -66,6 +66,28 @@ pub trait Extraction {
     /// pumped.
     fn build_inversion(&self, body: &dyn Body, config: &PumpConfig)
     -> OpmResult<Option<Inversion>>;
+    /// State what the inversion of the given body amounts to in absolute terms.
+    ///
+    /// It is for showing the operating point beside its settings; an analysis does not read it.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - the volume of the medium; no inversion has to be prepared in it.
+    /// * `config` - the operating point of the node, as for [`Extraction::build_inversion`].
+    ///
+    /// # Returns
+    ///
+    /// The summary, or `None` if this model knows no absolute population to derive it from.
+    ///
+    /// # Errors
+    ///
+    /// This function errors if the inversion cannot be built, or if a quantity is not defined in
+    /// this medium.
+    fn inversion_summary(
+        &self,
+        body: &dyn Body,
+        config: &PumpConfig,
+    ) -> OpmResult<Option<InversionSummary>>;
     /// Gain exponent accumulated along the whole chord a ray travels through the medium.
     ///
     /// The medium's `propagate_inside` (see [`Body`]) calls this once per ray that passes through it

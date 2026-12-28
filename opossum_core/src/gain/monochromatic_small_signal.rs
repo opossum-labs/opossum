@@ -25,6 +25,7 @@
 use super::{
     extraction::Extraction,
     inversion_field::{Inversion, InversionField},
+    inversion_summary::InversionSummary,
     pump_source::PumpSource,
     scenario::PumpConfig,
 };
@@ -173,6 +174,14 @@ impl Extraction for MonochromaticSmallSignalGain {
                 Inversion::Field(field)
             }
         }))
+    }
+    fn inversion_summary(
+        &self,
+        _body: &dyn Body,
+        _config: &PumpConfig,
+    ) -> OpmResult<Option<InversionSummary>> {
+        // The coefficient is given without a cross section, so no density follows from it.
+        Ok(None)
     }
     fn path_exponent(&self, body: &mut dyn Body, ray: &Ray) -> OpmResult<f64> {
         let body: &dyn Body = body;

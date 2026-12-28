@@ -13,12 +13,14 @@
 
 pub mod extraction;
 pub mod inversion_field;
+pub mod inversion_summary;
 pub mod monochromatic_small_signal;
 pub mod pump_source;
 pub mod scenario;
 pub mod spectral;
 pub use extraction::Extraction;
 pub use inversion_field::{Inversion, InversionField};
+pub use inversion_summary::{AxisSummary, InversionSummary};
 pub use monochromatic_small_signal::MonochromaticSmallSignalGain;
 pub use pump_source::{
     AnalyticPump, LambertBeerProfile, LongitudinalProfile, PumpDirection, PumpSource,
@@ -143,6 +145,13 @@ impl Extraction for ConstGain {
         _config: &PumpConfig,
     ) -> OpmResult<Option<Inversion>> {
         // Reading no inversion, this model must not pay for a grid either.
+        Ok(None)
+    }
+    fn inversion_summary(
+        &self,
+        _body: &dyn Body,
+        _config: &PumpConfig,
+    ) -> OpmResult<Option<InversionSummary>> {
         Ok(None)
     }
     fn path_exponent(&self, _body: &mut dyn Body, _ray: &Ray) -> OpmResult<f64> {

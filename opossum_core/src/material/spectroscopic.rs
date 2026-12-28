@@ -15,7 +15,7 @@ use crate::{
     generic_validators::{AllNormal, AllPositive},
     light::{Spectrum, spectrum::read_two_columns},
     types::SiScalarSchema,
-    utils::physical_constants::{planck_constant, speed_of_light_in_vacuum},
+    utils::physical_constants::photon_energy,
     validated, validated_type,
 };
 
@@ -237,7 +237,7 @@ impl SpectroscopicProperties {
                 wavelength.get::<nanometer>()
             )));
         }
-        Ok(planck_constant() * speed_of_light_in_vacuum() / wavelength / sigma)
+        Ok(photon_energy(wavelength) / sigma)
     }
 }
 

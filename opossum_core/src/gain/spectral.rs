@@ -26,6 +26,7 @@
 use super::{
     extraction::Extraction,
     inversion_field::{CellIndex, Inversion, InversionField, cells},
+    inversion_summary::{AxisSummary, InversionSummary},
     pump_source::{PumpSource, ValidatedCellCount},
     scenario::PumpConfig,
 };
@@ -35,7 +36,7 @@ use crate::{
     geometry::body::Body,
     light::{Ray, Spectrum},
     material::{Material, SpectroscopicProperties},
-    utils::physical_constants::{planck_constant, speed_of_light_in_vacuum},
+    utils::physical_constants::photon_energy,
     validated,
 };
 use num_traits::Zero;
@@ -288,7 +289,7 @@ impl SpectralGain {
                 Ok(peak)
             }
             InversionLevel::StoredEnergy { energy } => {
-                let photon = planck_constant() * speed_of_light_in_vacuum() / wavelength;
+                let photon = photon_energy(wavelength);
                 let volume = shape.volume_integral();
                 if volume <= Volume::zero() {
                     return Err(OpossumError::Other(
@@ -311,6 +312,48 @@ impl SpectralGain {
                 Ok(peak)
             }
         }
+    }
+    /// Lay out the model's grid over the medium, fill it with the pump shape and derive the density
+    /// of excited ions at the peak of that shape from the inversion level.
+    ///
+    /// An unpumped medium holds no excited ions, whatever the level says.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - the medium.
+    /// * `config` - the operating point, whose pump shapes the inversion.
+    ///
+    /// # Returns
+    ///
+    /// The normalized pump shape `β` and the density of excited ions where `β = 1`.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the medium has no spectroscopic properties, the grid
+    /// cannot be laid over it, or the level cannot be reached (see [`Self::peak_density`]).
+    fn populate(
+        &self,
+        body: &dyn Body,
+        config: &PumpConfig,
+    ) -> OpmResult<(InversionField, VolumetricNumberDensity)> {
+        let (name, spectroscopy) = spectroscopy(body.material())?;
+        let mut shape = InversionField::from_body(body, self.grid())?;
+        let peak = match config.pump() {
+            PumpSource::Unpumped => VolumetricNumberDensity::zero(),
+            PumpSource::Const => {
+                // Also the cells whose center lies outside: a curved face cuts some of them, and
+                // the part a ray crosses inside the medium is then pumped as well.
+                for cell in cells(shape.dimensions()) {
+                    shape.set_population(cell, 1.0)?;
+                }
+                self.peak_density(&shape, body, name, spectroscopy)?
+            }
+            PumpSource::Analytic(pump) => {
+                pump.deposit_shape(&mut shape)?;
+                self.peak_density(&shape, body, name, spectroscopy)?
+            }
+        };
+        Ok((shape, peak))
     }
 }
 
@@ -371,34 +414,50 @@ impl Extraction for SpectralGain {
         // The gain of a beam is what the medium holds where it went.
         true
     }
-    /// Lay out the model's grid over the medium, fill it with the pump shape and derive the density
-    /// of excited ions at the peak of that shape from the inversion level.
+    /// Populate the medium (see [`SpectralGain::populate`]).
     ///
     /// The result is always [`Inversion::Population`], also for a uniform pump: a uniform medium is
-    /// one shape among others. An unpumped medium holds no excited ions, whatever the level says.
+    /// one shape among others.
     fn build_inversion(
         &self,
         body: &dyn Body,
         config: &PumpConfig,
     ) -> OpmResult<Option<Inversion>> {
-        let (name, spectroscopy) = spectroscopy(body.material())?;
-        let mut shape = InversionField::from_body(body, self.grid())?;
-        let peak = match config.pump() {
-            PumpSource::Unpumped => VolumetricNumberDensity::zero(),
-            PumpSource::Const => {
-                // Also the cells whose center lies outside: a curved face cuts some of them, and
-                // the part a ray crosses inside the medium is then pumped as well.
-                for cell in cells(shape.dimensions()) {
-                    shape.set_population(cell, 1.0)?;
-                }
-                self.peak_density(&shape, body, name, spectroscopy)?
-            }
-            PumpSource::Analytic(pump) => {
-                pump.deposit_shape(&mut shape)?;
-                self.peak_density(&shape, body, name, spectroscopy)?
-            }
-        };
+        let (shape, peak) = self.populate(body, config)?;
         Ok(Some(Inversion::Population { shape, peak }))
+    }
+    /// Derive the summary from the same populations an analysis runs with.
+    fn inversion_summary(
+        &self,
+        body: &dyn Body,
+        config: &PumpConfig,
+    ) -> OpmResult<Option<InversionSummary>> {
+        let (shape, peak) = self.populate(body, config)?;
+        let (name, spectroscopy) = spectroscopy(body.material())?;
+        let wavelength = self.reference_wavelength_in(name, spectroscopy)?;
+        let (sigma_e, sigma_a) = cross_sections(name, spectroscopy, wavelength)?;
+        let sigma = sigma_e + sigma_a;
+        let doped = spectroscopy.dopant_density();
+        let photon = photon_energy(wavelength);
+        // The only error here is an axis that misses the medium, which leaves the rest defined.
+        let axis = shape
+            .along_axis(body)
+            .ok()
+            .map(|(beta_length, length)| AxisSummary {
+                gain: (sigma * peak * beta_length - sigma_a * doped * length)
+                    .value
+                    .exp(),
+                stored_fluence: photon * peak * beta_length,
+            });
+        Ok(Some(InversionSummary {
+            reference_wavelength: wavelength,
+            peak_density: peak,
+            peak_fraction: (peak / doped).value,
+            peak_gain_coefficient: sigma * peak - sigma_a * doped,
+            saturation_fluence: spectroscopy.saturation_fluence(wavelength)?,
+            stored_energy: photon * peak * shape.volume_integral(),
+            axis,
+        }))
     }
     fn path_exponent(&self, body: &mut dyn Body, ray: &Ray) -> OpmResult<f64> {
         let body: &dyn Body = body;
@@ -437,7 +496,7 @@ impl Extraction for SpectralGain {
 mod test {
     use super::*;
     use crate::{
-        apertures::{CircleShape, Outline, RectangleShape},
+        apertures::{Bore, CircleShape, Outline, RectangleShape},
         degree,
         gain::{
             AnalyticPump, GainModel, LambertBeerProfile, LongitudinalProfile,
@@ -913,6 +972,142 @@ mod test {
         let mut spectrum = Spectrum::default();
         assert!(model.amplify_spectrum(&body, &mut spectrum).is_err());
         assert_eq!(GainModel::from(model).to_string(), "Spectral-Gain");
+        Ok(())
+    }
+
+    /// The summary of a uniformly pumped block of 1 cm³ by hand, in cm: σ_e = 3·10⁻¹⁹,
+    /// σ_a = 10⁻²⁰, N_tot = 3·10¹⁹, λ = 800 nm, G₀ = 5. The reabsorption takes the exponent 0.3,
+    /// so N₂ = (ln 5 + 0.3)/3.1·10⁻¹⁹. The energy that follows, set as the level instead, gives the
+    /// same summary. The cells fill the block exactly, so rounding is left: 10⁻¹².
+    #[test]
+    fn the_summary_of_a_block_matches_the_hand_calculation() -> OpmResult<()> {
+        let body = block(flat(3e-19, 1e-20, 3e19)?)?;
+        let config = pumped(PumpSource::Const);
+        let from_gain = axial(5.0, Some(800.0))?
+            .inversion_summary(&body, &config)?
+            .unwrap();
+        let from_energy = SpectralGain::new(
+            InversionLevel::StoredEnergy {
+                energy: from_gain.stored_energy,
+            },
+            Some(nanometer!(800.0)),
+            (8, 8, 8),
+        )?
+        .inversion_summary(&body, &config)?
+        .unwrap();
+        let photon = HC / 800e-9;
+        let density = (5.0_f64.ln() + 0.3) / 3.1e-19;
+        for summary in [from_gain, from_energy] {
+            let axis = summary.axis.unwrap();
+            // per cm² and per cm to the SI units of the summary
+            for (value, by_hand) in [
+                (summary.reference_wavelength.value, 800e-9),
+                (summary.peak_density.value, density * 1e6),
+                (summary.peak_fraction, density / 3e19),
+                (summary.peak_gain_coefficient.value, 5.0_f64.ln() * 1e2),
+                (summary.saturation_fluence.value, photon / 3.1e-19 * 1e4),
+                (summary.stored_energy.value, photon * density),
+                (axis.gain, 5.0),
+                (axis.stored_fluence.value, photon * density * 1e4),
+            ] {
+                assert_relative_eq!(value, by_hand, epsilon = 0.0, max_relative = 1e-12);
+            }
+        }
+        Ok(())
+    }
+
+    /// A pump beside the crystal axis: the summary's axial gain is what a ray along the axis gains
+    /// in an analysis, below what the peak of the pump would give, and the energy is the one set.
+    /// The summary and the analysis sum the same cells: 10⁻¹².
+    #[test]
+    fn the_summary_of_a_shaped_pump_tells_the_axis_from_the_peak() -> OpmResult<()> {
+        let grid = (9, 9, 4);
+        let config = pumped(PumpSource::Analytic(AnalyticPump::new(
+            TransversalProfile::SuperGaussian(SuperGaussianShape::new(
+                Point2::new(millimeter!(2.0), millimeter!(0.0)),
+                Point2::new(millimeter!(2.0), millimeter!(2.0)),
+                1.0,
+                degree!(0.0),
+                false,
+            )?),
+            LongitudinalProfile::LambertBeer(LambertBeerProfile::new(
+                reciprocal_centimeter!(0.5),
+                PumpDirection::Forward,
+            )?),
+            grid,
+        )?));
+        let mut body = block(flat(3e-19, 1e-20, 3e19)?)?;
+        let model = SpectralGain::new(
+            InversionLevel::StoredEnergy {
+                energy: Energy::new::<joule>(0.2),
+            },
+            Some(nanometer!(800.0)),
+            grid,
+        )?;
+        let summary = model.inversion_summary(&body, &config)?.unwrap();
+        assert_relative_eq!(summary.stored_energy.value, 0.2, max_relative = 1e-12);
+        let gain = summary.axis.unwrap().gain;
+        let traced = exponent(&model, &mut body, &config, &ray(0.0, 800.0)?)?.exp();
+        assert_relative_eq!(gain, traced, max_relative = 1e-12);
+        let peak_exponent = (summary.peak_gain_coefficient * millimeter!(10.0)).value;
+        assert!(gain < peak_exponent.exp(), "{summary:?}");
+        Ok(())
+    }
+
+    /// Unpumped, nothing is stored whatever the level says, and the axis transmits
+    /// exp(−σ_a·N_tot·L) = exp(−0.3) at the coefficient −0.3 cm⁻¹ = −30 m⁻¹. Rounding: 10⁻¹².
+    #[test]
+    fn the_summary_of_an_unpumped_medium_states_its_absorption() -> OpmResult<()> {
+        let body = block(flat(3e-19, 1e-20, 3e19)?)?;
+        let summary = axial(5.0, Some(800.0))?
+            .inversion_summary(&body, &pumped(PumpSource::Unpumped))?
+            .unwrap();
+        let axis = summary.axis.unwrap();
+        assert_eq!(summary.peak_fraction, 0.0);
+        assert_eq!(summary.stored_energy, Energy::zero());
+        assert_eq!(axis.stored_fluence.value, 0.0);
+        assert_relative_eq!(axis.gain, (-0.3_f64).exp(), max_relative = 1e-12);
+        assert_relative_eq!(
+            summary.peak_gain_coefficient.value,
+            -30.0,
+            max_relative = 1e-12
+        );
+        Ok(())
+    }
+
+    /// A central bore leaves no medium on the crystal axis. A stored energy still sets the
+    /// inversion, so the summary states everything but what the axis finds.
+    #[test]
+    fn the_summary_of_a_bored_medium_has_no_axis() -> OpmResult<()> {
+        let bore = Bore::new(
+            CircleShape::new(millimeter!(2.0))?,
+            millimeter!(0.0, 0.0),
+            degree!(0.0),
+        );
+        let body = Extruded::new(
+            Isometry::identity(),
+            Face::new(SurfaceShape::Plane, Isometry::identity()),
+            Face::new(
+                SurfaceShape::Plane,
+                Isometry::new_along_z(millimeter!(10.0))?,
+            ),
+            Outline::new(
+                RectangleShape::new(millimeter!(10.0), millimeter!(10.0))?,
+                Some(bore),
+            )?,
+            flat(3e-19, 0.0, 3e19)?,
+        )?;
+        let summary = SpectralGain::new(
+            InversionLevel::StoredEnergy {
+                energy: Energy::new::<joule>(0.5),
+            },
+            None,
+            (8, 8, 8),
+        )?
+        .inversion_summary(&body, &pumped(PumpSource::Const))?
+        .unwrap();
+        assert_eq!(summary.axis, None);
+        assert_relative_eq!(summary.stored_energy.value, 0.5, max_relative = 1e-12);
         Ok(())
     }
 }

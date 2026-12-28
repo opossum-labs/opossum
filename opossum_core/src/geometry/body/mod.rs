@@ -381,7 +381,7 @@ mod test {
     use super::*;
     use crate::{
         apertures::Outline,
-        gain::PumpConfig,
+        gain::{InversionSummary, PumpConfig},
         geometry::{Extruded, Face, SurfaceShape},
         joule,
         light::Spectrum,
@@ -401,6 +401,13 @@ mod test {
             _body: &dyn Body,
             _config: &PumpConfig,
         ) -> OpmResult<Option<Inversion>> {
+            Ok(None)
+        }
+        fn inversion_summary(
+            &self,
+            _body: &dyn Body,
+            _config: &PumpConfig,
+        ) -> OpmResult<Option<InversionSummary>> {
             Ok(None)
         }
         fn path_exponent(&self, _body: &mut dyn Body, _ray: &Ray) -> OpmResult<f64> {

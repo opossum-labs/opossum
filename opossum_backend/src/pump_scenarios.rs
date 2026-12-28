@@ -5,7 +5,8 @@
 //! scenario wholesale (rename, set a node's gain model or pump source).
 use actix_web::{HttpRequest, HttpResponse, delete, get, post, put, web};
 use opossum_core::{
-    core_optics::{NodeAttr, NodeAttrExt},
+    core_optics::{NodeAttr, NodeAttrExt, OpticNodeExt},
+    gain::InversionSummary,
     opm_document::delta::DocumentDelta,
     types::api_types::{
         EncodedDocumentDelta, ErrorResponse, MutationResult, NewPumpScenario, PumpScenarioItemDto,
@@ -130,6 +131,47 @@ pub async fn get_pump_scenario_amplifiers(
     .collect();
 
     Ok(HttpResponse::Ok().json(amplifiers))
+}
+
+/// Get what the inversion of a node's medium amounts to in a pump scenario
+///
+/// These are the quantities that follow from the gain model's settings, the pump and the medium,
+/// such as the share of excited ions and the stored energy. The answer is `null` if the node does
+/// not amplify in this scenario or its gain model knows no absolute population. All values are in
+/// SI units.
+#[utoipa::path(
+    tag = "pump_scenario",
+    params(
+        ("uuid" = Uuid, Path, description = "UUID of the pump scenario"),
+        ("node_id" = Uuid, Path, description = "UUID of the amplifying node")
+    ),
+    responses(
+        (status = OK, description = "The quantities that follow from the operating point", body = Option<InversionSummary>),
+        (status = BAD_REQUEST, body = ErrorResponse, description = "The gain model cannot build its inversion in this medium", content_type = "application/json"),
+        (status = NOT_FOUND, body = ErrorResponse, description = "UUID of the scenario or the node not found", content_type = "application/json")
+    )
+)]
+#[get("/{uuid}/amplifiers/{node_id}/inversion_summary")]
+pub async fn get_amplifier_inversion_summary(
+    data: web::Data<AppState>,
+    path: web::Path<(Uuid, Uuid)>,
+) -> Result<HttpResponse, BackEndErrorResponse> {
+    let (uuid, node_id) = path.into_inner();
+    // The lookup hands out a deep clone of the node, so the lock is gone again before the grid is
+    // laid over its medium.
+    let (node, config) = {
+        let document = data.document.lock();
+        let config = document
+            .pump_scenario(uuid)
+            .ok_or_else(BackEndErrorResponse::pump_scenario_not_found)?
+            .config(node_id);
+        let (node, _) = document
+            .scenery()
+            .node_recursive(node_id)
+            .map_err(|_| BackEndErrorResponse::not_found())?;
+        (node, config)
+    };
+    Ok(HttpResponse::Ok().json(node.inversion_summary(&config)?))
 }
 
 /// Add a new, empty pump scenario to the model
@@ -363,6 +405,7 @@ pub fn config(cfg: &mut ServiceConfig<'_>) {
     cfg.service(get_pump_scenarios);
     cfg.service(get_pump_scenario);
     cfg.service(get_pump_scenario_amplifiers);
+    cfg.service(get_amplifier_inversion_summary);
     cfg.service(post_pump_scenario);
     cfg.service(post_pump_scenario_duplicate);
     cfg.service(delete_pump_scenario);
@@ -379,9 +422,18 @@ mod test {
     };
     use actix_web::{App, dev::Service, http::StatusCode, test, web::Data};
     use opossum_core::{
-        gain::{ConstGain, GainModel, PumpSource},
+        gain::{ConstGain, GainModel, InversionLevel, PumpConfig, PumpSource, SpectralGain},
+        material::{CrossSection, MATERIAL, Material, SpectroscopicProperties},
+        millimeter, nanometer,
         nodes::Lens,
         opm_document::delta::DeltaDirection,
+        refractive_index::RefrIndexConst,
+    };
+    use uom::si::{
+        area::square_centimeter,
+        f64::{Area, Time, VolumetricNumberDensity},
+        time::microsecond,
+        volumetric_number_density::per_cubic_centimeter,
     };
     use utoipa_actix_web::scope;
 
@@ -399,6 +451,177 @@ mod test {
             )
             .await
         };
+    }
+
+    /// A lens, 20 mm thick, of a medium like Ti:sapphire with flat cross sections:
+    /// σ_e = 2.33·10⁻¹⁹ cm², no reabsorption, 3.33·10¹⁹ ions per cm³.
+    fn laser_crystal() -> Lens {
+        let flat = |cm2: f64| {
+            CrossSection::new(&[
+                (nanometer!(600.0), Area::new::<square_centimeter>(cm2)),
+                (nanometer!(1100.0), Area::new::<square_centimeter>(cm2)),
+            ])
+            .unwrap()
+        };
+        let index = RefrIndexConst::new(1.76).unwrap();
+        let mut material = Material::from(index.clone());
+        material.spectroscopic = Some(
+            SpectroscopicProperties::new(
+                flat(2.33e-19),
+                flat(0.0),
+                VolumetricNumberDensity::new::<per_cubic_centimeter>(3.33e19),
+                Time::new::<microsecond>(3.15),
+            )
+            .unwrap(),
+        );
+        let mut lens = Lens::new(
+            "crystal",
+            millimeter!(1000.0),
+            millimeter!(-1000.0),
+            millimeter!(20.0),
+            index,
+        )
+        .unwrap();
+        lens.set_property(MATERIAL, material.into()).unwrap();
+        lens
+    }
+    /// A spectral gain of the given small-signal gain along the crystal axis.
+    fn axial_gain(gain: f64) -> GainModel {
+        SpectralGain::new(InversionLevel::AxialGain(gain), None, (8, 8, 8))
+            .unwrap()
+            .into()
+    }
+    /// The path of the inversion summary of a node in a scenario.
+    fn summary_uri(scenario_id: Uuid, node_id: Uuid) -> String {
+        format!("/scenarios/{scenario_id}/amplifiers/{node_id}/inversion_summary")
+    }
+
+    /// The hand calculation of the core's Ti:sapphire-like disk: 2 cm thick, G₀ = 5 gives
+    /// g₀ = ln 5/(2 cm) = 80.472 m⁻¹ and excites g₀/(σ_e·N_tot) = 10.372 % of the ions; five
+    /// digits by hand: 10⁻⁴. With twice the thickness, set without preparing the node, half as
+    /// many ions do, so the answer follows the current properties. The lens faces curve away from
+    /// the axis only, so its length is the center thickness.
+    #[actix_web::test]
+    async fn the_inversion_summary_follows_the_current_properties() {
+        let app_state = Data::new(AppState::default());
+        let scenario_id = add_scenario(&app_state, "full power").await;
+        let node_id = {
+            let mut document = app_state.document.lock();
+            let id = document.scenery_mut().add_node(laser_crystal()).unwrap();
+            document
+                .pump_scenario_mut(scenario_id)
+                .unwrap()
+                .set_config(id, PumpConfig::new(axial_gain(5.0), PumpSource::Const));
+            id
+        };
+        let app = test_app!(app_state);
+        for (thickness, fraction, coefficient) in [(20.0, 0.10372, 80.472), (40.0, 0.05186, 40.236)]
+        {
+            app_state
+                .document
+                .lock()
+                .scenery_mut()
+                .with_node_attr_mut(node_id, |attr| {
+                    attr.set_property("center thickness", millimeter!(thickness).into())
+                })
+                .unwrap()
+                .unwrap();
+            let req = test::TestRequest::get()
+                .uri(&summary_uri(scenario_id, node_id))
+                .to_request();
+            let resp = app.call(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            let summary: Option<InversionSummary> = test::read_body_json(resp).await;
+            let summary = summary.expect("a spectral gain must have a summary");
+            let close = |value: f64, expected: f64| (value / expected - 1.0).abs() < 1e-4;
+            assert!(close(summary.peak_fraction, fraction), "{summary:?}");
+            assert!(
+                close(summary.peak_gain_coefficient.value, coefficient),
+                "{summary:?}"
+            );
+            let axis = summary.axis.expect("the axis passes through the lens");
+            assert!((axis.gain / 5.0 - 1.0).abs() < 1e-12, "{summary:?}");
+        }
+    }
+
+    /// A node this scenario does not configure, and one with a model without absolute populations,
+    /// have no summary; that is an answer, not an error.
+    #[actix_web::test]
+    async fn a_model_without_populations_has_no_inversion_summary() {
+        let app_state = Data::new(AppState::default());
+        let scenario_id = add_scenario(&app_state, "full power").await;
+        let node_id = {
+            let mut document = app_state.document.lock();
+            document.scenery_mut().add_node(laser_crystal()).unwrap()
+        };
+        let app = test_app!(app_state);
+        for model in [
+            GainModel::None,
+            GainModel::Const(ConstGain::new(2.0).unwrap()),
+        ] {
+            app_state
+                .document
+                .lock()
+                .pump_scenario_mut(scenario_id)
+                .unwrap()
+                .set_gain_model(node_id, model);
+            let req = test::TestRequest::get()
+                .uri(&summary_uri(scenario_id, node_id))
+                .to_request();
+            let resp = app.call(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            let summary: Option<InversionSummary> = test::read_body_json(resp).await;
+            assert_eq!(summary, None, "{model}");
+        }
+    }
+
+    /// An operating point the medium cannot reach, as a hand-edited file may hold, is answered with
+    /// the reason, naming the node and the model.
+    #[actix_web::test]
+    async fn an_impossible_inversion_is_a_bad_request_with_its_reason() {
+        let app_state = Data::new(AppState::default());
+        let scenario_id = add_scenario(&app_state, "full power").await;
+        let node_id = {
+            let mut document = app_state.document.lock();
+            let id = document.scenery_mut().add_node(Lens::default()).unwrap();
+            document
+                .pump_scenario_mut(scenario_id)
+                .unwrap()
+                .set_config(id, PumpConfig::new(axial_gain(5.0), PumpSource::Const));
+            id
+        };
+        let app = test_app!(app_state);
+        let req = test::TestRequest::get()
+            .uri(&summary_uri(scenario_id, node_id))
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let error: ErrorResponse = test::read_body_json(resp).await;
+        assert!(
+            error.message.contains("amplifier 'lens' (Spectral-Gain)")
+                && error.message.contains("has no spectroscopic properties"),
+            "{}",
+            error.message
+        );
+    }
+
+    #[actix_web::test]
+    async fn the_inversion_summary_of_an_unknown_scenario_or_node_is_404() {
+        let app_state = Data::new(AppState::default());
+        let scenario_id = add_scenario(&app_state, "full power").await;
+        let node_id = {
+            let mut document = app_state.document.lock();
+            document.scenery_mut().add_node(laser_crystal()).unwrap()
+        };
+        let app = test_app!(app_state);
+        for uri in [
+            summary_uri(Uuid::new_v4(), node_id),
+            summary_uri(scenario_id, Uuid::new_v4()),
+        ] {
+            let req = test::TestRequest::get().uri(&uri).to_request();
+            let resp = app.call(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{uri}");
+        }
     }
 
     /// The list must resolve node names, report which group each candidate sits in, and include
@@ -568,46 +791,50 @@ mod test {
         let scenario_id = add_scenario(&app_state, "full power").await;
         let node_id = {
             let mut document = app_state.document.lock();
-            document.scenery_mut().add_node(Lens::default()).unwrap()
+            document.scenery_mut().add_node(laser_crystal()).unwrap()
         };
         let app = test_app!(app_state);
 
-        let gain = GainModel::Const(ConstGain::new(2.5).unwrap());
-        let req = test::TestRequest::put()
-            .uri(&format!("/scenarios/{scenario_id}/gain_model"))
-            .set_json(SetScenarioGainModel {
-                node_id,
-                gain_model: gain,
-            })
-            .to_request();
-        let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
-        let delta = delta.expect("put_pump_scenario_gain_model must return a delta");
-        assert_eq!(
-            app_state
-                .document
-                .lock()
-                .pump_scenario(scenario_id)
-                .unwrap()
-                .gain_model(node_id),
-            gain
-        );
+        for gain in [
+            GainModel::Const(ConstGain::new(2.5).unwrap()),
+            axial_gain(5.0),
+        ] {
+            let req = test::TestRequest::put()
+                .uri(&format!("/scenarios/{scenario_id}/gain_model"))
+                .set_json(SetScenarioGainModel {
+                    node_id,
+                    gain_model: gain,
+                })
+                .to_request();
+            let resp = app.call(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+            let delta = delta.expect("put_pump_scenario_gain_model must return a delta");
+            assert_eq!(
+                app_state
+                    .document
+                    .lock()
+                    .pump_scenario(scenario_id)
+                    .unwrap()
+                    .gain_model(node_id),
+                gain
+            );
 
-        let resp = app
-            .call(apply_delta_request(delta, DeltaDirection::Undo))
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(
-            app_state
-                .document
-                .lock()
-                .pump_scenario(scenario_id)
-                .unwrap()
-                .gain_model(node_id),
-            GainModel::None
-        );
+            let resp = app
+                .call(apply_delta_request(delta, DeltaDirection::Undo))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            assert_eq!(
+                app_state
+                    .document
+                    .lock()
+                    .pump_scenario(scenario_id)
+                    .unwrap()
+                    .gain_model(node_id),
+                GainModel::None
+            );
+        }
     }
 
     #[actix_web::test]
