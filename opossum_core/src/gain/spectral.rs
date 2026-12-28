@@ -24,10 +24,10 @@
 
 use super::{
     extraction::Extraction,
-    inversion_field::{CellIndex, Inversion, InversionField, cells},
+    inversion_field::{CellIndex, Inversion, InversionField},
     inversion_summary::{AxisSummary, InversionSummary},
     medium_grid::MediumGrid,
-    pump_source::PumpSource,
+    pump_source::{AnalyticPump, PumpSource},
     scenario::PumpConfig,
 };
 use crate::{
@@ -353,21 +353,14 @@ impl SpectralGain {
     ) -> OpmResult<(InversionField, VolumetricNumberDensity)> {
         let (name, spectroscopy) = spectroscopy(body.material())?;
         let mut shape = InversionField::from_body(body, self.grid())?;
-        let peak = match config.pump() {
-            PumpSource::Unpumped => VolumetricNumberDensity::zero(),
-            PumpSource::Const => {
-                // Also the cells whose center lies outside: a curved face cuts some of them, and
-                // the part a ray crosses inside the medium is then pumped as well.
-                for cell in cells(shape.dimensions()) {
-                    shape.set_population(cell, 1.0)?;
-                }
-                self.peak_density(&shape, body, name, spectroscopy)?
-            }
-            PumpSource::Analytic(pump) => {
-                pump.deposit_shape(&mut shape)?;
-                self.peak_density(&shape, body, name, spectroscopy)?
-            }
+        let pump = match config.pump() {
+            PumpSource::Unpumped => return Ok((shape, VolumetricNumberDensity::zero())),
+            // a uniform pump is the shaped one that is flat both ways
+            PumpSource::Const => AnalyticPump::default(),
+            PumpSource::Analytic(pump) => pump,
         };
+        pump.deposit_shape(&mut shape)?;
+        let peak = self.peak_density(&shape, body, name, spectroscopy)?;
         Ok((shape, peak))
     }
 }

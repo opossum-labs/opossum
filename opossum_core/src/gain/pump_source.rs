@@ -344,10 +344,10 @@ impl AnalyticPump {
     }
     /// Write the normalized inversion `β` this pump's shape produces into the given field.
     ///
-    /// Only cells that hold medium are written; the rest of the grid spans the body's bounding box
-    /// but not the body itself, and there is nothing out there to excite. No cross section and no
-    /// magnitude enter here — the field keeps the pure shape, and the [`GainModel`](super::GainModel)
-    /// turns it into a gain.
+    /// Every cell is written, also one the medium only cuts or does not reach: how much of a cell is
+    /// medium is what [`InversionField::filled_fraction`] says. No cross section and no magnitude
+    /// enter here — the field keeps the pure shape, and the [`GainModel`](super::GainModel) turns it
+    /// into a gain.
     ///
     /// # Arguments
     ///
@@ -360,9 +360,6 @@ impl AnalyticPump {
     pub fn deposit_shape(&self, field: &mut InversionField) -> OpmResult<()> {
         let bounds = field.bounds();
         for cell in cells(field.dimensions()) {
-            if !field.is_inside(cell) {
-                continue;
-            }
             let Some(center) = field.cell_center(cell) else {
                 continue;
             };
@@ -478,17 +475,14 @@ mod test {
             .ok_or_else(|| OpossumError::Other(format!("cell {cell:?} is not part of the grid")))
     }
     #[test]
-    fn a_flat_pump_fills_the_medium_with_unit_beta() -> OpmResult<()> {
-        // Flat both ways is the shapeless pump: β = 1 in every cell that holds medium, 0 outside.
+    fn a_flat_pump_fills_every_cell_with_unit_beta() -> OpmResult<()> {
+        // Flat both ways is the shapeless pump: β = 1 in every cell, also where the rim cuts it.
         let mut field = field_over_a_disk()?;
         AnalyticPump::new(TransversalProfile::Flat, LongitudinalProfile::Flat)
             .deposit_shape(&mut field)?;
         for cell in cells(field.dimensions()) {
-            let expected = if field.is_inside(cell) { 1.0 } else { 0.0 };
-            assert_relative_eq!(beta_at(&field, cell)?, expected, max_relative = 1e-12);
+            assert_relative_eq!(beta_at(&field, cell)?, 1.0, max_relative = 1e-12);
         }
-        // ... and the mask really did leave something out, otherwise the check above is vacuous.
-        assert!(cells(field.dimensions()).any(|cell| !field.is_inside(cell)));
         Ok(())
     }
     #[test]

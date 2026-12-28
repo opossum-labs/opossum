@@ -21,17 +21,17 @@
 //! uniform case as a single number and reserves the grid for a shaped pump.
 //!
 //! **The grid** is Cartesian and lives entirely in the optic's own frame, so it follows the
-//! component when that is moved or tilted instead of sampling it on a staircase. Round edges do get
-//! stair-stepped transversally, which is the accepted price of a Cartesian grid over an arbitrary
-//! cross section: each cell is either in the medium or not, and [`InversionField::is_inside`] says
-//! which.
+//! component when that is moved or tilted instead of sampling it on a staircase. A round edge, a
+//! curved or a tilted face cuts some cells, and [`InversionField::filled_fraction`] says how much of
+//! a cell is medium. The populations are those of the medium in the cell, so they do not depend on
+//! how much of it there is.
 //!
 //! *Entirely* in the optic's frame means the field stores **nothing about where that optic is**.
 //! Where a node stands is the node's own business, kept in its
 //! [`Isometry`](crate::utils::geom_transformation::Isometry) and its alignment, and a copy of it in a
 //! field that outlives a single pass would silently go stale the moment the node is moved. Instead
-//! everything here — the mask, the bounds, the populations — stays valid under any placement, and
-//! [`InversionField::cell_at`] takes its point already expressed in the optic's frame.
+//! everything here — the filled fractions, the bounds, the populations — stays valid under any
+//! placement, and [`InversionField::cell_at`] takes its point already expressed in the optic's frame.
 //!
 //! The grid is built **once**, in [`InversionField::from_body`]: that is where all the geometry is
 //! evaluated, so every later read or write is a plain index into an owned, mutable array rather than
@@ -52,6 +52,9 @@ use uom::si::{
     f64::{Energy, Length, Volume, VolumetricNumberDensity},
     length::nanometer,
 };
+
+/// How many points along each axis of a cell tell how much of it is medium.
+const POINTS_PER_CELL: usize = 4;
 
 /// The index of one cell of an [`InversionField`], counted along x, y and z.
 pub type CellIndex = (usize, usize, usize);
@@ -89,8 +92,8 @@ pub enum Inversion {
 pub struct InversionField {
     /// normalized inversion β: one transversal plane per longitudinal step
     slices: Vec<DMatrix<f64>>,
-    /// which cells of each plane lie within the body
-    inside: Vec<DMatrix<bool>>,
+    /// the share of each cell of each plane that lies within the body, from 0 to 1
+    filled: Vec<DMatrix<f64>>,
     /// the extent the grid spans, in the optic's frame — the body's own bounding box
     bounds: BoundingBox,
 }
@@ -99,9 +102,9 @@ impl InversionField {
     /// Lay a grid of the given size over the given [`Body`] and start it out unpumped.
     ///
     /// This is the one place geometry is evaluated: the body's
-    /// [`bounding_box`](Body::bounding_box) gives the domain, and every cell center is tested
-    /// against [`contains`](Body::contains) once to record whether it holds medium at all. Every
-    /// later access is a plain index.
+    /// [`bounding_box`](Body::bounding_box) gives the domain, and points in every cell are tested
+    /// against [`contains`](Body::contains) once to record how much of it is medium. Every later
+    /// access is a plain index.
     ///
     /// The resolution is an argument rather than a property of the node the body came from: nothing
     /// reads the field yet, so there is nobody to configure it for.
@@ -132,30 +135,34 @@ impl InversionField {
         let placement = body.isometry();
         let (x_range, y_range, z_range) = (bounds.x_range(), bounds.y_range(), bounds.z_range());
         // Asking a body for many points takes long, so the transversal planes are asked in parallel.
-        let inside = (0..nz)
+        let filled = (0..nz)
             .into_par_iter()
             .map(|k| {
-                let z = cell_center(&z_range, nz, k);
                 // `DMatrix::from_vec` reads its data column by column, and one column of a
                 // transversal plane collects the cells sharing an x position. This is the layout
                 // `FluenceData` uses for its own transversal field, where the columns count x and
                 // the rows count y.
-                let mut mask = Vec::with_capacity(nx * ny);
+                let mut fractions = Vec::with_capacity(nx * ny);
                 for i in 0..nx {
-                    let x = cell_center(&x_range, nx, i);
                     for j in 0..ny {
-                        let y = cell_center(&y_range, ny, j);
-                        let center = placement.transform_point(&Point3::new(x, y, z));
-                        mask.push(body.contains(&center));
+                        // The points of a cell are the centers of the cells of a finer grid.
+                        fractions.push(sampled_fraction(|divisions, (u, v, w)| {
+                            let point = Point3::new(
+                                cell_center(&x_range, nx * divisions, i * divisions + u),
+                                cell_center(&y_range, ny * divisions, j * divisions + v),
+                                cell_center(&z_range, nz * divisions, k * divisions + w),
+                            );
+                            body.contains(&placement.transform_point(&point))
+                        }));
                     }
                 }
-                DMatrix::from_vec(ny, nx, mask)
+                DMatrix::from_vec(ny, nx, fractions)
             })
             .collect();
         let slices = vec![DMatrix::from_element(ny, nx, 0.0); nz];
         Ok(Self {
             slices,
-            inside,
+            filled,
             bounds,
         })
     }
@@ -200,27 +207,30 @@ impl InversionField {
             * extent(&self.bounds.z_range())
             / to_f64(nz)
     }
-    /// Return whether the given cell holds medium at all.
+    /// Return how much of the given cell is medium.
     ///
     /// The grid spans the body's bounding box, which is larger than the body itself wherever that is
-    /// not a box: the cells outside it exist, but there is nothing there to excite.
+    /// not a box: a cell may lie outside the body, or be cut by its rim or one of its faces.
+    ///
+    /// The share is counted from 4 × 4 × 4 points in the cell. A hollow or a tip of the medium that
+    /// lies between them is not resolved.
     ///
     /// # Arguments
     ///
-    /// - `cell`: the cell to be tested
+    /// - `cell`: the cell to be read
     ///
     /// # Returns
     ///
-    /// `true` if the center of the cell lies inside the body, `false` if it does not or if the cell
-    /// is not part of the grid at all.
+    /// The share of the cell's volume that lies inside the body, from 0 to 1; 0 if the cell is not
+    /// part of the grid at all.
     #[must_use]
-    pub fn is_inside(&self, cell: CellIndex) -> bool {
+    pub fn filled_fraction(&self, cell: CellIndex) -> f64 {
         let (i, j, k) = cell;
-        self.inside
+        self.filled
             .get(k)
             .and_then(|slice| slice.get((j, i)))
             .copied()
-            .unwrap_or(false)
+            .unwrap_or(0.0)
     }
     /// Return the normalized inversion β stored in the given cell.
     ///
@@ -230,9 +240,9 @@ impl InversionField {
     ///
     /// # Returns
     ///
-    /// The normalized inversion of the cell, or `None` if it is not part of the grid. A cell outside
-    /// the body reads as the zero it was initialised to — ask [`InversionField::is_inside`] to tell
-    /// the two apart.
+    /// The normalized inversion of the medium in the cell, or `None` if the cell is not part of the
+    /// grid. How much medium that is, or whether there is any, is what
+    /// [`InversionField::filled_fraction`] says.
     #[must_use]
     pub fn population(&self, cell: CellIndex) -> Option<f64> {
         let (i, j, k) = cell;
@@ -248,9 +258,9 @@ impl InversionField {
     /// # Errors
     ///
     /// This function returns an error if the cell is not part of the grid. Writing a cell that lies
-    /// outside the body is *not* an error: whether a cell carries medium is a question for
-    /// [`InversionField::is_inside`], and a producer sweeping a region should not have to be right
-    /// about the body's outline to be allowed to write.
+    /// outside the body is *not* an error: how much medium a cell holds is a question for
+    /// [`InversionField::filled_fraction`], and a producer sweeping a region should not have to be
+    /// right about the body's outline to be allowed to write.
     pub fn set_population(&mut self, cell: CellIndex, population: f64) -> OpmResult<()> {
         let (i, j, k) = cell;
         let Some(entry) = self
@@ -314,8 +324,8 @@ impl InversionField {
     ///
     /// The exact inverse of [`InversionField::cell_at`], and the direction anything writing into the
     /// field needs: a pump profile is a function of position, so it has to be told where the cell it
-    /// is about to fill actually sits. The center is what the cell was masked by in
-    /// [`InversionField::from_body`], so a profile samples the medium exactly where the mask did.
+    /// is about to fill actually sits. It always lies within the bounds of the medium, also for a
+    /// cell the body only cuts.
     ///
     /// # Arguments
     ///
@@ -521,8 +531,8 @@ impl InversionField {
     /// This is the walk every grid-based gain model integrates over: a model weights each length
     /// with its own gain per length at the population of the cell. The lengths are clipped to the
     /// chord through the body, so a cell cut by a curved surface counts only with the part inside
-    /// the medium: the exit cell is trimmed at the exit surface, and an entrance cell whose center
-    /// lies outside the body counts if the midpoint of its clipped part lies inside.
+    /// the medium. In a cell that is not all medium, the midpoint of the clipped part decides
+    /// whether the ray meets the medium there.
     ///
     /// # Arguments
     ///
@@ -560,13 +570,13 @@ impl InversionField {
             if t_hi <= t_lo {
                 continue;
             }
-            // Where the center of the cell lies outside, its clipped part may still lie inside.
-            let holds_medium = || {
+            // Asking the body takes long, and a filled cell needs no asking.
+            let meets_medium = || {
                 let t_mid = f64::midpoint(t_lo, t_hi);
                 let displacement = local_dir.map(|v| Length::new::<meter>(v * t_mid));
                 body.contains(&iso.transform_point(&(local_origin + displacement)))
             };
-            if self.is_inside(cell) || holds_medium() {
+            if self.filled_fraction(cell) >= 1.0 || meets_medium() {
                 segments.push((cell, Length::new::<meter>(t_hi - t_lo)));
             }
         }
@@ -630,7 +640,8 @@ impl InversionField {
             .fold(Length::zero(), |sum, beta_length| sum + beta_length);
         Ok((beta_length, length))
     }
-    /// Return the integral of β over the cells that hold medium, `Σ β · V_cell`.
+    /// Return the integral of β over the medium, `Σ β · V_cell` weighted with how much of each cell
+    /// is medium.
     ///
     /// It is what a stored energy refers to: the volume the medium would fill if it were excited
     /// everywhere to the peak of the pump.
@@ -638,8 +649,7 @@ impl InversionField {
     pub(crate) fn volume_integral(&self) -> Volume {
         let cell_volume = self.cell_volume();
         cells(self.dimensions())
-            .filter(|cell| self.is_inside(*cell))
-            .filter_map(|cell| self.population(cell))
+            .filter_map(|cell| Some(self.population(cell)? * self.filled_fraction(cell)))
             .fold(Volume::zero(), |sum, beta| sum + cell_volume * beta)
     }
 }
@@ -659,6 +669,34 @@ impl InversionField {
 pub fn cells(dimensions: CellIndex) -> impl Iterator<Item = CellIndex> {
     let (nx, ny, nz) = dimensions;
     (0..nx).flat_map(move |i| (0..ny).flat_map(move |j| (0..nz).map(move |k| (i, j, k))))
+}
+
+/// Return how much of a cell is medium.
+///
+/// Most cells lie fully inside or outside a body, so the outermost points and the center are asked
+/// first, and only where they disagree all of them.
+///
+/// # Arguments
+///
+/// - `is_medium`: whether the medium is found at a point of the cell, given by how many parts each
+///   axis of the cell is divided into and which of the parts the point is the center of
+///
+/// # Returns
+///
+/// The share of the points that lie in the medium, from 0 to 1.
+fn sampled_fraction(is_medium: impl Fn(usize, CellIndex) -> bool) -> f64 {
+    let center = is_medium(1, (0, 0, 0));
+    let outermost = |i: usize| i * (POINTS_PER_CELL - 1);
+    if cells((2, 2, 2)).all(|(u, v, w)| {
+        is_medium(POINTS_PER_CELL, (outermost(u), outermost(v), outermost(w))) == center
+    }) {
+        return if center { 1.0 } else { 0.0 };
+    }
+    let points = (POINTS_PER_CELL, POINTS_PER_CELL, POINTS_PER_CELL);
+    let in_medium = cells(points)
+        .filter(|point| is_medium(POINTS_PER_CELL, *point))
+        .count();
+    to_f64(in_medium) / to_f64(cells(points).count())
 }
 
 /// Return how far the given range reaches.
@@ -696,7 +734,7 @@ mod test {
         apertures::{CircleShape, Outline},
         core_optics::{OpticNode, node_attr::NodePositioning},
         degree,
-        geometry::{Extruded, Face, GeometryKind, SurfaceShape},
+        geometry::{Extruded, Face, GeometryKind, Sphere, SurfaceShape},
         material::Material,
         millimeter,
         nodes::{
@@ -708,6 +746,7 @@ mod test {
     use approx::assert_abs_diff_eq;
     use nalgebra::Vector3;
     use std::f64::consts::PI;
+    use uom::si::f64::Angle;
 
     /// Create a disk of the given thickness and radius, placed by the given isometry.
     fn disk(thickness: Length, radius: Length, placement: Isometry) -> OpmResult<Extruded> {
@@ -720,13 +759,6 @@ mod test {
         )?;
         disk.move_by(&placement);
         Ok(disk)
-    }
-    /// Return the volume of all cells of the given field that hold medium.
-    fn covered_volume(field: &InversionField) -> Volume {
-        let covered = cells(field.dimensions())
-            .filter(|cell| field.is_inside(*cell))
-            .count();
-        field.cell_volume() * to_f64(covered)
     }
     #[test]
     fn the_grid_has_the_requested_shape() -> OpmResult<()> {
@@ -803,47 +835,86 @@ mod test {
         }
         Ok(())
     }
+    /// The grid spans the box around the disk, so its transversal corners stick out of the round
+    /// cross section while its center is well within it, and the rim cuts the cells between them.
+    ///
+    /// A single cell over the disk of 5 mm radius has its points at ±1.25 mm and ±3.75 mm. Only the
+    /// four with both at 3.75 mm lie outside, 5.3 mm from the axis: 12 of 16 are medium.
     #[test]
-    fn the_mask_follows_the_cross_section() -> OpmResult<()> {
-        // The grid spans the box around the disk, so its transversal corners stick out of the round
-        // cross section while its center is well within it.
+    fn the_filled_fraction_follows_the_cross_section() -> OpmResult<()> {
         let body = disk(millimeter!(10.0), millimeter!(5.0), Isometry::identity())?;
         let field = InversionField::from_body(&body, (8, 8, 4))?;
-        assert!(field.is_inside((3, 3, 0)));
-        assert!(field.is_inside((4, 4, 3)));
-        for corner in [(0, 0, 0), (7, 0, 0), (0, 7, 0), (7, 7, 3)] {
-            assert!(
-                !field.is_inside(corner),
-                "cell {corner:?} should be outside"
-            );
+        for (cell, fraction) in [
+            ((3, 3, 0), 1.0),
+            ((4, 4, 3), 1.0),
+            ((0, 0, 0), 0.0),
+            ((7, 0, 0), 0.0),
+            ((0, 7, 0), 0.0),
+            ((7, 7, 3), 0.0),
+            // a cell that is not part of the grid at all holds no medium either
+            ((8, 0, 0), 0.0),
+        ] {
+            assert_abs_diff_eq!(field.filled_fraction(cell), fraction);
         }
-        // A cell that is not part of the grid at all holds no medium either.
-        assert!(!field.is_inside((8, 0, 0)));
+        let single = InversionField::from_body(&body, (1, 1, 1))?;
+        assert_abs_diff_eq!(single.filled_fraction((0, 0, 0)), 0.75);
         Ok(())
     }
+    /// A round body, 9 mm in radius and 10 mm long on its axis, between the given front and a plane
+    /// rear face, both turned by the given angle about the y axis.
+    fn rod(front: SurfaceShape, tilt: Angle) -> OpmResult<Extruded> {
+        let turned = Isometry::new(
+            millimeter!(0.0, 0.0, 0.0),
+            Point3::new(degree!(0.0), tilt, degree!(0.0)),
+        )?;
+        Extruded::new(
+            Isometry::identity(),
+            Face::new(front, turned),
+            Face::new(
+                SurfaceShape::Plane,
+                Isometry::new_along_z(millimeter!(10.0))?.append(&turned),
+            ),
+            Outline::new(CircleShape::new(millimeter!(9.0))?, None)?,
+            Material::default(),
+        )
+    }
+    /// The cells hold as much medium as the body has volume, whatever faces cut them.
+    ///
+    /// With r = 9 mm and L = 10 mm on the axis, a rod holds π·r²·L, also between two faces turned
+    /// alike, because the length averages to L over the cross section. A convex front of R = 20 mm
+    /// takes away what lies beside its cap of the height h = R − √(R² − r²):
+    /// π·r²·h − π·h²·(3R − h)/3.
+    ///
+    /// Tolerance: 48 × 44 cells with 4 points per axis put about N = 184 points across the
+    /// diameter. Each of the 2N ends of the point rows misses the rim by up to half a point spacing
+    /// d, with a standard deviation of d/√12. The two mirror planes the grid shares with the circle
+    /// make four ends alike, so the misses add up to 2·d²·√(2N/12) of the cross section
+    /// π·(N·d/2)²: a relative 4.2·10⁻⁴, four of which are 1.7·10⁻³. At the faces the ends spread
+    /// evenly over a point spacing and cancel further. One point per cell would miss eight times as
+    /// much.
     #[test]
-    fn the_covered_volume_converges_to_the_body_volume() -> OpmResult<()> {
-        // The test that the grid really covers the right domain: a disk fills pi/4 of its own
-        // bounding box, and the staircase the Cartesian grid cuts around its rim has to vanish as
-        // the cells get smaller.
-        let (radius, thickness) = (millimeter!(5.0), millimeter!(10.0));
-        let body = disk(thickness, radius, Isometry::identity())?;
-        let exact = PI * radius * radius * thickness;
-        let error = |cells: usize| -> OpmResult<f64> {
-            let field = InversionField::from_body(&body, (cells, cells, 2))?;
-            Ok(((covered_volume(&field) - exact) / exact).value.abs())
-        };
-        // Note that the error does not fall monotonically with every refinement: which cell centers
-        // happen to land inside the rim is an arithmetic accident of the resolution, and doubling it
-        // can reproduce the very same count. The two resolutions compared here are therefore far
-        // enough apart for the trend to show rather than adjacent.
-        let (coarse, fine) = (error(8)?, error(64)?);
-        assert!(coarse < 0.05, "coarse grid is off by {coarse}");
-        assert!(
-            fine < 0.5 * coarse,
-            "refining the grid did not help: {coarse} -> {fine}"
-        );
-        assert!(fine < 0.01, "fine grid is off by {fine}");
+    fn the_cells_hold_the_volume_of_the_body() -> OpmResult<()> {
+        let (radius, length, curvature) = (0.009_f64, 0.010_f64, 0.020_f64);
+        let cylinder = PI * radius.powi(2) * length;
+        let height = curvature - (curvature.powi(2) - radius.powi(2)).sqrt();
+        let beside_the_cap =
+            PI * radius.powi(2) * height - PI * height.powi(2) * (3.0 * curvature - height) / 3.0;
+        let convex = SurfaceShape::Sphere(Sphere::new(millimeter!(20.0))?);
+        for (name, body, volume) in [
+            ("flat", rod(SurfaceShape::Plane, degree!(0.0))?, cylinder),
+            ("turned", rod(SurfaceShape::Plane, degree!(30.0))?, cylinder),
+            (
+                "convex",
+                rod(convex, degree!(0.0))?,
+                cylinder - beside_the_cap,
+            ),
+        ] {
+            let held = filled(&body, (48, 44, 16))?.volume_integral().value;
+            assert!(
+                (held / volume - 1.0).abs() < 1.7e-3,
+                "{name}: the cells hold {held} m³ of {volume} m³"
+            );
+        }
         Ok(())
     }
     #[test]
@@ -865,11 +936,7 @@ mod test {
             dimensions,
         )?;
         for cell in cells(dimensions) {
-            assert_eq!(
-                upright.is_inside(cell),
-                placed.is_inside(cell),
-                "cell {cell:?} changed when the component was moved"
-            );
+            assert_abs_diff_eq!(upright.filled_fraction(cell), placed.filled_fraction(cell));
         }
         // ... and a point of the medium, stated in that frame, lands in the same cell either way
         let on_the_axis = millimeter!(0.0, 0.0, 5.0);
@@ -904,9 +971,9 @@ mod test {
         let field = InversionField::from_body(body_of(&geometry)?, (9, 9, 5))?;
         assert_eq!(field.dimensions(), (9, 9, 5));
         // the axis of the lens runs through the middle column of cells, which is all medium
-        assert!((0..5).all(|k| field.is_inside((4, 4, k))));
+        assert!((0..5).all(|k| field.filled_fraction((4, 4, k)) > 0.9));
         // ... while the corners of the box are outside the round optic shape
-        assert!(!field.is_inside((0, 0, 2)));
+        assert_abs_diff_eq!(field.filled_fraction((0, 0, 2)), 0.0);
         Ok(())
     }
 
@@ -1153,8 +1220,8 @@ mod test {
         Ok(())
     }
 
-    /// The volume integral weights each cell that holds medium with its β and leaves the others
-    /// out: β = 0.5 everywhere gives half the covered volume, a sum of equal cells: 10⁻¹².
+    /// The volume integral weights the medium of each cell with its β: β = 0.5 everywhere gives half
+    /// of what β = 1 gives, a sum over the same cells: 10⁻¹².
     #[test]
     fn the_volume_integral_weights_the_cells_with_beta() -> OpmResult<()> {
         let body = disk(millimeter!(10.0), millimeter!(5.0), Isometry::identity())?;
@@ -1162,10 +1229,11 @@ mod test {
         for cell in cells(field.dimensions()) {
             field.set_population(cell, 0.5)?;
         }
+        let whole = filled(&body, field.dimensions())?.volume_integral().value;
         assert_abs_diff_eq!(
             field.volume_integral().value,
-            0.5 * covered_volume(&field).value,
-            epsilon = 1e-12 * covered_volume(&field).value
+            0.5 * whole,
+            epsilon = 1e-12 * whole
         );
         Ok(())
     }

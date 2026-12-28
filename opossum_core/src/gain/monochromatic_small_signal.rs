@@ -278,7 +278,7 @@ mod test {
         utils::{geom_transformation::Isometry, super_gaussian::SuperGaussianShape},
     };
     use approx::assert_relative_eq;
-    use nalgebra::{Point2, Vector3};
+    use nalgebra::{Point2, Point3, Vector3};
     use uom::si::f64::{Length, ReciprocalLength};
 
     /// The thickness of the disk every physics test below amplifies through.
@@ -656,7 +656,7 @@ mod test {
     // A ray in the x–z plane crosses that boundary at a predictable depth.
     // -------------------------------------------------------------------------
 
-    /// An `InversionField` over `body` whose in-medium cells carry the normalized inversion β that
+    /// An `InversionField` over `body` whose cells carry the normalized inversion β that
     /// makes the local gain coefficient equal `g(cell)` for a model of the given `peak`: since the
     /// model reads `g = peak · β`, that is `β = g / peak`.
     ///
@@ -670,9 +670,7 @@ mod test {
     ) -> OpmResult<InversionField> {
         let mut field = InversionField::from_body(body, dims)?;
         for cell in cells(dims) {
-            if field.is_inside(cell) {
-                field.set_population(cell, (g(cell)? / peak).value)?;
-            }
+            field.set_population(cell, (g(cell)? / peak).value)?;
         }
         Ok(field)
     }
@@ -977,8 +975,14 @@ mod test {
         )?;
 
         // At x = R·√3/2 the entrance is at z = R/2, giving chord R − R/2 = R/2 exactly.
+        // The ray starts there, as the surface leaves it.
         let x_ray_mm = radius_mm * f64::sqrt(3.0) / 2.0;
-        let ray = ray_at(x_ray_mm, 0.0)?;
+        let ray = Ray::new(
+            millimeter!(x_ray_mm, 0.0, radius_mm / 2.0),
+            Vector3::z(),
+            nanometer!(1054.0),
+            joule!(1.0),
+        )?;
         let model = MonochromaticSmallSignalGain::new(peak)?;
 
         // Exact exponent via the Uniform path (uses path_length_inside directly).
@@ -997,6 +1001,70 @@ mod test {
         )?;
 
         assert_relative_eq!(voxel_exponent, exact_exponent, max_relative = 1e-10);
+        Ok(())
+    }
+
+    /// A shaped pump that is flat both ways amplifies like the uniform pump, which integrates over
+    /// the exact chord, also behind faces that cut the cells of the grid.
+    ///
+    /// Regression test: a cell whose center lies outside the medium held no inversion, so a ray
+    /// passed the first part of a medium behind a curved or tilted face without gain. The cell
+    /// lengths sum to the chord up to rounding: 10⁻¹².
+    #[test]
+    fn a_flat_shaped_pump_amplifies_behind_curved_and_tilted_faces() -> OpmResult<()> {
+        let turned = Isometry::new(
+            millimeter!(0.0, 0.0, 0.0),
+            Point3::new(degree!(0.0), degree!(30.0), degree!(0.0)),
+        )?;
+        let rear = Isometry::new_along_z(millimeter!(THICKNESS))?;
+        let outline = Outline::new(CircleShape::new(millimeter!(9.0))?, None)?;
+        let body = |front, front_iso, rear_iso| {
+            Extruded::new(
+                Isometry::identity(),
+                Face::new(front, front_iso),
+                Face::new(SurfaceShape::Plane, rear_iso),
+                outline.clone(),
+                Material::default(),
+            )
+        };
+        let radius = 20.0_f64;
+        let convex = SurfaceShape::Sphere(Sphere::new(millimeter!(radius))?);
+        let model =
+            MonochromaticSmallSignalGain::new(reciprocal_centimeter!(1.0))?.with_grid((9, 9, 5))?;
+        let shaped = analytic(TransversalProfile::Flat, LongitudinalProfile::Flat);
+        // Where the front faces lie at a distance x from the axis, in mm.
+        let sag: fn(f64) -> f64 = |x| 20.0 - (400.0 - x * x).sqrt();
+        let slope: fn(f64) -> f64 = |x| -x * 30.0_f64.to_radians().tan();
+        for (name, body, front_at) in [
+            ("convex", body(convex, Isometry::identity(), rear)?, sag),
+            (
+                "turned",
+                body(SurfaceShape::Plane, turned, rear.append(&turned))?,
+                slope,
+            ),
+        ] {
+            for x in -8..=8 {
+                let x = f64::from(x);
+                let ray = Ray::new(
+                    millimeter!(x, 0.0, front_at(x)),
+                    Vector3::z(),
+                    nanometer!(1054.0),
+                    joule!(1.0),
+                )?;
+                let exponent = |config: &PumpConfig| -> OpmResult<f64> {
+                    let mut body = body.clone();
+                    let inversion = model.build_inversion(&body, config)?;
+                    *body.inversion_mut() = inversion;
+                    Extraction::path_exponent(&model, &mut body, &ray)
+                };
+                let (found, exact) = (exponent(&shaped)?, exponent(&const_pump())?);
+                assert!(exact > 0.0, "{name}: the ray at {x} mm misses the medium");
+                assert!(
+                    (found / exact - 1.0).abs() < 1e-12,
+                    "{name}: the ray at {x} mm gains exp({found}) instead of exp({exact})"
+                );
+            }
+        }
         Ok(())
     }
 }
