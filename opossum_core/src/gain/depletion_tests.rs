@@ -6,7 +6,7 @@
 use super::{
     GainModel, Inversion, InversionLevel, PumpConfig, PumpSource, SpectralGain,
     inversion_field::cells,
-    spectral::test::{block, flat},
+    spectral::test::{block, flat, medium, table},
 };
 use crate::{
     absorption::absorption_model::AbsorptionModel,
@@ -29,7 +29,7 @@ use crate::{
     reciprocal_centimeter,
     utils::{geom_transformation::Isometry, physical_constants::photon_energy},
 };
-use approx::assert_relative_eq;
+use approx::{assert_abs_diff_eq, assert_relative_eq};
 use nalgebra::Vector3;
 use uom::si::{
     energy::joule,
@@ -64,10 +64,14 @@ fn prepared(model: &SpectralGain, pump: PumpSource, material: Material) -> OpmRe
 /// A ray of 800 nm along the axis with the given energy in J, which enters the block at the given
 /// time in ps, `x` mm beside the axis.
 fn arriving(energy: f64, time: f64, x: f64) -> OpmResult<Ray> {
+    arriving_at(800.0, energy, time, x)
+}
+/// The ray of [`arriving`] at the given wavelength in nm.
+fn arriving_at(nm: f64, energy: f64, time: f64, x: f64) -> OpmResult<Ray> {
     let mut ray = Ray::new(
         millimeter!(x, 0.0, 0.0),
         Vector3::z(),
-        nanometer!(800.0),
+        nanometer!(nm),
         Energy::new::<joule>(energy),
     )?;
     let sample = SourceSample::new(Uuid::new_v4(), 0, 0)?;
@@ -602,6 +606,111 @@ fn a_transparent_medium_passes_strong_light_unchanged() -> OpmResult<()> {
     assert_relative_eq!(leaving, 0.3, max_relative = 1e-12);
     for share in excited(&body) {
         assert_relative_eq!(share, 1.0 / 16.0, max_relative = 1e-12);
+    }
+    Ok(())
+}
+/// A saturated pulse gains less and less: each of 100 samples of a Gaussian pulse leaves with what
+/// Frantz and Nodvik derive for its part of the pulse, so the front gets steeper and the tail weaker.
+///
+/// Within a slice the medium is kept as it is, although `ln G` falls by up to `ln G₀·δ = 1.6·10⁻³`
+/// at the fluence step 10⁻³. That bounds the error of a sample: 2·10⁻³.
+#[test]
+fn saturation_steepens_the_front_of_a_pulse() -> OpmResult<()> {
+    let weights: Vec<f64> = (0..100)
+        .map(|i| (-((f64::from(i) - 49.5) / 20.0).powi(2)).exp())
+        .collect();
+    let total: f64 = weights.iter().sum();
+    let model = amplifier(5.0)?.with_fluence_step(1e-3)?;
+    let mut body = prepared(&model, decaying_pump()?, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    let rays = (0_u8..)
+        .zip(&weights)
+        .map(|(i, weight)| arriving(weight / total, f64::from(i), 0.0))
+        .collect::<OpmResult<Vec<_>>>()?;
+    let leaving = pass(&model, &mut body, rays)?;
+    let mut arrived = 0.0;
+    for (energy, weight) in leaving.iter().zip(&weights) {
+        let before = frantz_nodvik(arrived, 5.0, SIGMA_E);
+        arrived += weight / total;
+        let exact = frantz_nodvik(arrived, 5.0, SIGMA_E) - before;
+        assert_relative_eq!(*energy, exact, max_relative = 2e-3);
+    }
+    for (front, tail) in leaving[..50].iter().zip(leaving[50..].iter().rev()) {
+        assert!(front > tail, "{front} J in front, {tail} J behind");
+    }
+    Ok(())
+}
+/// A chirped pulse shifts towards the colors in front, because the front finds more gain: to the
+/// red if the red arrives first, to the blue if the blue does. The number of cells along the axis
+/// changes nothing, as only `∫N₂ dz` counts at every wavelength.
+///
+/// The energy and the centroid behind the first and the fourth pass are those of the Python oracle
+/// of plan 07 (`saettigung_orakel`, exact in 1D, checked there against the closed forms). It ran
+/// the same 21 samples from 760 to 840 nm of a Gaussian spectrum of 40 nm FWHM with 0.05 J/cm², and
+/// the same medium: 1 cm, 3·10¹⁹ ions per cm³, σ_a = 10⁻²⁰ cm² and a Gaussian σ_e of 3·10⁻¹⁹ cm² at
+/// 790 nm and 230 nm FWHM, pumped to a gain of 5 at 800 nm.
+///
+/// Each energy is taken to a fluence step of zero as in
+/// [`a_vanishing_fluence_step_gives_the_exact_solution`]. That leaves `O(δ²)` = 10⁻⁶ per pass, which
+/// the later passes may amplify: 10⁻⁵, and for the centroid that share of the 80 nm the samples span.
+#[test]
+fn a_chirped_pulse_shifts_towards_the_colors_in_front() -> OpmResult<()> {
+    let gaussian = |nm: f64, center: f64, fwhm: f64| {
+        (-4.0 * 2.0_f64.ln() * ((nm - center) / fwhm).powi(2)).exp()
+    };
+    let colors: Vec<f64> = (0..21).map(|i| 760.0 + 4.0 * f64::from(i)).collect();
+    let spectrum: Vec<f64> = colors.iter().map(|nm| gaussian(*nm, 800.0, 40.0)).collect();
+    let total: f64 = spectrum.iter().sum();
+    let emission: Vec<(f64, f64)> = colors
+        .iter()
+        .map(|nm| (*nm, SIGMA_E * gaussian(*nm, 790.0, 230.0)))
+        .collect();
+    let absorption = [(760.0, 1e-20), (840.0, 1e-20)];
+    // The time of a color, and the energy in J and the centroid in nm behind passes 1 and 4.
+    let red_first = (
+        -1.0,
+        [(0.2190846204, 800.47569515), (1.2773200157, 805.3653363)],
+    );
+    let blue_first = (
+        1.0,
+        [(0.2197526819, 798.63136504), (1.2998038728, 792.46314213)],
+    );
+    for (per_nm, oracle) in [red_first, blue_first] {
+        for cells in [1, 8] {
+            let leaving = |step: f64| -> OpmResult<Vec<Vec<f64>>> {
+                let model = SpectralGain::new(
+                    InversionLevel::AxialGain(5.0),
+                    Some(nanometer!(800.0)),
+                    (1, 1, cells),
+                )?
+                .with_fluence_step(step)?;
+                let material = medium(table(&emission)?, table(&absorption)?, DOPANTS)?;
+                let mut body = prepared(&model, PumpSource::Const, material)?;
+                let mut energies: Vec<f64> = spectrum.iter().map(|w| 0.05 * w / total).collect();
+                let mut passes = Vec::new();
+                for _ in 0..4 {
+                    let rays = colors
+                        .iter()
+                        .zip(&energies)
+                        .map(|(nm, energy)| arriving_at(*nm, *energy, per_nm * nm, 0.0))
+                        .collect::<OpmResult<Vec<_>>>()?;
+                    energies = pass(&model, &mut body, rays)?;
+                    passes.push(energies.clone());
+                }
+                Ok(passes)
+            };
+            let (coarse, fine) = (leaving(1e-3)?, leaving(5e-4)?);
+            for (nth, (energy, centroid)) in [0, 3].into_iter().zip(oracle) {
+                let exact: Vec<f64> = fine[nth]
+                    .iter()
+                    .zip(&coarse[nth])
+                    .map(|(fine, coarse)| 2.0 * fine - coarse)
+                    .collect();
+                let sum: f64 = exact.iter().sum();
+                assert_relative_eq!(sum, energy, max_relative = 1e-5);
+                let mean = colors.iter().zip(&exact).map(|(nm, e)| nm * e).sum::<f64>() / sum;
+                assert_abs_diff_eq!(mean, centroid, epsilon = 80.0 * 1e-5);
+            }
+        }
     }
     Ok(())
 }

@@ -45,6 +45,7 @@ use crate::{
     refractive_index::RefrIndexConst,
     utils::{
         geom_transformation::Isometry,
+        physical_constants::photon_energy,
         test_helper::helper::{metered_energy, reposition_in_vacuum},
     },
 };
@@ -1432,6 +1433,64 @@ fn a_folded_double_pass_amplifies_small_signal_on_both_passes() -> OpmResult<()>
         single_pass_gain() * gain_at_angle(2.0 * FOLD_TILT),
         epsilon = 1e-9
     );
+    Ok(())
+}
+/// A multipass amplifier extracts, pass after pass, what the solution of Frantz and Nodvik gives for
+/// the gain the last pass left, and the gain falls from pass to pass.
+///
+/// Mirrors fold 1 J back and forth through the head, and every further pass runs through a
+/// [`NodeReference`] to it, so the passes have to share one medium. One cell covers the 40 mm × 40 mm
+/// across the head, so the fluence is 1/16 J/cm² wherever the rays run.
+///
+/// Each pass errs by at most half the fluence step of 10⁻³, and passes on what it errs without
+/// amplifying it: 2·10⁻³ after four. The mirrors turn the beam by 1°, or 0.7° in the head, which
+/// lengthens a path and its exponent by up to 3·10⁻⁴: 3·10⁻³ in all.
+#[test]
+fn each_pass_of_a_multipass_amplifier_finds_less_gain() -> OpmResult<()> {
+    let energy_behind = |passes: usize| -> OpmResult<f64> {
+        let (mut head, _) = spectral_head()?;
+        head.set_optic_shape(RectangleShape::new(millimeter!(40.0), millimeter!(40.0))?)?;
+        let level = InversionLevel::AxialGain(SPECTRAL_GAIN);
+        let gain_model = SpectralGain::new(level, Some(nanometer!(1000.0)), (1, 1, 8))?
+            .with_fluence_step(1e-3)?;
+        let mut model = NodeGroup::default();
+        let source = model.add_node(SourcePort::default())?;
+        let head = model.add_node(head)?;
+        model.connect_nodes(source, "output_1", head, "input_1", millimeter!(20.0))?;
+        let mut last = (head, "output_1");
+        for nth in 1..passes {
+            let mirror = ThinMirror::new("fold").with_tilt(degree!(0.5, 0.0, 0.0))?;
+            let mirror = model.add_node(mirror)?;
+            model.connect_nodes(last.0, last.1, mirror, "input_1", millimeter!(20.0))?;
+            let mut further_pass = NodeReference::from_node(&model.node(head)?)?;
+            let backwards = nth % 2 == 1;
+            further_pass.set_inverted(backwards)?;
+            let further_pass = model.add_node(further_pass)?;
+            let (enter, leave) = if backwards {
+                ("output_1", "input_1")
+            } else {
+                ("input_1", "output_1")
+            };
+            model.connect_nodes(mirror, "output_1", further_pass, enter, millimeter!(20.0))?;
+            last = (further_pass, leave);
+        }
+        let meter = model.add_node(EnergyMeter::default())?;
+        model.connect_nodes(last.0, last.1, meter, "input_1", millimeter!(20.0))?;
+        let scenario = scenario_with_model(head, gain_model.into(), PumpSource::Const);
+        metered_energy_of(&mut model, source, scenario)
+    };
+    // The energy that saturates the 16 cm² of the head, for the sum of the cross sections.
+    let saturation = 16.0 * photon_energy(nanometer!(1000.0)).value / 3.2e-19;
+    let (mut energy, mut gain, mut last_factor) = (1.0_f64, SPECTRAL_GAIN, SPECTRAL_GAIN);
+    for passes in 1..=4 {
+        let leaving = saturation * (gain * (energy / saturation).exp_m1()).ln_1p();
+        let measured = energy_behind(passes)?;
+        assert_relative_eq!(measured, leaving, max_relative = 3e-3);
+        let factor = leaving / energy;
+        assert!(factor < last_factor - 0.1, "pass {passes} gains {factor}");
+        gain *= ((energy - leaving) / saturation).exp();
+        (energy, last_factor) = (leaving, factor);
+    }
     Ok(())
 }
 /// Ghost paths through a pumped medium pick up the small signal gain on every traversal.

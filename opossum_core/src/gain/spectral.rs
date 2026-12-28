@@ -619,7 +619,7 @@ pub(crate) mod test {
     const HC: f64 = 6.626_070_15e-34 * 299_792_458.0;
 
     /// A cross section with the given values in cm² at the given wavelengths in nm.
-    fn table(points: &[(f64, f64)]) -> OpmResult<CrossSection> {
+    pub(in crate::gain) fn table(points: &[(f64, f64)]) -> OpmResult<CrossSection> {
         let points: Vec<(Length, Area)> = points
             .iter()
             .map(|(nm, cm2)| (nanometer!(*nm), Area::new::<square_centimeter>(*cm2)))
@@ -627,7 +627,7 @@ pub(crate) mod test {
         CrossSection::new(&points)
     }
     /// A material named "test medium" with the given cross sections and dopant density in cm⁻³.
-    fn medium(
+    pub(in crate::gain) fn medium(
         emission: CrossSection,
         absorption: CrossSection,
         per_cm3: f64,
