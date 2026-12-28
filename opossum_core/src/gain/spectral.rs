@@ -166,7 +166,7 @@ pub struct SpectralGain {
 impl Default for SpectralGain {
     /// A neutral spectral gain: a gain of one along the crystal axis at the peak of the emission
     /// cross section, on the default grid, in a medium the light depletes. On that grid, the fluence
-    /// step of 1 % keeps the energy behind the medium within about half a percent.
+    /// step of 1 % keeps the energy within about half a percent in one pass and 1.3 % over many.
     ///
     /// For a medium without reabsorption at that wavelength this means no excited ions, so picking
     /// the model changes no result until a level is dialled in.

@@ -89,9 +89,12 @@ edited independently. Duplicating is undoable.
     `Max. fluence per step (share of F_sat)`
     : How much light a cell sees before its inversion is brought up to date, as a share of the saturation
       fluence. Must lie between 0 and 1. Default: 0.01. Shown only while the light depletes the medium. In
-      a medium that amplifies, the energy behind a pass comes out too high, with the default grid by at
-      most about half the step: 0.5 % at the default step. With only a few cells along z it can be more.
-      Half the step halves the error and doubles the computing time. In an `.opm` file: `fluence_step`.
+      a medium that amplifies, the energy comes out too high. With the default grid, one pass adds at most
+      about half the step: 0.5 % at the default step. Over the passes of a multipass amplifier this can add
+      up to a little more than the step itself, until saturation removes it again. Half the step halves the
+      error of a pass and doubles the computing time. See
+      [The error of the slices](./derivations/saturation.md#the-error-of-the-slices). In an `.opm` file:
+      `fluence_step`.
 
 ### Quantities that follow from the inversion
 

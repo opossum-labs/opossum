@@ -5,3 +5,4 @@ The chapters on concepts describe what OPOSSUM computes in words. Where a result
 - [Fluence uncertainty](./derivations/fluence_uncertainty.md): how a fluence detector estimates the deviation of a Voronoi map from the fluence between the rays, and the uncertainty of its peak.
 - [Group delay](./derivations/group_delay.md): the time a ray carries, why it grows with the group index in glass, why a grating's phase is not part of it, and the dispersion of glass and of a grating pair.
 - [Pulse profile](./derivations/pulse_profile.md): how the power of a pulse follows from the spectrum and its phase, how many wavelengths that needs, and when the arrival times alone are enough.
+- [Saturation of an amplifier](./derivations/saturation.md): how light depletes the medium that amplifies it, the solution of Frantz and Nodvik, and how close the slices of OPOSSUM come to it.
