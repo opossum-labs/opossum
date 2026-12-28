@@ -484,18 +484,26 @@ fn absurdly_strong_light_is_refused() -> OpmResult<()> {
     assert!(message.contains("too strong"), "{message}");
     Ok(())
 }
-/// A file written before the light depleted the medium reads as a model that does, at a fluence step
-/// of 1 %, and one that states them keeps what it states.
+/// A file keeps the depletion and the fluence step it states, and one that lacks either is refused
+/// by the name of the field, rather than read with a value nobody chose.
 #[test]
-fn a_file_keeps_the_depletion_and_the_fluence_step() -> OpmResult<()> {
+fn a_file_states_the_depletion_and_the_fluence_step() -> OpmResult<()> {
     let read = |text: &str| ron::from_str::<SpectralGain>(text);
-    let old = "(level:AxialGain(2.0),reference_wavelength:None)";
     let model = SpectralGain::new(InversionLevel::AxialGain(2.0), None, (32, 32, 16))?;
-    assert_eq!(read(old).unwrap(), model);
     assert_eq!(model, model.with_fluence_step(0.01)?.with_depletion(true));
     let other = model.with_fluence_step(0.05)?.with_depletion(false);
     assert_ne!(other, model);
-    assert_eq!(read(&ron::to_string(&other).unwrap()).unwrap(), other);
+    let written = ron::to_string(&other).unwrap();
+    assert_eq!(read(&written).unwrap(), other);
+    for (field, stated) in [
+        ("fluence_step", ",fluence_step:0.05"),
+        ("depletion", ",depletion:false"),
+    ] {
+        let lacking = written.replace(stated, "");
+        assert_ne!(lacking, written);
+        let message = read(&lacking).unwrap_err().to_string();
+        assert!(message.contains(field), "{message}");
+    }
     Ok(())
 }
 /// Only a step between 0 and 1 brings the medium forward and keeps the share of excited ions
@@ -503,7 +511,9 @@ fn a_file_keeps_the_depletion_and_the_fluence_step() -> OpmResult<()> {
 #[test]
 fn an_impossible_fluence_step_is_refused() -> OpmResult<()> {
     for step in ["0.0", "1.0", "-0.1", "NaN", "inf"] {
-        let file = format!("(level:AxialGain(2.0),reference_wavelength:None,fluence_step:{step})");
+        let file = format!(
+            "(level:AxialGain(2.0),reference_wavelength:None,fluence_step:{step},depletion:true)"
+        );
         let message = ron::from_str::<SpectralGain>(&file)
             .unwrap_err()
             .to_string();

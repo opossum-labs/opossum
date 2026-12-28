@@ -4370,16 +4370,16 @@
         },
         "fluence_step": {
           "type": "number",
-          "format": "double",
-          "default": 0.01
+          "format": "double"
         },
         "depletion": {
-          "type": "boolean",
-          "default": true
+          "type": "boolean"
         }
       },
       "required": [
-        "level"
+        "level",
+        "fluence_step",
+        "depletion"
       ]
     },
     "InversionLevel": {

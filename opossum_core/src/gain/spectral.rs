@@ -123,9 +123,7 @@ struct NonValidatedSpectralGain {
     reference_wavelength: Option<Length>,
     #[serde(default)]
     grid: MediumGrid,
-    #[serde(default = "default_fluence_step")]
     fluence_step: f64,
-    #[serde(default = "depletes_by_default")]
     depletion: bool,
 }
 impl TryFrom<NonValidatedSpectralGain> for SpectralGain {
@@ -140,17 +138,6 @@ impl TryFrom<NonValidatedSpectralGain> for SpectralGain {
         .map(|model| model.with_depletion(helper.depletion))
         .map_err(|e| e.to_string())
     }
-}
-
-/// The fluence step of a new model: 1 % of the saturation fluence, which keeps the extracted energy
-/// of a strongly saturated pass within some tenths of a percent.
-const fn default_fluence_step() -> f64 {
-    0.01
-}
-
-/// Whether the light depletes the medium of a new model: it does.
-const fn depletes_by_default() -> bool {
-    true
 }
 
 /// Parameters of a gain computed from the spectroscopy of the medium.
@@ -177,7 +164,8 @@ pub struct SpectralGain {
 
 impl Default for SpectralGain {
     /// A neutral spectral gain: a gain of one along the crystal axis at the peak of the emission
-    /// cross section, on the default grid, in a medium the light depletes.
+    /// cross section, on the default grid, in a medium the light depletes. The fluence step of 1 %
+    /// keeps the energy behind the medium within half a percent.
     ///
     /// For a medium without reabsorption at that wavelength this means no excited ions, so picking
     /// the model changes no result until a level is dialled in.
@@ -186,8 +174,8 @@ impl Default for SpectralGain {
             level: InversionLevel::AxialGain(1.0),
             reference_wavelength: None,
             grid: MediumGrid::default(),
-            fluence_step: default_fluence_step(),
-            depletion: depletes_by_default(),
+            fluence_step: 0.01,
+            depletion: true,
         }
     }
 }
