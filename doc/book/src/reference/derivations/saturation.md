@@ -136,7 +136,7 @@ It is largest while the pulse begins to saturate the medium, and then the last p
 |---|---|
 | `Max. fluence per step` $\delta$ | The error of a pass is proportional to $\delta$, the computing time to $1/\delta$: a pass of a medium that amplifies takes about $F_\mathrm{out}/(\delta\,F_\mathrm{sat})$ slices, counted where the beam is strongest. |
 | `Cells z` | Hardly any effect on the energy. With few cells, the average over the most exposed cell is lower than the fluence at its end, so the slices get wider: 16 cells and $G_0 = 5$ add 5 % to the error, a single cell doubles it. |
-| `Cells x`, `Cells y` and the rays | No effect on the error of the slices, but an error of their own, usually a larger one: see [Warnings of an analysis](../pump_scenarios.md#warnings-of-an-analysis). |
+| `Cells x`, `Cells y` and the rays | No effect on the error of the slices, but an error of their own, usually a larger one: see [Rays and cells of a saturating amplifier](../amplifier_resolution.md). |
 
 A single ray may be off by more than the pulse as a whole. Within one slice, the gain falls by up to about $\delta$, and all light in the slice gets the gain of its beginning. For the shape of a pulse, the error is therefore up to $\delta$ instead of $\delta/2$.
 

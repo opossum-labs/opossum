@@ -274,8 +274,9 @@ act on the medium in the order they arrive. The medium is divided into cells, an
 brought up to date each time a small share of $F_\mathrm{sat}$ has passed. The result is therefore only as
 good as the sampling: every cell the beam crosses has to be met by several rays, and several cells have to fit
 into its radius. The log warns where that is not so (see
-[Warnings of an analysis](../reference/pump_scenarios.md#warnings-of-an-analysis)). The equations behind it and
-the size of the error are derived in [Saturation of an amplifier](../reference/derivations/saturation.md).
+[Warnings of an analysis](../reference/pump_scenarios.md#warnings-of-an-analysis)), and
+[Rays and cells of a saturating amplifier](../reference/amplifier_resolution.md) tells how many are enough. The
+equations behind it are derived in [Saturation of an amplifier](../reference/derivations/saturation.md).
 
 What the model leaves out:
 

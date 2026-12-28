@@ -9,9 +9,10 @@ use uom::si::{f64::Time, time::second};
 /// Measured with Gaussian beams of 91 to 24 571 rays on grids of 8 × 8 to 64 × 64 cells against the
 /// exact energy: 4 rays per cell err by up to 1.2 %, 5 by 0.4 %, a single one by 10 to 60 %.
 pub const MIN_RAYS_PER_CELL: f64 = 5.0;
-/// How many cells the radius of a beam (1/e²) needs for an energy within 1 %.
+/// How many cells the radius of a beam (1/e²) needs for an energy within 1 % behind one pass.
 ///
 /// Measured as [`MIN_RAYS_PER_CELL`]: the energy errs by 7 % divided by the square of that number.
+/// Behind several passes along the same path it is some 22 %, so an energy within 1 % takes 5 cells.
 pub const MIN_CELLS_PER_RADIUS: f64 = 3.0;
 
 /// A reason why the energy or the inversion a pass leaves may be wrong, although the pass could be

@@ -65,6 +65,7 @@
     - [Fluence estimators](./reference/fluence_estimators.md)
     - [Pulse profile methods](./reference/pulse_profile_methods.md)
     - [Pump scenarios](./reference/pump_scenarios.md)
+    - [Rays and cells of a saturating amplifier](./reference/amplifier_resolution.md)
     - [Optimization](./reference/optimization.md)
     - [Interfacing with external code](./reference/interfacing.md)
   - [Mathematical derivations](./reference/derivations.md)

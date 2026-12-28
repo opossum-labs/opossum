@@ -78,7 +78,8 @@ edited independently. Duplicating is undoable.
       follows the shape of the pump and the edge of the medium more closely. If the light depletes the
       medium, a finer grid across the beam also needs more rays. The tooltip of the three fields says how
       many: 4022 for the default grid and a beam that fills a round aperture, fewer for a narrower beam
-      in proportion to its area (see [Warnings of an analysis](#warnings-of-an-analysis)).
+      in proportion to its area. How to choose both is described in
+      [Rays and cells of a saturating amplifier](./amplifier_resolution.md).
 
     `Light depletes the medium`
     : Whether the light uses up the inversion, so that the later parts of a pulse and later passes find
@@ -146,6 +147,10 @@ of the medium`. The passes through a component are counted from 1 in every run.
 | in pass …, only … rays share a cell of the medium | below 5 rays per cell, the energy comes out too low | use more rays or a coarser grid |
 | in pass …, only … cells of the medium cover the radius of the beam | below 3 cells, the energy comes out too high | use a finer grid, which needs more rays |
 | pass … begins … before pass … has left the medium | the passes are computed one after the other, so the saturation is wrong where they meet | take the result as an estimate; OPOSSUM cannot compute overlapping passes yet |
+
+How many rays and cells a beam needs is described in
+[Rays and cells of a saturating amplifier](./amplifier_resolution.md). An amplifier that a beam passes several times
+needs more cells than the warning asks for.
 
 - **Rays per cell** is an average, weighted by the energy. What counts is the number of points the rays of a
   source start at. The rays that leave one point for several wavelengths or moments of a pulse count as one.
