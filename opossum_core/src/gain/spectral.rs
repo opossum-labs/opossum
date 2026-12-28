@@ -427,16 +427,19 @@ impl Extraction for SpectralGain {
     /// Populate the medium (see [`SpectralGain::populate`]).
     ///
     /// The result is always [`Inversion::Population`], also for a uniform pump: a uniform medium is
-    /// one shape among others.
+    /// one shape among others. Its cells hold the share of the ions that is excited rather than the
+    /// shape of the pump, because the share is also defined in a medium nobody pumped.
     fn build_inversion(
         &self,
         body: &dyn Body,
         config: &PumpConfig,
     ) -> OpmResult<Option<Inversion>> {
-        let (shape, peak) = self.populate(body, config, &|cells| {
+        let (mut field, peak) = self.populate(body, config, &|cells| {
             InversionField::from_body(body, cells)
         })?;
-        Ok(Some(Inversion::Population { shape, peak }))
+        let (_, spectroscopy) = spectroscopy(body.material())?;
+        field.rescale((peak / spectroscopy.dopant_density()).value);
+        Ok(Some(Inversion::Population(field)))
     }
     /// Derive the summary from the same populations an analysis runs with.
     fn inversion_summary(
@@ -474,9 +477,9 @@ impl Extraction for SpectralGain {
     }
     fn path_exponent(&self, body: &mut dyn Body, ray: &Ray) -> OpmResult<f64> {
         let body: &dyn Body = body;
-        let (shape, peak) = match body.inversion() {
+        let field = match body.inversion() {
             None => return Ok(0.0),
-            Some(Inversion::Population { shape, peak }) => (shape, *peak),
+            Some(Inversion::Population(field)) => field,
             Some(_) => {
                 return Err(OpossumError::Analysis(
                     "the spectral gain reads absolute populations, which the medium does not hold"
@@ -486,14 +489,15 @@ impl Extraction for SpectralGain {
         };
         let (name, spectroscopy) = spectroscopy(body.material())?;
         let (sigma_e, sigma_a) = cross_sections(name, spectroscopy, ray.wavelength())?;
-        let absorption: ReciprocalLength = sigma_a * spectroscopy.dopant_density();
-        let sigma = sigma_e + sigma_a;
-        Ok(shape
+        let doped = spectroscopy.dopant_density();
+        Ok(field
             .segments_along(body, ray)
             .into_iter()
-            .filter_map(|(cell, ds)| Some((shape.population(cell)?, ds)))
-            .fold(0.0, |exponent, (beta, ds)| {
-                exponent + ((sigma * peak * beta - absorption) * ds).value
+            .filter_map(|(cell, ds)| Some((field.population(cell)?, ds)))
+            .fold(0.0, |exponent, (excited, ds)| {
+                let gain: ReciprocalLength =
+                    (sigma_e * excited - sigma_a * (1.0 - excited)) * doped;
+                exponent + (gain * ds).value
             }))
     }
     fn amplify_spectrum(&self, _body: &dyn Body, _spectrum: &mut Spectrum) -> OpmResult<()> {
@@ -515,6 +519,7 @@ mod test {
         gain::{
             AnalyticPump, GainModel, LambertBeerProfile, LongitudinalProfile,
             MonochromaticSmallSignalGain, PumpDirection, TransversalProfile,
+            inversion_field::cells,
         },
         geometry::{Extruded, Face, SurfaceShape},
         joule,
@@ -526,7 +531,7 @@ mod test {
     use nalgebra::{Point2, Vector3};
     use std::path::Path;
     use uom::si::{
-        area::square_centimeter, f64::Time, reciprocal_length::reciprocal_meter, time::microsecond,
+        area::square_centimeter, f64::Time, time::microsecond,
         volumetric_number_density::per_cubic_centimeter,
     };
 
@@ -625,12 +630,19 @@ mod test {
         *body.inversion_mut() = inversion;
         model.path_exponent(body, ray)
     }
-    /// The density of excited ions at the peak of the pump in a prepared body, in cm⁻³.
+    /// The density of excited ions in the most inverted cell of a prepared body, in cm⁻³.
     fn peak_of(body: &Extruded) -> f64 {
-        match body.inversion() {
-            Some(Inversion::Population { peak, .. }) => peak.get::<per_cubic_centimeter>(),
-            other => panic!("expected absolute populations, found {other:?}"),
-        }
+        let Some(Inversion::Population(field)) = body.inversion() else {
+            panic!(
+                "expected absolute populations, found {:?}",
+                body.inversion()
+            );
+        };
+        let (_, spectroscopy) = spectroscopy(body.material()).expect("the medium amplifies");
+        let excited = cells(field.dimensions())
+            .filter_map(|cell| field.population(cell))
+            .fold(0.0, f64::max);
+        excited * spectroscopy.dopant_density().get::<per_cubic_centimeter>()
     }
     /// The summary of the body for the model and the pump.
     fn summary_of(
@@ -846,10 +858,7 @@ mod test {
             grid,
         )?;
         let spectral_exponent = exponent(&spectral, &mut body, &config, &oblique)?;
-        let g0 = ReciprocalLength::new::<reciprocal_meter>(
-            Area::new::<square_centimeter>(3e-19).value
-                * VolumetricNumberDensity::new::<per_cubic_centimeter>(peak_of(&body)).value,
-        );
+        let g0 = summary_of(&spectral, &body, &config)?.peak_gain_coefficient;
         let small_signal = MonochromaticSmallSignalGain::new(g0)?.with_grid(grid)?;
         let mut other = disk(10.0, flat(3e-19, 0.0, 3e19)?)?;
         let inversion = small_signal.build_inversion(&other, &config)?;
@@ -900,7 +909,7 @@ mod test {
             &ray(0.0, 800.0)?,
         )?;
         assert_relative_eq!(exponent, -0.3, max_relative = 1e-12);
-        assert_eq!(peak_of(&body), 0.0);
+        assert_relative_eq!(peak_of(&body), 0.0);
         Ok(())
     }
 

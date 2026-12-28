@@ -15,7 +15,9 @@
 //! coefficient (`g = peak_gain_coefficient · β` for the monochromatic model). Keeping the field
 //! spectroscopy-free is what lets every gain model read the very same `β` and apply its own physics
 //! to it: a four-level model reads `β = 0` as transparency, a future three-level one reads the same
-//! `β = 0` as absorption, without the pump having to know which asked.
+//! `β = 0` as absorption, without the pump having to know which asked. A model that computes with
+//! absolute populations rescales the shape once, when it builds the inversion: its cells hold the
+//! share of the dopant ions that is excited (see [`Inversion::Population`]).
 //!
 //! A spatially uniform inversion needs no field at all — see [`Inversion`], which carries the
 //! uniform case as a single number and reserves the grid for a shaped pump.
@@ -49,7 +51,7 @@ use rayon::prelude::*;
 use std::ops::Range;
 use uom::si::{
     energy::joule,
-    f64::{Energy, Length, Volume, VolumetricNumberDensity},
+    f64::{Energy, Length, Volume},
     length::nanometer,
 };
 
@@ -74,15 +76,10 @@ pub enum Inversion {
     Uniform(f64),
     /// A normalized inversion `β` resolved on a grid, as a shaped pump produces it.
     Field(InversionField),
-    /// A normalized inversion `β` resolved on a grid together with the density of excited ions
-    /// where `β = 1`, for a model that computes with absolute populations: the excited density of a
-    /// cell is `peak · β`.
-    Population {
-        /// The normalized inversion `β` of each cell.
-        shape: InversionField,
-        /// The density of excited ions where `β = 1`.
-        peak: VolumetricNumberDensity,
-    },
+    /// The share `N₂/N_tot` of the dopant ions that is excited, resolved on a grid, for a model that
+    /// computes with absolute populations. An unpumped medium holds 0 everywhere, and no cell can
+    /// hold more than 1.
+    Population(InversionField),
 }
 
 /// The inversion of an active medium, sampled on a grid over the medium's [`Body`].
@@ -275,6 +272,16 @@ impl InversionField {
         };
         *entry = population;
         Ok(())
+    }
+    /// Multiply the population of every cell by the given factor.
+    ///
+    /// # Arguments
+    ///
+    /// - `factor`: what one unit of the present populations amounts to in the new ones
+    pub(crate) fn rescale(&mut self, factor: f64) {
+        for slice in &mut self.slices {
+            *slice *= factor;
+        }
     }
     /// Return the cell the given point falls into.
     ///
