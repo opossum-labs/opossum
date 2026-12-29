@@ -1,30 +1,17 @@
 //! Inputs of a spectral phase: its group delay and third-order dispersion.
-use crate::{
-    OPOSSUM_UI_LOGS,
-    components::node_editor::inputs::input_components::{LabeledQuantityInput, RowedElements},
+use crate::components::node_editor::inputs::{
+    input_components::{LabeledQuantityInput, RowedElements},
+    save_if_valid,
 };
 use dioxus::prelude::*;
 use dioxus_uom_input::UnitDisplayMode;
-use opossum_core::{
-    distributions::spectral::spectral_phase::{
-        GroupDelayDispersion, SpectralPhase, ThirdOrderDispersion,
-    },
-    error::OpmResult,
+use opossum_core::distributions::spectral::spectral_phase::{
+    GroupDelayDispersion, SpectralPhase, ThirdOrderDispersion,
 };
 
 /// How many digits after the decimal point the dispersions show. Fitted values, as those that undo
 /// a compressor, have seven digits or more.
 const DECIMALS: usize = 9;
-
-/// Emits a changed spectral phase, or logs why it is not valid.
-fn save_phase(phase: OpmResult<SpectralPhase>, on_save: EventHandler<SpectralPhase>) {
-    match phase {
-        Ok(phase) => on_save.call(phase),
-        Err(err) => OPOSSUM_UI_LOGS
-            .write()
-            .add_log(&format!("Validation failed in spectral phase: {err}")),
-    }
-}
 
 /// Inputs of a spectral phase. Every change saves the whole phase.
 #[component]
@@ -45,7 +32,7 @@ pub fn SpectralPhaseInputs(
                 decimals: Some(DECIMALS),
                 readonly,
                 onchange: move |gdd: GroupDelayDispersion| {
-                    save_phase(SpectralPhase::new(gdd, tod), on_save);
+                    save_if_valid(SpectralPhase::new(gdd, tod), on_save);
                 },
             }
         },
@@ -59,7 +46,7 @@ pub fn SpectralPhaseInputs(
                 decimals: Some(DECIMALS),
                 readonly,
                 onchange: move |tod: ThirdOrderDispersion| {
-                    save_phase(SpectralPhase::new(gdd, tod), on_save);
+                    save_if_valid(SpectralPhase::new(gdd, tod), on_save);
                 },
             }
         },

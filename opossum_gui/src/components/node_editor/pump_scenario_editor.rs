@@ -5,7 +5,7 @@ use crate::{
             gain_model_fields::SmallSignalGainFields,
             inputs::{
                 input_components::{FormContext, LabeledSelect, NodeConfigPlainF64Input},
-                select_options_from_enum_iterator,
+                save_if_valid, select_options_from_enum_iterator,
             },
             pump_source_editor::PumpSourceEditor,
             spectral_gain_editor::{InversionSummaryView, SpectralGainFields},
@@ -491,32 +491,14 @@ fn ScenarioAmplifierRow(
         api::get_amplifier_inversion_summary(scenario_id, uuid).await
     });
     let summary = summary.read_unchecked().clone().unwrap_or(Ok(None));
-    let mut gain_val = use_signal(|| gain_f64(gain_model));
-    let mut last_gain_model = use_signal(|| gain_model);
-    if *last_gain_model.peek() != gain_model {
-        last_gain_model.set(gain_model);
-        gain_val.set(gain_f64(gain_model));
-    }
-    let set_model = move |model: GainModel| {
+    let set_model = EventHandler::new(move |model: GainModel| {
         workspace_processor.send(GraphsWorkspaceAction::SetScenarioGainModel {
             scenario_id,
             node_id: uuid,
             graph_id: group_id,
             model,
         });
-    };
-    // `ConstGain::new` validates finite/non-negative; a rejected value is surfaced the same way
-    // `eval_action_run` already logs errors elsewhere, and the signal resets to the last
-    // known-good value.
-    let mut save_gain = move |v: f64| match ConstGain::new(v).map_err(|e| e.to_string()) {
-        Ok(gain) => set_model(GainModel::Const(gain)),
-        Err(err_str) => {
-            OPOSSUM_UI_LOGS
-                .write()
-                .add_log(&format!("'{v}' is not a valid gain factor: {err_str}"));
-            gain_val.set(gain_f64(gain_model));
-        }
-    };
+    });
     rsx! {
         div { class: "amp-overview-card",
             div {
@@ -547,14 +529,14 @@ fn ScenarioAmplifierRow(
                     }
                     // The parameters of the picked model, indented to read as its own.
                     match gain_model {
-                        GainModel::Const(_) => rsx! {
+                        GainModel::Const(model) => rsx! {
                             div { class: "amp-nested",
                                 NodeConfigPlainF64Input {
                                     id: format!("amp-gain-{uuid}"),
                                     label: "Gain factor".to_string(),
-                                    value: gain_val,
-                                    onchange: move |v: f64| {
-                                        save_gain(v);
+                                    value: model.gain(),
+                                    onchange: move |gain: f64| {
+                                        save_if_valid(ConstGain::new(gain).map(GainModel::from), set_model);
                                     },
                                 }
                             }
@@ -620,16 +602,5 @@ fn ScenarioAmplifierRow(
                 }
             }
         }
-    }
-}
-
-/// Numeric form of a [`GainModel`]'s gain factor - `Const`'s own value, or the default `Const`
-/// would start at (1.0) for `None` (and, defensively, for any future variant this editor doesn't
-/// know how to show a factor for yet - `GainModel` is `#[non_exhaustive]`), so the factor input
-/// is pre-filled sensibly the moment the switch turns a candidate on.
-fn gain_f64(model: GainModel) -> f64 {
-    match model {
-        GainModel::Const(gain) => gain.gain(),
-        _ => ConstGain::default().gain(),
     }
 }

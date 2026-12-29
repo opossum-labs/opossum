@@ -6,9 +6,7 @@ mod spectral_phase_inputs;
 
 use crate::components::node_editor::{
     accordion::AccordionItem,
-    analyzer_node_editor::light_data_editor::{
-        default_gaussian, default_narrowband_pulse, default_ray_laser_lines,
-    },
+    analyzer_node_editor::light_data_editor::default_spectrum_of_kind,
     hooks::use_synced_signal,
     inputs::{input_components::LabeledSelect, select_options_from_enum_iterator},
 };
@@ -103,19 +101,9 @@ pub fn RaySpectralDistributionSelector(
             options: select_options_from_enum_iterator(&*spect_dist_type_sig.read(), None),
             readonly,
             onchange: move |e: Event<FormData>| {
-                let val = e.value();
-                if let Some(sdt) = SpecDistType::default_from_name(val.as_str()) {
+                if let Some(picked) = SpecDistType::default_from_name(e.value().as_str()) {
                     let default_wvl = crate::APP_CONFIG.read().default_wavelength();
-                    let configured_sdt = match sdt {
-                        SpecDistType::Continuous(_) => default_gaussian(default_wvl).into(),
-                        SpecDistType::LaserLines(_) => {
-                            SpecDistType::LaserLines(default_ray_laser_lines(default_wvl))
-                        }
-                        SpecDistType::NarrowbandPulse(_) => {
-                            SpecDistType::NarrowbandPulse(default_narrowband_pulse(default_wvl))
-                        }
-                    };
-                    on_save.call(configured_sdt);
+                    on_save.call(default_spectrum_of_kind(&picked, default_wvl));
                 }
             },
         }

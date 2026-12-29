@@ -33,15 +33,21 @@ pub fn default_gaussian(default_wvl: Length) -> Gaussian {
     g
 }
 
-/// Creates a `LaserLines` distribution containing exactly one line at `default_wvl`.
-pub fn default_ray_laser_lines(default_wvl: Length) -> LaserLines {
-    // LaserLines::new replaces the default lines directly without violating AllNotEmpty
-    LaserLines::new(vec![(default_wvl, 1.0)]).unwrap_or_default()
-}
-
-/// Creates a `NarrowbandPulse` at `default_wvl` with the default envelope in time.
-pub fn default_narrowband_pulse(default_wvl: Length) -> NarrowbandPulse {
-    NarrowbandPulse::new(default_wvl, TemporalEnvelope::default()).unwrap_or_default()
+/// Creates the default spectral distribution of the same kind as `kind`, at `default_wvl`: a
+/// Gaussian, exactly one laser line, or a narrowband pulse with the default envelope in time.
+pub fn default_spectrum_of_kind(kind: &SpecDistType, default_wvl: Length) -> SpecDistType {
+    match kind {
+        SpecDistType::Continuous(_) => default_gaussian(default_wvl).into(),
+        // LaserLines::new replaces the default lines directly without violating AllNotEmpty
+        SpecDistType::LaserLines(_) => LaserLines::new(vec![(default_wvl, 1.0)])
+            .unwrap_or_default()
+            .into(),
+        SpecDistType::NarrowbandPulse(_) => {
+            NarrowbandPulse::new(default_wvl, TemporalEnvelope::default())
+                .unwrap_or_default()
+                .into()
+        }
+    }
 }
 
 /// Creates an `EnergyLaserLines` distribution containing exactly one line at `default_wvl` with 1.0 J.
@@ -61,16 +67,7 @@ pub fn apply_default_wavelength_to_ray_source(rds: &mut RayDataSource, default_w
     match rds {
         RayDataSource::Collimated(_) | RayDataSource::PointSrc(_) => {
             let current = rds.get_spectral_distribution_type().unwrap_or_default();
-            let updated = match current {
-                SpecDistType::Continuous(_) => default_gaussian(default_wvl).into(),
-                SpecDistType::LaserLines(_) => {
-                    SpecDistType::LaserLines(default_ray_laser_lines(default_wvl))
-                }
-                SpecDistType::NarrowbandPulse(_) => {
-                    SpecDistType::NarrowbandPulse(default_narrowband_pulse(default_wvl))
-                }
-            };
-            rds.set_spectral_dist(updated);
+            rds.set_spectral_dist(default_spectrum_of_kind(&current, default_wvl));
         }
         RayDataSource::Image(img) => {
             let _ = img.set_wavelength(default_wvl);

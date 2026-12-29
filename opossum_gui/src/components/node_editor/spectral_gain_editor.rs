@@ -10,9 +10,8 @@ use crate::components::node_editor::{
             LabeledCheckboxInput, LabeledOptionalQuantityInput, LabeledQuantityInput,
             LabeledSelect, NodeConfigPlainF64Input,
         },
-        select_options_from_enum_iterator,
+        save_if_valid, select_options_from_enum_iterator,
     },
-    pump_source_editor::save,
 };
 use dioxus::prelude::*;
 use dioxus_uom_input::{NumberFormat, QuantityDisplay, UnitDisplayMode, UnitQuantity};
@@ -69,7 +68,7 @@ pub fn SpectralGainFields(
     on_change: EventHandler<SpectralGain>,
 ) -> Element {
     let rebuilt = move |level, wavelength, grid| {
-        save(model.with_inversion(level, wavelength, grid), on_change);
+        save_if_valid(model.with_inversion(level, wavelength, grid), on_change);
     };
     let (level, wavelength, grid) = (model.level(), model.reference_wavelength(), model.grid());
     rsx! {
@@ -139,7 +138,7 @@ pub fn SpectralGainFields(
                     id: format!("{id_prefix}-fluence-step"),
                     label: "Max. fluence per step (share of F_sat)".to_string(),
                     value: model.fluence_step(),
-                    onchange: move |step: f64| save(model.with_fluence_step(step), on_change),
+                    onchange: move |step: f64| save_if_valid(model.with_fluence_step(step), on_change),
                 }
             }
         }

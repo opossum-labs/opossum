@@ -1,8 +1,8 @@
 //! Fields of the gain models that read the inversion of the medium.
 
-use crate::components::node_editor::{
-    inputs::input_components::{LabeledQuantityInput, NodeConfigUsizeInput},
-    pump_source_editor::save,
+use crate::components::node_editor::inputs::{
+    input_components::{LabeledQuantityInput, NodeConfigUsizeInput},
+    save_if_valid,
 };
 use dioxus::prelude::*;
 use opossum_core::gain::MonochromaticSmallSignalGain;
@@ -16,7 +16,7 @@ pub fn SmallSignalGainFields(
     on_change: EventHandler<MonochromaticSmallSignalGain>,
 ) -> Element {
     let rebuilt = move |peak, cells| {
-        save(
+        save_if_valid(
             MonochromaticSmallSignalGain::new(peak).and_then(|model| model.with_grid(cells)),
             on_change,
         );

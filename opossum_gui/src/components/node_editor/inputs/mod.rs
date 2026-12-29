@@ -1,5 +1,8 @@
 pub mod input_components;
 
+use crate::OPOSSUM_UI_LOGS;
+use dioxus::prelude::*;
+use opossum_core::error::OpmResult;
 use std::fmt::Display;
 use strum::IntoEnumIterator;
 
@@ -21,4 +24,14 @@ pub fn select_options_from_enum_iterator<T: IntoEnumIterator + Display>(
         }
     }
     options
+}
+
+/// Hands a rebuilt value on, or logs why the core refuses it.
+pub fn save_if_valid<T: 'static>(rebuilt: OpmResult<T>, on_change: EventHandler<T>) {
+    match rebuilt {
+        Ok(value) => on_change.call(value),
+        Err(err) => OPOSSUM_UI_LOGS
+            .write()
+            .add_log(&format!("cannot apply that setting: {err}")),
+    }
 }

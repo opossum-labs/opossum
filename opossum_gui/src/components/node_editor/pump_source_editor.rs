@@ -9,17 +9,14 @@
 //! around, so no state can drift out of sync with what the document holds — and a value the core
 //! refuses simply never leaves this module.
 
-use crate::{
-    OPOSSUM_UI_LOGS,
-    components::node_editor::{
-        hooks::use_synced_signal,
-        inputs::{
-            input_components::{
-                FormContext, LabeledCheckboxInput, LabeledQuantityInput, LabeledSelect,
-                NodeConfigPlainF64Input,
-            },
-            select_options_from_enum_iterator,
+use crate::components::node_editor::{
+    hooks::use_synced_signal,
+    inputs::{
+        input_components::{
+            FormContext, LabeledCheckboxInput, LabeledQuantityInput, LabeledSelect,
+            NodeConfigPlainF64Input,
         },
+        save_if_valid, select_options_from_enum_iterator,
     },
 };
 use dioxus::prelude::*;
@@ -134,7 +131,7 @@ fn SuperGaussianFields(
     on_change: EventHandler<SuperGaussianShape>,
 ) -> Element {
     let rebuilt = move |center, sigma, power, theta, rectangular| {
-        save(
+        save_if_valid(
             SuperGaussianShape::new(center, sigma, power, theta, rectangular),
             on_change,
         );
@@ -242,7 +239,7 @@ fn LambertBeerFields(
                 value: sig_absorption,
                 default_unit: "1/m",
                 onchange: move |v: ReciprocalLength| {
-                    save(LambertBeerProfile::new(v, direction), on_change);
+                    save_if_valid(LambertBeerProfile::new(v, direction), on_change);
                 },
             }
             LabeledSelect {
@@ -251,20 +248,10 @@ fn LambertBeerFields(
                 options: select_options_from_enum_iterator(&direction, None),
                 onchange: move |e: Event<FormData>| {
                     if let Some(picked) = PumpDirection::default_from_name(&e.value()) {
-                        save(LambertBeerProfile::new(absorption, picked), on_change);
+                        save_if_valid(LambertBeerProfile::new(absorption, picked), on_change);
                     }
                 },
             }
         }
-    }
-}
-
-/// Hands a rebuilt value on, or logs why the core refuses it.
-pub fn save<T: 'static>(rebuilt: opossum_core::error::OpmResult<T>, on_change: EventHandler<T>) {
-    match rebuilt {
-        Ok(value) => on_change.call(value),
-        Err(err) => OPOSSUM_UI_LOGS
-            .write()
-            .add_log(&format!("cannot apply that setting: {err}")),
     }
 }
