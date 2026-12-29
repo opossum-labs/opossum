@@ -344,37 +344,69 @@ impl Rays {
         energy_strategy: &dyn EnergyDistribution,
         pos_strategy: &dyn PositionDistribution,
     ) -> OpmResult<Self> {
-        let ray_pos = pos_strategy.generate();
-        let dist = spectral_distribution.generate()?;
-        let reference = central_wavelength(&dist);
+        Self::from_beamlets(
+            spectral_distribution,
+            energy_strategy,
+            &pos_strategy.generate(),
+            |position| (*position, Vector3::z()),
+        )
+    }
+
+    /// Generates the rays of a source that sends out a beamlet for each of the given positions: one
+    /// ray for every wavelength of the spectrum and every moment of its envelope.
+    ///
+    /// All kinds of sources share it, so that each gives its rays their start time, their phase
+    /// and their place among the samples of the source (see [`SourceSample`]) alike.
+    ///
+    /// # Arguments
+    ///
+    /// * `spectral_distribution` - the spectrum, with its phase and its envelope in time.
+    /// * `energy_strategy` - how the energy is distributed over the positions.
+    /// * `positions` - one position for each beamlet.
+    /// * `start_of` - returns the point and the direction in which the beamlet of a position starts.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the spectrum cannot be sampled, or if a ray cannot be
+    /// built of a wavelength, an energy or a direction (see [`Ray::new`]).
+    fn from_beamlets(
+        spectral_distribution: &dyn SpectralDistribution,
+        energy_strategy: &dyn EnergyDistribution,
+        positions: &[Point3<Length>],
+        start_of: impl Fn(&Point3<Length>) -> (Point3<Length>, Vector3<f64>),
+    ) -> OpmResult<Self> {
+        let spectrum = spectral_distribution.generate()?;
+        let reference = central_wavelength(&spectrum);
         let spectral_phase = spectral_distribution.spectral_phase();
         let envelope = spectral_distribution.envelope_samples();
+        // what the rays of all beamlets have in common
+        let mut samples = Vec::with_capacity(spectrum.len() * envelope.len());
+        for (wavelength, share) in spectrum {
+            let start = spectral_phase.group_delay(wavelength, reference);
+            let optical_path = spectral_phase.optical_path(wavelength, reference);
+            for (time, time_share) in &envelope {
+                samples.push((wavelength, share, *time_share, start + *time, optical_path));
+            }
+        }
 
         //currently the energy distribution only works in the x-y plane. therefore, all points are projected to this plane
-        let ray_pos_plane = ray_pos
-            .iter()
-            .map(|p| Point2::<Length>::new(p.x, p.y))
-            .collect::<Vec<Point2<Length>>>();
-        //apply distribution strategy
-        let mut ray_energies = energy_strategy.apply(&ray_pos_plane);
-        energy_strategy.renormalize(&mut ray_energies);
+        let positions_in_plane: Vec<Point2<Length>> =
+            positions.iter().map(|p| Point2::new(p.x, p.y)).collect();
+        let mut energies = energy_strategy.apply(&positions_in_plane);
+        energy_strategy.renormalize(&mut energies);
 
-        //create rays
-        let nr_of_rays = ray_pos.len();
-        let mut rays: Vec<Ray> = Vec::<Ray>::with_capacity(nr_of_rays);
         let bundle = Uuid::new_v4();
-        for (beamlet, (pos, energy)) in izip!(ray_pos.iter(), ray_energies.iter()).enumerate() {
-            for (line, (wavelength, share)) in dist.iter().enumerate() {
-                let start = spectral_phase.group_delay(*wavelength, reference);
-                let optical_path = spectral_phase.optical_path(*wavelength, reference);
-                for (moment, (time, time_share)) in envelope.iter().enumerate() {
-                    let mut ray =
-                        Ray::new_collimated(*pos, *wavelength, *energy * *share * *time_share)?;
-                    let sample =
-                        SourceSample::new(bundle, beamlet, line * envelope.len() + moment)?;
-                    ray.set_start(start + *time, optical_path, sample);
-                    rays.push(ray);
-                }
+        let mut rays = Vec::with_capacity(positions.len() * samples.len());
+        for (beamlet, (position, energy)) in izip!(positions, energies).enumerate() {
+            let (point, direction) = start_of(position);
+            for (index, (wavelength, share, time_share, time, optical_path)) in
+                samples.iter().enumerate()
+            {
+                let mut ray =
+                    Ray::new(point, direction, *wavelength, energy * *share * *time_share)?;
+                let sample = SourceSample::new(bundle, beamlet, index)?;
+                ray.set_start(*time, *optical_path, sample);
+                rays.push(ray);
             }
         }
         Ok(Self {
@@ -508,57 +540,19 @@ impl Rays {
                 "reference length must be finite".into(),
             ));
         }
-        let ray_pos = pos_strategy.generate();
-
-        let dist = spectral_distribution.generate()?;
-        let reference = central_wavelength(&dist);
-        let spectral_phase = spectral_distribution.spectral_phase();
-        let envelope = spectral_distribution.envelope_samples();
-
-        //currently the energy distribution only works in the x-y plane. therefore, all points are projected to this plane
-        let ray_pos_plane = ray_pos
-            .iter()
-            .map(|p| Point2::<Length>::new(p.x, p.y))
-            .collect::<Vec<Point2<Length>>>();
-        //apply distribution strategy
-        let mut ray_energies = energy_strategy.apply(&ray_pos_plane);
-        energy_strategy.renormalize(&mut ray_energies);
-
-        //create rays
-        let nr_of_rays = ray_pos.len();
-
-        let mut rays: Vec<Ray> = Vec::<Ray>::with_capacity(nr_of_rays);
-        let bundle = Uuid::new_v4();
-        for (beamlet, (pos, energy)) in izip!(ray_pos.iter(), ray_energies.iter()).enumerate() {
-            let direction = Vector3::new(
-                pos.x.get::<millimeter>(),
-                pos.y.get::<millimeter>(),
-                reference_length.get::<millimeter>(),
-            );
-            for (line, (wavelength, share)) in dist.iter().enumerate() {
-                let start = spectral_phase.group_delay(*wavelength, reference);
-                let optical_path = spectral_phase.optical_path(*wavelength, reference);
-                for (moment, (time, time_share)) in envelope.iter().enumerate() {
-                    let mut ray = Ray::new(
-                        millimeter!(0.0, 0.0, 0.0),
-                        direction,
-                        *wavelength,
-                        *energy * *share * *time_share,
-                    )?;
-                    let sample =
-                        SourceSample::new(bundle, beamlet, line * envelope.len() + moment)?;
-                    ray.set_start(start + *time, optical_path, sample);
-                    rays.push(ray);
-                }
-            }
-        }
-        Ok(Self {
-            ray_bundle: rays,
-            node_origin: None,
-            uuid: bundle,
-            parent_id: None,
-            parent_pos_split_idx: 0,
-        })
+        Self::from_beamlets(
+            spectral_distribution,
+            energy_strategy,
+            &pos_strategy.generate(),
+            |position| {
+                let direction = vector![
+                    position.x.get::<millimeter>(),
+                    position.y.get::<millimeter>(),
+                    reference_length.get::<millimeter>()
+                ];
+                (millimeter!(0.0, 0.0, 0.0), direction)
+            },
+        )
     }
     /// Returns the total energy of this [`Rays`].
     ///
@@ -1340,6 +1334,7 @@ mod test {
         distributions::{
             energy::General2DGaussian,
             position::{FibonacciEllipse, FibonacciRectangle, Random},
+            spectral::{LaserLines, NarrowbandPulse, temporal_envelope::TempGaussian},
         },
         percent,
     };
@@ -1347,7 +1342,7 @@ mod test {
     use itertools::izip;
     use nalgebra::Vector3;
     use testing_logger;
-    use uom::si::{energy::joule, length::nanometer};
+    use uom::si::{energy::joule, f64::Time, length::nanometer, time::nanosecond};
 
     fn propagate(rays: &mut Rays, distance: Length) -> OpmResult<()> {
         for ray in rays {
@@ -1646,6 +1641,65 @@ mod test {
         let rays = Rays::new_collimated(wvl, energy_strategy, pos_strategy)?;
 
         assert_relative_eq!(rays.total_energy().get::<joule>(), 1.);
+        Ok(())
+    }
+    /// Both sources send out one ray for each position, wavelength and moment of a pulse, in this
+    /// order: the collimated one from the position along z, the point source from the origin
+    /// towards the position at the reference length. Each ray holds the energy of its position
+    /// times its shares in the spectrum and in the envelope, here equal to the last digit, as both
+    /// sides multiply in the same order.
+    #[test]
+    fn both_sources_send_each_share_of_the_light_from_its_position() -> OpmResult<()> {
+        let positions = Hexapolar::new(millimeter!(1.0), 1)?;
+        let energy_strategy = General2DGaussian::new(
+            joule!(1.),
+            millimeter!(0., 0.),
+            millimeter!(1., 1.),
+            1.,
+            radian!(0.),
+            false,
+        )?;
+        let starts = positions.generate();
+        let in_plane: Vec<_> = starts.iter().map(|p| Point2::new(p.x, p.y)).collect();
+        let mut energies = energy_strategy.apply(&in_plane);
+        energy_strategy.renormalize(&mut energies);
+        assert!(energies[0] > energies[1]);
+
+        let lines = LaserLines::new(vec![(nanometer!(1050.0), 1.0), (nanometer!(1054.0), 3.0)])?;
+        let envelope = TempGaussian::new(Time::new::<nanosecond>(1.0), 1.0, 3)?;
+        let pulse = NarrowbandPulse::new(nanometer!(1064.0), envelope.into())?;
+        let spectra: [&dyn SpectralDistribution; 2] = [&lines, &pulse];
+        for spectrum in spectra {
+            let collimated =
+                Rays::new_collimated_with_spectrum(spectrum, &energy_strategy, &positions)?;
+            let point_source = Rays::new_point_src_with_spectrum(
+                spectrum,
+                &energy_strategy,
+                &positions,
+                millimeter!(500.0),
+            )?;
+            let mut rays = izip!(&collimated, &point_source);
+            for (start, energy) in izip!(&starts, &energies) {
+                let (x, y) = (start.x.get::<millimeter>(), start.y.get::<millimeter>());
+                let towards_start = vector![x, y, 500.0].normalize();
+                for (wavelength, share) in spectrum.generate()? {
+                    for (_, time_share) in spectrum.envelope_samples() {
+                        let (along_z, from_origin) = rays
+                            .next()
+                            .ok_or_else(|| OpossumError::Other("a ray is missing".into()))?;
+                        for ray in [along_z, from_origin] {
+                            assert_eq!(ray.wavelength(), wavelength);
+                            assert_eq!(ray.energy(), *energy * share * time_share);
+                        }
+                        assert_eq!(along_z.position(), *start);
+                        assert_eq!(along_z.direction(), Vector3::z());
+                        assert_eq!(from_origin.position(), millimeter!(0., 0., 0.));
+                        assert_eq!(from_origin.direction(), towards_start);
+                    }
+                }
+            }
+            assert!(rays.next().is_none());
+        }
         Ok(())
     }
     #[test]
