@@ -6,13 +6,13 @@
 //! and into it again, always from the same side (a bow-tie), here seen from above:
 //!
 //! ```text
-//!   mirror 3b
-//!   mirror 2b
-//!   mirror 1b
-//!   seed -------------- crystal -------------- mirror 1a
-//!                                              mirror 2a
-//!                                              mirror 3a
 //!                                              detectors
+//!                                              mirror 3a
+//!                                              mirror 2a
+//!   seed -------------- crystal -------------- mirror 1a
+//!   mirror 1b
+//!   mirror 2b
+//!   mirror 3b
 //! ```
 //!
 //! The further passes run through a [`NodeReference`] to the crystal, so all four share one medium.

@@ -21,6 +21,7 @@
   - [Model an amplifier](./howto%20guides/model_an_amplifier.md)
   - [Shaped pump profiles](./howto%20guides/shaped_pump_profile.md)
   - [Pump profile in output fluence](./howto%20guides/small_signal_gain_fluence.md)
+  - [Simulate a multipass amplifier](./howto%20guides/ti_sapphire_multipass.md)
   - [Optimize an optical system](./howto%20guides/optimize_optical_system.md)
 - [Reference](./reference/reference.md)
   - [Application Settings](./reference/configuration.md)

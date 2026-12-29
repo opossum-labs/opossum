@@ -147,6 +147,7 @@ The report of a ray tracing analysis has an entry for every component with a `Sp
 of the component. If the component is in a group, its entry stands within that of the group. It covers one run,
 so every pump scenario has its own. Passes through a [reference](./nodes/reference_node.md) are listed with the
 component it refers to. The report of a ghost focus analysis has no such entry.
+[Simulate a multipass amplifier](../howto%20guides/ti_sapphire_multipass.md) reads such a report step by step.
 
 `Inversion after pumping`
 : The [quantities that follow from the inversion](#quantities-that-follow-from-the-inversion), as in the editor.

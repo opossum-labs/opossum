@@ -9,6 +9,11 @@ to accomplish something particular with it.
     Turn a lens, wedge or cylindric lens into an amplifier and analyze the model at several pump
     conditions — in the graphical user interface and in code.
 
+- [Simulate a multipass amplifier](./ti_sapphire_multipass.md)
+
+    Send a chirped pulse four times through a Ti:sapphire crystal that saturates, and read from the
+    report what every pass did.
+
 - [Optimize an optical system](./optimize_optical_system.md)
 
     Design a best-form lens in the graphical user interface (and in code) by tuning surface

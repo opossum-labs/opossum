@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 490" width="1000" height="490" font-family="Arial, Helvetica, sans-serif">
+  <title>A bow-tie: six mirrors send the beam four times through the crystal, always from the same side, at 0, 2, 4 and 6 degrees</title>
+  <rect id="background" width="1000" height="490" fill="#FFFFFF"/>
+  <path d="M858.5 262.0 L138.6 316.9" fill="none" stroke="#A79FDD" stroke-width="2" stroke-dasharray="7 5"/>
+  <path d="M0 0 L-11 -5 V5 Z" fill="#A79FDD" transform="translate(642.6 278.5) rotate(175.64)"/>
+  <path d="M858.5 207.3 L133.4 373.3" fill="none" stroke="#A79FDD" stroke-width="2" stroke-dasharray="7 5"/>
+  <path d="M0 0 L-11 -5 V5 Z" fill="#A79FDD" transform="translate(641.0 257.1) rotate(167.11)"/>
+  <path d="M858.5 152.5 L129.1 431.2" fill="none" stroke="#A79FDD" stroke-width="2" stroke-dasharray="7 5"/>
+  <path d="M0 0 L-11 -5 V5 Z" fill="#A79FDD" transform="translate(639.7 236.1) rotate(159.09)"/>
+  <rect x="483.0" y="249.0" width="34" height="26" fill="#F9C9CE" stroke="#00549F" stroke-width="1.5"/>
+  <path d="M141.5 262.0 L858.5 262.0" fill="none" stroke="#6A5ACD" stroke-width="2.5"/>
+  <path d="M0 0 L-11 -5 V5 Z" fill="#6A5ACD" transform="translate(715.1 262.0) rotate(0.00)"/>
+  <path d="M138.6 316.9 L858.5 207.3" fill="none" stroke="#6A5ACD" stroke-width="2.5"/>
+  <path d="M0 0 L-11 -5 V5 Z" fill="#6A5ACD" transform="translate(714.6 229.2) rotate(-8.65)"/>
+  <path d="M133.4 373.3 L858.5 152.5" fill="none" stroke="#6A5ACD" stroke-width="2.5"/>
+  <path d="M0 0 L-11 -5 V5 Z" fill="#6A5ACD" transform="translate(713.5 196.7) rotate(-16.93)"/>
+  <path d="M129.1 431.2 L858.5 97.5" fill="none" stroke="#6A5ACD" stroke-width="2.5"/>
+  <path d="M0 0 L-11 -5 V5 Z" fill="#6A5ACD" transform="translate(712.7 164.2) rotate(-24.58)"/>
+  <rect x="483.0" y="249.0" width="34" height="26" fill="#F9C9CE" fill-opacity="0.55" stroke="#00549F" stroke-width="1.5"/>
+  <text x="500.0" y="328.0" font-size="14" fill="#1E1E1E" text-anchor="middle" font-weight="700">crystal</text>
+  <text x="500.0" y="345.0" font-size="12" fill="#1F3F63" text-anchor="middle" font-weight="400">10 mm × 10 mm × 20 mm</text>
+  <path d="M500.0 278.0 V314.0" stroke="#8A97A8" stroke-width="1"/>
+  <path d="M0 -14 V14" stroke="#3A4A5C" stroke-width="5" stroke-linecap="round" transform="translate(861.5 262.0) rotate(-0.75)"/>
+  <text x="872.5" y="267.0" font-size="13" fill="#1E1E1E" text-anchor="start" font-weight="700">mirror 1a</text>
+  <path d="M0 -14 V14" stroke="#3A4A5C" stroke-width="5" stroke-linecap="round" transform="translate(135.6 316.9) rotate(-2.25)"/>
+  <text x="124.6" y="321.9" font-size="13" fill="#1E1E1E" text-anchor="end" font-weight="700">mirror 1b</text>
+  <path d="M0 -14 V14" stroke="#3A4A5C" stroke-width="5" stroke-linecap="round" transform="translate(861.5 207.3) rotate(-3.75)"/>
+  <text x="872.5" y="212.3" font-size="13" fill="#1E1E1E" text-anchor="start" font-weight="700">mirror 2a</text>
+  <path d="M0 -14 V14" stroke="#3A4A5C" stroke-width="5" stroke-linecap="round" transform="translate(130.4 373.3) rotate(-5.25)"/>
+  <text x="119.4" y="378.3" font-size="13" fill="#1E1E1E" text-anchor="end" font-weight="700">mirror 2b</text>
+  <path d="M0 -14 V14" stroke="#3A4A5C" stroke-width="5" stroke-linecap="round" transform="translate(861.5 152.5) rotate(-6.75)"/>
+  <text x="872.5" y="157.5" font-size="13" fill="#1E1E1E" text-anchor="start" font-weight="700">mirror 3a</text>
+  <path d="M0 -14 V14" stroke="#3A4A5C" stroke-width="5" stroke-linecap="round" transform="translate(126.1 431.2) rotate(-8.25)"/>
+  <text x="115.1" y="436.2" font-size="13" fill="#1E1E1E" text-anchor="end" font-weight="700">mirror 3b</text>
+  <text x="133.5" y="267.0" font-size="13" fill="#1E1E1E" text-anchor="end" font-weight="700">seed</text>
+  <text x="866.5" y="95.5" font-size="13" fill="#1E1E1E" text-anchor="start" font-weight="700">detectors</text>
+  <text x="786.8" y="254.0" font-size="12" fill="#4B3DB0" text-anchor="end" font-weight="700">pass 1, 0°</text>
+  <text x="811.8" y="206.5" font-size="12" fill="#4B3DB0" text-anchor="end" font-weight="700">pass 2, 2°</text>
+  <text x="811.4" y="158.9" font-size="12" fill="#4B3DB0" text-anchor="end" font-weight="700">pass 3, 4°</text>
+  <text x="811.1" y="111.2" font-size="12" fill="#4B3DB0" text-anchor="end" font-weight="700">pass 4, 6°</text>
+  <path d="M40 470 H88 M40 470 V422" fill="none" stroke="#1F3F63" stroke-width="1.5"/>
+  <path d="M96 470 l-9 -4 v8 Z M40 414 l-4 9 h8 Z" fill="#1F3F63"/>
+  <text x="104.0" y="474.0" font-size="13" fill="#1F3F63" text-anchor="start" font-weight="400">z</text>
+  <text x="40.0" y="408.0" font-size="13" fill="#1F3F63" text-anchor="middle" font-weight="400">x</text>
+  <text x="500.0" y="478.0" font-size="12" fill="#1F3F63" text-anchor="middle" font-weight="400">seen from above; x is stretched and the crystal enlarged</text>
+</svg>
