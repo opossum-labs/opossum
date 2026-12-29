@@ -856,32 +856,115 @@ fn saturation_steepens_the_front_of_a_pulse() -> OpmResult<()> {
     }
     Ok(())
 }
-/// A chirped pulse shifts towards the colors in front, because the front finds more gain: to the
-/// red if the red arrives first, to the blue if the blue does. The number of cells along the axis
-/// changes nothing, as only `∫N₂ dz` counts at every wavelength.
+/// Sends a chirped pulse four times through the block and returns its energy in J and its mean
+/// wavelength in nm behind each pass, both taken to a fluence step of zero as in
+/// [`a_vanishing_fluence_step_gives_the_exact_solution`].
 ///
-/// The energy and the centroid behind the first and the fourth pass are those of the Python oracle
-/// of plan 07 (`saettigung_orakel`, exact in 1D, checked there against the closed forms). It ran
-/// the same 21 samples from 760 to 840 nm of a Gaussian spectrum of 40 nm FWHM with 0.05 J/cm², and
-/// the same medium: 1 cm, 3·10¹⁹ ions per cm³, σ_a = 10⁻²⁰ cm² and a Gaussian σ_e of 3·10⁻¹⁹ cm² at
-/// 790 nm and 230 nm FWHM, pumped to a gain of 5 at 800 nm.
+/// The medium and the pulse are those the Python oracle of plan 07 (`saettigung_orakel`, exact in
+/// 1D, checked there against the closed forms) ran for: 1 cm, 3·10¹⁹ ions per cm³, σ_a = 10⁻²⁰ cm²
+/// and a Gaussian σ_e of 3·10⁻¹⁹ cm² at 790 nm and 230 nm FWHM, pumped to a gain of 5 at 800 nm, and
+/// 21 samples from 760 to 840 nm of a Gaussian spectrum of 40 nm FWHM.
 ///
-/// Each energy is taken to a fluence step of zero as in
-/// [`a_vanishing_fluence_step_gives_the_exact_solution`]. That leaves `O(δ²)` = 10⁻⁶ per pass, which
-/// the later passes may amplify: 10⁻⁵, and for the centroid that share of the 80 nm the samples span.
-#[test]
-fn a_chirped_pulse_shifts_towards_the_colors_in_front() -> OpmResult<()> {
+/// # Arguments
+///
+/// * `grid` - the number of cells across and along the medium.
+/// * `beam` - where the light crosses the middle of the block, in mm beside the axis, and the energy
+///   in J it has there.
+/// * `slopes` - how far each pass moves along x per length along the axis.
+/// * `per_nm` - how much later the light arrives per nm of its wavelength, in ps.
+/// * `step` - the coarser of the two fluence steps, the other is half of it.
+fn four_passes_of_a_chirped_pulse(
+    grid: (usize, usize, usize),
+    beam: &[((f64, f64), f64)],
+    slopes: [f64; 4],
+    per_nm: f64,
+    step: f64,
+) -> OpmResult<Vec<(f64, f64)>> {
     let gaussian = |nm: f64, center: f64, fwhm: f64| {
         (-4.0 * 2.0_f64.ln() * ((nm - center) / fwhm).powi(2)).exp()
     };
     let colors: Vec<f64> = (0..21).map(|i| 760.0 + 4.0 * f64::from(i)).collect();
-    let spectrum: Vec<f64> = colors.iter().map(|nm| gaussian(*nm, 800.0, 40.0)).collect();
-    let total: f64 = spectrum.iter().sum();
+    let total: f64 = colors.iter().map(|nm| gaussian(*nm, 800.0, 40.0)).sum();
     let emission: Vec<(f64, f64)> = colors
         .iter()
         .map(|nm| (*nm, SIGMA_E * gaussian(*nm, 790.0, 230.0)))
         .collect();
     let absorption = [(760.0, 1e-20), (840.0, 1e-20)];
+    let bundle = Uuid::new_v4();
+    let mut entering = Vec::new();
+    for (sample, nm) in colors.iter().enumerate() {
+        let share = gaussian(*nm, 800.0, 40.0) / total;
+        for (beamlet, (at, energy)) in beam.iter().enumerate() {
+            let tag = SourceSample::new(bundle, beamlet, sample)?;
+            entering.push((*nm, *at, tag, energy * share));
+        }
+    }
+    let leaving = |step: f64| -> OpmResult<Vec<Vec<f64>>> {
+        let level = InversionLevel::AxialGain(5.0);
+        let model = SpectralGain::new(level, Some(nanometer!(800.0)), grid)?;
+        let model = model.with_fluence_step(step)?;
+        let material = medium(table(&emission)?, table(&absorption)?, DOPANTS)?;
+        let mut body = prepared(&model, PumpSource::Const, material)?;
+        let mut energies: Vec<f64> = entering.iter().map(|(.., energy)| *energy).collect();
+        let mut passes = Vec::new();
+        for slope in slopes {
+            let mut rays = Vec::new();
+            for ((nm, (x, y), tag, _), energy) in entering.iter().zip(&energies) {
+                let mut ray = Ray::new(
+                    millimeter!(x - 5.0 * slope, *y, 0.0),
+                    Vector3::new(slope, 0.0, 1.0),
+                    nanometer!(*nm),
+                    Energy::new::<joule>(*energy),
+                )?;
+                let time = Time::new::<picosecond>(per_nm * nm);
+                ray.set_start(time, Length::default(), *tag);
+                rays.push(ray);
+            }
+            energies = pass(&model, &mut body, rays)?;
+            passes.push(energies.clone());
+        }
+        Ok(passes)
+    };
+    let summary = |(fine, coarse): (Vec<f64>, Vec<f64>)| {
+        let (mut sum, mut moment) = (0.0, 0.0);
+        for ((nm, ..), (fine, coarse)) in entering.iter().zip(fine.iter().zip(&coarse)) {
+            let exact = 2.0 * fine - coarse;
+            sum += exact;
+            moment += nm * exact;
+        }
+        (sum, moment / sum)
+    };
+    let (coarse, fine) = (leaving(step)?, leaving(step / 2.0)?);
+    Ok(fine.into_iter().zip(coarse).map(summary).collect())
+}
+/// A Gaussian beam of the given energy in J and 1/e² radius in mm for
+/// [`four_passes_of_a_chirped_pulse`]: one ray through the middle of each of `cells` × `cells` cells of
+/// the block, with the fluence there times the area of the cell. The light beyond three radii, 10⁻⁸
+/// of it, is left out.
+fn gaussian_beam(cells: u32, energy: f64, waist: f64) -> Vec<((f64, f64), f64)> {
+    let cell = 10.0 / f64::from(cells);
+    let middle = |i: u32| cell * (f64::from(i) + 0.5) - 5.0;
+    let peak = 2.0 * energy / (std::f64::consts::PI * waist * waist);
+    (0..cells)
+        .flat_map(|i| (0..cells).map(move |j| (middle(i), middle(j))))
+        .filter(|(x, y)| x.hypot(*y) < 3.0 * waist)
+        .map(|(x, y)| {
+            let fluence = peak * (-2.0 * (x * x + y * y) / (waist * waist)).exp();
+            ((x, y), fluence * cell * cell)
+        })
+        .collect()
+}
+/// A chirped pulse shifts towards the colors in front, because the front finds more gain: to the
+/// red if the red arrives first, to the blue if the blue does. The number of cells along the axis
+/// changes nothing, as only `∫N₂ dz` counts at every wavelength.
+///
+/// The energy and the centroid behind the first and the fourth pass are those of the oracle, which
+/// ran the pulse of [`four_passes_of_a_chirped_pulse`] with 0.05 J/cm².
+///
+/// The fluence step of zero leaves `O(δ²)` = 10⁻⁶ per pass, which the later passes may amplify:
+/// 10⁻⁵, and for the centroid that share of the 80 nm the samples span.
+#[test]
+fn a_chirped_pulse_shifts_towards_the_colors_in_front() -> OpmResult<()> {
     // The time of a color, and the energy in J and the centroid in nm behind passes 1 and 4.
     let red_first = (
         -1.0,
@@ -893,41 +976,82 @@ fn a_chirped_pulse_shifts_towards_the_colors_in_front() -> OpmResult<()> {
     );
     for (per_nm, oracle) in [red_first, blue_first] {
         for cells in [1, 8] {
-            let leaving = |step: f64| -> OpmResult<Vec<Vec<f64>>> {
-                let model = SpectralGain::new(
-                    InversionLevel::AxialGain(5.0),
-                    Some(nanometer!(800.0)),
-                    (1, 1, cells),
-                )?
-                .with_fluence_step(step)?;
-                let material = medium(table(&emission)?, table(&absorption)?, DOPANTS)?;
-                let mut body = prepared(&model, PumpSource::Const, material)?;
-                let mut energies: Vec<f64> = spectrum.iter().map(|w| 0.05 * w / total).collect();
-                let mut passes = Vec::new();
-                for _ in 0..4 {
-                    let rays = colors
-                        .iter()
-                        .zip(&energies)
-                        .map(|(nm, energy)| arriving_at(*nm, *energy, per_nm * nm, 0.0))
-                        .collect::<OpmResult<Vec<_>>>()?;
-                    energies = pass(&model, &mut body, rays)?;
-                    passes.push(energies.clone());
-                }
-                Ok(passes)
-            };
-            let (coarse, fine) = (leaving(1e-3)?, leaving(5e-4)?);
-            for (nth, (energy, centroid)) in [0, 3].into_iter().zip(oracle) {
-                let exact: Vec<f64> = fine[nth]
-                    .iter()
-                    .zip(&coarse[nth])
-                    .map(|(fine, coarse)| 2.0 * fine - coarse)
-                    .collect();
-                let sum: f64 = exact.iter().sum();
-                assert_relative_eq!(sum, energy, max_relative = 1e-5);
-                let mean = colors.iter().zip(&exact).map(|(nm, e)| nm * e).sum::<f64>() / sum;
-                assert_abs_diff_eq!(mean, centroid, epsilon = 80.0 * 1e-5);
+            let beam = [((0.0, 0.0), 0.05)];
+            let grid = (1, 1, cells);
+            let passes = four_passes_of_a_chirped_pulse(grid, &beam, [0.0; 4], per_nm, 1e-3)?;
+            for ((energy, centroid), exact) in [passes[0], passes[3]].into_iter().zip(oracle) {
+                assert_relative_eq!(energy, exact.0, max_relative = 1e-5);
+                assert_abs_diff_eq!(centroid, exact.1, epsilon = 80.0 * 1e-5);
             }
         }
+    }
+    Ok(())
+}
+/// A chirped pulse in a Gaussian beam gains in four passes what the exact solution says: the middle
+/// of the beam saturates the medium and shifts to the red in front, the edge does neither.
+///
+/// Collimated light passes the medium at every radius on its own. So the exact energy and centroid
+/// behind each pass come from the oracle, run for the pulse of [`four_passes_of_a_chirped_pulse`] at
+/// 160 radii and integrated over a beam of 2 mJ with a 1/e² radius of 1.6 mm, 0.05 J/cm² in the
+/// middle.
+///
+/// With one ray in the middle of each cell, the cells add up to the midpoint rule for that integral,
+/// which is far better for a smooth beam than rays spread over the cells. For 24 × 24 cells it errs by 4·10⁻⁷ of the energy and 7·10⁻⁶ nm,
+/// computed with the oracle alone. That is little against the fluence step, whose error is that of
+/// [`a_chirped_pulse_shifts_towards_the_colors_in_front`]: 10⁻⁵ of the energy and of 80 nm.
+#[test]
+fn a_chirped_gaussian_beam_gains_what_the_exact_solution_says() -> OpmResult<()> {
+    let oracle = [
+        (9.2399072971e-3, 800.01281212),
+        (34.3550632141e-3, 800.92681707),
+        (87.7291935353e-3, 802.31188336),
+        (160.3059882387e-3, 803.19308109),
+    ];
+    let beam = gaussian_beam(24, 2e-3, 1.6);
+    let passes = four_passes_of_a_chirped_pulse((24, 24, 4), &beam, [0.0; 4], -1.0, 1e-3)?;
+    assert_eq!(passes.len(), oracle.len());
+    for ((energy, centroid), exact) in passes.into_iter().zip(oracle) {
+        assert_relative_eq!(energy, exact.0, max_relative = 1e-5);
+        assert_abs_diff_eq!(centroid, exact.1, epsilon = 80.0 * 1e-5);
+    }
+    Ok(())
+}
+/// Oblique passes that cross in the middle of the medium gain what the exact solution says. They meet
+/// parts of it the others left alone and take a longer way through it, so behind the fourth pass there
+/// is 11.5 % more energy than behind four straight ones, 0.9 nm further to the red.
+///
+/// The exact values come from a second solver beside the oracle (`tilted_passes.py` of plan 07). It
+/// cuts the medium into layers in which the beam lies beside the axis, and every point of the beam
+/// passes each layer after Frantz and Nodvik. For straight passes it gives the values of the oracle.
+/// The beam has 1 mJ and a 1/e² radius of 1.2 mm.
+///
+/// An oblique ray crosses several cells, so the error of the cells stays: 1.6 % of the energy for
+/// 20 × 20 × 5 of them, and a quarter of it for twice as many each way. `(4·E(h/2) − E(h))/3` takes it
+/// to cells of zero size and leaves the next order, its square: 3·10⁻⁴. The fluence step leaves
+/// `O(δ²)` = 10⁻⁴. Together that is less than 5·10⁻⁴ of the energy, and as much of the 4 nm the
+/// centroid moves. On both faces the passes lie whole cells beside each other, so all meet the grid
+/// alike.
+#[test]
+fn oblique_passes_gain_what_the_exact_solution_says() -> OpmResult<()> {
+    let oracle = [
+        (4.9507646e-3, 799.998540),
+        (18.9016885e-3, 800.933017),
+        (50.3571629e-3, 802.605358),
+        (96.7896032e-3, 804.030460),
+    ];
+    let slopes = [-0.3, -0.1, 0.1, 0.3];
+    let on_cells = |across: u32, along: usize| {
+        let beam = gaussian_beam(across, 1e-3, 1.2);
+        let grid = (across as usize, across as usize, along);
+        four_passes_of_a_chirped_pulse(grid, &beam, slopes, -1.0, 1e-2)
+    };
+    let (coarse, fine) = (on_cells(20, 5)?, on_cells(40, 10)?);
+    assert_eq!(fine.len(), oracle.len());
+    for ((coarse, fine), exact) in coarse.into_iter().zip(fine).zip(oracle) {
+        let energy = (4.0 * fine.0 - coarse.0) / 3.0;
+        let centroid = (4.0 * fine.1 - coarse.1) / 3.0;
+        assert_relative_eq!(energy, exact.0, max_relative = 5e-4);
+        assert_abs_diff_eq!(centroid, exact.1, epsilon = 4.0 * 5e-4);
     }
     Ok(())
 }
