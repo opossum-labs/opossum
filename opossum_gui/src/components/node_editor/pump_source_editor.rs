@@ -111,7 +111,7 @@ fn AnalyticPumpFields(
         }
         if let LongitudinalProfile::LambertBeer(profile) = longitudinal {
             LambertBeerFields {
-                id_prefix: id_prefix.clone(),
+                id_prefix,
                 profile,
                 on_change: move |absorbed| rebuilt(
                     transversal,

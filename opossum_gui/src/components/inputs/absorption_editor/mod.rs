@@ -12,7 +12,7 @@ use opossum_core::{light::Spectrum, micrometer};
 use uom::si::length::nanometer;
 
 /// Formats a compact human-readable summary of a [`Spectrum`] for display in file inputs.
-pub(crate) fn format_spectrum_summary(spectrum: &Spectrum) -> String {
+pub fn format_spectrum_summary(spectrum: &Spectrum) -> String {
     let count = spectrum.data().len();
     if count == 0 {
         "Empty spectrum".to_string()
@@ -29,7 +29,7 @@ pub(crate) fn format_spectrum_summary(spectrum: &Spectrum) -> String {
 
 /// Extracts the selected path from a `LabeledFileInput` event, preferring the text value
 /// written by the `rfd` dialog and falling back to standard browser files.
-pub(crate) fn selected_file_path(e: &Event<FormData>) -> Option<String> {
+pub fn selected_file_path(e: &Event<FormData>) -> Option<String> {
     let val = e.value();
     if !val.is_empty() {
         return Some(val);

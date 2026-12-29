@@ -3616,11 +3616,11 @@
       }
     },
     "SpectroscopicProperties": {
-      "description": "The spectroscopic properties of a laser medium.\n\nAn amplifier model computes its gain from them as g(λ) = σ_e(λ)·N₂ − σ_a(λ)·(N_tot − N₂). A\nmedium without reabsorption has an absorption cross section of zero.",
+      "description": "The spectroscopic properties of a laser medium.\n\nAn amplifier model computes its gain from them as `g(λ) = σ_e(λ)·N₂ − σ_a(λ)·(N_tot − N₂)`. A\nmedium without reabsorption has an absorption cross section of zero.",
       "type": "object",
       "properties": {
         "emission_cross_section": {
-          "description": "Emission cross section σ_e.",
+          "description": "Emission cross section `σ_e`.",
           "allOf": [
             {
               "$ref": "#/definitions/CrossSection"
@@ -3628,7 +3628,7 @@
           ]
         },
         "absorption_cross_section": {
-          "description": "Absorption cross section σ_a.",
+          "description": "Absorption cross section `σ_a`.",
           "allOf": [
             {
               "$ref": "#/definitions/CrossSection"
@@ -3636,7 +3636,7 @@
           ]
         },
         "dopant_density": {
-          "description": "Density N_tot of the active ions, set by the doping of the crystal.",
+          "description": "Density `N_tot` of the active ions, set by the doping of the crystal.",
           "allOf": [
             {
               "$ref": "#/definitions/SiScalarSchema"
@@ -3644,7 +3644,7 @@
           ]
         },
         "fluorescence_lifetime": {
-          "description": "Fluorescence lifetime τ_f of the upper laser level. No model reads it while the decay of the\ninversion is not modeled, which τ_f ≫ pulse and pass spacing allows.",
+          "description": "Fluorescence lifetime `τ_f` of the upper laser level. No model reads it while the decay of the\ninversion is not modeled, which `τ_f` ≫ pulse and pass spacing allows.",
           "allOf": [
             {
               "$ref": "#/definitions/SiScalarSchema"

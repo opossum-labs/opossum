@@ -20,7 +20,7 @@ const DEFAULT_LONGITUDINAL_CELLS: usize = 16;
 /// It belongs to the gain model rather than to the pump: a pump states only a shape, which can be
 /// sampled on any grid, while the model reads, and later depletes, the inversion cell by cell.
 #[derive(
-    Serialize, Deserialize, ToSchema, Debug, Clone, Copy, PartialEq, EnsureValidated, JsonSchema,
+    Serialize, Deserialize, ToSchema, Debug, Clone, Copy, PartialEq, Eq, EnsureValidated, JsonSchema,
 )]
 #[serde(try_from = "NonValidatedMediumGrid")]
 pub struct MediumGrid {

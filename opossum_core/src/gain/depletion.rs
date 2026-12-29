@@ -186,6 +186,8 @@ struct CellLoad {
 }
 impl CellLoad {
     /// Add the given share of another load.
+    // It runs for every cell each ray crosses, where `mul_add` without FMA is a library call.
+    #[allow(clippy::suboptimal_flops)]
     fn add(&mut self, load: Self, share: f64) {
         self.fluence += load.fluence * share;
         self.absorbed += load.absorbed * share;
@@ -513,7 +515,7 @@ impl<'a> Pass<'a> {
             .collect();
         let radius = |axis: usize| {
             let places = entries.iter().map(|(energy, at)| (at[axis], *energy));
-            2.0 * weighted_standard_deviation(places)
+            2.0 * weighted_standard_deviation(&places)
         };
         radius(0).min(radius(1))
     }
@@ -524,7 +526,7 @@ impl<'a> Pass<'a> {
     ///
     /// * `share` - the share of the energy, below 1.
     /// * `time` - when a ray reaches the point.
-    fn time_reached(&self, share: f64, time: impl Fn(&Passage) -> Time) -> Time {
+    fn time_reached(&self, share: f64, time: impl Fn(&Passage<'_>) -> Time) -> Time {
         let mut arrivals: Vec<(Time, Energy)> = self
             .passages
             .iter()
@@ -614,11 +616,11 @@ impl<'a> Pass<'a> {
             deplete(&mut self.cells, &mut slice);
         }
         let ions_lost = ions - self.excited_ions();
-        let photons = |energy: &dyn Fn(&Passage) -> Energy| -> f64 {
-            let of = |p: &Passage| (energy(p) / photon_energy(p.ray.wavelength())).value;
+        let photons = |energy: &dyn Fn(&Passage<'_>) -> Energy| -> f64 {
+            let of = |p: &Passage<'_>| (energy(p) / photon_energy(p.ray.wavelength())).value;
             self.passages.iter().map(of).sum()
         };
-        let extracted = |p: &Passage| p.leaving - p.ray.energy() + p.lost_to_host;
+        let extracted = |p: &Passage<'_>| p.leaving - p.ray.energy() + p.lost_to_host;
         let outcome = PassOutcome {
             leaves,
             energy_in: self.passages.iter().map(|p| p.ray.energy()).sum(),

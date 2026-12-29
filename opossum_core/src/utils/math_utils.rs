@@ -135,7 +135,7 @@ pub fn full_width_at_half_maximum(data: &[(f64, f64)]) -> Option<f64> {
 ///
 /// The deviation in the unit of the values, or `NaN` if the weights add up to zero.
 #[must_use]
-pub fn weighted_standard_deviation(values: impl Iterator<Item = (f64, f64)> + Clone) -> f64 {
+pub fn weighted_standard_deviation(values: &(impl Iterator<Item = (f64, f64)> + Clone)) -> f64 {
     let total: f64 = values.clone().map(|(_, weight)| weight).sum();
     let mean_of = |f: &dyn Fn(f64) -> f64| {
         let weighted = values.clone().map(|(value, weight)| f(value) * weight);
@@ -197,9 +197,8 @@ mod test {
     /// count, and without any weight there is no deviation.
     #[test]
     fn weighted_standard_deviation_weighs_the_mean_and_the_distances() {
-        let deviation = |weights: [f64; 2]| {
-            weighted_standard_deviation([1.0, 3.0].into_iter().zip(weights.into_iter()))
-        };
+        let deviation =
+            |weights: [f64; 2]| weighted_standard_deviation(&[1.0, 3.0].into_iter().zip(weights));
         assert_eq!(deviation([3.0, 1.0]), 0.75_f64.sqrt());
         assert_eq!(deviation([0.75, 0.25]), 0.75_f64.sqrt());
         assert!(deviation([0.0, 0.0]).is_nan());

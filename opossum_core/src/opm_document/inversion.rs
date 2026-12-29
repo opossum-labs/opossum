@@ -12,12 +12,15 @@ use std::{
 };
 use uuid::Uuid;
 
-/// The last value computed for each amplifier, by scenario and node, with all it was computed from.
+/// A value for each amplifier, by scenario and node, with all it was computed from.
+type ValuesByAmplifier<Basis, Value> = HashMap<(Uuid, Uuid), (Basis, Value)>;
+
+/// The last value computed for each amplifier.
 ///
 /// A value counts only while it would be computed from the same again. It therefore never goes
 /// stale, and copies of a document may share it.
 #[derive(Debug, Clone)]
-struct LastKnown<Basis, Value>(Arc<Mutex<HashMap<(Uuid, Uuid), (Basis, Value)>>>);
+struct LastKnown<Basis, Value>(Arc<Mutex<ValuesByAmplifier<Basis, Value>>>);
 
 impl<Basis, Value> Default for LastKnown<Basis, Value> {
     fn default() -> Self {

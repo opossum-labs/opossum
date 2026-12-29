@@ -741,7 +741,7 @@ impl CoherentBeamlet {
         let places = place(last) + 1;
         let bandwidth = d_omega * to_f64(places);
         let sigma_omega =
-            weighted_standard_deviation(samples().map(|s| (s.omega.value, s.energy.value)));
+            weighted_standard_deviation(&samples().map(|s| (s.omega.value, s.energy.value)));
         if sigma_omega < MIN_SPECTRAL_WIDTH * d_omega.value {
             return Err(Unfit::Unresolved);
         }
@@ -1179,7 +1179,7 @@ fn stretch(chain: &[BeamletSample]) -> Option<f64> {
     }
     let times = chain.iter().map(|s| (s.time.value, s.energy.value));
     let omegas = chain.iter().map(|s| (s.omega.value, s.energy.value));
-    Some(2.0 * weighted_standard_deviation(times) * weighted_standard_deviation(omegas))
+    Some(2.0 * weighted_standard_deviation(&times) * weighted_standard_deviation(&omegas))
 }
 
 /// Returns how far the times of the pieces may lie apart by rounding alone (see [`TIME_ROUNDING`]).

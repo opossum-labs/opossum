@@ -781,10 +781,10 @@ fn sampled_fraction(is_medium: impl Fn(usize, CellIndex) -> bool) -> f64 {
         return if center { 1.0 } else { 0.0 };
     }
     let points = (POINTS_PER_CELL, POINTS_PER_CELL, POINTS_PER_CELL);
-    let in_medium = cells(points)
+    let inside = cells(points)
         .filter(|point| is_medium(POINTS_PER_CELL, *point))
         .count();
-    to_f64(in_medium) / to_f64(cells(points).count())
+    to_f64(inside) / to_f64(cells(points).count())
 }
 
 /// Return how far the given range reaches.

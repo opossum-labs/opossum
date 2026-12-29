@@ -153,19 +153,19 @@ impl AsRef<Spectrum> for CrossSection {
 
 /// The spectroscopic properties of a laser medium.
 ///
-/// An amplifier model computes its gain from them as g(λ) = σ_e(λ)·N₂ − σ_a(λ)·(N_tot − N₂). A
+/// An amplifier model computes its gain from them as `g(λ) = σ_e(λ)·N₂ − σ_a(λ)·(N_tot − N₂)`. A
 /// medium without reabsorption has an absorption cross section of zero.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, EnsureValidated, JsonSchema)]
 pub struct SpectroscopicProperties {
-    /// Emission cross section σ_e.
+    /// Emission cross section `σ_e`.
     emission_cross_section: CrossSection,
-    /// Absorption cross section σ_a.
+    /// Absorption cross section `σ_a`.
     absorption_cross_section: CrossSection,
-    /// Density N_tot of the active ions, set by the doping of the crystal.
+    /// Density `N_tot` of the active ions, set by the doping of the crystal.
     #[schemars(with = "SiScalarSchema")]
     dopant_density: validated_type!(VolumetricNumberDensity, AllPositive && AllNormal),
-    /// Fluorescence lifetime τ_f of the upper laser level. No model reads it while the decay of the
-    /// inversion is not modeled, which τ_f ≫ pulse and pass spacing allows.
+    /// Fluorescence lifetime `τ_f` of the upper laser level. No model reads it while the decay of the
+    /// inversion is not modeled, which `τ_f` ≫ pulse and pass spacing allows.
     #[schemars(with = "SiScalarSchema")]
     fluorescence_lifetime: validated_type!(Time, AllPositive && AllNormal),
 }
@@ -175,10 +175,10 @@ impl SpectroscopicProperties {
     ///
     /// # Arguments
     ///
-    /// * `emission_cross_section` - σ_e over the wavelength.
-    /// * `absorption_cross_section` - σ_a over the wavelength.
-    /// * `dopant_density` - the density N_tot of the active ions.
-    /// * `fluorescence_lifetime` - the lifetime τ_f of the upper laser level.
+    /// * `emission_cross_section` - `σ_e` over the wavelength.
+    /// * `absorption_cross_section` - `σ_a` over the wavelength.
+    /// * `dopant_density` - the density `N_tot` of the active ions.
+    /// * `fluorescence_lifetime` - the lifetime `τ_f` of the upper laser level.
     ///
     /// # Errors
     ///
@@ -196,29 +196,29 @@ impl SpectroscopicProperties {
             fluorescence_lifetime: validated!(fluorescence_lifetime, AllPositive && AllNormal)?,
         })
     }
-    /// Returns the emission cross section σ_e.
+    /// Returns the emission cross section `σ_e`.
     #[must_use]
     pub const fn emission_cross_section(&self) -> &CrossSection {
         &self.emission_cross_section
     }
-    /// Returns the absorption cross section σ_a.
+    /// Returns the absorption cross section `σ_a`.
     #[must_use]
     pub const fn absorption_cross_section(&self) -> &CrossSection {
         &self.absorption_cross_section
     }
-    /// Returns the density N_tot of the active ions.
+    /// Returns the density `N_tot` of the active ions.
     #[must_use]
     pub const fn dopant_density(&self) -> VolumetricNumberDensity {
         *self.dopant_density.get()
     }
-    /// Returns the fluorescence lifetime τ_f.
+    /// Returns the fluorescence lifetime `τ_f`.
     #[must_use]
     pub const fn fluorescence_lifetime(&self) -> Time {
         *self.fluorescence_lifetime.get()
     }
-    /// Returns the saturation fluence F_sat = hν/(σ_e + σ_a) at a wavelength. After a fluence F
+    /// Returns the saturation fluence `F_sat = hν/(σ_e + σ_a)` at a wavelength. After a fluence F
     /// has passed a point, the distance of the inversion there from transparency has fallen by the
-    /// factor exp(−F/F_sat).
+    /// factor `exp(−F/F_sat)`.
     ///
     /// # Arguments
     ///
