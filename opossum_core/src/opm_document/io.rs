@@ -227,6 +227,34 @@ impl OpmDocument {
     }
 }
 
+/// Rewrites the values of a field wherever a file holds it, and leaves all else as it is.
+///
+/// # Arguments
+///
+/// * `file` - the RON string of the file.
+/// * `field` - the name of the field with its colon.
+/// * `rewrite` - gets the file from behind the colon on. It returns the new value and the file behind
+///   the old one, or `None` to keep the old one.
+fn rewrite_field(
+    file: &str,
+    field: &str,
+    rewrite: impl Fn(&str) -> Option<(String, &str)>,
+) -> String {
+    let mut migrated = String::with_capacity(file.len());
+    let mut rest = file;
+    while let Some(start) = rest.find(field) {
+        let (before, value) = rest.split_at(start + field.len());
+        migrated.push_str(before);
+        rest = value;
+        if let Some((new_value, after)) = rewrite(value) {
+            migrated.push_str(&new_value);
+            rest = after;
+        }
+    }
+    migrated.push_str(rest);
+    migrated
+}
+
 /// Turns each Gaussian spectrum of a source, `spect_dist: Gaussian(..)`, as files up to version 2
 /// hold it, into a continuous spectrum of that shape: `spect_dist: Continuous(shape: Gaussian(..))`.
 /// It has no spectral phase, as no source had one.
@@ -235,29 +263,18 @@ impl OpmDocument {
 ///
 /// * `file` - the RON string of the file.
 fn gaussian_spectra_to_continuous(file: &str) -> String {
-    const FIELD: &str = "spect_dist:";
-    let mut migrated = String::with_capacity(file.len());
-    let mut rest = file;
-    while let Some(start) = rest.find(FIELD) {
-        let (before, spectrum) = rest.split_at(start + FIELD.len());
-        migrated.push_str(before);
-        rest = spectrum;
-        let gaussian = spectrum.trim_start().strip_prefix("Gaussian");
-        if let Some((parameters, after)) = gaussian.and_then(split_after_parentheses) {
-            // without the extension `unwrap_variant_newtypes`, a variant holds its struct in
-            // parentheses of its own
-            let is_wrapped = parameters
-                .strip_prefix('(')
-                .is_some_and(|inner| inner.trim_start().starts_with('('));
-            let (open, close) = if is_wrapped { ("((", "))") } else { ("(", ")") };
-            for part in [" Continuous", open, "shape: Gaussian", parameters, close] {
-                migrated.push_str(part);
-            }
-            rest = after;
-        }
-    }
-    migrated.push_str(rest);
-    migrated
+    rewrite_field(file, "spect_dist:", |spectrum| {
+        let gaussian = spectrum.trim_start().strip_prefix("Gaussian")?;
+        let (parameters, after) = split_after_parentheses(gaussian)?;
+        // without the extension `unwrap_variant_newtypes`, a variant holds its struct in
+        // parentheses of its own
+        let is_wrapped = parameters
+            .strip_prefix('(')
+            .is_some_and(|inner| inner.trim_start().starts_with('('));
+        let (open, close) = if is_wrapped { ("((", "))") } else { ("(", ")") };
+        let continuous = format!(" Continuous{open}shape: Gaussian{parameters}{close}");
+        Some((continuous, after))
+    })
 }
 
 /// Copies the grid of each shaped pump, `cells_x`, `cells_y` and `cells_z` as files up to version 2
@@ -268,35 +285,18 @@ fn gaussian_spectra_to_continuous(file: &str) -> String {
 ///
 /// * `file` - the RON string of the file.
 fn pump_grids_to_gain_models(file: &str) -> String {
-    const FIELD: &str = "gain_model:";
-    let mut migrated = String::with_capacity(file.len());
-    let mut rest = file;
-    while let Some(start) = rest.find(FIELD) {
-        let (before, model) = rest.split_at(start + FIELD.len());
-        migrated.push_str(before);
-        rest = model;
-        let small_signal = model
-            .trim_start()
-            .strip_prefix("MonochromaticSmallSignalGain");
-        if let Some((parameters, after)) = small_signal.and_then(split_after_parentheses)
-            && let Some((x, y, z)) = grid_of_following_pump(after)
-        {
-            // one or two parentheses, as for a spectrum, and maybe a comma behind the last field
-            let fields = parameters.trim_end_matches(|c: char| c == ')' || c.is_whitespace());
-            let close = &parameters[fields.len()..];
-            for part in [
-                " MonochromaticSmallSignalGain",
-                fields.trim_end_matches(','),
-                &format!(", grid: (x: {x}, y: {y}, z: {z})"),
-                close,
-            ] {
-                migrated.push_str(part);
-            }
-            rest = after;
-        }
-    }
-    migrated.push_str(rest);
-    migrated
+    const SMALL_SIGNAL: &str = "MonochromaticSmallSignalGain";
+    rewrite_field(file, "gain_model:", |model| {
+        let small_signal = model.trim_start().strip_prefix(SMALL_SIGNAL)?;
+        let (parameters, after) = split_after_parentheses(small_signal)?;
+        let (x, y, z) = grid_of_following_pump(after)?;
+        // one or two parentheses, as for a spectrum, and maybe a comma behind the last field
+        let fields = parameters.trim_end_matches(|c: char| c == ')' || c.is_whitespace());
+        let (_, close) = parameters.split_at(fields.len());
+        let fields = fields.trim_end_matches(',');
+        let with_grid = format!(" {SMALL_SIGNAL}{fields}, grid: (x: {x}, y: {y}, z: {z}){close}");
+        Some((with_grid, after))
+    })
 }
 
 /// Returns the cell counts of the shaped pump a RON string continues with as `, pump: Analytic(..)`,
