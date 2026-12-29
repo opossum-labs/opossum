@@ -1,9 +1,9 @@
 mod angle_editor;
 mod bool_editor;
 mod curvature_editor;
+mod enum_editor;
 mod f64_editor;
 mod filter_type_editor;
-mod fluence_estimator_editor;
 mod i32_editor;
 mod isometry_option_editor;
 mod length_editor;
@@ -11,8 +11,6 @@ mod length_option_editor;
 mod linear_density_editor;
 mod material_property_editor;
 mod optic_shape_editor;
-mod profile_display_editor;
-mod profile_method_editor;
 mod string_editor;
 mod surface_config_editor;
 mod vec2_editor;
@@ -23,12 +21,11 @@ use crate::components::node_editor::{
     node_config_editor::{NodeChangeAction, NodeChangeEvent},
     optical_node_editor::properties_editor::{
         angle_editor::AngleEditor, bool_editor::BoolEditor, curvature_editor::CurvatureEditor,
-        f64_editor::F64Editor, filter_type_editor::FilterTypeEditor,
-        fluence_estimator_editor::FluenceEstimatorEditor, i32_editor::I32Editor,
-        isometry_option_editor::IsometryOptionEditor, length_editor::LengthEditor,
-        length_option_editor::LengthOptionEditor, linear_density_editor::LinearDensityEditor,
+        enum_editor::EnumEditor, f64_editor::F64Editor, filter_type_editor::FilterTypeEditor,
+        i32_editor::I32Editor, isometry_option_editor::IsometryOptionEditor,
+        length_editor::LengthEditor, length_option_editor::LengthOptionEditor,
+        linear_density_editor::LinearDensityEditor,
         material_property_editor::MaterialPropertyEditor, optic_shape_editor::OpticShapeEditor,
-        profile_display_editor::ProfileDisplayEditor, profile_method_editor::ProfileMethodEditor,
         string_editor::StringEditor, surface_config_editor::SurfaceConfigEditor,
         vec2_editor::Vec2Editor, vec3_editor::Vec3Editor,
     },
@@ -210,32 +207,14 @@ fn get_optical_editor(
                 readonly,
             }
         }),
-        Proptype::ProfileMethod(profile_method) => Some(rsx! {
-            ProfileMethodEditor {
-                node_id,
-                profile_method,
-                property_key,
-                on_change,
-                readonly,
-            }
+        Proptype::ProfileMethod(value) => Some(rsx! {
+            EnumEditor { node_id, value, property_key, on_change, readonly }
         }),
-        Proptype::ProfileDisplay(profile_display) => Some(rsx! {
-            ProfileDisplayEditor {
-                node_id,
-                profile_display,
-                property_key,
-                on_change,
-                readonly,
-            }
+        Proptype::ProfileDisplay(value) => Some(rsx! {
+            EnumEditor { node_id, value, property_key, on_change, readonly }
         }),
-        Proptype::FluenceEstimator(fluence_estimator) => Some(rsx! {
-            FluenceEstimatorEditor {
-                node_id,
-                fluence_estimator,
-                property_key,
-                on_change,
-                readonly,
-            }
+        Proptype::FluenceEstimator(value) => Some(rsx! {
+            EnumEditor { node_id, value, property_key, on_change, readonly }
         }),
         Proptype::LinearDensity(linear_density) => Some(rsx! {
             LinearDensityEditor {
