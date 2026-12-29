@@ -9,7 +9,7 @@
 //!
 //! `g(λ) = σ_e(λ)·N₂ − σ_a(λ)·(N_tot − N₂)`,
 //!
-//! so rays of different colour gain differently (gain narrowing), and an unpumped medium with
+//! so rays of different color gain differently (gain narrowing), and an unpumped medium with
 //! reabsorption attenuates.
 //!
 //! **How strongly the medium is inverted** is stated as one number for the whole pump shape, an
@@ -179,7 +179,7 @@ impl Default for SpectralGain {
     /// step of 1 % keeps the energy within about half a percent in one pass and 1.3 % over many.
     ///
     /// For a medium without reabsorption at that wavelength this means no excited ions, so picking
-    /// the model changes no result until a level is dialled in.
+    /// the model changes no result until a level is dialed in.
     fn default() -> Self {
         Self {
             level: InversionLevel::AxialGain(1.0),

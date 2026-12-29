@@ -197,7 +197,7 @@ impl MonochromaticSmallSignalGain {
             None => 0.0,
             // A uniform inversion needs no grid: the local gain is the same everywhere, so the
             // exponent is the coefficient times β times the exact chord the ray travels through the
-            // body. This is what makes the const pump both cheaper and more accurate than voxelising
+            // body. This is what makes the const pump both cheaper and more accurate than voxelizing
             // a uniform medium would be.
             Some(Inversion::Uniform(beta)) => match body.path_length_inside(ray) {
                 Some(chord) if chord.value > 0.0 => {

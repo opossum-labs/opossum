@@ -32,6 +32,7 @@ use crate::{
     geometry::body::Body,
     light::{LightPath, Ray, Rays, ray::TIME_ROUNDING},
     utils::{
+        math_utils::weighted_standard_deviation,
         physical_constants::{photon_energy, speed_of_light_in_vacuum},
         to_f64,
     },
@@ -510,13 +511,9 @@ impl<'a> Pass<'a> {
                 (passage.ray.energy().value, in_cells)
             })
             .collect();
-        let total: f64 = entries.iter().map(|(energy, _)| energy).sum();
-        let mean = |f: &dyn Fn(&Vector3<f64>) -> f64| {
-            entries.iter().map(|(e, at)| e * f(at)).sum::<f64>() / total
-        };
         let radius = |axis: usize| {
-            let center = mean(&|at| at[axis]);
-            2.0 * mean(&|at| (at[axis] - center).powi(2)).sqrt()
+            let places = entries.iter().map(|(energy, at)| (at[axis], *energy));
+            2.0 * weighted_standard_deviation(places)
         };
         radius(0).min(radius(1))
     }

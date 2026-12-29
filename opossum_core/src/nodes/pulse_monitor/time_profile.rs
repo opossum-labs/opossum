@@ -13,8 +13,10 @@ use crate::{
     properties::Proptype,
     types::SiScalarSchema,
     utils::{
-        default_from_name::DefaultFromName, math_utils::full_width_at_half_maximum,
-        physical_constants::speed_of_light_in_vacuum, to_f64,
+        default_from_name::DefaultFromName,
+        math_utils::{full_width_at_half_maximum, weighted_standard_deviation},
+        physical_constants::speed_of_light_in_vacuum,
+        to_f64,
     },
 };
 use itertools::{EitherOrBoth, Itertools};
@@ -738,12 +740,8 @@ impl CoherentBeamlet {
         let d_omega = spacing.abs();
         let places = place(last) + 1;
         let bandwidth = d_omega * to_f64(places);
-        let total: f64 = samples().map(|s| s.energy.value).sum();
-        let mean = |f: &dyn Fn(&BeamletSample) -> f64| {
-            samples().map(|s| f(s) * s.energy.value).sum::<f64>() / total
-        };
-        let omega_0 = mean(&|s| s.omega.value);
-        let sigma_omega = mean(&|s| (s.omega.value - omega_0).powi(2)).sqrt();
+        let sigma_omega =
+            weighted_standard_deviation(samples().map(|s| (s.omega.value, s.energy.value)));
         if sigma_omega < MIN_SPECTRAL_WIDTH * d_omega.value {
             return Err(Unfit::Unresolved);
         }
@@ -1176,17 +1174,12 @@ fn add_tube_pieces(chain: &[BeamletSample], pieces: &mut Vec<TubePiece>) {
 /// Returns the stretch `2·σ_t·σ_ω` of a chain, its energy-weighted spreads of arrival time and
 /// angular frequency, or `None` for a chain of one frequency or without energy.
 fn stretch(chain: &[BeamletSample]) -> Option<f64> {
-    let total: f64 = chain.iter().map(|s| s.energy.value).sum();
-    if one_frequency(chain) || total <= 0.0 {
+    if one_frequency(chain) || energy_of_samples(chain) <= Energy::zero() {
         return None;
     }
-    let mean = |f: &dyn Fn(&BeamletSample) -> f64| {
-        chain.iter().map(|s| f(s) * s.energy.value).sum::<f64>() / total
-    };
-    let (t0, w0) = (mean(&|s| s.time.value), mean(&|s| s.omega.value));
-    let sigma_t = mean(&|s| (s.time.value - t0).powi(2)).sqrt();
-    let sigma_w = mean(&|s| (s.omega.value - w0).powi(2)).sqrt();
-    Some(2.0 * sigma_t * sigma_w)
+    let times = chain.iter().map(|s| (s.time.value, s.energy.value));
+    let omegas = chain.iter().map(|s| (s.omega.value, s.energy.value));
+    Some(2.0 * weighted_standard_deviation(times) * weighted_standard_deviation(omegas))
 }
 
 /// Returns how far the times of the pieces may lie apart by rounding alone (see [`TIME_ROUNDING`]).

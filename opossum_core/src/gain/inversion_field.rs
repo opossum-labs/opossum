@@ -440,12 +440,8 @@ impl InversionField {
         let y_range = self.bounds.y_range();
         let z_range = self.bounds.z_range();
 
-        // All t-values are in SI metres; direction is unit so t equals arc length in metres.
-        let cell_w = [
-            extent(&x_range).value / to_f64(nx),
-            extent(&y_range).value / to_f64(ny),
-            extent(&z_range).value / to_f64(nz),
-        ];
+        // All t-values are in SI meters; direction is unit so t equals arc length in meters.
+        let cell_w = self.cell_widths().map(|width| width.value);
         let lo = [
             x_range.start.value,
             y_range.start.value,
@@ -670,7 +666,7 @@ impl InversionField {
         let line = Ray::new(
             on_line(inside),
             iso.transform_vector_f64(direction),
-            // the walk does not depend on the colour or the energy of the ray
+            // the walk does not depend on the color or the energy of the ray
             Length::new::<nanometer>(1000.0),
             Energy::new::<joule>(1.0),
         )
