@@ -9,6 +9,7 @@ mod analysis;
 mod analyzer_info;
 pub mod delta;
 mod io;
+pub mod migration;
 pub mod optimization;
 mod positioning_run;
 pub mod relocation;

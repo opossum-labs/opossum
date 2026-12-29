@@ -7,7 +7,6 @@ use crate::{
     joule,
     light::{Ray, lightdata::energy_data_builder::EnergyDataBuilder},
     micrometer,
-    prelude::EnergyLaserLines,
     properties::Proptype,
     refractive_index::RefractiveIndexType,
     types::schema_helper_types::Tuple2Schema,
@@ -32,7 +31,7 @@ use uom::{
     fmt::DisplayStyle::Abbreviation,
     si::{
         energy::joule,
-        f64::Length,
+        f64::{Energy, Length},
         length::{micrometer, nanometer},
     },
 };
@@ -225,32 +224,43 @@ impl Spectrum {
         }
     }
 
-    /// Generate a spectrum from a list of narrow [`EnergyLaserLines`].
+    /// Generate a spectrum from a list of narrow laser lines `(wavelength, energy)`.
     ///
     /// # Errors
     ///
     /// This function will return an error if
-    /// - the resolution is not positive
-    /// - the wavelength is negative
-    /// - the energy is negative
+    /// - the resolution is not positive or normal
+    /// - any wavelength is not positive or normal
+    /// - any energy is negative or non-finite
     /// - the list of lines is empty
-    pub fn from_laser_lines(lines: &EnergyLaserLines) -> OpmResult<Self> {
-        //EnergyLaserLines is already a validated struct, no validation necessary
-        let resolution = lines.spectral_resolution();
-        let lines = lines.lines();
+    pub fn from_laser_lines(lines: &[(Length, Energy)], resolution: Length) -> OpmResult<Self> {
+        if lines.is_empty() {
+            return Err(OpossumError::Spectrum("laser lines must not be empty".into()));
+        }
+        let resolution = *Self::validated_resolution(resolution)?.get();
         let mut min_lambda = lines[0].0;
         let mut max_lambda = lines[0].0;
-        for line in &lines {
-            if line.0 < min_lambda {
-                min_lambda = line.0;
+        for (wvl, energy) in lines {
+            if !wvl.is_normal() || !wvl.is_sign_positive() {
+                return Err(OpossumError::Spectrum(
+                    "laser line wavelength must be positive and normal".into(),
+                ));
             }
-            if line.0 > max_lambda {
-                max_lambda = line.0;
+            if !energy.is_finite() || energy.get::<joule>() < 0.0 {
+                return Err(OpossumError::Spectrum(
+                    "laser line energy must be finite and non-negative".into(),
+                ));
+            }
+            if *wvl < min_lambda {
+                min_lambda = *wvl;
+            }
+            if *wvl > max_lambda {
+                max_lambda = *wvl;
             }
         }
-        let mut s = Self::new(min_lambda..max_lambda + 2.0 * *resolution, *resolution)?;
-        for line in lines {
-            s.add_single_peak(line.0, line.1.get::<joule>())?;
+        let mut s = Self::new(min_lambda..max_lambda + 2.0 * resolution, resolution)?;
+        for (wvl, energy) in lines {
+            s.add_single_peak(*wvl, energy.get::<joule>())?;
         }
         Ok(s)
     }
@@ -585,22 +595,6 @@ impl Spectrum {
                 .map(|d| (d.0.0, d.0.1 * d.1.1))
                 .collect::<Vec<(f64, f64)>>(),
         );
-    }
-    /// Filter a spectrum with a given filter type.
-    ///
-    /// # Errors
-    ///
-    /// This function will return an error if .
-    pub fn filter_with_type(&mut self, filter_type: &crate::nodes::FilterType) -> OpmResult<()> {
-        match filter_type {
-            crate::nodes::FilterType::Constant(t) => {
-                self.scale_vertical(&t.transmission().value)?;
-            }
-            crate::nodes::FilterType::Spectrum(s2) => {
-                self.filter(s2);
-            }
-        }
-        Ok(())
     }
     /// Split this spectrum at a surface with the given coating: this spectrum keeps the
     /// transmitted part, and the reflected part is returned. Each wavelength is split by the
@@ -1117,10 +1111,7 @@ mod test {
     }
     #[test]
     fn from_laser_lines_single() -> OpmResult<()> {
-        let s = Spectrum::from_laser_lines(&EnergyLaserLines::new(
-            vec![(micrometer!(1.0), joule!(1.0))],
-            nanometer!(1.0),
-        )?)?;
+        let s = Spectrum::from_laser_lines(&[(micrometer!(1.0), joule!(1.0))], nanometer!(1.0))?;
         assert_eq!(s.total_energy(), 1.0);
         assert_abs_diff_eq!(s.data[0].0, 1.0);
         assert_abs_diff_eq!(s.data[1].0, 1.001);
@@ -1130,13 +1121,13 @@ mod test {
     }
     #[test]
     fn from_laser_lines_double() -> OpmResult<()> {
-        let s = Spectrum::from_laser_lines(&EnergyLaserLines::new(
-            vec![
+        let s = Spectrum::from_laser_lines(
+            &[
                 (micrometer!(1.0), joule!(1.0)),
                 (micrometer!(1.010), joule!(0.5)),
             ],
             nanometer!(1.0),
-        )?)?;
+        )?;
         assert_abs_diff_eq!(s.total_energy(), 1.5, epsilon = 1.0E-9);
         assert_abs_diff_eq!(s.data[0].0, 1.0);
         assert_abs_diff_eq!(s.data[0].1, 1000.0, epsilon = 1.0E-9);
@@ -1506,10 +1497,8 @@ mod test {
             nanometer!(0.2),
         )?;
         let longpass = SpectralFilterBuilder::EdgeFilter(edge_filter).build()?;
-        let mut input_laser = Spectrum::from_laser_lines(&EnergyLaserLines::new(
-            vec![(nanometer!(1050.0), joule!(100.0))],
-            nanometer!(5.0),
-        )?)?;
+        let mut input_laser =
+            Spectrum::from_laser_lines(&[(nanometer!(1050.0), joule!(100.0))], nanometer!(5.0))?;
         let split_spectrum = input_laser.split_by_spectrum(&longpass);
         assert_abs_diff_eq!(input_laser.total_energy(), 100.0);
         assert_abs_diff_eq!(split_spectrum.total_energy(), 0.0);
@@ -1526,10 +1515,8 @@ mod test {
             nanometer!(0.2),
         )?;
         let longpass = SpectralFilterBuilder::EdgeFilter(edge_filter).build()?;
-        let mut input_laser = Spectrum::from_laser_lines(&EnergyLaserLines::new(
-            vec![(nanometer!(1000.0), joule!(100.0))],
-            nanometer!(0.2),
-        )?)?;
+        let mut input_laser =
+            Spectrum::from_laser_lines(&[(nanometer!(1000.0), joule!(100.0))], nanometer!(0.2))?;
         let split_spectrum = input_laser.split_by_spectrum(&longpass);
         assert_abs_diff_eq!(input_laser.total_energy(), 50.0, epsilon = 1.0e-8);
         assert_abs_diff_eq!(split_spectrum.total_energy(), 50.0, epsilon = 1.0e-8);
@@ -1553,13 +1540,13 @@ mod test {
     /// the line above its edge and transmits the one below.
     #[test]
     fn split_by_coating_splits_each_wavelength_by_its_own_reflectivity() -> OpmResult<()> {
-        let mut spectrum = Spectrum::from_laser_lines(&EnergyLaserLines::new(
-            vec![
+        let mut spectrum = Spectrum::from_laser_lines(
+            &[
                 (nanometer!(950.0), joule!(1.0)),
                 (nanometer!(1050.0), joule!(1.0)),
             ],
             nanometer!(1.0),
-        )?)?;
+        )?;
         let vacuum = refr_index_vaccuum();
         let reflected = spectrum.split_by_coating(&short_pass_separator()?, &vacuum, &vacuum)?;
         for (part, line) in [(&reflected, 1050.0), (&spectrum, 950.0)] {
@@ -1583,10 +1570,8 @@ mod test {
     /// A coating that states no reflectivity at a wavelength of the spectrum fails.
     #[test]
     fn split_by_coating_fails_where_the_coating_states_no_reflectivity() -> OpmResult<()> {
-        let mut spectrum = Spectrum::from_laser_lines(&EnergyLaserLines::new(
-            vec![(nanometer!(1600.0), joule!(1.0))],
-            nanometer!(1.0),
-        )?)?;
+        let mut spectrum =
+            Spectrum::from_laser_lines(&[(nanometer!(1600.0), joule!(1.0))], nanometer!(1.0))?;
         let vacuum = refr_index_vaccuum();
         assert!(
             spectrum

@@ -20,7 +20,6 @@ use crate::{
     joule,
     light::RaySource,
     meter,
-    nodes::FilterType,
     percent,
     types::{SiScalarSchema, Vector3Schema},
     utils::{geom_transformation::Isometry, math_utils::distance_3d_point},
@@ -598,34 +597,10 @@ impl Ray {
         self.refractive_index = n_refri_2;
         Ok((Some(reflected_ray), hit.recorded_hit_point(input_energy)?))
     }
-    /// Attenuate a ray's energy by a given filter.
-    ///
-    /// This function attenuates the ray's energy by the given [`FilterType`]. For [`FilterType::Constant`] the energy is simply multiplied by the
-    /// given transmission factor.
-    /// # Errors
-    ///
-    /// This function will return an error if the transmission factor for the [`FilterType::Constant`] is not within the interval `(0.0..=1.0)`
-    pub fn filter_energy(&mut self, filter: &FilterType) -> OpmResult<()> {
-        let transmission = match filter {
-            FilterType::Constant(t) => *t.transmission(),
-            FilterType::Spectrum(s) => {
-                let transmission = s.get_value(&self.wavelength());
-                if let Some(t) = transmission {
-                    t.into()
-                } else {
-                    return Err(OpossumError::Other(
-                        "wavelength of ray outside filter spectrum".into(),
-                    ));
-                }
-            }
-        };
-        self.scale_energy(transmission.value)
-    }
     /// Scale the energy of this [`Ray`] by a given factor.
     ///
-    /// Unlike [`filter_energy`](Ray::filter_energy), which attenuates by a transmission and can
-    /// therefore only ever remove energy, this takes any non-negative factor: it is what an active
-    /// medium needs, where a ray leaves with more energy than it entered with.
+    /// This takes any non-negative factor: it is what an active medium needs, where a ray leaves
+    /// with more energy than it entered with.
     ///
     /// # Arguments
     ///
@@ -766,13 +741,12 @@ mod test {
         joule,
         light::Spectrum,
         millimeter, nanometer,
-        nodes::ideal_filter::{EdgeFilter, EdgeFilterType, FilterConst},
+        nodes::ideal_filter::{EdgeFilter, EdgeFilterType},
         percent,
     };
-    use approx::{abs_diff_eq, assert_abs_diff_eq, assert_relative_eq, relative_eq};
+    use approx::{assert_abs_diff_eq, assert_relative_eq, relative_eq};
     use itertools::izip;
-    use std::path::PathBuf;
-    use uom::si::{energy::joule, length::millimeter};
+    use uom::si::length::millimeter;
     #[test]
     fn new() -> OpmResult<()> {
         let pos = millimeter!(1.0, 2.0, 3.0);
@@ -1318,48 +1292,6 @@ mod test {
             // a rejected factor must leave the ray untouched rather than half-applied
             assert_eq!(ray.e, joule!(1.0));
         }
-        Ok(())
-    }
-    #[test]
-    fn filter_energy() -> OpmResult<()> {
-        let position = millimeter!(0., 1., 0.);
-        let wvl = nanometer!(1054.0);
-        let mut ray = Ray::new_collimated(position, wvl, joule!(1.0))?;
-        ray.filter_energy(&FilterType::Constant(FilterConst::new(percent!(30.0))?))?;
-        assert_eq!(ray.pos, millimeter!(0., 1., 0.));
-        assert_eq!(ray.dir, Vector3::z());
-        assert_eq!(ray.wvl, wvl);
-        assert_eq!(ray.e, joule!(0.3));
-        Ok(())
-    }
-    #[test]
-    fn filter_spectrum() -> OpmResult<()> {
-        let position = millimeter!(0., 1., 0.);
-        let e_1j = joule!(1.0);
-        let mut ray = Ray::new_collimated(position, nanometer!(502.0), e_1j)?;
-        let mut spec_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        spec_path.push("files_for_testing/spectrum/test_filter.csv");
-        let s = Spectrum::from_csv(&spec_path)?;
-        let filter = FilterType::Spectrum(s);
-        ray.filter_energy(&filter)?;
-        assert_eq!(ray.e, e_1j);
-        assert_eq!(ray.pos, ray.pos);
-        assert_eq!(ray.dir, ray.dir);
-        assert_eq!(ray.wvl, ray.wvl);
-        assert_eq!(ray.path_length, ray.path_length);
-        assert_eq!(ray.pos_hist, ray.pos_hist);
-        let mut ray = Ray::new_collimated(position, nanometer!(500.0), e_1j)?;
-        ray.filter_energy(&filter)?;
-        assert_eq!(ray.energy(), joule!(0.0));
-        let mut ray = Ray::new_collimated(position, nanometer!(501.5), e_1j)?;
-        ray.filter_energy(&filter)?;
-        assert!(abs_diff_eq!(
-            ray.energy().get::<joule>(),
-            0.5,
-            epsilon = 300.0 * f64::EPSILON
-        ));
-        let mut ray = Ray::new_collimated(position, nanometer!(506.0), e_1j)?;
-        assert!(ray.filter_energy(&filter).is_err());
         Ok(())
     }
     #[test]

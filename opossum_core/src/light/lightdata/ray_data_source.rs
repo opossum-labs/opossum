@@ -1060,4 +1060,38 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn from_file_spectrum_builds_wavelengths_and_central_wavelength() -> OpmResult<()> {
+        use crate::distributions::spectral::SpectrumFile;
+        use std::io::Write;
+
+        let path = std::env::temp_dir().join("opossum_ray_source_from_file_test.csv");
+        let mut file = std::fs::File::create(&path).unwrap();
+        writeln!(file, "500.0;25.0\n1000.0;75.0").unwrap();
+        drop(file);
+
+        let spec = SpecDistType::from(SpectrumFile::new(path.clone())?);
+        let source = RayDataSource::Collimated(CollimatedSrc::new(
+            PosDistType::from(Hexapolar::new(millimeter!(1.0), 1)?),
+            EnergyDistType::General2DGaussian(General2DGaussian::default()),
+            spec,
+        ));
+
+        let wavelengths = source.wavelengths()?;
+        let central = source.central_wavelength()?;
+        let built_central = source.build()?.central_wavelength();
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(wavelengths.len(), 2);
+        assert_relative_eq!(wavelengths[0].get::<nanometer>(), 500.0, epsilon = 1e-9);
+        assert_relative_eq!(wavelengths[1].get::<nanometer>(), 1000.0, epsilon = 1e-9);
+        assert_relative_eq!(central.get::<nanometer>(), 875.0, epsilon = 1e-9);
+        assert_relative_eq!(
+            central.get::<nanometer>(),
+            built_central.map_or(f64::NAN, |w| w.get::<nanometer>()),
+            epsilon = 1e-9
+        );
+        Ok(())
+    }
 }

@@ -304,7 +304,7 @@ mod test {
         analyzers::{Analyzer, energy::EnergyConfig},
         error::OpmResult,
         joule,
-        light::lightdata::energy_data_builder::{EnergyDataBuilder, EnergyLaserLines},
+        light::lightdata::energy_data_builder::EnergyDataBuilder,
         nanometer,
         nodes::{EnergyMeter, NodeGroup, SourcePort},
     };
@@ -313,10 +313,10 @@ mod test {
 
     fn create_scene() -> OpmResult<(NodeGroup, EnergyConfig)> {
         let mut scenery = NodeGroup::default();
-        let energy_data_builder = EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+        let energy_data_builder = EnergyDataBuilder::from_laser_lines(
             vec![(nanometer!(633.0), joule!(1.0))],
             nanometer!(1.0),
-        )?);
+        )?;
         let i_src = scenery.add_node(SourcePort::default())?;
         let i_em = scenery.add_node(EnergyMeter::default())?;
         scenery.connect_nodes(i_src, "output_1", i_em, "input_1", Length::zero())?;
@@ -352,18 +352,18 @@ mod test {
         use uuid::Uuid;
         let mut config = super::EnergyConfig::default();
         let uuid = Uuid::new_v4();
-        let builder = EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+        let builder = EnergyDataBuilder::from_laser_lines(
             vec![(nanometer!(633.0), joule!(1.0))],
             nanometer!(1.0),
-        )?);
+        )?;
 
         assert!(!config.map_source(uuid, builder.clone()));
         assert_eq!(config.get_source(&uuid), Some(&builder));
 
-        let builder2 = EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+        let builder2 = EnergyDataBuilder::from_laser_lines(
             vec![(nanometer!(532.0), joule!(2.0))],
             nanometer!(1.0),
-        )?);
+        )?;
         assert!(config.map_source(uuid, builder2.clone()));
         assert_eq!(config.get_source(&uuid), Some(&builder2));
         Ok(())
@@ -374,10 +374,10 @@ mod test {
         use uuid::Uuid;
         let mut config = super::EnergyConfig::default();
         let uuid = Uuid::new_v4();
-        let builder = EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+        let builder = EnergyDataBuilder::from_laser_lines(
             vec![(nanometer!(633.0), joule!(1.0))],
             nanometer!(1.0),
-        )?);
+        )?;
         config.map_source(uuid, builder.clone());
         assert_eq!(config.remove_source(&uuid), Some(builder));
         assert!(config.get_source(&uuid).is_none());
@@ -390,10 +390,10 @@ mod test {
         use uuid::Uuid;
         let mut config = super::EnergyConfig::default();
         let uuid2 = Uuid::new_v4();
-        let builder = EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+        let builder = EnergyDataBuilder::from_laser_lines(
             vec![(nanometer!(633.0), joule!(1.0))],
             nanometer!(1.0),
-        )?);
+        )?;
 
         let mut scene = NodeGroup::default();
         let node_id = scene.add_node(SourcePort::new("source"))?;

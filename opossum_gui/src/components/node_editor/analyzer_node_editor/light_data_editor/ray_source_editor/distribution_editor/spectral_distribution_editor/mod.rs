@@ -3,7 +3,10 @@ mod laser_lines_editor;
 
 use crate::components::node_editor::{
     accordion::AccordionItem,
-    analyzer_node_editor::light_data_editor::{default_gaussian, default_ray_laser_lines},
+    analyzer_node_editor::light_data_editor::{
+        default_gaussian, default_ray_laser_lines,
+        energy_source_editor::spectrum_from_file_editor::SpectrumFromFileEditor,
+    },
     hooks::use_synced_signal,
     inputs::{input_components::LabeledSelect, select_options_from_enum_iterator},
 };
@@ -33,6 +36,14 @@ pub fn RaySpectralDistributionEditor(
             LaserLineInput {
                 laser_lines: laser_lines.clone(),
                 on_save,
+                readonly,
+            }
+        },
+        SpecDistType::FromFile(spec_file) => rsx! {
+            SpectrumFromFileEditor {
+                id: "rayTypeSpectralDistFromFileInput".to_string(),
+                spec_file: spec_file.clone(),
+                on_save: move |updated: opossum_core::distributions::spectral::SpectrumFile| on_save.call(updated.into()),
                 readonly,
             }
         },
@@ -100,6 +111,7 @@ pub fn RaySpectralDistributionSelector(
                         SpecDistType::LaserLines(_) => {
                             SpecDistType::LaserLines(default_ray_laser_lines(default_wvl))
                         }
+                        SpecDistType::FromFile(spec_file) => SpecDistType::FromFile(spec_file),
                     };
                     on_save.call(configured_sdt);
                 }

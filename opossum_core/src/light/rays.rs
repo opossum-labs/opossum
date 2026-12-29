@@ -21,7 +21,6 @@ use crate::{
         fluence_detector::fluence_data::FluenceData,
         ray_propagation_visualizer::{RayPositionHistories, RayPositionHistorySpectrum},
     },
-    prelude::EnergyLaserLines,
     properties::Proptype,
     refractive_index::RefractiveIndexType,
     utils::{filter_data::get_unique_finite_values_sorted, geom_transformation::Isometry, to_f64},
@@ -854,7 +853,7 @@ impl Rays {
     ///
     /// This is the bundle-wide counterpart of [`Ray::scale_energy`] and the way an active medium
     /// amplifies a beam. Invalid rays are left alone, exactly as in
-    /// [`filter_energy`](crate::light::ray::Ray::filter_energy): they no longer take part in the propagation.
+    /// [`scale_energy`](crate::light::ray::Ray::scale_energy): they no longer take part in the propagation.
     ///
     /// # Arguments
     ///
@@ -1059,7 +1058,7 @@ impl Rays {
         }
 
         let spectrum =
-            Spectrum::from_laser_lines(&EnergyLaserLines::new(unique_lines, *resolution)?)?;
+            Spectrum::from_laser_lines(&unique_lines, *resolution)?;
         Ok(spectrum)
     }
     /// Set the refractive index of the medium all [`Rays`] are propagating in.

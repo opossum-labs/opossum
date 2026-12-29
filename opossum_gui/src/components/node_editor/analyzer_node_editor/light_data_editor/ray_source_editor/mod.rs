@@ -1,4 +1,4 @@
-mod distribution_editor;
+pub mod distribution_editor;
 mod image_source_editor;
 mod point_source_editor;
 mod ray_type_selection;

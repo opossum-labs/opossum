@@ -209,16 +209,13 @@
                     name: "ideal filter",
                     uuid: "27769e86-2097-48e3-8f83-6eb4132df004",
                     props: {
-                        "filter type builder": FilterTypeBuilder(Constant(
-                            transmission: 1.0,
-                        )),
                         "optic shape": OpticShape(Bounded(
                             shape: Circle(
                                 radius: 0.0125,
                             ),
                         )),
                         "surface": SurfaceConfig(
-                            coating: IdealAR,
+                            coating: Separator(FixedRatio(1.0)),
                         ),
                     },
                 ),
@@ -526,12 +523,11 @@
         "c2369ec4-261b-4b6c-a1bc-3f0cabacd32b": (
             analyzer_type: Energy(
                 source_map: {
-                    "d1b9fcc9-9da7-4ddf-8919-7d0a3b8e8dcc": LaserLines(
-                        lines: (
-                            values: [
-                                (1.054e-6, 1.0),
-                            ],
-                        ),
+                    "d1b9fcc9-9da7-4ddf-8919-7d0a3b8e8dcc": SpectralDist(
+                        spect_dist: LaserLines([
+                            (1.054e-6, 1.0),
+                        ]),
+                        total_energy: 1.0,
                         spectral_resolution: 1.0000000000000002e-10,
                     ),
                 },

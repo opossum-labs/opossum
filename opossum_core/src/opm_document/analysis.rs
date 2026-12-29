@@ -330,7 +330,7 @@ mod tests {
         light::{
             Ray,
             lightdata::{
-                energy_data_builder::{EnergyDataBuilder, EnergyLaserLines},
+                energy_data_builder::EnergyDataBuilder,
                 ray_data_builder::RayDataBuilder,
             },
         },
@@ -360,10 +360,10 @@ mod tests {
         let mut config = EnergyConfig::default();
         config.map_source(
             source,
-            EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+            EnergyDataBuilder::from_laser_lines(
                 vec![(nanometer!(1053.0), joule!(1.0))],
                 nanometer!(1.0),
-            )?),
+            )?,
         );
 
         let analyzer_id = document.add_analyzer(AnalyzerType::Energy(config));
@@ -439,10 +439,10 @@ mod tests {
         let mut config = EnergyConfig::default();
         config.map_source(
             source,
-            EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+            EnergyDataBuilder::from_laser_lines(
                 vec![(nanometer!(1053.0), joule!(1.0))],
                 nanometer!(1.0),
-            )?),
+            )?,
         );
         let analyzer_id = document.add_analyzer(AnalyzerType::Energy(config));
 

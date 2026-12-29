@@ -51,7 +51,7 @@ pub use cylindric_lens::CylindricLens;
 pub use dummy::Dummy;
 pub use energy_meter::{EnergyMeter, Metertype};
 pub use fluence_detector::FluenceDetector;
-pub use ideal_filter::{FilterType, IdealFilter};
+pub use ideal_filter::IdealFilter;
 pub use lens::Lens;
 pub use node_group::optic_graph::delta::{GraphDeletionDelta, GraphDelta, RemovedPortMapping};
 pub use node_group::{ConnectionInfo, NodeGroup, OpticGraph, PositioningStop};

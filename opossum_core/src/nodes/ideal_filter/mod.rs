@@ -5,8 +5,7 @@ mod node;
 
 use crate::error::OpmResult;
 pub use filter_types::{
-    BandFilter, BandFilterType, EdgeFilter, EdgeFilterType, FilterConst, FilterType,
-    FilterTypeBuilder, SpectralFilterBuilder,
+    BandFilter, BandFilterType, EdgeFilter, EdgeFilterType, SpectralFilterBuilder,
 };
 pub use node::IdealFilter;
 use uom::si::f64::{Length, Ratio};

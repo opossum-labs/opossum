@@ -29,10 +29,7 @@ fn node_inversion_after_connection() -> OpmResult<()> {
     );
 
     let mut energy_config = EnergyConfig::default();
-    energy_config.map_source(
-        i_src,
-        EnergyDataBuilder::LaserLines(EnergyLaserLines::default()),
-    );
+    energy_config.map_source(i_src, EnergyDataBuilder::default());
     doc.add_analyzer(AnalyzerType::Energy(energy_config));
 
     let opm_file = doc.to_opm_file_string()?;

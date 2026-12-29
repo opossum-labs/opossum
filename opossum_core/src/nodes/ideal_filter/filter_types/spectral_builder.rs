@@ -3,7 +3,6 @@ use std::path::PathBuf;
 
 use crate::error::OpmResult;
 use crate::light::Spectrum;
-use crate::prelude::FilterTypeBuilder;
 use crate::utils::default_from_name::DefaultFromName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -52,12 +51,6 @@ impl DefaultFromName for SpectralFilterBuilder {}
 impl From<BandFilter> for SpectralFilterBuilder {
     fn from(val: BandFilter) -> Self {
         Self::BandFilter(val)
-    }
-}
-
-impl From<SpectralFilterBuilder> for FilterTypeBuilder {
-    fn from(val: SpectralFilterBuilder) -> Self {
-        Self::Spectrum(val)
     }
 }
 impl SpectralFilterBuilder {

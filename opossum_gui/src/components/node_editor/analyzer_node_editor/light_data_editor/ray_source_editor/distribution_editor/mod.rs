@@ -1,6 +1,6 @@
 mod energy_distribution_editor;
 mod position_distribution_editor;
-mod spectral_distribution_editor;
+pub mod spectral_distribution_editor;
 
 use energy_distribution_editor::EnergyDistributionEditor;
 use opossum_core::prelude::RayDataSource;

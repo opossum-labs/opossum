@@ -22,7 +22,7 @@ use crate::{
     joule,
     light::{
         LightData, LightRays, LightResult, Ray, Rays, Spectrum,
-        lightdata::energy_data_builder::{EnergyDataBuilder, EnergyLaserLines},
+        lightdata::energy_data_builder::EnergyDataBuilder,
         spectrum_helper::create_he_ne_spec,
     },
     material::{MATERIAL, Material},
@@ -422,10 +422,10 @@ fn metered_energy_of_energy_flow(
     let mut config = EnergyConfig::default();
     config.map_source(
         source,
-        EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+        EnergyDataBuilder::from_laser_lines(
             vec![(nanometer!(1053.0), joule!(1.0))],
             nanometer!(1.0),
-        )?),
+        )?,
     );
     config.set_active_pump_scenario(Some(gains));
     let analyzer = EnergyAnalyzer::new(config);
@@ -1446,10 +1446,10 @@ fn every_analyzer_prepares_the_media_it_traverses() -> OpmResult<()> {
     let mut config = EnergyConfig::default();
     config.map_source(
         source,
-        EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+        EnergyDataBuilder::from_laser_lines(
             vec![(nanometer!(1053.0), joule!(1.0))],
             nanometer!(1.0),
-        )?),
+        )?,
     );
     config.set_active_pump_scenario(Some(scenario_with_gain(head, 2.0)?));
     EnergyAnalyzer::new(config).analyze(&mut model)?;

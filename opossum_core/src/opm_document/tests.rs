@@ -8,7 +8,7 @@ use crate::{
     light::{
         LightResult,
         lightdata::{
-            energy_data_builder::{EnergyDataBuilder, EnergyLaserLines},
+            energy_data_builder::EnergyDataBuilder,
             ray_data_builder::RayDataBuilder,
         },
     },
@@ -814,10 +814,10 @@ fn energy_config_at(source: Uuid, wavelength: Length) -> OpmResult<EnergyConfig>
     let mut config = EnergyConfig::default();
     config.map_source(
         source,
-        EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+        EnergyDataBuilder::from_laser_lines(
             vec![(wavelength, joule!(1.0))],
             nanometer!(1.0),
-        )?),
+        )?,
     );
     Ok(config)
 }
