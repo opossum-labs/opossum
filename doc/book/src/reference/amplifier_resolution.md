@@ -50,9 +50,10 @@ rays.
 What counts is the number of points the rays start at. The rays that leave one point for several wavelengths or
 moments of a pulse count as one.
 
-**3. The log.** An analysis measures both numbers in every pass (see
-[Warnings of an analysis](./pump_scenarios.md#warnings-of-an-analysis)). It warns below 5 rays per cell, below 3 cells
-per beam radius in the first pass, and below 5 cells per radius in every later pass through the same cells.
+**3. The report.** An analysis measures both numbers in every pass. The report of a ray tracing analysis lists them in
+the table [How reliable each pass is](./pump_scenarios.md#how-reliable-each-pass-is). Below 5 rays per cell, below 3
+cells per beam radius in the first pass, and below 5 cells per radius in every later pass through the same cells, the
+analysis [warns](./pump_scenarios.md#warnings-of-an-analysis) in the log, and a ray tracing analysis also in the report.
 
 ## Too few rays
 

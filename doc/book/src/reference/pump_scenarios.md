@@ -97,11 +97,16 @@ edited independently. Duplicating is undoable.
       [The error of the slices](./derivations/saturation.md#the-error-of-the-slices). In an `.opm` file:
       `fluence_step`.
 
+    `Show inversion maps in the report`
+    : Whether the report of a ray tracing analysis shows where the medium is inverted, after pumping and after
+      the last pass (see [The amplifier in the report](#the-amplifier-in-the-report)). Off by default. This
+      changes no result. In an `.opm` file: `inversion_maps`.
+
 ### Quantities that follow from the inversion
 
 Below the settings of a `Spectral-Gain`, the editor shows what they amount to. The values follow every
 change to the model, the pump, the material and the geometry of the component. They describe the medium as
-the pump leaves it, before any light depletes it.
+the pump leaves it, before any light depletes it. The report of a ray tracing analysis repeats them.
 
 | Shown as | Meaning |
 |---|---|
@@ -136,11 +141,94 @@ log names the component and the reason:
 In an analysis, a ray whose wavelength lies outside a cross section table stops the run with an error
 that names the material.
 
+### The amplifier in the report
+
+The report of a ray tracing analysis has an entry for every component with a `Spectral-Gain`, under the name
+of the component. If the component is in a group, its entry stands within that of the group. It covers one run,
+so every pump scenario has its own. Passes through a [reference](./nodes/reference_node.md) are listed with the
+component it refers to. The report of a ghost focus analysis has no such entry.
+
+`Inversion after pumping`
+: The [quantities that follow from the inversion](#quantities-that-follow-from-the-inversion), as in the editor.
+
+`Passes`
+: Two tables with a row for every pass, in the order the passes were computed:
+  [what each pass did](#what-each-pass-did) and [how reliable it is](#how-reliable-each-pass-is).
+
+`Stored fluence after pumping`, `Stored fluence after the last pass`, `Excited ions after pumping`, `Excited ions after the last pass`
+: The [inversion maps](#inversion-maps), if `Show inversion maps in the report` is on.
+
+#### What each pass did
+
+The first row, `pumped`, is the medium before the first pass. A dash stands where there is no value.
+
+| Column | Meaning |
+|---|---|
+| Energy in | the energy of the light just behind the face it enters by |
+| Energy out | the energy of the light just in front of the face it leaves by |
+| Gain | energy out divided by energy in, with the absorption of the host material |
+| Small signal gain G₀ | the gain the pass finds before it depletes the medium: along the line through the center of the light, at the reference wavelength, without the absorption of the host material |
+| Extracted | the energy the light takes from the ions, also what the host material absorbs of it; negative if the ions absorb more than they emit |
+| Stored energy left | the energy stored in the medium behind the pass, counted like `Stored energy` with the photon energy at the reference wavelength |
+
+The energies are those inside the medium. What the faces reflect is not part of them, nor is light that does
+not cross the medium. G₀ is missing if the line through the center of the light misses the medium, as for a
+ring of light around a bore.
+
+Some of these values do not fit together at first sight:
+
+- **The gain may lie above G₀.** G₀ holds for the center of the light only. If earlier passes have used up the
+  middle of the medium more than its surroundings, the light as a whole finds more gain than its center.
+- **The gain may lie below G₀ although the light is weak.** G₀ holds at the reference wavelength, by default the
+  peak of the emission. Light of other wavelengths gains less there.
+- **`Extracted` is not exactly what the stored energy loses**, unless all light has the reference wavelength.
+  Every photon the light gains costs one ion. The photon carries the energy of its own wavelength, while the
+  stored energy counts every ion with that of the reference wavelength.
+- **The stored energy does not change** if `Light depletes the medium` is off, although the light gains energy.
+  The entry then says that the depletion is turned off.
+
+#### How reliable each pass is
+
+This table is missing if `Light depletes the medium` is off: every ray then finds the inversion of the pump, so
+the numbers have no meaning.
+
+| Column | Meaning |
+|---|---|
+| Rays per cell | how many rays share a cell; below 5, the energy comes out too low |
+| Cells per beam radius | how many cells the radius of the beam covers; below 3, or 5 if an earlier pass crossed the same cells, the energy comes out too high |
+| Slices | in how many parts the light passed, between which the inversion was brought up to date; half the `Max. fluence per step` gives about twice as many |
+| Photon balance | the photons the light gained less the ions the medium lost, as a share of all photons and excited ions there were before |
+
+How the first two are counted, and what to do if they are too low, is described in
+[Warnings of an analysis](#warnings-of-an-analysis). The photon balance tests the program, not your settings:
+only rounding may be left, less than 10⁻¹⁰. Anything larger is an error in OPOSSUM.
+
+#### Inversion maps
+
+| Map | Shows |
+|---|---|
+| Stored fluence | the energy stored per area through the whole medium, seen along the crystal axis, over x and y of the component |
+| Excited ions | the share of the dopant ions that is excited, in the plane y = 0 of the component, over z and x |
+
+- **Colors.** The two maps of a kind, after pumping and after the last pass, share one color scale. It runs from
+  zero to the highest value in either, so the same color means the same value in both. Cells without medium
+  stay white.
+- **The edge of the medium.** A cell at the edge is only partly filled. The stored fluence counts the medium in
+  it, so that the map adds up to the stored energy, and the edge looks weaker than it is pumped. The share of
+  excited ions refers to the medium in the cell and does not fall there.
+- **An even number of cells along y.** The plane y = 0 is then the border of two rows of cells, and the map shows
+  the mean of both.
+- **Speckles** after the last pass come from too few rays: some cells receive the light of their neighbors as well
+  and are used up too much, the cells between them too little (see
+  [Too few rays](./amplifier_resolution.md#too-few-rays)).
+
 ### Warnings of an analysis
 
 While the light depletes the medium, an analysis may run through although its result is unreliable. The log
 then names the component and the pass, e.g. `amplifier 'head' (lens): in pass 1, only 1.3 rays share a cell
-of the medium`. The passes through a component are counted from 1 in every run.
+of the medium`. The passes through a component are counted from 1 in every run. In the report of a ray tracing
+analysis, the entry of the component repeats the warnings, each starting with `Unreliable result:`. For a ghost
+focus analysis, they are in the log only.
 
 | Message | Effect | What to do |
 |---|---|---|
@@ -233,7 +321,7 @@ Each analyzer carries a list of the scenarios it is run in, alongside its own co
 - **One report per scenario**, produced in the order the scenarios are listed. The report's analysis
   type is extended by the scenario's name, e.g. `Energy Analysis - full power`, so the reports of one
   model at different operating points are told apart by their title.
-- **An empty list means a single passive run** — the behaviour of every analyzer before scenarios
+- **An empty list means a single passive run** — the behavior of every analyzer before scenarios
   existed. This is not an error and needs no scenario to be defined.
 - Every run starts from the same model state and with a freshly pumped medium, so scenarios do not
   influence one another regardless of the order they are listed in.

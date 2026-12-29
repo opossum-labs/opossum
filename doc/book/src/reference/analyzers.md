@@ -56,7 +56,8 @@ The energy analysis has no settings besides those common to every analyzer. Its 
 
 The ray tracing analysis passes bundles of rays from node to node, each ray with a position, a
 direction, a wavelength and an energy. Each node acts on the rays as its own page describes. Where
-light is lost on the way, the log names the node.
+light is lost on the way, the log names the node. For an amplifier with the gain model `Spectral-Gain`, the
+report lists every pass (see [The amplifier in the report](pump_scenarios.md#the-amplifier-in-the-report)).
 
 `Minimum ray energy`
 : Rays whose energy falls below this value are dropped, 1 pJ by default. It must not be negative.

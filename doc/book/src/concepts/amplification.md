@@ -274,7 +274,7 @@ Each ray stands for a part of the pulse, with a place in the beam, a wavelength 
 act on the medium in the order they arrive. The medium is divided into cells, and the inversion of the cells is
 brought up to date each time a small share of $F_\mathrm{sat}$ has passed. The result is therefore only as
 good as the sampling: every cell the beam crosses has to be met by several rays, and several cells have to fit
-into its radius. The log warns where that is not so (see
+into its radius. The analysis warns where that is not so (see
 [Warnings of an analysis](../reference/pump_scenarios.md#warnings-of-an-analysis)), and
 [Rays and cells of a saturating amplifier](../reference/amplifier_resolution.md) tells how many are enough. The
 equations behind it are derived in [Saturation of an amplifier](../reference/derivations/saturation.md).
@@ -282,7 +282,8 @@ equations behind it are derived in [Saturation of an amplifier](../reference/der
 What the model leaves out:
 
 - **Passes that overlap.** The passes are computed one after the other. If a pulse is so long that its front
-  comes back before its tail has left the medium, both would share the inversion. The log warns about that too.
+  comes back before its tail has left the medium, both would share the inversion. The analysis warns about that
+  too.
 - **The order in a strongly focused beam.** It is exact for parallel light and an approximation for converging
   light.
 - **Decay and pumping during the analysis.** Between two passes the inversion stays as it is.
@@ -294,6 +295,10 @@ same inversion. The spectrum then does not shift, while the energy of a single w
 
 The depletion can be turned off. Every pass then gains the small signal gain, which is right as long as the
 fluence stays far below $F_\mathrm{sat}$. Comparing both runs shows how strongly an amplifier saturates.
+
+The report of a ray tracing analysis lists what every pass did to the light and to the medium, and how reliable
+it is. On request, it also shows maps of the inversion before the first and after the last pass (see
+[The amplifier in the report](../reference/pump_scenarios.md#the-amplifier-in-the-report)).
 
 ## Every pass through the medium counts
 
