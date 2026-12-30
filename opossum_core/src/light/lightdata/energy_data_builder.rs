@@ -71,7 +71,9 @@ impl EnergyDataBuilder {
         spectral_resolution: Length,
     ) -> OpmResult<Self> {
         if lines.is_empty() {
-            return Err(OpossumError::Spectrum("laser lines must not be empty".into()));
+            return Err(OpossumError::Spectrum(
+                "laser lines must not be empty".into(),
+            ));
         }
         let mut total_energy = joule!(0.0);
         let mut weights = Vec::with_capacity(lines.len());

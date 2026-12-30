@@ -1018,6 +1018,7 @@ mod test {
     use crate::{
         analyzers::{RayTraceConfig, raytrace::AnalysisRayTrace},
         apertures::{CircleShape, OpticShape},
+        coatings::SplittingConfigBuilder,
         core_optics::{
             Alignable, OpticNode, OpticNodeExt, OpticRef, PortType, node_attr::NodePositioning,
         },
@@ -1028,7 +1029,6 @@ mod test {
         light::LightResult,
         material::Material,
         millimeter, nanometer,
-        coatings::SplittingConfigBuilder,
         nodes::{
             BeamSplitter, Dummy, IdealFilter, Lens, NodeGroup, NodeReference, ParaxialSurface,
             ReflectiveGrating, SourcePort, SpotDiagram, ThinMirror, Wedge,

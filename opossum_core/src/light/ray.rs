@@ -19,8 +19,7 @@ use crate::{
     geometry::SurfaceHit,
     joule,
     light::RaySource,
-    meter,
-    percent,
+    meter, percent,
     types::{SiScalarSchema, Vector3Schema},
     utils::{geom_transformation::Isometry, math_utils::distance_3d_point},
 };

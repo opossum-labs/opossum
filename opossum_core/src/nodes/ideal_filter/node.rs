@@ -166,11 +166,10 @@ impl IdealFilter {
     /// Returns `None` if the filter uses a spectral curve.
     #[must_use]
     pub fn optical_density(&self) -> Option<f64> {
-        self.filter_config()
-            .map_or(None, |config| match config {
-                SplittingConfig::Ratio(t) => Some(-f64::log10(t.value)),
-                SplittingConfig::Spectrum(_) => None,
-            })
+        self.filter_config().map_or(None, |config| match config {
+            SplittingConfig::Ratio(t) => Some(-f64::log10(t.value)),
+            SplittingConfig::Spectrum(_) => None,
+        })
     }
 }
 impl OpticNode for IdealFilter {
@@ -296,7 +295,10 @@ mod test {
     #[test]
     fn default() -> OpmResult<()> {
         let node = IdealFilter::default();
-        assert_eq!(node.filter_config()?, SplittingConfig::Ratio(percent!(100.0)));
+        assert_eq!(
+            node.filter_config()?,
+            SplittingConfig::Ratio(percent!(100.0))
+        );
         assert!(
             node.node_attr()
                 .get_property("filter type builder")
@@ -310,12 +312,12 @@ mod test {
     }
     #[test]
     fn new() -> OpmResult<()> {
-        let node = IdealFilter::new(
-            "test",
-            &SplittingConfigBuilder::FixedRatio(percent!(80.0)),
-        )?;
+        let node = IdealFilter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(80.0)))?;
         assert_eq!(node.name(), "test");
-        assert_eq!(node.filter_config()?, SplittingConfig::Ratio(percent!(80.0)));
+        assert_eq!(
+            node.filter_config()?,
+            SplittingConfig::Ratio(percent!(80.0))
+        );
         assert!(
             IdealFilter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(-0.1))).is_err()
         );
@@ -350,7 +352,10 @@ mod test {
         assert!(node.set_transmission(percent!(-1.0)).is_err());
         assert!(node.set_transmission(percent!(100.1)).is_err());
         assert!(node.set_transmission(percent!(50.0)).is_ok());
-        assert_eq!(node.filter_config()?, SplittingConfig::Ratio(percent!(50.0)));
+        assert_eq!(
+            node.filter_config()?,
+            SplittingConfig::Ratio(percent!(50.0))
+        );
         assert!(node.set_transmission(percent!(0.0)).is_ok());
         Ok(())
     }
@@ -372,7 +377,10 @@ mod test {
         let mut node = IdealFilter::default();
         assert!(node.set_optical_density(-1.0).is_err());
         assert!(node.set_optical_density(1.0).is_ok());
-        assert_eq!(node.filter_config()?, SplittingConfig::Ratio(percent!(10.0)));
+        assert_eq!(
+            node.filter_config()?,
+            SplittingConfig::Ratio(percent!(10.0))
+        );
         assert!(node.set_optical_density(f64::NAN).is_err());
         assert!(node.set_optical_density(f64::INFINITY).is_ok());
         assert_eq!(node.filter_config()?, SplittingConfig::Ratio(percent!(0.0)));
@@ -416,10 +424,8 @@ mod test {
     }
     #[test]
     fn analyze_energy_ok() -> OpmResult<()> {
-        let mut node = IdealFilter::new(
-            "test",
-            &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
-        )?;
+        let mut node =
+            IdealFilter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(50.0)))?;
         let mut input = LightResult::default();
         let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
         input.insert("input_1".into(), input_light.clone());
@@ -439,10 +445,8 @@ mod test {
     }
     #[test]
     fn analyzer_geometric_fixed() -> OpmResult<()> {
-        let mut node = IdealFilter::new(
-            "test",
-            &SplittingConfigBuilder::FixedRatio(percent!(30.0)),
-        )?;
+        let mut node =
+            IdealFilter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(30.0)))?;
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         let mut input = LightResult::default();
         let input_light = LightData::Geometric(Rays::new_uniform_collimated(
@@ -470,10 +474,8 @@ mod test {
     /// without generating any reflected ghost rays (ideal absorptive filter).
     #[test]
     fn a_filter_attenuates_ghost_focus_rays_without_reflections() -> OpmResult<()> {
-        let mut node = IdealFilter::new(
-            "test",
-            &SplittingConfigBuilder::FixedRatio(percent!(30.0)),
-        )?;
+        let mut node =
+            IdealFilter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(30.0)))?;
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         let rays = Rays::new_uniform_collimated(
             nanometer!(1054.0),
@@ -584,10 +586,8 @@ mod test {
     }
     #[test]
     fn analyze_inverse() -> OpmResult<()> {
-        let mut node = IdealFilter::new(
-            "test",
-            &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
-        )?;
+        let mut node =
+            IdealFilter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(50.0)))?;
         node.set_inverted(true)?;
         let mut input = LightResult::default();
         let input_light = LightData::Energy(create_he_ne_spec(1.0)?);

@@ -258,19 +258,6 @@
           "additionalProperties": false
         },
         {
-          "description": "Property for storing a [`FilterTypeBuilder`] of an [`IdealFilter`](crate::nodes::IdealFilter) node.",
-          "type": "object",
-          "properties": {
-            "FilterTypeBuilder": {
-              "$ref": "#/definitions/FilterTypeBuilder"
-            }
-          },
-          "required": [
-            "FilterTypeBuilder"
-          ],
-          "additionalProperties": false
-        },
-        {
           "description": "Property for storing a [`SpectrometerType`] of a [`Sepctrometer`](crate::nodes::Spectrometer) node.",
           "type": "object",
           "properties": {
@@ -894,299 +881,6 @@
       "type": "number",
       "format": "double"
     },
-    "FilterTypeBuilder": {
-      "description": "Config data builder for an [`IdealFilter`](crate::nodes::IdealFilter).",
-      "oneOf": [
-        {
-          "description": "a fixed (wavelength-independant) transmission value. Must be between 0.0 and 1.0",
-          "type": "object",
-          "properties": {
-            "Constant": {
-              "$ref": "#/definitions/FilterConst"
-            }
-          },
-          "required": [
-            "Constant"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "filter based on given transmission spectrum.",
-          "type": "object",
-          "properties": {
-            "Spectrum": {
-              "$ref": "#/definitions/SpectralFilterBuilder"
-            }
-          },
-          "required": [
-            "Spectrum"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "FilterConst": {
-      "description": "Config data for a constant filter type.",
-      "type": "object",
-      "properties": {
-        "transmission": {
-          "description": "the constant transmission value of the filter. Must be between 0.0 and 1.0",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        }
-      },
-      "required": [
-        "transmission"
-      ]
-    },
-    "SpectralFilterBuilder": {
-      "description": "Represents different ways to create a spectral filter.\n\nThis enum can hold:\n- An [`EdgeFilter`] instance for edge-type filters.\n- A [`BandFilter`] instance for band-pass filters.\n- A file path for loading a filter from external data.",
-      "oneOf": [
-        {
-          "description": "Builds a filter from an [`EdgeFilter`] definition.",
-          "type": "object",
-          "properties": {
-            "EdgeFilter": {
-              "$ref": "#/definitions/EdgeFilter"
-            }
-          },
-          "required": [
-            "EdgeFilter"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Builds a filter from a [`BandFilter`] definition.",
-          "type": "object",
-          "properties": {
-            "BandFilter": {
-              "$ref": "#/definitions/BandFilter"
-            }
-          },
-          "required": [
-            "BandFilter"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Builds a filter by loading data from a file at the given path.",
-          "type": "object",
-          "properties": {
-            "FromFile": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "FromFile"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "EdgeFilter": {
-      "description": "Represents an optical edge filter with defined characteristics.\n\nThis struct stores the edge filter type, the edge wavelength,\nan optional smooth transition width, the operational wavelength range,\nand the resolution of the filter data.\n\n# Note\nThe edge wavelength is included in a short-pass and excluded ind the long-pass filter",
-      "type": "object",
-      "properties": {
-        "filter_type": {
-          "description": "The type of edge filter (long‑pass or short‑pass).",
-          "allOf": [
-            {
-              "$ref": "#/definitions/EdgeFilterType"
-            }
-          ]
-        },
-        "edge_wavelength": {
-          "description": "The cut-on / cut-off (edge) wavelength of the filter.\nThe edge wavelength is included in a short-pass and excluded ind the long-pass filter",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        },
-        "transmission_range": {
-          "description": "Minimum and maximum values of this filters' transmission",
-          "allOf": [
-            {
-              "$ref": "#/definitions/Range_of_double"
-            }
-          ]
-        },
-        "smooth_step_width": {
-          "description": "The optional smooth transition width at the edge wavelength.\n\nIf `Some`, this specifies the width of a gradual transition;\nif `None`, the filter is assumed to have a sharp edge.",
-          "anyOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "range": {
-          "description": "The wavelength range over which the filter is defined.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/Range_of_SiScalarSchema"
-            }
-          ]
-        },
-        "resolution": {
-          "description": "The wavelength resolution associated with the filter's data.",
-          "anyOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "filter_type",
-        "edge_wavelength",
-        "transmission_range",
-        "range"
-      ]
-    },
-    "EdgeFilterType": {
-      "description": "Specifies the type of edge filter.\n\n- `LongPass`: Allows wavelengths longer than the specified edge wavelength to pass.\n- `ShortPass`: Allows wavelengths shorter than the specified edge wavelength to pass.",
-      "oneOf": [
-        {
-          "description": "Passes wavelengths longer than the edge wavelength.",
-          "type": "string",
-          "const": "LongPass"
-        },
-        {
-          "description": "Passes wavelengths shorter than the edge wavelength.",
-          "type": "string",
-          "const": "ShortPass"
-        }
-      ]
-    },
-    "Range_of_double": {
-      "type": "object",
-      "properties": {
-        "start": {
-          "type": "number",
-          "format": "double"
-        },
-        "end": {
-          "type": "number",
-          "format": "double"
-        }
-      },
-      "required": [
-        "start",
-        "end"
-      ]
-    },
-    "Range_of_SiScalarSchema": {
-      "type": "object",
-      "properties": {
-        "start": {
-          "$ref": "#/definitions/SiScalarSchema"
-        },
-        "end": {
-          "$ref": "#/definitions/SiScalarSchema"
-        }
-      },
-      "required": [
-        "start",
-        "end"
-      ]
-    },
-    "BandFilter": {
-      "description": "Represents a band filter with defined spectral characteristics.\n\nA `BandFilter` describes either a band-pass or notch filter. It includes\nparameters such as center wavelength, filter width, optional smooth transition width,\nthe operational wavelength range, and the spectral resolution.",
-      "type": "object",
-      "properties": {
-        "filter_type": {
-          "description": "The type of band filter (band-pass or notch).",
-          "allOf": [
-            {
-              "$ref": "#/definitions/BandFilterType"
-            }
-          ]
-        },
-        "center_wavelength": {
-          "description": "The central wavelength of the band.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        },
-        "width": {
-          "description": "The full width of the band.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        },
-        "transmission_range": {
-          "description": "The minimum and maximum transmission values of the `BandFilter`",
-          "allOf": [
-            {
-              "$ref": "#/definitions/Range_of_double"
-            }
-          ]
-        },
-        "smooth_step_width": {
-          "description": "Optional smooth transition width at the band edges.\n\nIf `Some`, the filter transitions gradually; if `None`, the transition is sharp.",
-          "anyOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "range": {
-          "description": "The wavelength range over which the filter is defined.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/Range_of_SiScalarSchema"
-            }
-          ]
-        },
-        "resolution": {
-          "description": "The wavelength resolution associated with the filter's data.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        }
-      },
-      "required": [
-        "filter_type",
-        "center_wavelength",
-        "width",
-        "transmission_range",
-        "range",
-        "resolution"
-      ]
-    },
-    "BandFilterType": {
-      "description": "Specifies the type of band filter.\n\n- `BandPass`: Passes a specified wavelength band and attenuates others.\n- `Notch`: Filters out a specified wavelength band while passing others.",
-      "oneOf": [
-        {
-          "description": "Passes a specified wavelength band.",
-          "type": "string",
-          "const": "BandPass"
-        },
-        {
-          "description": "filters out a specified wavelength band.",
-          "type": "string",
-          "const": "Notch"
-        }
-      ]
-    },
     "SpectrometerType": {
       "description": "Type of the [`Spectrometer`]. This is currently not used.",
       "oneOf": [
@@ -1497,6 +1191,21 @@
         "x",
         "y",
         "values"
+      ]
+    },
+    "Range_of_SiScalarSchema": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "$ref": "#/definitions/SiScalarSchema"
+        },
+        "end": {
+          "$ref": "#/definitions/SiScalarSchema"
+        }
+      },
+      "required": [
+        "start",
+        "end"
       ]
     },
     "FluenceEstimator": {
@@ -2391,7 +2100,68 @@
           "additionalProperties": false
         },
         {
-          "description": "Build a spectrum from a (CSV) file.",
+          "description": "Build a spectrum from a normalized [`SpecDistType`] scaled by total energy.",
+          "type": "object",
+          "properties": {
+            "SpectralDist": {
+              "$ref": "#/definitions/EnergySpectralDist"
+            }
+          },
+          "required": [
+            "SpectralDist"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "EnergySpectralDist": {
+      "description": "Parameters pairing a normalized [`SpecDistType`] with total energy and spectral resolution\nfor building an energy [`Spectrum`].",
+      "type": "object",
+      "properties": {
+        "spect_dist": {
+          "$ref": "#/definitions/SpecDistType"
+        },
+        "total_energy": {
+          "$ref": "#/definitions/SiScalarSchema"
+        },
+        "spectral_resolution": {
+          "$ref": "#/definitions/SiScalarSchema"
+        }
+      },
+      "required": [
+        "spect_dist",
+        "total_energy",
+        "spectral_resolution"
+      ]
+    },
+    "SpecDistType": {
+      "description": "Enum representing different types of spectral distributions",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Gaussian": {
+              "$ref": "#/definitions/Gaussian"
+            }
+          },
+          "required": [
+            "Gaussian"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "LaserLines": {
+              "$ref": "#/definitions/LaserLines"
+            }
+          },
+          "required": [
+            "LaserLines"
+          ],
+          "additionalProperties": false
+        },
+        {
           "type": "object",
           "properties": {
             "FromFile": {
@@ -2402,24 +2172,53 @@
             "FromFile"
           ],
           "additionalProperties": false
-        },
-        {
-          "description": "Build a spectrum from a set of (narrow) laser lines (center wavelength, energy) and a given spectrum resolution.",
-          "type": "object",
-          "properties": {
-            "LaserLines": {
-              "$ref": "#/definitions/EnergyLaserLines"
-            }
-          },
-          "required": [
-            "LaserLines"
-          ],
-          "additionalProperties": false
         }
       ]
     },
+    "Gaussian": {
+      "type": "object",
+      "properties": {
+        "wvl_range": {
+          "$ref": "#/definitions/Tuple2Schema"
+        },
+        "num_points": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "mu": {
+          "$ref": "#/definitions/SiScalarSchema"
+        },
+        "fwhm": {
+          "$ref": "#/definitions/SiScalarSchema"
+        },
+        "power": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "wvl_range",
+        "num_points",
+        "mu",
+        "fwhm",
+        "power"
+      ]
+    },
+    "LaserLines": {
+      "description": "A struct representing a collection of laser lines with their respective wavelengths and relative intensities.\n\nNote: Laser lines must have unique wavelengths. Wavelengths are considered equal if their difference is less than [`MIN_WAVELENGTH_DIFF_NM`] nm.",
+      "type": "object",
+      "properties": {
+        "lines": {
+          "$ref": "#/definitions/Vector2Schema"
+        }
+      },
+      "required": [
+        "lines"
+      ]
+    },
     "SpectrumFile": {
-      "description": "Struct to store a path to read a spectrum from file",
+      "description": "Struct to store a path to read a spectrum from file.",
       "type": "object",
       "properties": {
         "f_path": {
@@ -2428,37 +2227,6 @@
       },
       "required": [
         "f_path"
-      ]
-    },
-    "EnergyLaserLines": {
-      "description": "A struct that contains laser line information for the [`EnergyDataBuilder`] variant `LaserLines`",
-      "type": "object",
-      "properties": {
-        "lines": {
-          "type": "array",
-          "items": {
-            "type": "array",
-            "maxItems": 2,
-            "minItems": 2,
-            "items": [
-              {
-                "type": "number",
-                "format": "double"
-              },
-              {
-                "type": "number",
-                "format": "double"
-              }
-            ]
-          }
-        },
-        "spectral_resolution": {
-          "$ref": "#/definitions/SiScalarSchema"
-        }
-      },
-      "required": [
-        "lines",
-        "spectral_resolution"
       ]
     },
     "RayDataSource": {
@@ -2830,77 +2598,6 @@
         "power",
         "theta",
         "rectangular"
-      ]
-    },
-    "SpecDistType": {
-      "description": "Enum representing different types of spectral distributions",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "Gaussian": {
-              "$ref": "#/definitions/Gaussian"
-            }
-          },
-          "required": [
-            "Gaussian"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "LaserLines": {
-              "$ref": "#/definitions/LaserLines"
-            }
-          },
-          "required": [
-            "LaserLines"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "Gaussian": {
-      "type": "object",
-      "properties": {
-        "wvl_range": {
-          "$ref": "#/definitions/Tuple2Schema"
-        },
-        "num_points": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "mu": {
-          "$ref": "#/definitions/SiScalarSchema"
-        },
-        "fwhm": {
-          "$ref": "#/definitions/SiScalarSchema"
-        },
-        "power": {
-          "type": "number",
-          "format": "double"
-        }
-      },
-      "required": [
-        "wvl_range",
-        "num_points",
-        "mu",
-        "fwhm",
-        "power"
-      ]
-    },
-    "LaserLines": {
-      "description": "A struct representing a collection of laser lines with their respective wavelengths and relative intensities.\n\nNote: Laser lines must have unique wavelengths. Wavelengths are considered equal if their difference is less than [`MIN_WAVELENGTH_DIFF_NM`] nm.",
-      "type": "object",
-      "properties": {
-        "lines": {
-          "$ref": "#/definitions/Vector2Schema"
-        }
-      },
-      "required": [
-        "lines"
       ]
     },
     "PointSrc": {
@@ -3397,6 +3094,236 @@
             "Spectrum"
           ],
           "additionalProperties": false
+        }
+      ]
+    },
+    "SpectralFilterBuilder": {
+      "description": "Represents different ways to create a spectral filter.\n\nThis enum can hold:\n- An [`EdgeFilter`] instance for edge-type filters.\n- A [`BandFilter`] instance for band-pass filters.\n- A file path for loading a filter from external data.",
+      "oneOf": [
+        {
+          "description": "Builds a filter from an [`EdgeFilter`] definition.",
+          "type": "object",
+          "properties": {
+            "EdgeFilter": {
+              "$ref": "#/definitions/EdgeFilter"
+            }
+          },
+          "required": [
+            "EdgeFilter"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Builds a filter from a [`BandFilter`] definition.",
+          "type": "object",
+          "properties": {
+            "BandFilter": {
+              "$ref": "#/definitions/BandFilter"
+            }
+          },
+          "required": [
+            "BandFilter"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Builds a filter by loading data from a file at the given path.",
+          "type": "object",
+          "properties": {
+            "FromFile": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "FromFile"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "EdgeFilter": {
+      "description": "Represents an optical edge filter with defined characteristics.\n\nThis struct stores the edge filter type, the edge wavelength,\nan optional smooth transition width, the operational wavelength range,\nand the resolution of the filter data.\n\n# Note\nThe edge wavelength is included in a short-pass and excluded ind the long-pass filter",
+      "type": "object",
+      "properties": {
+        "filter_type": {
+          "description": "The type of edge filter (long‑pass or short‑pass).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/EdgeFilterType"
+            }
+          ]
+        },
+        "edge_wavelength": {
+          "description": "The cut-on / cut-off (edge) wavelength of the filter.\nThe edge wavelength is included in a short-pass and excluded ind the long-pass filter",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "transmission_range": {
+          "description": "Minimum and maximum values of this filters' transmission",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Range_of_double"
+            }
+          ]
+        },
+        "smooth_step_width": {
+          "description": "The optional smooth transition width at the edge wavelength.\n\nIf `Some`, this specifies the width of a gradual transition;\nif `None`, the filter is assumed to have a sharp edge.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "range": {
+          "description": "The wavelength range over which the filter is defined.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Range_of_SiScalarSchema"
+            }
+          ]
+        },
+        "resolution": {
+          "description": "The wavelength resolution associated with the filter's data.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "filter_type",
+        "edge_wavelength",
+        "transmission_range",
+        "range"
+      ]
+    },
+    "EdgeFilterType": {
+      "description": "Specifies the type of edge filter.\n\n- `LongPass`: Allows wavelengths longer than the specified edge wavelength to pass.\n- `ShortPass`: Allows wavelengths shorter than the specified edge wavelength to pass.",
+      "oneOf": [
+        {
+          "description": "Passes wavelengths longer than the edge wavelength.",
+          "type": "string",
+          "const": "LongPass"
+        },
+        {
+          "description": "Passes wavelengths shorter than the edge wavelength.",
+          "type": "string",
+          "const": "ShortPass"
+        }
+      ]
+    },
+    "Range_of_double": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "number",
+          "format": "double"
+        },
+        "end": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ]
+    },
+    "BandFilter": {
+      "description": "Represents a band filter with defined spectral characteristics.\n\nA `BandFilter` describes either a band-pass or notch filter. It includes\nparameters such as center wavelength, filter width, optional smooth transition width,\nthe operational wavelength range, and the spectral resolution.",
+      "type": "object",
+      "properties": {
+        "filter_type": {
+          "description": "The type of band filter (band-pass or notch).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/BandFilterType"
+            }
+          ]
+        },
+        "center_wavelength": {
+          "description": "The central wavelength of the band.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "width": {
+          "description": "The full width of the band.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "transmission_range": {
+          "description": "The minimum and maximum transmission values of the `BandFilter`",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Range_of_double"
+            }
+          ]
+        },
+        "smooth_step_width": {
+          "description": "Optional smooth transition width at the band edges.\n\nIf `Some`, the filter transitions gradually; if `None`, the transition is sharp.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "range": {
+          "description": "The wavelength range over which the filter is defined.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Range_of_SiScalarSchema"
+            }
+          ]
+        },
+        "resolution": {
+          "description": "The wavelength resolution associated with the filter's data.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        }
+      },
+      "required": [
+        "filter_type",
+        "center_wavelength",
+        "width",
+        "transmission_range",
+        "range",
+        "resolution"
+      ]
+    },
+    "BandFilterType": {
+      "description": "Specifies the type of band filter.\n\n- `BandPass`: Passes a specified wavelength band and attenuates others.\n- `Notch`: Filters out a specified wavelength band while passing others.",
+      "oneOf": [
+        {
+          "description": "Passes a specified wavelength band.",
+          "type": "string",
+          "const": "BandPass"
+        },
+        {
+          "description": "filters out a specified wavelength band.",
+          "type": "string",
+          "const": "Notch"
         }
       ]
     },

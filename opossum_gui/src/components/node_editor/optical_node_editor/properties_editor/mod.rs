@@ -22,9 +22,9 @@ use crate::components::node_editor::{
     optical_node_editor::properties_editor::{
         angle_editor::AngleEditor, bool_editor::BoolEditor, curvature_editor::CurvatureEditor,
         f64_editor::F64Editor, fluence_estimator_editor::FluenceEstimatorEditor,
-        i32_editor::I32Editor,
-        isometry_option_editor::IsometryOptionEditor, length_editor::LengthEditor,
-        length_option_editor::LengthOptionEditor, linear_density_editor::LinearDensityEditor,
+        i32_editor::I32Editor, isometry_option_editor::IsometryOptionEditor,
+        length_editor::LengthEditor, length_option_editor::LengthOptionEditor,
+        linear_density_editor::LinearDensityEditor,
         material_property_editor::MaterialPropertyEditor, optic_shape_editor::OpticShapeEditor,
         string_editor::StringEditor, surface_config_editor::SurfaceConfigEditor,
         vec2_editor::Vec2Editor, vec3_editor::Vec3Editor,

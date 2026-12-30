@@ -22,8 +22,7 @@ use crate::{
     joule,
     light::{
         LightData, LightRays, LightResult, Ray, Rays, Spectrum,
-        lightdata::energy_data_builder::EnergyDataBuilder,
-        spectrum_helper::create_he_ne_spec,
+        lightdata::energy_data_builder::EnergyDataBuilder, spectrum_helper::create_he_ne_spec,
     },
     material::{MATERIAL, Material},
     micrometer, millimeter, nanometer,

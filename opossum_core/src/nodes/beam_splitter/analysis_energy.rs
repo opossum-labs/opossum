@@ -53,8 +53,7 @@ mod test {
         nodes::BeamSplitter,
         percent,
         prelude::{
-            EdgeFilter, EdgeFilterType, EnergyDataBuilder, LightDataBuilder,
-            SpectralFilterBuilder,
+            EdgeFilter, EdgeFilterType, EnergyDataBuilder, LightDataBuilder, SpectralFilterBuilder,
         },
     };
 

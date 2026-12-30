@@ -200,13 +200,13 @@ enum PropValueOut {
 fn migrate_energy_builder(builder: EnergyDataBuilderV1) -> OpmResult<EnergyDataBuilderV2> {
     match builder {
         EnergyDataBuilderV1::Raw { data } => Ok(EnergyDataBuilderV2::Raw { data }),
-        EnergyDataBuilderV1::FromFile(spec_file) => Ok(EnergyDataBuilderV2::SpectralDist(
-            EnergySpectralDistV2 {
+        EnergyDataBuilderV1::FromFile(spec_file) => {
+            Ok(EnergyDataBuilderV2::SpectralDist(EnergySpectralDistV2 {
                 spect_dist: SpecDistTypeV2::FromFile(spec_file),
                 total_energy: DEFAULT_ENERGY_FROM_FILE_TOTAL_J,
                 spectral_resolution: DEFAULT_ENERGY_FROM_FILE_RESOLUTION_M,
-            },
-        )),
+            }))
+        }
         EnergyDataBuilderV1::LaserLines(ll) => {
             if ll.lines.values.is_empty() {
                 return Err(OpossumError::OpmDocument(
@@ -306,26 +306,24 @@ fn migrate_ideal_filter_props(
 }
 
 pub fn migrate(file_string: &str) -> OpmResult<String> {
-    let migrated_analyzers =
-        migrate_top_level_field::<IndexMap<Uuid, AnalyzerInfoV1>, IndexMap<Uuid, AnalyzerInfoV2>>(
-            file_string,
-            "analyzers",
-            |analyzers_v1| {
-                let mut analyzers_v2 = IndexMap::with_capacity(analyzers_v1.len());
-                for (uuid, info_v1) in analyzers_v1 {
-                    analyzers_v2.insert(
-                        uuid,
-                        AnalyzerInfoV2 {
-                            analyzer_type: migrate_analyzer_type(info_v1.analyzer_type)?,
-                            name: info_v1.name,
-                            gui_position: info_v1.gui_position,
-                            pump_scenarios: info_v1.pump_scenarios,
-                        },
-                    );
-                }
-                Ok(analyzers_v2)
-            },
-        )?;
+    let migrated_analyzers = migrate_top_level_field::<
+        IndexMap<Uuid, AnalyzerInfoV1>,
+        IndexMap<Uuid, AnalyzerInfoV2>,
+    >(file_string, "analyzers", |analyzers_v1| {
+        let mut analyzers_v2 = IndexMap::with_capacity(analyzers_v1.len());
+        for (uuid, info_v1) in analyzers_v1 {
+            analyzers_v2.insert(
+                uuid,
+                AnalyzerInfoV2 {
+                    analyzer_type: migrate_analyzer_type(info_v1.analyzer_type)?,
+                    name: info_v1.name,
+                    gui_position: info_v1.gui_position,
+                    pump_scenarios: info_v1.pump_scenarios,
+                },
+            );
+        }
+        Ok(analyzers_v2)
+    })?;
 
     migrate_node_props::<IndexMap<String, Box<RawValue>>, IndexMap<String, PropValueOut>>(
         &migrated_analyzers,
