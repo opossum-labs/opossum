@@ -6,7 +6,7 @@ use crate::{
     core_optics::PortType,
     error::OpmResult,
     light::{
-        LightData, LightRays, Rays,
+        LightData, LightRays, LightResult, Rays,
         light_result::{light_rays_to_light_result, light_result_to_light_rays},
     },
 };
@@ -49,7 +49,7 @@ impl OpticGraph {
         bounce_lvl: usize,
     ) -> OpmResult<LightRays> {
         let incoming_data = light_rays_to_light_result(incoming_data);
-        let mut group_output = LightRays::default();
+        let mut group_output = LightResult::default();
         let is_inverted = self.is_inverted();
 
         let mut guard = InvertGraphGuard::new(self, is_inverted);
@@ -91,12 +91,10 @@ impl OpticGraph {
                 })?;
 
                 filter_ray_limits(&mut outgoing_edges, config);
-                guard.collect_group_output_ports(node_id, &outgoing_edges, &mut group_output)?;
 
                 for (port, data) in light_rays_to_light_result(outgoing_edges) {
-                    let leftover = guard.set_outgoing_edge_data(idx, &port, data);
-                    if let Some(LightData::GhostFocus(rays)) = leftover
-                        && !guard.is_mapped_output_port(node_id, &port)
+                    if let Some(LightData::GhostFocus(rays)) =
+                        guard.set_outgoing_edge_data(idx, &port, data, &mut group_output)
                     {
                         ray_collection.extend(rays);
                     }
@@ -104,6 +102,6 @@ impl OpticGraph {
             }
         }
 
-        Ok(group_output)
+        light_result_to_light_rays(group_output)
     }
 }
