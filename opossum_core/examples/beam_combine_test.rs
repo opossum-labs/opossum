@@ -20,14 +20,14 @@ fn main() -> OpmResult<()> {
 
     let mut doc = OpmDocument::new(scenery);
 
-    let energy_data_builder_1 = EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+    let energy_data_builder_1 = EnergyDataBuilder::from_laser_lines(
         vec![(nanometer!(633.0), joule!(1.0))],
         nanometer!(1.0),
-    )?);
-    let energy_data_builder_2 = EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+    )?;
+    let energy_data_builder_2 = EnergyDataBuilder::from_laser_lines(
         vec![(nanometer!(635.0), joule!(1.0))],
         nanometer!(1.0),
-    )?);
+    )?;
     let mut energy_config = EnergyConfig::default();
     energy_config.map_source(i_s1, energy_data_builder_1);
     energy_config.map_source(i_s2, energy_data_builder_2);

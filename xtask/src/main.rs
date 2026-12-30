@@ -295,6 +295,7 @@ fn get_host_target_triple() -> Result<String, anyhow::Error> {
 }
 
 /// Reads the package version from `[workspace.package]` in the root `Cargo.toml`.
+#[cfg(target_os = "windows")]
 fn get_workspace_version(workspace_root: &Path) -> Result<String, anyhow::Error> {
     let cargo_toml_path = workspace_root.join("Cargo.toml");
     let content = fs::read_to_string(&cargo_toml_path)?;

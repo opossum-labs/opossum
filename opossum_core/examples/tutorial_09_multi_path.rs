@@ -140,21 +140,21 @@ fn main() -> OpmResult<()> {
     let mut doc = OpmDocument::new(scenery);
     // Energy distribution for first source:
     // multiple discrete laser wavelengths with different energies
-    let energy_data_builder_1 = EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+    let energy_data_builder_1 = EnergyDataBuilder::from_laser_lines(
         vec![
             (nanometer!(1000.0), joule!(0.5)),
             (nanometer!(950.0), joule!(0.3)),
             (nanometer!(1050.0), joule!(0.2)),
         ],
         nanometer!(0.5),
-    )?);
+    )?;
 
     // Energy distribution for second source:
     // single dominant laser wavelength
-    let energy_data_builder_2 = EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+    let energy_data_builder_2 = EnergyDataBuilder::from_laser_lines(
         vec![(nanometer!(1020.0), joule!(1.0))],
         nanometer!(0.5),
-    )?);
+    )?;
     // Configure wavelength-resolved optical energy analysis
     let mut config = EnergyConfig::default();
     // Map sources into energy analysis model

@@ -1,7 +1,5 @@
 use num_traits::Zero;
-use opossum_core::{
-    analyzers::energy::EnergyConfig, nodes::ideal_filter::FilterConst, percent, prelude::*,
-};
+use opossum_core::{analyzers::energy::EnergyConfig, percent, prelude::*};
 use std::path::Path;
 use uom::si::f64::Length;
 fn main() -> OpmResult<()> {
@@ -9,7 +7,7 @@ fn main() -> OpmResult<()> {
     let src = scenery.add_node(SourcePort::default())?;
     let filt = scenery.add_node(IdealFilter::new(
         "50 % filter",
-        &FilterTypeBuilder::Constant(FilterConst::new(percent!(50.0))?),
+        &SplittingConfigBuilder::FixedRatio(percent!(50.0)),
     )?)?;
     let reference = scenery.add_node(NodeReference::from_node(&scenery.node(filt)?)?)?;
     let detector = scenery.add_node(EnergyMeter::default())?;
@@ -19,10 +17,10 @@ fn main() -> OpmResult<()> {
 
     let mut doc = OpmDocument::new(scenery);
     let mut config = EnergyConfig::default();
-    let energy_data_builder = EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+    let energy_data_builder = EnergyDataBuilder::from_laser_lines(
         vec![(nanometer!(633.0), joule!(1.0))],
         nanometer!(1.0),
-    )?);
+    )?;
     config.map_source(src, energy_data_builder);
     doc.add_analyzer(AnalyzerType::Energy(config));
     doc.save_to_file(Path::new("./opossum_core/playground/reference_test.opm"))

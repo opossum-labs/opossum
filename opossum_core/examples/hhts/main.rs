@@ -152,7 +152,7 @@ fn main() -> OpmResult<()> {
     // ))?);
     let mut node = IdealFilter::new(
         "1w Longpass filter",
-        &FilterTypeBuilder::Spectrum(SpectralFilterBuilder::FromFile(
+        &SplittingConfigBuilder::Spectrum(SpectralFilterBuilder::FromFile(
             Path::new("./opossum_core/examples/hhts/FELH1000_Transmission.csv").to_path_buf(),
         )),
     )?;
@@ -172,7 +172,7 @@ fn main() -> OpmResult<()> {
     // ))?);
     let mut node = IdealFilter::new(
         "2w Shortpass filter",
-        &FilterTypeBuilder::Spectrum(SpectralFilterBuilder::FromFile(
+        &SplittingConfigBuilder::Spectrum(SpectralFilterBuilder::FromFile(
             Path::new("./opossum_core/examples/hhts/FESH0700_Transmission.csv").to_path_buf(),
         )),
     )?;

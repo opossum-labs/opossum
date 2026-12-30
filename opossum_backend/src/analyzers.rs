@@ -939,10 +939,10 @@ mod test {
     async fn test_builder_constructors() {
         // Test Energy builders with and without explicit wavelength
         let default_energy = create_default_energy_builder(None);
-        assert!(matches!(default_energy, EnergyDataBuilder::LaserLines(_)));
+        assert!(matches!(default_energy, EnergyDataBuilder::SpectralDist(_)));
 
         let custom_energy = create_default_energy_builder(Some(nanometer!(1064.0)));
-        assert!(matches!(custom_energy, EnergyDataBuilder::LaserLines(_)));
+        assert!(matches!(custom_energy, EnergyDataBuilder::SpectralDist(_)));
 
         // Test Ray builders with and without explicit wavelength
         let default_ray = create_default_ray_builder(None);

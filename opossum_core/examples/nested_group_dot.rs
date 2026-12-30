@@ -24,10 +24,10 @@ fn main() -> OpmResult<()> {
     scenery.connect_nodes(i_g, "output_1", i_d, "input_1", Length::zero())?;
 
     let mut doc = OpmDocument::new(scenery);
-    let energy_data_builder = EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+    let energy_data_builder = EnergyDataBuilder::from_laser_lines(
         vec![(nanometer!(633.0), joule!(1.0))],
         nanometer!(1.0),
-    )?);
+    )?;
     let mut config = EnergyConfig::default();
     config.map_source(i_s, energy_data_builder);
     doc.add_analyzer(AnalyzerType::Energy(config));

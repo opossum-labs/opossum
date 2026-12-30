@@ -7,7 +7,7 @@ pub fn hhts_input() -> OpmResult<NodeGroup> {
     let dichroic_mirror = SplittingConfigBuilder::Spectrum(SpectralFilterBuilder::FromFile(
         Path::new("./opossum_core/examples/hhts/MM15_Transmission.csv").to_path_buf(),
     ));
-    let window_filter = FilterTypeBuilder::Spectrum(SpectralFilterBuilder::FromFile(
+    let window_filter = SplittingConfigBuilder::Spectrum(SpectralFilterBuilder::FromFile(
         Path::new("./opossum_core/examples/hhts/HHTS_W1_Transmission.csv").to_path_buf(),
     ));
     let double_mirror = SplittingConfigBuilder::Spectrum(SpectralFilterBuilder::FromFile(

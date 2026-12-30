@@ -83,10 +83,10 @@ fn main() -> OpmResult<()> {
     let mut config = EnergyConfig::default();
     config.map_source(
         source,
-        EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+        EnergyDataBuilder::from_laser_lines(
             vec![(nanometer!(1054.0), joule!(1.0))],
             nanometer!(1.0),
-        )?),
+        )?,
     );
     let analyzer_id = document.add_analyzer(AnalyzerType::Energy(config));
 

@@ -1,7 +1,5 @@
 use num_traits::Zero;
-use opossum_core::{
-    analyzers::energy::EnergyConfig, nodes::ideal_filter::FilterConst, percent, prelude::*,
-};
+use opossum_core::{analyzers::energy::EnergyConfig, percent, prelude::*};
 use std::path::Path;
 use uom::si::f64::Length;
 
@@ -30,7 +28,7 @@ fn main() -> OpmResult<()> {
     // Diagnostic beam line
     let i_f = scenery.add_node(IdealFilter::new(
         "OD1 filter",
-        &FilterTypeBuilder::Constant(FilterConst::new(percent!(10.0))?),
+        &SplittingConfigBuilder::FixedRatio(percent!(10.0)),
     )?)?;
     scenery.connect_nodes(i_bs, "out2_trans2_refl1", i_f, "input_1", Length::zero())?;
 
@@ -80,10 +78,10 @@ fn main() -> OpmResult<()> {
     let mut config = EnergyConfig::default();
     config.map_source(
         i_src,
-        EnergyDataBuilder::LaserLines(EnergyLaserLines::new(
+        EnergyDataBuilder::from_laser_lines(
             vec![(nanometer!(1000.0), joule!(1.0))],
             nanometer!(1.0),
-        )?),
+        )?,
     );
     doc.add_analyzer(AnalyzerType::Energy(config));
     doc.save_to_file(Path::new("./opossum_core/playground/laser_system.opm"))
