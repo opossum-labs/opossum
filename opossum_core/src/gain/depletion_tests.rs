@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     absorption::absorption_model::AbsorptionModel,
-    analyzers::{RayTraceConfig, raytrace::AnalysisRayTrace},
+    analyzers::{AnalyzerType, RayTraceConfig, raytrace::AnalysisRayTrace},
     apertures::{Bore, CircleShape, Outline, RectangleShape},
     core_optics::{
         OpticNode,
@@ -24,10 +24,13 @@ use crate::{
         PumpDirection, PumpScenario, TransversalProfile,
     },
     geometry::{Extruded, Face, GeometryKind, SurfaceShape, body::Body},
-    light::{LightData, LightResult, Ray, Rays, SourceSample},
+    joule,
+    light::{LightData, LightResult, Ray, Rays, SourceSample, SurfaceOutcome},
     material::Material,
     millimeter, nanometer,
-    nodes::Lens,
+    nodes::{Lens, round_collimated_ray_builder, test_helper::helper::mach_zehnder},
+    opm_document::OpmDocument,
+    percent,
     properties::Proptype,
     reciprocal_centimeter,
     reporting::{
@@ -1297,20 +1300,24 @@ fn wavelength_at(distance: f64) -> f64 {
     let turn = 2.0 * PI * 299_792.458;
     turn / (turn / 800.0 + distance)
 }
-/// Light of one beamlet with a sample for each pair of a distance from the angular frequency of 800 nm,
-/// in rad/ps, and an energy in J. Each arrives later by `gdd`, in ps², times its distance.
-fn chirped(spectrum: &[(f64, f64)], gdd: f64) -> OpmResult<Vec<Ray>> {
+/// Light of one beamlet with a sample for each triple of a distance from the angular frequency of 800 nm,
+/// in rad/ps, an arrival time in ps and an energy in J.
+fn beamlet(samples: impl IntoIterator<Item = (f64, f64, f64)>) -> OpmResult<Vec<Ray>> {
     let bundle = Uuid::new_v4();
-    let samples = spectrum.iter().enumerate();
+    let samples = samples.into_iter().enumerate();
     samples
-        .map(|(sample, (distance, energy))| {
-            let mut ray = arriving_at(wavelength_at(*distance), *energy, 0.0, 0.0)?;
+        .map(|(sample, (distance, time, energy))| {
+            let mut ray = arriving_at(wavelength_at(distance), energy, 0.0, 0.0)?;
             let tag = SourceSample::new(bundle, 0, sample)?;
-            let time = Time::new::<picosecond>(gdd * distance);
-            ray.set_start(time, Length::default(), tag);
+            ray.set_start(Time::new::<picosecond>(time), Length::default(), tag);
             Ok(ray)
         })
         .collect()
+}
+/// A [`beamlet`] with a sample for each pair of a distance and an energy. Each arrives later by `gdd`, in
+/// ps², times its distance.
+fn chirped(spectrum: &[(f64, f64)], gdd: f64) -> OpmResult<Vec<Ray>> {
+    beamlet(spectrum.iter().map(|(x, energy)| (*x, gdd * x, *energy)))
 }
 /// A Gaussian spectrum for [`chirped`], and its RMS width in rad/ps.
 fn gaussian_spectrum() -> (Vec<(f64, f64)>, f64) {
@@ -1415,6 +1422,158 @@ fn laser_lines_are_no_short_pulse() -> OpmResult<()> {
     for part in ["in pass 2,", "only 3.2 times", "Below 10,"] {
         assert!(message.contains(part), "{message}");
     }
+    Ok(())
+}
+/// By which share the interference in the first pass of the given light may change its fluence, if that
+/// is warned about. The block has two cells across, one on either side of the axis.
+fn interference_of(rays: Vec<Ray>) -> OpmResult<Option<f64>> {
+    let level = InversionLevel::AxialGain(5.0);
+    let model = SpectralGain::new(level, Some(nanometer!(800.0)), (2, 1, 8))?;
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    let warnings = warnings_of(&model, &mut body, rays)?;
+    Ok(warnings.into_iter().find_map(|warning| match warning {
+        PassWarning::Interference { pass: 1, share } => Some(share),
+        _ => None,
+    }))
+}
+/// The given light of one start point again, sent by a splitter over another arm that takes `delay` ps
+/// longer.
+fn over_another_arm(rays: &[Ray], delay: f64) -> Vec<Ray> {
+    let mut rays = rays.to_vec();
+    for ray in &mut rays {
+        let tag = ray
+            .source_sample()
+            .expect("the ray has a place in its source");
+        let time = ray.time() + Time::new::<picosecond>(delay);
+        ray.set_start(time, Length::default(), tag);
+        ray.record_surface_outcome(SurfaceOutcome::Reflected);
+    }
+    rays
+}
+/// Two equal arms change the fluence by up to the autocorrelation of their field at the delay `τ`
+/// between them, summed here over the samples: `|Σ E_s·exp(iω_s·τ)|/ΣE_s` for a spectrum of the RMS
+/// width 20 rad/ps, and `Σ √(E(t)·E(t − τ))/ΣE(t)` for a pulse of one wavelength and the RMS duration
+/// 20 ps. The warning comes from 1 % on: a spectrum gives 1.1 % at 0.15 ps and 0.8 % at 0.155 ps.
+///
+/// A chirp changes nothing. The longest one stretches the pulse to 100 ps, and still its arms do not
+/// interfere if they lie 10 ps apart. Separate laser lines have no duration, so their arms only
+/// interfere if they are equally long.
+///
+/// The samples reach ten RMS widths far and lie a quarter of one apart, so the sums are exact to
+/// rounding: 10⁻⁹.
+#[test]
+fn arms_interfere_by_the_autocorrelation_of_their_field() -> OpmResult<()> {
+    let gaussian: Vec<(f64, f64)> = (-40..=40)
+        .map(|i| 5.0 * f64::from(i))
+        .map(|x| (x, 1e-6 * (-0.5 * (x / 20.0).powi(2)).exp()))
+        .collect();
+    let total: f64 = gaussian.iter().map(|(_, energy)| energy).sum();
+    let of_arms = |rays: &[Ray], delay| {
+        interference_of([rays.to_vec(), over_another_arm(rays, delay)].concat())
+    };
+    for gdd in [0.0, 0.1, 5.0] {
+        let pulse = chirped(&gaussian, gdd)?;
+        for delay in [0.0, 0.05, 0.15] {
+            let sum = |f: fn(f64) -> f64| -> f64 {
+                gaussian.iter().map(|(omega, e)| e * f(omega * delay)).sum()
+            };
+            let expected = sum(f64::cos).hypot(sum(f64::sin)) / total;
+            let share = of_arms(&pulse, delay)?.expect("the arms interfere");
+            assert_abs_diff_eq!(share, expected, epsilon = 1e-9);
+        }
+        assert_eq!(of_arms(&pulse, 0.155)?, None);
+        assert_eq!(of_arms(&pulse, 10.0)?, None);
+    }
+    let pulse = beamlet(gaussian.iter().map(|(time, energy)| (0.0, *time, *energy)))?;
+    for (samples_later, delay) in [(0, 0.0), (4, 20.0), (12, 60.0)] {
+        let later = gaussian.iter().skip(samples_later);
+        let expected = gaussian
+            .iter()
+            .zip(later)
+            .map(|((_, a), (_, b))| (a * b).sqrt());
+        let share = of_arms(&pulse, delay)?.expect("the arms interfere");
+        assert_abs_diff_eq!(share, expected.sum::<f64>() / total, epsilon = 1e-9);
+    }
+    assert_eq!(of_arms(&pulse, 150.0)?, None);
+    let lines = beamlet([(0.0, 0.0, 1e-6), (10.0, 0.01, 1e-6), (30.0, 0.03, 1e-6)])?;
+    let share = of_arms(&lines, 0.0)?.expect("the arms interfere");
+    assert_abs_diff_eq!(share, 1.0, epsilon = 1e-9);
+    assert_eq!(of_arms(&lines, 0.01)?, None);
+    Ok(())
+}
+/// Only light that was split and meets again in the same cells interferes. Beside the first ray, none
+/// of these does: an arm that is longer, one in another cell, light on the same path, and light of
+/// another source or start point, as the part of a beam that ran beside a component. An arm that is
+/// longer by rounding alone does.
+#[test]
+fn only_split_light_that_meets_again_interferes() -> OpmResult<()> {
+    let source = Uuid::new_v4();
+    let ray = |source, beamlet, x| -> OpmResult<Ray> {
+        let mut ray = arriving(1e-6, 100.0, x)?;
+        let tag = SourceSample::new(source, beamlet, 0)?;
+        ray.set_start(ray.time(), Length::default(), tag);
+        Ok(ray)
+    };
+    let first = ray(source, 0, 2.0)?;
+    let other_arm = |ray, delay| over_another_arm(&[ray], delay);
+    for beside in [
+        other_arm(first.clone(), 1.0),
+        other_arm(ray(source, 0, -2.0)?, 0.0),
+        vec![ray(source, 1, 2.0)?],
+        other_arm(ray(Uuid::new_v4(), 0, 2.0)?, 0.0),
+        other_arm(ray(source, 1, 2.0)?, 0.0),
+    ] {
+        assert_eq!(
+            interference_of([vec![first.clone()], beside].concat())?,
+            None
+        );
+    }
+    let both = [vec![first.clone()], other_arm(first, 1e-12)].concat();
+    let share = interference_of(both)?.expect("the arms interfere");
+    assert_relative_eq!(share, 1.0, max_relative = 1e-12);
+    Ok(())
+}
+/// Splitters that transmit T = 0.9 send T² of the light over one arm of a Mach-Zehnder interferometer
+/// into the output along the axis, and (1 − T)² over the other, which is equally long. In a crystal
+/// behind it, the fluence may change by 2·T·(1 − T)/(T² + (1 − T)²) = 0.18/0.82 = 22 %, as its report
+/// warns.
+#[test]
+fn the_report_warns_about_an_interferometer_in_front_of_the_medium() -> OpmResult<()> {
+    let (mut scenery, [source, _, _, _, _, output, _]) = mach_zehnder(percent!(90.0))?;
+    let plane = millimeter!(f64::INFINITY);
+    let medium = flat(SIGMA_E, 0.0, DOPANTS)?;
+    let crystal = Lens::new("crystal", plane, plane, millimeter!(10.0), medium)?;
+    let crystal = scenery.add_node(crystal)?;
+    scenery.connect_nodes(output, "output_1", crystal, "input_1", millimeter!(50.0))?;
+    let mut document = OpmDocument::new(scenery);
+    let scenario = document.add_pump_scenario("pumped");
+    document
+        .pump_scenario_mut(scenario)
+        .expect("the scenario was just added")
+        .set_config(
+            crystal,
+            PumpConfig::new(amplifier(2.0)?.into(), PumpSource::Const),
+        );
+    let mut config = RayTraceConfig::default();
+    let light = round_collimated_ray_builder(millimeter!(1.0), joule!(1e-3), 3)?;
+    config.map_source(source, light);
+    let analyzer = document.add_analyzer(AnalyzerType::RayTrace(config));
+    document
+        .analyzer_mut(analyzer)
+        .expect("the analyzer was just added")
+        .set_pump_scenarios(vec![scenario]);
+    let reports = document.analyze()?;
+    let notes: Vec<&str> = reports[0]
+        .node_reports()
+        .iter()
+        .flat_map(NodeReport::notes)
+        .map(|note| note.message.as_str())
+        .collect();
+    let warns = |note: &&str| {
+        note.contains("in pass 1, the same light arrives over several paths")
+            && note.contains("off by up to 22 %")
+    };
+    assert!(notes.iter().any(warns), "{notes:?}");
     Ok(())
 }
 /// A pass that does not deplete the medium is exact with any rays, cells and times: every ray finds

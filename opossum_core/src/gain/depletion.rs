@@ -26,8 +26,8 @@
 use super::{
     inversion_field::{CellIndex, InversionField},
     pass_warning::{
-        MIN_CELLS_PER_RADIUS, MIN_CELLS_PER_RADIUS_MULTIPASS, MIN_RAYS_PER_CELL, MIN_STRETCH,
-        PassWarning,
+        MAX_INTERFERENCE, MIN_CELLS_PER_RADIUS, MIN_CELLS_PER_RADIUS_MULTIPASS, MIN_RAYS_PER_CELL,
+        MIN_STRETCH, PassWarning,
     },
     population::{Decay, MediumPass},
 };
@@ -45,6 +45,8 @@ use crate::{
         to_f64,
     },
 };
+use indexmap::IndexMap;
+use itertools::Itertools;
 use nalgebra::{Point3, Vector3};
 use num_traits::Zero;
 use rayon::prelude::*;
@@ -244,6 +246,71 @@ pub(super) struct Resolution {
     /// The number of cells across the radius of the beam where it enters the medium, along the one
     /// of the two axes across the medium that has fewer.
     pub cells_per_radius: f64,
+}
+
+/// The light of a pass that came from one source over one path, as over an arm of an interferometer.
+struct Arm {
+    /// The start points of its rays.
+    beamlets: HashSet<u32>,
+    /// The arrival time, the angular frequency and the energy of each sample.
+    samples: BTreeMap<u32, (Time, AngularVelocity, Energy)>,
+    /// The light in each cell of the pass: its energy times the length of its way there.
+    light: Vec<f64>,
+}
+/// The arms of a pass, by source and path.
+type Arms = IndexMap<(Uuid, LightPath), Arm>;
+impl Arm {
+    /// Create an [`Arm`] without light, for a pass that crosses the given number of cells.
+    fn new(cells: usize) -> Self {
+        Self {
+            beamlets: HashSet::new(),
+            samples: BTreeMap::new(),
+            light: vec![0.0; cells],
+        }
+    }
+    /// Return how far the light of two arms of one source interferes where it meets, from 0 to 1.
+    ///
+    /// Two copies of a pulse interfere by the autocorrelation of their field. At the delay `τ` that is
+    /// `exp(−(σ_ω·τ)²/2)`, with `σ_ω` the RMS width of the spectrum, or `exp(−(τ/2σ_t)²/2)` for a pulse
+    /// of one wavelength and the RMS duration `σ_t`; exactly so for Gaussian ones. A chirp does not
+    /// count: it stretches the pulse, but behind a longer delay, different colors meet, whose beat
+    /// averages out while the pulse passes. Laser lines have no duration, so they have to arrive at once.
+    ///
+    /// # Arguments
+    ///
+    /// * `other` - the other arm.
+    /// * `rounding` - how far equal arrivals may lie apart by rounding alone.
+    fn coherence_with(&self, other: &Self, rounding: Time) -> f64 {
+        let samples = self.samples.iter();
+        let omegas = samples.map(|(place, (_, omega, _))| (*place, *omega));
+        let (duration, bandwidth) = rms_widths(&self.samples.values().copied());
+        let is_continuous = frequency_spacing(&omegas).is_some();
+        let has_one_color = omegas.map(|(_, omega)| omega.value.to_bits()).all_equal();
+        let coherence_at = |delay: Time| {
+            let lag = if is_continuous {
+                (bandwidth * delay).value
+            } else if has_one_color {
+                (0.5 * delay / duration).value
+            } else {
+                f64::INFINITY
+            };
+            if delay <= rounding {
+                1.0
+            } else {
+                (-0.5 * lag * lag).exp()
+            }
+        };
+        let in_common = self
+            .samples
+            .iter()
+            .filter_map(|(place, (arrival, _, energy))| {
+                let (other_arrival, _, other_energy) = other.samples.get(place)?;
+                let amplitudes = (energy.value * other_energy.value).sqrt();
+                Some(amplitudes * coherence_at((*arrival - *other_arrival).abs()))
+            });
+        let energy = |arm: &Self| -> f64 { arm.samples.values().map(|(_, _, e)| e.value).sum() };
+        in_common.sum::<f64>() / (energy(self) * energy(other)).sqrt()
+    }
 }
 
 /// The rays of one pass through a medium and the cells they cross.
@@ -455,8 +522,13 @@ impl<'a> Pass<'a> {
                 });
             }
         }
+        let arms = self.arms();
+        let share = self.interference(&arms);
+        if share > MAX_INTERFERENCE {
+            warnings.push(PassWarning::Interference { pass, share });
+        }
         warnings.extend(
-            self.shortest_pulse(line_width)
+            Self::shortest_pulse(&arms, line_width)
                 .filter(|(stretch, needed)| stretch < needed)
                 .map(|(stretch, needed)| PassWarning::ShortPulse {
                     pass,
@@ -465,6 +537,60 @@ impl<'a> Pass<'a> {
                 }),
         );
         warnings
+    }
+    /// Sort the light of this pass by the source and the path it came over. Rays that do not know their
+    /// place in a source are left out.
+    fn arms(&self) -> Arms {
+        let mut arms = Arms::new();
+        for passage in &self.passages {
+            let Some(tag) = passage.ray.source_sample() else {
+                continue;
+            };
+            let energy = passage.ray.energy();
+            let arm = arms
+                .entry((tag.bundle, tag.path))
+                .or_insert_with(|| Arm::new(self.cells.len()));
+            arm.beamlets.insert(tag.beamlet);
+            let omega = angular_frequency(passage.ray.wavelength());
+            let (_, _, of_sample) =
+                arm.samples
+                    .entry(tag.sample)
+                    .or_insert((passage.arrival, omega, Energy::zero()));
+            *of_sample += energy;
+            for (number, length) in &passage.segments {
+                arm.light[*number] += (energy * *length).value;
+            }
+        }
+        arms
+    }
+    /// Return by which share the fluence of this pass may be higher or lower than the energies of its
+    /// light add up to, because light that came over several paths interferes.
+    ///
+    /// Where two arms of the fluences `F_a` and `F_b` meet, the fluence differs from their sum by up to
+    /// `2·γ·√(F_a·F_b)`, whatever their phase, with `γ` from [`Arm::coherence_with`]. The mean over the
+    /// cells is weighted with their light. Paths without a start point in common are no arms: they
+    /// carry two parts of a beam, of which one ran beside a component.
+    ///
+    /// # Arguments
+    ///
+    /// * `arms` - the light of this pass, from [`Self::arms`].
+    fn interference(&self, arms: &Arms) -> f64 {
+        let light =
+            |passage: &Passage<'_>| (passage.ray.energy() * length_of(&passage.segments)).value;
+        let total: f64 = self.passages.iter().map(light).sum();
+        let interfering: f64 = arms
+            .iter()
+            .array_combinations()
+            .filter(|[((source, _), one), ((other_source, _), other)]| {
+                source == other_source && !one.beamlets.is_disjoint(&other.beamlets)
+            })
+            .map(|[(_, one), (_, other)]| {
+                let cells = one.light.iter().zip(&other.light);
+                let shared: f64 = cells.map(|(a, b)| 2.0 * (a * b).sqrt()).sum();
+                shared * one.coherence_with(other, self.rounding)
+            })
+            .sum();
+        interfering / total
     }
     /// Return how many times longer the shortest pulse of this pass lasts than its spectrum allows at
     /// least, and how many times it should.
@@ -481,28 +607,15 @@ impl<'a> Pass<'a> {
     ///
     /// # Arguments
     ///
+    /// * `arms` - the light of this pass, from [`Self::arms`].
     /// * `line_width` - as for [`Self::warnings`].
     ///
     /// # Returns
     ///
     /// The two numbers, or `None` without a pulse.
-    fn shortest_pulse(&self, line_width: Option<AngularVelocity>) -> Option<(f64, f64)> {
-        let mut pulses: HashMap<_, BTreeMap<u32, _>> = HashMap::new();
-        for passage in &self.passages {
-            let Some((bundle, sample, path)) = passage.sample() else {
-                continue;
-            };
-            let omega = angular_frequency(passage.ray.wavelength());
-            let (_, _, energy) = pulses
-                .entry((bundle, path))
-                .or_default()
-                .entry(sample)
-                .or_insert_with(|| (passage.arrival, omega, Energy::zero()));
-            *energy += passage.ray.energy();
-        }
-        pulses
-            .values()
-            .filter_map(|samples| {
+    fn shortest_pulse(arms: &Arms, line_width: Option<AngularVelocity>) -> Option<(f64, f64)> {
+        arms.values()
+            .filter_map(|Arm { samples, .. }| {
                 frequency_spacing(
                     &samples
                         .iter()

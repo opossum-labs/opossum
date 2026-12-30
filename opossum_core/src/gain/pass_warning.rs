@@ -25,6 +25,12 @@ pub const MIN_CELLS_PER_RADIUS_MULTIPASS: f64 = 5.0;
 /// Measured against a solver of the electric field, in one to eight passes at gains up to 2.5: the
 /// shift of the mean wavelength then errs by less than 5 % and the energy by less than 0.4 %.
 pub const MIN_STRETCH: f64 = 10.0;
+/// By which share the interference of light that came over several paths may change the fluence of a
+/// pass, for an energy within 1 %.
+///
+/// The energy behind the medium errs by no more than the fluence in front of it: the stronger the
+/// light, the less a saturating medium amplifies it.
+pub const MAX_INTERFERENCE: f64 = 0.01;
 
 /// A reason why the energy or the inversion a pass leaves may be wrong, although the pass could be
 /// computed.
@@ -57,6 +63,13 @@ pub enum PassWarning {
         earlier: usize,
         /// How long before the end of the earlier pass this one begins.
         by: Time,
+    },
+    /// Light that came over several paths interferes in the medium.
+    Interference {
+        /// The number of the pass.
+        pass: usize,
+        /// The share by which the fluence may be higher or lower than the energies add up to.
+        share: f64,
     },
     /// A pulse is so short that its colors do not pass one after the other.
     ShortPulse {
@@ -94,6 +107,14 @@ impl Display for PassWarning {
                 "pass {pass} begins {}s before pass {earlier} has left the medium. The passes are \
                  computed one after the other, so the saturation is wrong where they meet.",
                 format_value_with_prefix(by.get::<second>()).trim_start()
+            ),
+            Self::Interference { pass, share } => write!(
+                f,
+                "in pass {pass}, the same light arrives over several paths at once and interferes. \
+                 The energies of the paths are added up instead, so the fluence may be off by up to \
+                 {:.0} %. Bring the paths together behind the medium, or let them differ by at least \
+                 three times the shortest duration the spectrum allows.",
+                100.0 * share
             ),
             Self::ShortPulse {
                 pass,
