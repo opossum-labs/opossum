@@ -256,7 +256,8 @@ does not warn about, are explained in [Is this model right for my amplifier?](..
   dispersion on the way stretches it. Otherwise all light travels as a single moment, and an overlap due to
   the length of the real pulse goes unnoticed.
 - **How long a pulse has to be** depends on the medium: 10 times its shortest duration, and more if the gain line is
-  not much wider than the spectrum. A pulse without any chirp has its shortest duration, so it is always warned about.
+  not much wider than the spectrum (see [Short pulses in an amplifier](./derivations/short_pulses.md#the-limit-of-the-warning)).
+  A pulse without any chirp has its shortest duration, so it is always warned about.
   Light of a single wavelength is not, and neither are three or more separate laser lines. If the third or fourth order
   of the [spectral phase](./source_distributions/spectral_phase.md) dominates, OPOSSUM takes the pulse for longer than it
   is, so the warning may come too late.

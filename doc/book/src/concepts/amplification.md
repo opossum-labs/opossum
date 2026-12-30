@@ -309,7 +309,9 @@ What the model leaves out ([Is this model right for my amplifier?](./amplifier_v
   [below](#every-pass-through-the-medium-counts)).
 
 If neither the source nor the way to the medium stretches the pulse, all colors arrive at once and find the
-same inversion. The spectrum then does not shift, while the energy of a single wavelength is still right.
+same inversion. The spectrum then does not shift, while the energy of a single wavelength is still right. A pulse
+needs a certain duration for its colors to act one after the other;
+[Short pulses in an amplifier](../reference/derivations/short_pulses.md) derives how long.
 
 The depletion can be turned off. Every pass then gains the small signal gain, which is right as long as the
 fluence stays far below $F_\mathrm{sat}$. Comparing both runs shows how strongly an amplifier saturates.

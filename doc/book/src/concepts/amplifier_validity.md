@@ -90,6 +90,7 @@ pulse, however short, and none without any chirp. Reading example: at 50 fs, the
 
 A medium with a **narrow gain line** answers more slowly and needs longer pulses: 32 times the shortest duration if the line
 is as wide as the spectrum, 92 times if it is half as wide. OPOSSUM's warning takes that into account.
+[Short pulses in an amplifier](../reference/derivations/short_pulses.md) derives these limits.
 
 **What helps.** Stretch the pulse, for example with a larger
 [group delay dispersion](../reference/source_distributions/spectral_phase.md) of the source. The stretched pulses of a
