@@ -36,6 +36,9 @@ fn opossum() -> Result<(), Box<dyn std::error::Error>> {
     opossum_reporter::create_scenery_svg(document.scenery(), &opossum_args.report_directory)
         .unwrap_or_else(|e| warn!("{e}"));
 
+    for warning in document.warnings_before_analysis() {
+        warn!("{warning}");
+    }
     let reports = document.analyze()?;
     for (report_nr, report) in reports.iter().enumerate() {
         opossum_reporter::save_report(report, &opossum_args.report_directory, report_nr)?;

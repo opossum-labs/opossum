@@ -203,12 +203,13 @@ impl Gaussian {
     ///
     /// This function returns an error if the wavenumbers of the range are not finite.
     pub fn samples(&self) -> OpmResult<Vec<(Length, f64)>> {
-        let wavenumbers = linspace(
-            1.0 / self.wvl_start().value,
-            1.0 / self.wvl_end().value,
-            self.num_points(),
-        )?;
-        let wvls: Vec<f64> = wavenumbers.iter().map(|k| 1.0 / k).collect();
+        let (start, end) = (self.wvl_start().value, self.wvl_end().value);
+        let wavenumbers = linspace(1.0 / start, 1.0 / end, self.num_points())?;
+        // The way over 1/λ may round an end out of the range.
+        let wvls: Vec<f64> = wavenumbers
+            .iter()
+            .map(|k| (1.0 / k).clamp(start, end))
+            .collect();
         let density = gaussian(&wvls, self.mu().value, self.fwhm().value, self.power());
         let cell_energies: Vec<f64> = density
             .iter()
@@ -383,6 +384,28 @@ mod test {
         }
         let v_sum: f64 = values.iter().map(|v| v.1).sum();
         assert_abs_diff_eq!(v_sum, 1.0, epsilon = 1e-12);
+        Ok(())
+    }
+    /// No sample leaves the range, not even by rounding, so a table that ends where the range does
+    /// holds all of them. The way over 1/λ alone rounds about every tenth end out of its range.
+    #[test]
+    fn no_sample_is_rounded_out_of_the_range() -> OpmResult<()> {
+        for start in 300..900 {
+            let range = (
+                nanometer!(f64::from(start)),
+                nanometer!(f64::from(start + 137)),
+            );
+            for points in [2, 50, 101] {
+                let samples =
+                    Gaussian::new(range, points, range.0, nanometer!(50.0), 1.0)?.samples()?;
+                for (wavelength, _) in samples {
+                    assert!(
+                        range.0 <= wavelength && wavelength <= range.1,
+                        "{wavelength:?} in {range:?}"
+                    );
+                }
+            }
+        }
         Ok(())
     }
     /// The Gaussian is a density over λ. The energy of an equal ω cell is that density times

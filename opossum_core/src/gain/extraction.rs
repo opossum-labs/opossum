@@ -24,6 +24,7 @@ use crate::{
     geometry::body::Body,
     light::{Rays, Spectrum},
 };
+use uom::si::f64::Length;
 
 /// How one gain model draws energy out of an active medium.
 ///
@@ -46,6 +47,28 @@ pub trait Extraction {
     /// interface that has no component in front of it; [`Extraction::build_inversion`] is where the
     /// field is actually built.
     fn needs_inversion(&self) -> bool;
+    /// Whether the gain of this model depends on the path of a beam through the medium.
+    ///
+    /// An energy flow analysis knows no such path, so [`Extraction::amplify_spectrum`] refuses a
+    /// model that needs one. This is the question to ask before that analysis runs.
+    fn needs_beam_path(&self) -> bool;
+    /// State why this model cannot amplify light of the given wavelength in the given body.
+    ///
+    /// [`Extraction::amplify_rays`] fails at such a wavelength; this is the question to ask before an
+    /// analysis runs. The wavelengths a model can amplify form a single range, so the shortest and the
+    /// longest wavelength of a spectrum answer for all between them.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - the volume of the medium; no inversion has to be prepared in it.
+    /// * `wavelength` - the wavelength of the light.
+    ///
+    /// # Returns
+    ///
+    /// The reason with the range this model has data for, or `None` if it can amplify the light. It
+    /// is also `None` for a medium the model has no data for at all: its inversion cannot be built,
+    /// whatever the light.
+    fn reason_against_wavelength(&self, body: &dyn Body, wavelength: Length) -> Option<String>;
     /// Prepare the inversion of the given body, ready for this model to extract from.
     ///
     /// A model states here what it needs deposited in the medium and how finely to resolve it. A model

@@ -41,7 +41,7 @@ use crate::{
 use opm_macros_lib::EnsureValidated;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use uom::si::f64::ReciprocalLength;
+use uom::si::f64::{Length, ReciprocalLength};
 use utoipa::ToSchema;
 
 /// A small-signal gain coefficient that is guaranteed to be finite.
@@ -233,6 +233,13 @@ impl Extraction for MonochromaticSmallSignalGain {
         // The whole point of the stage: what a beam gains is what the medium holds where the beam
         // went, so how the medium was pumped is an input.
         true
+    }
+    fn needs_beam_path(&self) -> bool {
+        true
+    }
+    fn reason_against_wavelength(&self, _body: &dyn Body, _wavelength: Length) -> Option<String> {
+        // One coefficient serves every wavelength.
+        None
     }
     /// Prepare the inversion the operating point describes for this model to read.
     ///

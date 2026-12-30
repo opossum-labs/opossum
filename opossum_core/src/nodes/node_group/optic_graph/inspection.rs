@@ -4,6 +4,7 @@ use crate::{
     error::{OpmResult, OpossumError},
     nodes::NodeGroup,
 };
+use itertools::Itertools;
 use petgraph::{Direction, algo::connected_components, graph::NodeIndex, visit::EdgeRef};
 use uuid::Uuid;
 
@@ -436,10 +437,15 @@ impl OpticGraph {
     /// component inside it that the port is mapped to, through any number of nested groups.
     ///
     /// `None` is returned if the node does not exist or the port is not mapped.
-    fn component_at_port(&self, node_id: Uuid, port: &str, port_type: PortType) -> Option<Uuid> {
+    fn component_at_port(
+        &self,
+        node_id: Uuid,
+        port: &str,
+        port_type: PortType,
+    ) -> Option<&OpticRef> {
         let node = &self.g[self.node_idx_by_uuid(node_id)?];
         let Some(group) = node.as_any().downcast_ref::<NodeGroup>() else {
-            return Some(node_id);
+            return Some(node);
         };
         let graph = group.graph();
         let (inner_id, inner_port) = graph.port_map(&port_type).get(port)?;
@@ -448,8 +454,8 @@ impl OpticGraph {
 
     /// Returns the connections between the components of this graph and of all nested groups, as
     /// source and target. A connection to a group ends at the component behind its port.
-    fn component_connections(&self) -> Vec<(Uuid, Uuid)> {
-        let mut connections: Vec<(Uuid, Uuid)> = self
+    fn component_connections(&self) -> Vec<(&OpticRef, &OpticRef)> {
+        let mut connections: Vec<(&OpticRef, &OpticRef)> = self
             .connections()
             .iter()
             .filter_map(|c| {
@@ -470,8 +476,9 @@ impl OpticGraph {
     /// Returns the components the light of a component reaches along the connections, into and out
     /// of nested groups, whether or not they let it pass.
     ///
-    /// Light passing a component again through a reference counts for the reference, not for the
-    /// component, and light is not followed through an inverted group.
+    /// Light passing a reference reaches the component it refers to, and goes on behind the
+    /// reference. Light is not followed through an inverted group, nor inside a group it passes
+    /// through a reference.
     ///
     /// # Arguments
     ///
@@ -479,29 +486,32 @@ impl OpticGraph {
     ///
     /// # Returns
     ///
-    /// The components, the nearest first, without the one that sends out the light.
+    /// The components, the nearest first and each once. The one that sends out the light is among
+    /// them only if its light comes back to it through a reference.
     #[must_use]
     pub fn components_fed_by(&self, source_id: Uuid) -> Vec<Uuid> {
         let connections = self.component_connections();
-        let mut reached = vec![source_id];
+        let mut passed = vec![source_id];
+        let mut components = Vec::new();
         let mut next = 0;
-        while let Some(&current) = reached.get(next) {
-            for (_, target) in connections.iter().filter(|(src, _)| *src == current) {
-                if !reached.contains(target) {
-                    reached.push(*target);
+        while let Some(&current) = passed.get(next) {
+            for (_, target) in connections.iter().filter(|(src, _)| src.uuid() == current) {
+                let id = target.uuid();
+                if !passed.contains(&id) {
+                    passed.push(id);
+                    components.push(target.referenced_node_id().unwrap_or(id));
                 }
             }
             next += 1;
         }
-        reached.remove(0);
-        reached
+        components.into_iter().unique().collect()
     }
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::nodes::{BeamSplitter, Dummy, NodeGroup};
+    use crate::nodes::{BeamSplitter, Dummy, NodeGroup, NodeReference};
     use num_traits::Zero;
     use uom::si::f64::Length;
 
@@ -565,6 +575,32 @@ mod test {
             scenery.graph().components_fed_by(first),
             [arm_1, arm_2, second, behind]
         );
+        Ok(())
+    }
+
+    /// A double pass: the light of `before` passes `twice`, `between` and, through a reference,
+    /// `twice` again, which is listed once. The light of `between` reaches `twice` through the
+    /// reference alone; it goes on behind the reference, not behind the first pass, where `between`
+    /// itself stands.
+    #[test]
+    fn components_fed_by_counts_a_reference_as_its_component() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let before = scenery.add_node(Dummy::default())?;
+        let twice = scenery.add_node(Dummy::default())?;
+        let between = scenery.add_node(Dummy::default())?;
+        let back = scenery.add_node(NodeReference::from_node(&scenery.node(twice)?)?)?;
+        let behind = scenery.add_node(Dummy::default())?;
+        for (src, target) in [
+            (before, twice),
+            (twice, between),
+            (between, back),
+            (back, behind),
+        ] {
+            scenery.connect_nodes(src, "output_1", target, "input_1", Length::zero())?;
+        }
+        let graph = scenery.graph();
+        assert_eq!(graph.components_fed_by(before), [twice, between, behind]);
+        assert_eq!(graph.components_fed_by(between), [twice, behind]);
         Ok(())
     }
 

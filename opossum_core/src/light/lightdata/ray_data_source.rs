@@ -676,6 +676,41 @@ impl RayDataSource {
             .collect())
     }
 
+    /// Returns the wavelengths of which this source sends out more than the given energy, without
+    /// building its rays.
+    ///
+    /// A spectrum may be sampled far into its dark tails. An analysis that drops rays up to that energy
+    /// traces none of the other wavelengths.
+    ///
+    /// # Arguments
+    ///
+    /// * `energy` - the energy that all rays of a wavelength have to exceed together.
+    ///
+    /// # Returns
+    ///
+    /// Those of [`RayDataSource::wavelengths`] that are bright enough; for an image and raw rays, all
+    /// of them.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the spectrum cannot be sampled.
+    pub fn wavelengths_brighter_than(&self, energy: Energy) -> OpmResult<Vec<Length>> {
+        let (Some(spectrum), Some(energies)) = (
+            self.get_spectral_distribution_type(),
+            self.get_energy_distribution_type(),
+        ) else {
+            return self.wavelengths();
+        };
+        let total = energies.generate().get_total_energy();
+        Ok(spectrum
+            .generate()
+            .generate()?
+            .into_iter()
+            .filter(|(_, share)| total * *share > energy)
+            .map(|(wavelength, _)| wavelength)
+            .collect())
+    }
+
     /// Returns the energy-weighted mean wavelength of the rays this source builds, without
     /// building them.
     ///
@@ -874,7 +909,7 @@ mod tests {
     use super::*;
     use crate::{
         distributions::{
-            energy::General2DGaussian,
+            energy::{General2DGaussian, UniformDist},
             position::Hexapolar,
             spectral::{
                 ContinuousSpectrum, Gaussian, LaserLines, NarrowbandPulse, SpectralPhase,
@@ -1006,6 +1041,40 @@ mod tests {
         assert_eq!(
             RayDataSource::Raw(rays).wavelengths()?,
             vec![nanometer!(500.0), nanometer!(700.0), nanometer!(1000.0)]
+        );
+        Ok(())
+    }
+
+    /// Three lines of 4 J in the ratio 3 : 1 : 0 carry 3 J, 1 J and nothing, whatever the number of
+    /// rays: each counts while it carries more than the energy asked for. An image has one wavelength,
+    /// which is never left out.
+    #[test]
+    fn a_wavelength_counts_by_the_energy_of_all_its_rays() -> OpmResult<()> {
+        let lines = LaserLines::new(vec![
+            (nanometer!(500.0), 3.0),
+            (nanometer!(600.0), 1.0),
+            (nanometer!(700.0), 0.0),
+        ])?;
+        let energies = UniformDist::new(joule!(4.0))?;
+        let mut collimated = CollimatedSrc::default();
+        collimated.set_spect_dist(lines.clone().into());
+        collimated.set_energy_dist(energies.into());
+        let mut point = PointSrc::default();
+        point.set_spect_dist(lines.into());
+        point.set_energy_dist(energies.into());
+        for source in [
+            RayDataSource::Collimated(collimated),
+            RayDataSource::PointSrc(point),
+        ] {
+            for (energy, bright) in [(0.0, vec![500.0, 600.0]), (2.0, vec![500.0]), (3.5, vec![])] {
+                let bright: Vec<Length> = bright.into_iter().map(|nm| nanometer!(nm)).collect();
+                assert_eq!(source.wavelengths_brighter_than(joule!(energy))?, bright);
+            }
+        }
+        let image = RayDataSource::Image(ImageSrc::default());
+        assert_eq!(
+            image.wavelengths_brighter_than(joule!(1e6))?,
+            image.wavelengths()?
         );
         Ok(())
     }

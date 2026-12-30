@@ -597,6 +597,25 @@ impl Extraction for SpectralGain {
         // The gain of a beam is what the medium holds where it went.
         true
     }
+    fn needs_beam_path(&self) -> bool {
+        true
+    }
+    /// The gain needs both cross sections of the material, as a pass through the medium does.
+    fn reason_against_wavelength(&self, body: &dyn Body, wavelength: Length) -> Option<String> {
+        let (name, spectroscopy) = spectroscopy(body.material()).ok()?;
+        if cross_sections(name, spectroscopy, wavelength).is_ok() {
+            return None;
+        }
+        let emission = spectroscopy.emission_cross_section().as_ref().range();
+        let absorption = spectroscopy.absorption_cross_section().as_ref().range();
+        Some(format!(
+            "the cross sections of material '{name}' are known from {:.1} nm to {:.1} nm, not at \
+             {:.1} nm. Use a spectrum within this range, or another material",
+            emission.start.max(absorption.start).get::<nanometer>(),
+            emission.end.min(absorption.end).get::<nanometer>(),
+            wavelength.get::<nanometer>()
+        ))
+    }
     /// Populate the medium (see [`SpectralGain::populate`]).
     ///
     /// The result is always [`Inversion::Population`], also for a uniform pump: a uniform medium is
@@ -1134,6 +1153,52 @@ pub(crate) mod test {
         assert!(
             error.contains("test medium") && error.contains("1200.0 nm"),
             "{error}"
+        );
+        Ok(())
+    }
+
+    /// A wavelength can be amplified where both cross sections are known, here from 700 nm to 1100 nm,
+    /// both ends included. What the model says before an analysis is what becomes of a ray, and
+    /// the reason names the material, that range and the wavelength. A medium without any data gives no
+    /// reason, as no wavelength would help it.
+    #[test]
+    fn a_wavelength_needs_both_cross_sections() -> OpmResult<()> {
+        let material = medium(
+            table(&[(600.0, 3e-19), (1100.0, 3e-19)])?,
+            table(&[(700.0, 1e-20), (1200.0, 1e-20)])?,
+            3e19,
+        )?;
+        let mut body = disk(10.0, material)?;
+        let model = axial(2.0, Some(800.0))?;
+        for (nm, known) in [
+            (650.0, false),
+            (699.9, false),
+            (700.0, true),
+            (900.0, true),
+            (1100.0, true),
+            (1100.1, false),
+            (1150.0, false),
+        ] {
+            let reason = model.reason_against_wavelength(&body, nanometer!(nm));
+            assert_eq!(reason.is_none(), known, "{nm} nm: {reason:?}");
+            let pass = exponent(
+                &model,
+                &mut body,
+                &pumped(PumpSource::Const),
+                &ray(0.0, nm)?,
+            );
+            assert_eq!(pass.is_ok(), known, "{nm} nm: {pass:?}");
+            if let Some(reason) = reason {
+                let expected = format!(
+                    "'test medium' are known from 700.0 nm to 1100.0 nm, not at {nm:.1} nm"
+                );
+                assert!(reason.contains(&expected), "{reason}");
+            }
+        }
+        let passive = disk(10.0, Material::default())?;
+        assert_eq!(
+            model.reason_against_wavelength(&passive, nanometer!(800.0)),
+            None
         );
         Ok(())
     }

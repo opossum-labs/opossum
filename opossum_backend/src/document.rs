@@ -429,10 +429,10 @@ async fn get_scene_manifest(
 /// an editor offers it only where the list names it or the node it leads into is unplaced. The
 /// marks name the nodes the positioning lost the optical axis at, with the reason, the nodes it
 /// left unplaced and every group holding one of them. The warnings are those the run logged, as why
-/// a source could not be placed in front of what it feeds, and those on light a pulse monitor will
-/// not be able to show, which an editor tells before an analysis runs. A model without a source
-/// port cannot be positioned at all; it lists no connections, no reason, no placements, no marks
-/// and no warnings: that is a model still being built.
+/// a source could not be placed in front of what it feeds, and those on what will go wrong in an
+/// analysis, as light an amplifier cannot amplify, which an editor tells before the analysis runs. A
+/// model without a source port cannot be positioned at all; it lists no connections, no reason, no
+/// placements, no marks and no warnings: that is a model still being built.
 #[utoipa::path(tag = "document",
     responses(
         (status = 200, description = "what the positioning of the model found", body = PositioningSummary)
@@ -464,7 +464,7 @@ async fn get_positioning(data: web::Data<AppState>) -> Json<PositioningSummary> 
         marks: run.marks(),
         warnings: [
             document.positioning_warnings(),
-            document.pulse_profile_warnings(),
+            document.warnings_before_analysis(),
         ]
         .concat(),
     };

@@ -57,6 +57,7 @@ use opm_macros_lib::EnsureValidated;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
 use strum::EnumIter;
+use uom::si::f64::Length;
 use utoipa::ToSchema;
 
 /// Deserialization shim for [`ConstGain`].
@@ -153,6 +154,12 @@ impl Extraction for ConstGain {
         // A constant factor is constant: how the medium was pumped, or whether it was pumped at
         // all, cannot change it.
         false
+    }
+    fn needs_beam_path(&self) -> bool {
+        false
+    }
+    fn reason_against_wavelength(&self, _body: &dyn Body, _wavelength: Length) -> Option<String> {
+        None
     }
     fn build_inversion(
         &self,
@@ -294,8 +301,11 @@ impl GainModel {
 
 #[cfg(test)]
 mod test {
-    use super::*;
-    use crate::{error::OpossumError, reciprocal_centimeter};
+    use super::{
+        spectral::test::{disk, flat},
+        *,
+    };
+    use crate::{error::OpossumError, nanometer, reciprocal_centimeter};
     use approx::assert_relative_eq;
     use strum::IntoEnumIterator;
 
@@ -342,6 +352,45 @@ mod test {
                 "model {variant} reads the inversion but does not amplify"
             );
         }
+    }
+    /// What a model says about the path before an energy analysis runs is what it does in one: it
+    /// refuses a spectrum if and only if it needs the path of a beam.
+    #[test]
+    fn a_model_refuses_a_spectrum_if_it_needs_a_beam_path() -> OpmResult<()> {
+        let medium = disk(10.0, flat(3e-19, 0.0, 3e19)?)?;
+        let mut needing = Vec::new();
+        for variant in GainModel::iter() {
+            let Some(model) = variant.as_extraction() else {
+                continue;
+            };
+            let refused = model
+                .amplify_spectrum(&medium, &mut Spectrum::default())
+                .is_err();
+            assert_eq!(refused, model.needs_beam_path(), "{variant}");
+            if refused {
+                needing.push(model.name());
+            }
+        }
+        assert_eq!(needing, ["Small-Signal-Gain", "Spectral-Gain"]);
+        Ok(())
+    }
+    /// Only the spectral gain reads data that ends somewhere; its medium here has cross sections
+    /// from 600 nm to 1100 nm.
+    #[test]
+    fn only_the_spectral_gain_is_limited_in_wavelength() -> OpmResult<()> {
+        let medium = disk(10.0, flat(3e-19, 0.0, 3e19)?)?;
+        let limited: Vec<String> = GainModel::iter()
+            .filter(|variant| {
+                variant.as_extraction().is_some_and(|model| {
+                    model
+                        .reason_against_wavelength(&medium, nanometer!(5000.0))
+                        .is_some()
+                })
+            })
+            .map(|variant| variant.to_string())
+            .collect();
+        assert_eq!(limited, ["Spectral-Gain"]);
+        Ok(())
     }
     #[test]
     fn const_gain_default_is_neutral() {

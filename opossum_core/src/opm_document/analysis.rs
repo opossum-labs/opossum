@@ -5,10 +5,14 @@ use crate::{
     analyzers::{AnalyzerKind, AnalyzerRegistration, AnalyzerType, RayTraceConfig},
     core_optics::{NodeAttrExt, OpticNode},
     error::{OpmResult, OpossumError},
+    gain::Extraction,
     nodes::PulseMonitor,
     reporting::analysis_report::AnalysisReport,
 };
+use itertools::Itertools;
 use log::info;
+use num_traits::Zero;
+use uom::si::f64::{Energy, Length};
 use uuid::Uuid;
 
 /// Internal description of a single planned analysis run.
@@ -229,6 +233,112 @@ impl OpmDocument {
         config.for_positioning()
     }
 
+    /// Returns what is known to go wrong in the analyses of this model before they run: a pulse
+    /// monitor whose light forms no pulse, and an amplifier that cannot amplify the light of a source,
+    /// where the analysis stops with an error.
+    ///
+    /// The analyses can be started all the same. The command line and an editor show these warnings,
+    /// so that a user does not first learn of it from the report or from an analysis that stopped.
+    ///
+    /// # Returns
+    ///
+    /// One text for each case.
+    #[must_use]
+    pub fn warnings_before_analysis(&self) -> Vec<String> {
+        [self.pulse_profile_warnings(), self.amplifier_warnings()].concat()
+    }
+
+    /// Returns a warning for every amplifier that cannot amplify the light of a source reaching it (see
+    /// [`reason_against_amplifying`](Self::reason_against_amplifying)), where the analysis stops with an
+    /// error.
+    ///
+    /// The light is followed along the connections. Whether it gets through is not known, so the
+    /// texts leave that open, and ghosts running back to an amplifier are not looked at.
+    ///
+    /// # Returns
+    ///
+    /// One text for each analyzer, source, amplifier and reason. The pump scenarios of an analyzer mostly
+    /// differ in the pump alone and give the same reason, so they are not told apart.
+    fn amplifier_warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        for analyzer in self.analyzers.values() {
+            for source_id in self.scenery.find_source_ports().unwrap_or_default() {
+                for node_id in self.scenery.graph().components_fed_by(source_id) {
+                    let reasons = analyzer.pump_scenarios().iter().filter_map(|id| {
+                        let gain_model = self.pump_scenarios.get(id)?.gain_model(node_id);
+                        self.reason_against_amplifying(
+                            node_id,
+                            gain_model.as_extraction()?,
+                            analyzer.analyzer_type(),
+                            source_id,
+                        )
+                    });
+                    let name = |id| self.scenery.node_path(id).unwrap_or_default();
+                    warnings.extend(reasons.unique().map(|reason| {
+                        format!(
+                            "Analysis '{}' stops with an error when the light of '{}' reaches '{}': \
+                             {reason}.",
+                            analyzer.display_name(),
+                            name(source_id),
+                            name(node_id)
+                        )
+                    }));
+                }
+            }
+        }
+        warnings
+    }
+
+    /// Returns why a gain model cannot amplify the light an analysis defines for a source, as far as
+    /// that is known before the analysis runs.
+    ///
+    /// # Arguments
+    ///
+    /// - `node_id`: the amplifier
+    /// - `model`: its gain model
+    /// - `analysis`: the analysis
+    /// - `source_id`: the source
+    ///
+    /// # Returns
+    ///
+    /// The reason, or `None` if the model can amplify the light, if the analysis defines none for the
+    /// source, or if the node encloses no medium.
+    fn reason_against_amplifying(
+        &self,
+        node_id: Uuid,
+        model: &dyn Extraction,
+        analysis: &AnalyzerType,
+        source_id: Uuid,
+    ) -> Option<String> {
+        let (node, _) = self.scenery.node_recursive(node_id).ok()?;
+        let geometry = node.create_geometry().ok()??;
+        let medium = geometry.kind().as_body()?;
+        let (light, too_weak) = match analysis {
+            AnalyzerType::Energy(config) => {
+                config.get_source(&source_id)?;
+                return model.needs_beam_path().then(|| {
+                    format!(
+                        "the gain model '{}' needs the path of the light through the medium, which \
+                         an energy analysis does not know. Use a ray tracing analysis, or a constant \
+                         gain",
+                        model.name()
+                    )
+                });
+            }
+            // A ray trace drops weaker rays at the source, a ghost focus analysis follows them all.
+            AnalyzerType::RayTrace(config) => {
+                (config.get_source(&source_id)?, config.min_energy_per_ray())
+            }
+            AnalyzerType::GhostFocus(config) => (config.get_source(&source_id)?, Energy::zero()),
+        };
+        let wavelengths = light.source().wavelengths_brighter_than(too_weak).ok()?;
+        let shortest = wavelengths.iter().copied().reduce(Length::min)?;
+        let longest = wavelengths.into_iter().reduce(Length::max)?;
+        [shortest, longest]
+            .into_iter()
+            .find_map(|wavelength| model.reason_against_wavelength(medium, wavelength))
+    }
+
     /// Returns a warning for every pulse monitor reached by the light of a source that forms no pulse
     /// (see
     /// [`RayDataSource::reason_against_pulse`](crate::prelude::RayDataSource::reason_against_pulse)).
@@ -240,8 +350,7 @@ impl OpmDocument {
     /// # Returns
     ///
     /// One sentence for each analyzer, source and monitor concerned.
-    #[must_use]
-    pub fn pulse_profile_warnings(&self) -> Vec<String> {
+    fn pulse_profile_warnings(&self) -> Vec<String> {
         let mut warnings = Vec::new();
         for analyzer in self.analyzers.values() {
             let AnalyzerType::RayTrace(config) = analyzer.analyzer_type() else {
@@ -366,7 +475,7 @@ impl OpmDocument {
 mod tests {
     use super::*;
     use crate::{
-        analyzers::{AnalyzerType, RayTraceConfig, energy::EnergyConfig},
+        analyzers::{AnalyzerType, GhostFocusConfig, RayTraceConfig, energy::EnergyConfig},
         core_optics::{Alignable, OpticNode, OpticRef, node_attr::NodePositioning},
         degree,
         distributions::{
@@ -374,7 +483,10 @@ mod tests {
             position::Hexapolar,
             spectral::{LaserLines, NarrowbandPulse},
         },
-        gain::{ConstGain, GainModel},
+        gain::{
+            ConstGain, GainModel, InversionLevel, MonochromaticSmallSignalGain, PumpConfig,
+            PumpSource, SpectralGain, spectral::test::flat,
+        },
         joule,
         light::{
             Ray,
@@ -383,7 +495,7 @@ mod tests {
                 ray_data_builder::RayDataBuilder,
             },
         },
-        material::Material,
+        material::{MATERIAL, Material},
         millimeter, nanometer,
         nodes::{
             Dummy, EnergyMeter, Lens, NodeGroup, NodeReference, ProfileMethod, ReflectiveGrating,
@@ -460,6 +572,209 @@ mod tests {
             .node_attr_mut()
             .set_property("profile method", ProfileMethod::Incoherent.into())?;
         assert_eq!(document.pulse_profile_warnings().len(), 1);
+        Ok(())
+    }
+
+    /// "seed" shines through the lens "rod" in the group "stage" onto a pulse monitor, "probe"
+    /// through the lens "window". Both lenses are of a material with cross sections from 600 nm to
+    /// 1100 nm, and two pump scenarios of different pumps give the rod the gain model `gain`.
+    ///
+    /// # Returns
+    ///
+    /// The document without an analyzer, and the sources "seed" and "probe".
+    fn a_pumped_rod(gain: GainModel) -> OpmResult<(OpmDocument, [Uuid; 2])> {
+        let lens = |name: &str| -> OpmResult<Lens> {
+            let radius = millimeter!(500.0);
+            let index = RefrIndexConst::new(1.5)?;
+            let mut lens = Lens::new(name, radius, -radius, millimeter!(10.0), index)?;
+            lens.set_property(MATERIAL, flat(3e-19, 0.0, 3e19)?.into())?;
+            Ok(lens)
+        };
+        let mut stage = NodeGroup::new("stage");
+        let rod = stage.add_node(lens("rod")?)?;
+        stage.map_input_port(rod, "input_1", "input_1")?;
+        stage.map_output_port(rod, "output_1", "output_1")?;
+        let mut scenery = NodeGroup::default();
+        let seed = scenery.add_node(SourcePort::new("seed"))?;
+        let stage = scenery.add_node(stage)?;
+        let monitor = scenery.add_node(PulseMonitor::new("monitor")?)?;
+        let probe = scenery.add_node(SourcePort::new("probe"))?;
+        let window = scenery.add_node(lens("window")?)?;
+        for (from, to) in [(seed, stage), (stage, monitor), (probe, window)] {
+            scenery.connect_nodes(from, "output_1", to, "input_1", millimeter!(100.0))?;
+        }
+        let mut document = OpmDocument::new(scenery);
+        for pump in [PumpSource::Const, PumpSource::Unpumped] {
+            let id = document.add_pump_scenario("a scenario");
+            document
+                .pump_scenario_mut(id)
+                .expect("the scenario was just added")
+                .set_config(rod, PumpConfig::new(gain, pump));
+        }
+        Ok((document, [seed, probe]))
+    }
+
+    /// Lets `analysis` be the only one of the document, in all of its pump scenarios.
+    ///
+    /// # Returns
+    ///
+    /// The warnings about amplifiers before the analysis, and whether it then stops with an error.
+    fn warned_and_stopped(
+        document: &mut OpmDocument,
+        analysis: AnalyzerType,
+    ) -> (Vec<String>, bool) {
+        document.analyzers.clear();
+        let analyzer = document.add_analyzer(analysis);
+        let scenarios = document.pump_scenarios.keys().copied().collect();
+        document
+            .analyzer_mut(analyzer)
+            .expect("the analyzer was just added")
+            .set_pump_scenarios(scenarios);
+        let warnings = document.amplifier_warnings();
+        (warnings, document.analyze().is_err())
+    }
+
+    /// A spectral gain on a coarse grid, which is all these tests need.
+    fn spectral_gain() -> OpmResult<GainModel> {
+        let level = InversionLevel::AxialGain(1.5);
+        Ok(SpectralGain::new(level, Some(nanometer!(800.0)), (8, 8, 8))?.into())
+    }
+
+    /// An energy analysis knows no path through a medium, so it stops at a gain model that needs one,
+    /// and the warning tells so before: once, although two scenarios lead there. A constant gain needs
+    /// none, and light that does not reach the amplifier, or that the analysis does not define, stops nothing.
+    /// A ray trace knows the path.
+    #[test]
+    fn a_gain_model_that_needs_a_path_is_warned_about_in_an_energy_analysis() -> OpmResult<()> {
+        let small_signal = GainModel::from(MonochromaticSmallSignalGain::default());
+        let constant = GainModel::from(ConstGain::new(2.0)?);
+        for (gain, lit, model) in [
+            (small_signal, Some(0), Some("'Small-Signal-Gain'")),
+            (spectral_gain()?, Some(0), Some("'Spectral-Gain'")),
+            (constant, Some(0), None),
+            (small_signal, Some(1), None),
+            (small_signal, None, None),
+        ] {
+            let (mut document, sources) = a_pumped_rod(gain)?;
+            let mut config = EnergyConfig::default();
+            if let Some(source) = lit {
+                config.map_source(sources[source], EnergyDataBuilder::default());
+            }
+            let (warnings, stopped) =
+                warned_and_stopped(&mut document, AnalyzerType::Energy(config));
+            let context = format!("{gain:?}, {lit:?}: {warnings:?}");
+            assert_eq!(warnings.len(), usize::from(model.is_some()), "{context}");
+            assert_eq!(stopped, model.is_some(), "{context}");
+            if let Some(model) = model {
+                for part in ["Analysis 'Energy'", "'seed'", "'stage / rod'", model] {
+                    assert!(warnings[0].contains(part), "{part} in {context}");
+                }
+            }
+        }
+        let (mut document, [seed, _]) = a_pumped_rod(small_signal)?;
+        let mut config = RayTraceConfig::default();
+        config.map_source(seed, RayDataBuilder::default());
+        let (warnings, stopped) = warned_and_stopped(&mut document, AnalyzerType::RayTrace(config));
+        assert!(warnings.is_empty() && !stopped, "{warnings:?}");
+        Ok(())
+    }
+
+    /// A ray trace and a ghost focus analysis of the same light: 1 J of laser lines, each given by its
+    /// wavelength in nm and its intensity, in seven parallel rays per line.
+    fn ray_analyses(source: Uuid, lines: &[(f64, f64)]) -> OpmResult<[AnalyzerType; 2]> {
+        let lines = lines
+            .iter()
+            .map(|(nm, intensity)| (nanometer!(*nm), *intensity));
+        let light = RayDataBuilder::from(RayDataSource::Collimated(CollimatedSrc::new(
+            Hexapolar::new(millimeter!(1.0), 1)?.into(),
+            UniformDist::new(joule!(1.0))?.into(),
+            LaserLines::new(lines.collect())?.into(),
+        )));
+        let mut ray_trace = RayTraceConfig::default();
+        ray_trace.map_source(source, light.clone());
+        let mut ghost_focus = GhostFocusConfig::default();
+        ghost_focus.map_source(source, light);
+        Ok([
+            AnalyzerType::RayTrace(ray_trace),
+            AnalyzerType::GhostFocus(ghost_focus),
+        ])
+    }
+
+    /// The cross sections of the rod end at 600 nm and 1100 nm. Light at the ends passes, light
+    /// beyond them stops a ray trace and a ghost focus analysis, and the warning before names the
+    /// wavelength farthest out. Light that does not reach the rod stops nothing, and neither does a
+    /// gain model without cross sections.
+    #[test]
+    fn light_without_cross_sections_is_warned_about_before_rays_are_traced() -> OpmResult<()> {
+        let small_signal = GainModel::from(MonochromaticSmallSignalGain::default());
+        let spectral = spectral_gain()?;
+        for (gain, lit, wavelengths, farthest) in [
+            (spectral, 0, vec![600.0, 1100.0], None),
+            (spectral, 0, vec![1150.0, 1200.0, 800.0], Some("1200.0 nm")),
+            (spectral, 0, vec![800.0, 550.0, 590.0], Some("550.0 nm")),
+            (spectral, 1, vec![1200.0], None),
+            (small_signal, 0, vec![1200.0], None),
+        ] {
+            let (mut document, sources) = a_pumped_rod(gain)?;
+            let lines: Vec<(f64, f64)> = wavelengths.iter().map(|nm| (*nm, 1.0)).collect();
+            for analysis in ray_analyses(sources[lit], &lines)? {
+                let name = analysis.to_string();
+                let (warnings, stopped) = warned_and_stopped(&mut document, analysis);
+                let context = format!("{name} of {wavelengths:?}: {warnings:?}");
+                assert_eq!(warnings.len(), usize::from(farthest.is_some()), "{context}");
+                assert_eq!(stopped, farthest.is_some(), "{context}");
+                if let Some(farthest) = farthest {
+                    let range = "600.0 nm to 1100.0 nm";
+                    for part in [&name, "'seed'", "'stage / rod'", range, farthest] {
+                        assert!(warnings[0].contains(part), "{part} in {context}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A spectrum may be sampled far into its dark tails, beyond the cross sections of the rod. A ray
+    /// trace drops the rays below 1 pJ at the source, so it only stops at brighter light. A ghost
+    /// focus analysis follows every ray with any energy. A wavelength without energy stops neither.
+    /// Both are warned about exactly the light that stops them.
+    #[test]
+    fn only_light_that_gets_traced_is_warned_about() -> OpmResult<()> {
+        for (intensity, stops) in [
+            (1e-9, [true, true]),
+            (1e-20, [false, true]),
+            (0.0, [false, false]),
+        ] {
+            let (mut document, [seed, _]) = a_pumped_rod(spectral_gain()?)?;
+            let lines = [(800.0, 1.0), (1200.0, intensity)];
+            for (analysis, stops) in ray_analyses(seed, &lines)?.into_iter().zip(stops) {
+                let name = analysis.to_string();
+                let (warnings, stopped) = warned_and_stopped(&mut document, analysis);
+                let context = format!("{name}, intensity {intensity}: {warnings:?}");
+                assert_eq!(stopped, stops, "{context}");
+                assert_eq!(!warnings.is_empty(), stops, "{context}");
+            }
+        }
+        Ok(())
+    }
+
+    /// All that is known before an analysis comes in one list: the laser line of the seed forms no
+    /// pulse at the monitor, and the rod has no cross sections for it.
+    #[test]
+    fn the_warnings_before_an_analysis_are_those_on_monitors_and_on_amplifiers() -> OpmResult<()> {
+        let (mut document, [seed, _]) = a_pumped_rod(spectral_gain()?)?;
+        let light = CollimatedSrc::new(
+            Hexapolar::default().into(),
+            UniformDist::default().into(),
+            LaserLines::new(vec![(nanometer!(1200.0), 1.0)])?.into(),
+        );
+        let mut config = RayTraceConfig::default();
+        config.map_source(seed, RayDataSource::Collimated(light).into());
+        warned_and_stopped(&mut document, AnalyzerType::RayTrace(config));
+        let warnings = document.warnings_before_analysis();
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings[0].contains("'monitor'"), "{warnings:?}");
+        assert!(warnings[1].contains("'stage / rod'"), "{warnings:?}");
         Ok(())
     }
 
