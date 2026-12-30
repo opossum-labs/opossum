@@ -323,7 +323,8 @@ fn pass_energies_table(passes: &AmplifierPasses) -> HtmlTableTemplate {
             ),
             (
                 "Stored energy left",
-                "energy stored in the medium behind the pass, counted at the reference wavelength",
+                "energy stored in the medium behind the pass, counted at the reference wavelength; \
+                 it also falls as excited ions decay",
             ),
         ],
         rows,

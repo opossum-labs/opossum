@@ -7,7 +7,7 @@ use super::{
     GainModel, Inversion, InversionLevel, MappedQuantity, PassWarning, Population, PumpConfig,
     PumpSource, SpectralGain,
     inversion_field::cells,
-    spectral::test::{block, flat, medium, table},
+    spectral::test::{LIFETIME, block, flat, medium, table},
 };
 use crate::{
     absorption::absorption_model::AbsorptionModel,
@@ -39,7 +39,7 @@ use crate::{
         super_gaussian::SuperGaussianShape,
     },
 };
-use approx::{assert_abs_diff_eq, assert_relative_eq};
+use approx::{assert_abs_diff_eq, assert_relative_eq, relative_eq};
 use nalgebra::Vector3;
 use uom::si::{
     energy::joule,
@@ -203,6 +203,56 @@ fn the_next_pass_finds_what_the_last_one_left() -> OpmResult<()> {
     assert!(second / 0.2 < first / 0.1, "{first} J, then {second} J");
     Ok(())
 }
+/// Until the next light arrives the excited ions decay, and then they absorb again: after the time
+/// `Δt`, weak light finds the exponent `(ln G₀ + σ_a·N·L)·exp(−Δt/τ_f) − σ_a·N·L`, whether it comes in
+/// a pass of its own or in one with the light before. The first light finds the inversion of the
+/// pump, however late it arrives.
+///
+/// The light of 10⁻¹⁴ J changes the exponent by less than 10⁻¹³ in all pulses together, and it is 0.2
+/// at least: 10⁻¹².
+#[test]
+fn the_inversion_decays_until_the_next_light() -> OpmResult<()> {
+    let model = amplifier(5.0)?;
+    for (pump, sigma_a, gain) in media()? {
+        let absorption = sigma_a * DOPANTS;
+        for pulses_per_pass in [1, 3] {
+            let mut body = prepared(&model, pump, flat(SIGMA_E, sigma_a, DOPANTS)?)?;
+            for waited in [0.0, 0.3, 1.0].chunks(pulses_per_pass) {
+                let rays = waited
+                    .iter()
+                    .map(|waited| arriving(1e-14, (5.0 + waited) * LIFETIME, 0.0))
+                    .collect::<OpmResult<Vec<_>>>()?;
+                for (waited, leaving) in waited.iter().zip(pass(&model, &mut body, rays)?) {
+                    assert_relative_eq!(
+                        (leaving / 1e-14).ln(),
+                        (gain.ln() + absorption) * f64::exp(-waited) - absorption,
+                        max_relative = 1e-12
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+/// The decay goes on from the latest light. Light that arrives with it, or in a pass computed after
+/// it but earlier, finds the medium as that light left it, and a pass without light changes nothing.
+/// Tolerance as in [`the_inversion_decays_until_the_next_light`].
+#[test]
+fn the_inversion_decays_from_the_latest_light_on() -> OpmResult<()> {
+    let model = amplifier(5.0)?;
+    let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
+    for (arrives, waited) in [(2.0, 0.0), (2.0, 0.0), (1.0, 0.0), (2.5, 0.5)] {
+        let light = arriving(1e-14, arrives * LIFETIME, 0.0)?;
+        let leaving = pass(&model, &mut body, vec![light])?[0];
+        assert_relative_eq!(
+            (leaving / 1e-14).ln(),
+            5.0_f64.ln() * f64::exp(-waited),
+            max_relative = 1e-12
+        );
+        pass(&model, &mut body, Vec::new())?;
+    }
+    Ok(())
+}
 /// Strong light bleaches an unpumped medium, which absorbs exp(−3) of weak light: Frantz and Nodvik
 /// hold there too. It excites no more ions than transparency needs, σ_a/(σ_e + σ_a) = 1/4, and
 /// comes close to it: after ten saturation fluences the rest is below e⁻¹⁰/(1 + …) of a few percent.
@@ -348,9 +398,13 @@ fn the_host_absorbs_without_exciting_ions() -> OpmResult<()> {
     Ok(())
 }
 /// The summary of a pass agrees with what goes in and comes out, and that of the next pass follows
-/// from it: with the energy `E` extracted over 1 cm², `ln G₀` falls by `E/F_sat` and the stored
+/// from it: with the energy `E` a pulse extracts over 1 cm², `ln G₀` falls by `E/F_sat` and the stored
 /// energy by `E`. That holds at any fluence step, as every photon counts. The medium reabsorbs, and
 /// all light has the reference wavelength. The sums over some hundred slices round to 10⁻¹².
+///
+/// From one pulse to the next, within a pass and between two, the share `exp(−Δt/τ_f)` of the excited
+/// ions is left. It multiplies the stored energy and `ln G₀ + σ_a·N·L`. A pass states the `G₀` its
+/// first pulse finds and the energy its last one leaves.
 ///
 /// A ghost, which leaves the medium as it is, is not among the passes.
 #[test]
@@ -359,31 +413,38 @@ fn the_summary_of_a_pass_follows_from_the_last_one() -> OpmResult<()> {
     let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 2e-20, DOPANTS)?)?;
     let saturation = saturation_fluence(SIGMA_E + 2e-20);
     let photon = photon_energy(nanometer!(800.0)).get::<joule>();
-    let (mut gain, mut stored) = (5.0_f64, photon * excited_ions(&body));
-    for (number, energies) in [[0.1, 0.2], [0.15, 0.05]].iter().enumerate() {
-        let rays = vec![
-            arriving(energies[0], 0.0, 0.0)?,
-            arriving(energies[1], 5.0, 0.0)?,
-        ];
-        let leaving: f64 = pass(&model, &mut body, rays)?.iter().sum();
-        let entering: f64 = energies.iter().sum();
+    let absorption = 2e-20 * DOPANTS;
+    let mut stored = photon * excited_ions(&body);
+    let mut exponent = 5.0_f64.ln() + absorption;
+    // The energy of each pulse and when it arrives, in lifetimes.
+    let passes = [[(0.1, 0.0), (0.2, 0.1)], [(0.15, 0.3), (0.05, 0.4)]];
+    let mut latest = 0.0;
+    for (number, pulses) in passes.iter().enumerate() {
+        let rays = pulses
+            .iter()
+            .map(|(energy, time)| arriving(*energy, time * LIFETIME, 0.0))
+            .collect::<OpmResult<Vec<_>>>()?;
+        let leaving = pass(&model, &mut body, rays)?;
+        let gain = (exponent * f64::exp(latest - pulses[0].1) - absorption).exp();
+        for ((entering, time), leaving) in pulses.iter().zip(&leaving) {
+            let left = f64::exp(latest - time);
+            exponent = exponent * left - (leaving - entering) / saturation;
+            stored = stored * left - (leaving - entering);
+            latest = *time;
+        }
+        let entering: f64 = pulses.iter().map(|(energy, _)| energy).sum();
+        let leaving: f64 = leaving.iter().sum();
         let summary = summaries(&body)[number];
-        let extracted = leaving - entering;
         for (value, expected) in [
             (summary.energy_in.get::<joule>(), entering),
             (summary.energy_out.get::<joule>(), leaving),
             (summary.gain().unwrap(), leaving / entering),
-            (summary.extracted.get::<joule>(), extracted),
+            (summary.extracted.get::<joule>(), leaving - entering),
             (summary.small_signal_gain.unwrap(), gain),
-            (
-                summary.stored_energy_left.get::<joule>(),
-                stored - extracted,
-            ),
+            (summary.stored_energy_left.get::<joule>(), stored),
         ] {
             assert_relative_eq!(value, expected, max_relative = 1e-12);
         }
-        gain *= (-extracted / saturation).exp();
-        stored -= extracted;
     }
     let ghost: &mut dyn Body = &mut body;
     ghost.propagate_inside(
@@ -395,14 +456,15 @@ fn the_summary_of_a_pass_follows_from_the_last_one() -> OpmResult<()> {
     Ok(())
 }
 /// With the depletion turned off, the passes are summarized as well, so that the two can be
-/// compared: each finds G₀ and leaves the stored energy as it was. A product of eight cells: 10⁻¹².
+/// compared: each finds G₀ and leaves the stored energy as it was, also a lifetime of the excited
+/// ions later. A product of eight cells: 10⁻¹².
 #[test]
 fn passes_without_depletion_are_summarized_too() -> OpmResult<()> {
     let model = amplifier(5.0)?.with_depletion(false);
     let mut body = prepared(&model, PumpSource::Const, flat(SIGMA_E, 0.0, DOPANTS)?)?;
     let stored = photon_energy(nanometer!(800.0)).get::<joule>() * excited_ions(&body);
-    for _ in 0..2 {
-        pass(&model, &mut body, vec![arriving(1.0, 0.0, 0.0)?])?;
+    for time in [0.0, LIFETIME] {
+        pass(&model, &mut body, vec![arriving(1.0, time, 0.0)?])?;
     }
     let summaries = summaries(&body);
     assert_eq!(summaries.len(), 2);
@@ -1277,7 +1339,8 @@ fn the_grid_tells_how_many_rays_a_beam_needs() -> OpmResult<()> {
 /// 10⁻¹⁴: 10⁻¹².
 ///
 /// The strong light extracts more than 1 % of these photons and ions, so an error of 10⁻¹⁰ in what it
-/// extracts would show.
+/// extracts would show. It arrives over 0.7 lifetimes of the excited ions, and those that decay in
+/// between are not lost to the light.
 #[test]
 fn the_photon_balance_of_a_pass_closes() -> OpmResult<()> {
     let mut material = flat(SIGMA_E, 2e-20, DOPANTS)?;
@@ -1303,7 +1366,12 @@ fn the_photon_balance_of_a_pass_closes() -> OpmResult<()> {
         let mut rays = Vec::new();
         for (number, x) in (0_u8..).zip([-4.4, -3.1, -1.9, -0.3, 0.9, 2.2, 3.4, 4.6]) {
             for nm in [800.0, 900.0] {
-                rays.push(arriving_at(nm, energy, f64::from(number), x)?);
+                rays.push(arriving_at(
+                    nm,
+                    energy,
+                    0.1 * LIFETIME * f64::from(number),
+                    x,
+                )?);
             }
         }
         pass(&model, &mut body, rays)?;
@@ -1387,7 +1455,9 @@ fn the_report_tells_how_reliable_the_passes_are() -> OpmResult<()> {
 /// the tables of the report state.
 /// Rounding: 10⁻¹².
 ///
-/// Two pulses pass the same cells, 1 mm beside the axis, so only the energy above these falls.
+/// Three pulses pass the same cells, 1 mm beside the axis, the last two of them in one pass. They span
+/// half a lifetime of the excited ions, so the whole medium decays by the factor e⁻⁰·⁵, and only these
+/// cells lose more.
 #[test]
 fn the_report_maps_the_inversion_on_request() -> OpmResult<()> {
     let level = InversionLevel::AxialGain(5.0);
@@ -1395,9 +1465,9 @@ fn the_report_maps_the_inversion_on_request() -> OpmResult<()> {
     let mapped = plain.with_inversion_maps(true);
     let report_of = |model: &SpectralGain| -> OpmResult<NodeReport> {
         let mut body = prepared(model, decaying_pump()?, flat(SIGMA_E, 0.0, DOPANTS)?)?;
-        for energy in [0.05, 0.1] {
-            pass(model, &mut body, vec![arriving(energy, 0.0, 1.0)?])?;
-        }
+        let pulse = |energy, lifetimes: f64| arriving(energy, lifetimes * LIFETIME, 1.0);
+        pass(model, &mut body, vec![pulse(0.05, 0.0)?])?;
+        pass(model, &mut body, vec![pulse(0.1, 0.2)?, pulse(0.01, 0.5)?])?;
         let population = body.inversion().and_then(Inversion::as_population).unwrap();
         population.node_report("lens", "head", "uuid")
     };
@@ -1445,12 +1515,15 @@ fn the_report_maps_the_inversion_on_request() -> OpmResult<()> {
         let mapped = map.iter().sum::<f64>() * 0.0025_f64.powi(2);
         assert_relative_eq!(mapped, stored.value, max_relative = 1e-12);
     }
-    // Along x, the light passes the third of four cells.
-    let depleted = pumped
+    let decay = f64::exp(-0.5);
+    let shares = pumped
         .iter()
         .zip(&left)
-        .map(|(before, after)| after < before);
-    assert_eq!(depleted.filter(|depleted| *depleted).count(), 1);
+        .map(|(before, after)| after / before);
+    let (decayed, depleted): (Vec<f64>, Vec<f64>) =
+        shares.partition(|share| relative_eq!(*share, decay, max_relative = 1e-12));
+    assert_eq!((decayed.len(), depleted.len()), (15, 1), "{depleted:?}");
+    assert!(depleted[0] < decay, "{depleted:?}");
 
     let share = |name: &str| -> OpmResult<f64> {
         let MappedQuantity::ExcitedShare { cells, .. } = quantity(name)? else {
@@ -1458,7 +1531,9 @@ fn the_report_maps_the_inversion_on_request() -> OpmResult<()> {
         };
         Ok(cells[(2, 0)].unwrap())
     };
-    assert!(share("Excited ions after the last pass")? < share("Excited ions after pumping")?);
+    // Along x, the light passes the third of four cells.
+    let after_pumping = share("Excited ions after pumping")?;
+    assert!(share("Excited ions after the last pass")? < decay * after_pumping);
     Ok(())
 }
 /// A file that does not say whether to show maps of the inversion is read without them, as they

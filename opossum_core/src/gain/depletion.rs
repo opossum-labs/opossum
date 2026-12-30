@@ -19,13 +19,16 @@
 //! is split. So the step bounds the error wherever the light is strongest, whatever the pulse looks
 //! like in time. A slice of the relative fluence `s`, of which `s_a` is absorbed by the ions, turns
 //! the excited share `b` into `b·(1 − s) + s_a`. As `s_a ≤ s < 1`, the share stays between 0 and 1.
+//!
+//! **Until the next rays arrive**, the excited ions decay (see [`Decay`]), and with them those the
+//! slice so far has excited.
 
 use super::{
     inversion_field::{CellIndex, InversionField},
     pass_warning::{
         MIN_CELLS_PER_RADIUS, MIN_CELLS_PER_RADIUS_MULTIPASS, MIN_RAYS_PER_CELL, PassWarning,
     },
-    population::MediumPass,
+    population::{Decay, MediumPass},
 };
 use crate::{
     error::{OpmResult, OpossumError},
@@ -175,6 +178,12 @@ struct CrossedCell {
     /// The share of the dopant ions that is excited.
     excited: f64,
 }
+impl CrossedCell {
+    /// Return the share of the dopant ions that is excited behind the given light.
+    fn excited_behind(&self, load: &CellLoad) -> f64 {
+        self.excited.mul_add(1.0 - load.fluence, load.absorbed)
+    }
+}
 
 /// What a cell sees of the light, in units of the saturation fluence.
 #[derive(Clone, Copy, Default)]
@@ -206,11 +215,16 @@ pub(super) struct PassOutcome {
     pub extracted: Energy,
     /// The crossed cells, sorted, with the share of excited ions the pass leaves in them.
     pub excited: Vec<(CellIndex, f64)>,
+    /// The share of the excited ions that has not decayed since the light before this pass, for the
+    /// cells it does not cross.
+    pub not_decayed: f64,
+    /// The decay behind this pass.
+    pub decay: Decay,
     /// The number of slices the light passed in.
     pub slices: usize,
-    /// The photons the light gained less the ions the medium lost, as a share of the photons and the
-    /// excited ions there were before. It is zero but for rounding, and has no meaning if the medium
-    /// was left as it was.
+    /// The photons the light gained less the ions the medium lost to it, as a share of the photons and
+    /// the excited ions there were before. It is zero but for rounding, and has no meaning if the
+    /// medium was left as it was.
     pub photon_balance: f64,
 }
 
@@ -236,6 +250,8 @@ pub(super) struct Pass<'a> {
     direction: Vector3<f64>,
     cells: Vec<CrossedCell>,
     dopant_density: VolumetricNumberDensity,
+    /// The time the arrivals of the rays are counted from.
+    start: Time,
     /// How far the arrivals of rays may lie apart by rounding alone.
     rounding: Time,
 }
@@ -306,6 +322,7 @@ impl<'a> Pass<'a> {
             direction: Vector3::zeros(),
             cells,
             dopant_density,
+            start: Time::zero(),
             rounding: Time::zero(),
         };
         pass.order_by_arrival();
@@ -322,7 +339,7 @@ impl<'a> Pass<'a> {
         let Some(first) = self.passages.first() else {
             return;
         };
-        let start = first.ray.time();
+        self.start = first.ray.time();
         let total: Energy = self.passages.iter().map(|p| p.ray.energy()).sum();
         let mut direction = Vector3::zeros();
         let mut center = Vector3::<Length>::zeros();
@@ -344,7 +361,7 @@ impl<'a> Pass<'a> {
                 .map(|(distance, component)| *distance * *component)
                 .sum();
             let lead: Time = ahead * ray.group_index() / speed_of_light_in_vacuum();
-            passage.arrival = ray.time() - start - lead;
+            passage.arrival = ray.time() - self.start - lead;
             self.rounding = self
                 .rounding
                 .max((ray.time().abs() + lead.abs()) * TIME_ROUNDING);
@@ -429,13 +446,14 @@ impl<'a> Pass<'a> {
         }
         warnings
     }
-    /// Return the small-signal gain the light finds, before this pass is run: that along the line
-    /// through its center, in its mean direction.
+    /// Return the small-signal gain the light finds when it arrives, before this pass is run: that
+    /// along the line through its center, in its mean direction.
     ///
     /// # Arguments
     ///
     /// * `body` - the volume of the medium.
-    /// * `field` - the share of excited ions in the cells of the medium.
+    /// * `field` - the share of excited ions the light before left in the cells of the medium.
+    /// * `decay` - how they decay until this light arrives.
     /// * `emission`, `reabsorption` - the cross sections at the wavelength the gain is asked for.
     ///
     /// # Returns
@@ -446,23 +464,20 @@ impl<'a> Pass<'a> {
         &self,
         body: &dyn Body,
         field: &InversionField,
+        mut decay: Decay,
         emission: Area,
         reabsorption: Area,
     ) -> Option<f64> {
+        let not_decayed = decay.until(self.start + self.passages.first()?.arrival);
         let frame = body.isometry();
         let (excited, length) = field.along_line(
             body,
             &frame.inverse_transform_point(&self.center),
             &frame.inverse_transform_vector_f64(&self.direction),
         )?;
-        let exponent =
-            ((emission + reabsorption) * excited - reabsorption * length) * self.dopant_density;
+        let exponent = ((emission + reabsorption) * excited * not_decayed - reabsorption * length)
+            * self.dopant_density;
         Some(exponent.value.exp())
-    }
-    /// Return the number of excited ions in the crossed cells.
-    fn excited_ions(&self) -> f64 {
-        let ions = |cell: &CrossedCell| (self.dopant_density * cell.volume).value * cell.excited;
-        self.cells.iter().map(ions).sum()
     }
     /// Return when the light of this pass has left the medium.
     fn leaves(&self) -> Time {
@@ -549,22 +564,36 @@ impl<'a> Pass<'a> {
     /// * `fluence_step` - how much light the most exposed cell sees before the medium is brought up
     ///   to date, as a share of the saturation fluence, between 0 and 1; or `None` to leave the
     ///   medium as it is for all rays.
+    /// * `decay` - how the excited ions decay from the light before on, unless the medium is left as
+    ///   it is.
     ///
     /// # Errors
     ///
     /// This function returns an error if the light is too strong to be split into slices, or if the
     /// energy of a ray would not stay finite.
-    pub(super) fn run(mut self, fluence_step: Option<f64>) -> OpmResult<PassOutcome> {
-        let (leaves, ions) = (self.leaves(), self.excited_ions());
+    pub(super) fn run(
+        mut self,
+        fluence_step: Option<f64>,
+        mut decay: Decay,
+    ) -> OpmResult<PassOutcome> {
+        let leaves = self.leaves();
         let limit = fluence_step.unwrap_or(f64::INFINITY);
         let mut slices = 0;
         let mut slice = vec![CellLoad::default(); self.cells.len()];
         let mut slice_is_empty = true;
+        let excited = excited_volume(&self.cells, &slice);
+        let (mut not_decayed, mut decayed) = (1.0, Volume::zero());
         let rounding = self.rounding;
         for group in self
             .passages
             .chunk_by_mut(|one, next| next.arrival - one.arrival <= rounding)
         {
+            if let (Some(_), Some(first)) = (fluence_step, group.first()) {
+                let left = decay.until(self.start + first.arrival);
+                not_decayed *= left;
+                decayed += excited_volume(&self.cells, &slice) * (1.0 - left);
+                let_decay(&mut self.cells, &mut slice, left);
+            }
             let mut remaining = 1.0;
             loop {
                 let crossings: Vec<_> = group
@@ -615,7 +644,8 @@ impl<'a> Pass<'a> {
         if fluence_step.is_some() {
             deplete(&mut self.cells, &mut slice);
         }
-        let ions_lost = ions - self.excited_ions();
+        let ions = |volume: Volume| (self.dopant_density * volume).value;
+        let ions_lost = ions(excited - decayed - excited_volume(&self.cells, &slice));
         let photons = |energy: &dyn Fn(&Passage<'_>) -> Energy| -> f64 {
             let of = |p: &Passage<'_>| (energy(p) / photon_energy(p.ray.wavelength())).value;
             self.passages.iter().map(of).sum()
@@ -628,7 +658,9 @@ impl<'a> Pass<'a> {
             extracted: self.passages.iter().map(extracted).sum(),
             slices: slices + usize::from(!slice_is_empty),
             photon_balance: (photons(&extracted) - ions_lost)
-                / (ions + photons(&|p| p.ray.energy())),
+                / (ions(excited) + photons(&|p| p.ray.energy())),
+            not_decayed,
+            decay,
             excited: self
                 .cells
                 .into_iter()
@@ -648,9 +680,23 @@ impl<'a> Pass<'a> {
 /// Bring the cells up to date with what a slice of light did to them, and start the next slice.
 fn deplete(cells: &mut [CrossedCell], slice: &mut [CellLoad]) {
     for (cell, load) in cells.iter_mut().zip(slice) {
-        cell.excited = cell.excited.mul_add(1.0 - load.fluence, load.absorbed);
+        cell.excited = cell.excited_behind(load);
         *load = CellLoad::default();
     }
+}
+/// Let the excited ions decay until the share `left` of them is left, also of those the slice so far
+/// has excited and the cells do not hold yet.
+fn let_decay(cells: &mut [CrossedCell], slice: &mut [CellLoad], left: f64) {
+    for (cell, load) in cells.iter_mut().zip(slice) {
+        cell.excited *= left;
+        load.absorbed *= left;
+    }
+}
+/// Return the volume of the medium in the cells, weighted with the share of its ions that is excited
+/// behind the slice so far.
+fn excited_volume(cells: &[CrossedCell], slice: &[CellLoad]) -> Volume {
+    let excited = |(cell, load): (&CrossedCell, _)| cell.volume * cell.excited_behind(load);
+    cells.iter().zip(slice).map(excited).sum()
 }
 
 /// The length of a path through the medium, given by its parts in the cells.

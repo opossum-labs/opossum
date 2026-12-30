@@ -28,7 +28,8 @@ pub struct PassSummary {
     #[schemars(with = "f64")]
     pub extracted: Energy,
     /// The energy stored in the medium behind the pass, in J, counted like that of the
-    /// [`InversionSummary`](super::InversionSummary).
+    /// [`InversionSummary`](super::InversionSummary). Since the last pass it has fallen by what this
+    /// one took and by the decay of the excited ions meanwhile.
     #[schemars(with = "f64")]
     pub stored_energy_left: Energy,
     /// How reliable the pass is, or `None` without light or if the light does not deplete the medium:

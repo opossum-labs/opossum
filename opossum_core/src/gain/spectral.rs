@@ -25,6 +25,11 @@
 //! small-signal gain at any energy, to compare the two. The ghosts of a ghost focus analysis never
 //! deplete the medium and gain from the inversion the pump left. Where the medium amplifies, that is
 //! the most they can find; where it absorbs, the main beam bleaches it, and they may find more.
+//!
+//! **The excited ions decay.** The level states the inversion the first light finds. Whenever light
+//! arrives later than any before, by `Δt`, the share `exp(−Δt/τ_f)` of the excited ions is left
+//! everywhere in the medium, with the fluorescence lifetime `τ_f` of the material. That holds between
+//! two passes and within one. With the depletion turned off nothing decays.
 
 use super::{
     depletion::{Interaction, Pass},
@@ -612,6 +617,7 @@ impl Extraction for SpectralGain {
             field,
             summary,
             spectroscopy.dopant_density(),
+            spectroscopy.fluorescence_lifetime(),
             self.depletion,
             self.inversion_maps,
         );
@@ -656,10 +662,11 @@ impl Extraction for SpectralGain {
         } else {
             &population.pumped
         };
+        let decay = population.decay;
         let doped = spectroscopy.dopant_density();
         let pass = Pass::new(body, field, doped, rays_bundle, interaction)?;
         if !depletes {
-            pass.run(None)?;
+            pass.run(None, decay)?;
             return Ok(Vec::new());
         }
         // Without depletion every ray finds the inversion of the pump, however few there are.
@@ -672,8 +679,8 @@ impl Extraction for SpectralGain {
         });
         let reference = population.summary.reference_wavelength;
         let (emission, reabsorption) = cross_sections(name, spectroscopy, reference)?;
-        let small_signal_gain = pass.small_signal_gain(body, field, emission, reabsorption);
-        let outcome = pass.run(self.depletion.then_some(self.fluence_step))?;
+        let small_signal_gain = pass.small_signal_gain(body, field, decay, emission, reabsorption);
+        let outcome = pass.run(self.depletion.then_some(self.fluence_step), decay)?;
         if let Some(Inversion::Population(population)) = body.inversion_mut() {
             population.add_pass(outcome, small_signal_gain, resolution)?;
             population.warnings.extend_from_slice(&warnings);
@@ -715,12 +722,15 @@ pub(crate) mod test {
     use nalgebra::{Point2, Vector3};
     use std::path::Path;
     use uom::si::{
-        area::square_centimeter, f64::Time, time::microsecond,
+        area::square_centimeter, f64::Time, time::picosecond,
         volumetric_number_density::per_cubic_centimeter,
     };
 
     /// h·c with the exact SI constants, in J·m.
     const HC: f64 = 6.626_070_15e-34 * 299_792_458.0;
+    /// The fluorescence lifetime of the test medium in ps, so long that only 10⁻¹⁵ of its excited
+    /// ions decay within a nanosecond.
+    pub(in crate::gain) const LIFETIME: f64 = 1e18;
 
     /// A cross section with the given values in cm² at the given wavelengths in nm.
     pub(in crate::gain) fn table(points: &[(f64, f64)]) -> OpmResult<CrossSection> {
@@ -742,7 +752,7 @@ pub(crate) mod test {
             emission,
             absorption,
             VolumetricNumberDensity::new::<per_cubic_centimeter>(per_cm3),
-            Time::new::<microsecond>(3.15),
+            Time::new::<picosecond>(LIFETIME),
         )?);
         Ok(material)
     }

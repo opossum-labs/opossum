@@ -164,8 +164,8 @@ pub struct SpectroscopicProperties {
     /// Density `N_tot` of the active ions, set by the doping of the crystal.
     #[schemars(with = "SiScalarSchema")]
     dopant_density: validated_type!(VolumetricNumberDensity, AllPositive && AllNormal),
-    /// Fluorescence lifetime `τ_f` of the upper laser level. No model reads it while the decay of the
-    /// inversion is not modeled, which `τ_f` ≫ pulse and pass spacing allows.
+    /// Fluorescence lifetime `τ_f` of the upper laser level, with which the excited ions decay from one
+    /// light to the next in a medium the light depletes.
     #[schemars(with = "SiScalarSchema")]
     fluorescence_lifetime: validated_type!(Time, AllPositive && AllNormal),
 }

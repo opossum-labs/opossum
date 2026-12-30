@@ -175,7 +175,7 @@ pub fn SpectroscopicPropertiesEditor(
                     div { class: "col-md-6",
                         LabeledOptionalQuantityInput::<Time> {
                             id: format!("{base_id}_lifetime"),
-                            label: "Fluorescence lifetime (shown only)".to_string(),
+                            label: "Fluorescence lifetime".to_string(),
                             value: lifetime_memo,
                             default_unit: "µs",
                             readonly,

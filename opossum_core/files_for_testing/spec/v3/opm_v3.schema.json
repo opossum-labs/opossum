@@ -3644,7 +3644,7 @@
           ]
         },
         "fluorescence_lifetime": {
-          "description": "Fluorescence lifetime `τ_f` of the upper laser level. No model reads it while the decay of the\ninversion is not modeled, which `τ_f` ≫ pulse and pass spacing allows.",
+          "description": "Fluorescence lifetime `τ_f` of the upper laser level, with which the excited ions decay from one\nlight to the next in a medium the light depletes.",
           "allOf": [
             {
               "$ref": "#/definitions/SiScalarSchema"
@@ -4025,7 +4025,7 @@
           "format": "double"
         },
         "stored_energy_left": {
-          "description": "The energy stored in the medium behind the pass, in J, counted like that of the\n[`InversionSummary`](super::InversionSummary).",
+          "description": "The energy stored in the medium behind the pass, in J, counted like that of the\n[`InversionSummary`](super::InversionSummary). Since the last pass it has fallen by what this\none took and by the decay of the excited ions meanwhile.",
           "type": "number",
           "format": "double"
         },

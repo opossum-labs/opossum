@@ -30,7 +30,7 @@ use crate::{
         lightdata::energy_data_builder::{EnergyDataBuilder, EnergyLaserLines},
         spectrum_helper::create_he_ne_spec,
     },
-    material::{MATERIAL, Material},
+    material::{MATERIAL, Material, SpectroscopicProperties},
     micrometer, millimeter, nanometer,
     nodes::test_helper::helper::{
         assert_ray_bundle_snapshot, placed_geometry, ray_bundle_snapshot,
@@ -53,8 +53,9 @@ use crate::{
 use approx::{assert_abs_diff_eq, assert_relative_eq};
 use nalgebra::{Point3, Vector3};
 use uom::si::{
-    f64::{Length, LinearNumberDensity, ReciprocalLength},
+    f64::{Length, LinearNumberDensity, ReciprocalLength, Time},
     linear_number_density::per_meter,
+    time::nanosecond,
 };
 use uuid::Uuid;
 
@@ -1544,19 +1545,32 @@ fn a_folded_double_pass_amplifies_small_signal_on_both_passes() -> OpmResult<()>
     Ok(())
 }
 /// A multipass amplifier extracts, pass after pass, what the solution of Frantz and Nodvik gives for
-/// the gain the last pass left, and the gain falls from pass to pass.
+/// the gain the last pass and the decay since then left, and the gain falls from pass to pass.
 ///
 /// Mirrors fold 1 J back and forth through the head, and every further pass runs through a
 /// [`NodeReference`] to it, so the passes have to share one medium. One cell covers the 40 mm × 40 mm
 /// across the head, so the fluence is 1/16 J/cm² wherever the rays run.
 ///
+/// From one pass to the next, the light travels 10 mm in the head of the index 1.5 and 40 mm outside
+/// of it, for 55 mm/c = 183 ps. The excited ions live for 5 ns only, so that 4 % of them decay on the
+/// way. They absorb again: with none excited, the exponent would be −σ_a·N·L = −0.6.
+///
 /// Each pass errs by at most half the fluence step of 10⁻³, and passes on what it errs without
 /// amplifying it: 2·10⁻³ after four. The mirrors turn the beam by 1°, or 0.7° in the head, which
-/// lengthens a path and its exponent by up to 3·10⁻⁴: 3·10⁻³ in all.
+/// lengthens a path and its exponent by up to 3·10⁻⁴ and changes the decay by less: 3·10⁻³ in all.
 #[test]
 fn each_pass_of_a_multipass_amplifier_finds_less_gain() -> OpmResult<()> {
     let energy_behind = |passes: usize| -> OpmResult<f64> {
         let (mut head, _) = spectral_head()?;
+        let mut material = flat(3e-19, 2e-20, 3e19)?;
+        let ions = material.spectroscopic.expect("the medium amplifies");
+        material.spectroscopic = Some(SpectroscopicProperties::new(
+            ions.emission_cross_section().clone(),
+            ions.absorption_cross_section().clone(),
+            ions.dopant_density(),
+            Time::new::<nanosecond>(5.0),
+        )?);
+        head.set_property(MATERIAL, material.into())?;
         head.set_optic_shape(RectangleShape::new(millimeter!(40.0), millimeter!(40.0))?)?;
         let level = InversionLevel::AxialGain(SPECTRAL_GAIN);
         let gain_model = SpectralGain::new(level, Some(nanometer!(1000.0)), (1, 1, 8))?
@@ -1589,6 +1603,7 @@ fn each_pass_of_a_multipass_amplifier_finds_less_gain() -> OpmResult<()> {
     };
     // The energy that saturates the 16 cm² of the head, for the sum of the cross sections.
     let saturation = 16.0 * photon_energy(nanometer!(1000.0)).value / 3.2e-19;
+    let left_after_decay = f64::exp(-55e-3 / 299_792_458.0 / 5e-9);
     let (mut energy, mut gain, mut last_factor) = (1.0_f64, SPECTRAL_GAIN, SPECTRAL_GAIN);
     for passes in 1..=4 {
         let leaving = saturation * (gain * (energy / saturation).exp_m1()).ln_1p();
@@ -1597,6 +1612,7 @@ fn each_pass_of_a_multipass_amplifier_finds_less_gain() -> OpmResult<()> {
         let factor = leaving / energy;
         assert!(factor < last_factor - 0.1, "pass {passes} gains {factor}");
         gain *= ((energy - leaving) / saturation).exp();
+        gain = ((gain.ln() + 0.6) * left_after_decay - 0.6).exp();
         (energy, last_factor) = (leaving, factor);
     }
     Ok(())

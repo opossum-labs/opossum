@@ -17,6 +17,7 @@ use crate::{
     },
     utils::physical_constants::photon_energy,
 };
+use num_traits::Zero;
 use uom::si::f64::{Time, VolumetricNumberDensity};
 
 /// The share `N₂/N_tot` of the dopant ions that is excited, resolved on a grid, for a model that
@@ -27,8 +28,10 @@ use uom::si::f64::{Time, VolumetricNumberDensity};
 pub struct Population {
     /// The share the pump left, for light that does not deplete the medium.
     pub(super) pumped: InversionField,
-    /// The share that is left after the light so far.
+    /// The share that is left after the light so far, at the time the latest of it arrived.
     pub(super) left: InversionField,
+    /// How that share decays from then on.
+    pub(super) decay: Decay,
     /// The passes through the medium so far, in the order they were computed. Those of ghosts, which
     /// leave the medium as it is, are not among them.
     pub(super) passes: Vec<MediumPass>,
@@ -51,6 +54,7 @@ impl Population {
     /// * `pumped` - the share of excited ions the pump left.
     /// * `summary` - what that share amounts to.
     /// * `dopant_density` - the density of all dopant ions.
+    /// * `lifetime` - the fluorescence lifetime of the excited ions.
     /// * `depletes` - whether the light depletes the medium.
     /// * `maps` - whether the report shows maps of the inversion.
     #[must_use]
@@ -58,11 +62,16 @@ impl Population {
         pumped: InversionField,
         summary: InversionSummary,
         dopant_density: VolumetricNumberDensity,
+        lifetime: Time,
         depletes: bool,
         maps: bool,
     ) -> Self {
         Self {
             left: pumped.clone(),
+            decay: Decay {
+                lifetime,
+                latest: None,
+            },
             pumped,
             passes: Vec::new(),
             warnings: Vec::new(),
@@ -90,6 +99,8 @@ impl Population {
         small_signal_gain: Option<f64>,
         resolution: Option<Resolution>,
     ) -> OpmResult<()> {
+        self.left.rescale(outcome.not_decayed);
+        self.decay = outcome.decay;
         let mut cells = Vec::with_capacity(outcome.excited.len());
         for (cell, share) in outcome.excited {
             self.left.set_population(cell, share)?;
@@ -192,6 +203,32 @@ impl Population {
             properties.create(name, description, map.into())?;
         }
         Ok(())
+    }
+}
+
+/// The decay of the excited ions of a medium, from the latest light that changed it on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Decay {
+    /// The fluorescence lifetime of the ions.
+    lifetime: Time,
+    /// When the latest light arrived, or `None` before the first.
+    latest: Option<Time>,
+}
+impl Decay {
+    /// Return the share of the excited ions that is left when the next light arrives, and count on
+    /// from there.
+    ///
+    /// The first light finds all of them, whenever it arrives. So does light that arrives before the
+    /// latest, as the medium is known at that time only.
+    ///
+    /// # Arguments
+    ///
+    /// * `arrival` - when the next light arrives.
+    pub(super) fn until(&mut self, arrival: Time) -> f64 {
+        let latest = self.latest.unwrap_or(arrival);
+        self.latest = Some(latest.max(arrival));
+        let waited = (arrival - latest).max(Time::zero());
+        (-waited / self.lifetime).value.exp()
     }
 }
 
