@@ -1,10 +1,7 @@
 use log::warn;
 use nalgebra::Vector3;
 use petgraph::{Direction, algo::toposort, graph::NodeIndex, visit::EdgeRef};
-use std::{
-    collections::HashMap,
-    ops::{Deref, DerefMut},
-};
+use std::ops::{Deref, DerefMut};
 use uom::si::{
     angle::degree,
     f64::Length,
@@ -164,35 +161,6 @@ impl OpticGraph {
         }
     }
 
-    /// If `node_id` is an output node of the group, maps its outgoing data to the
-    /// external group port names and inserts them into `group_output`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if determining whether the node is an output node
-    /// fails (e.g. if the node with the given `node_id` does not exist).
-    pub fn collect_group_output_ports<V: Clone>(
-        &self,
-        node_id: Uuid,
-        outgoing_edges: &HashMap<String, V>,
-        group_output: &mut HashMap<String, V>,
-    ) -> OpmResult<()> {
-        if self.is_output_node(node_id)? {
-            let portmap = if self.is_inverted() {
-                &self.input_port_map
-            } else {
-                &self.output_port_map
-            };
-
-            for (ext_port, int_port) in portmap.assigned_ports_for_node(node_id) {
-                if let Some(data) = outgoing_edges.get(&int_port) {
-                    group_output.insert(ext_port, data.clone());
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Returns the incoming data of a node in this [`OpticGraph`].
     ///
     /// This function returns the incoming data of a node with the given [`Uuid`]. If the node is an external node, the
@@ -321,7 +289,7 @@ impl OpticGraph {
     /// - Inverting the graph fails.
     /// - Topological sorting of the graph fails due to cyclic connections.
     /// - Resolving a node index to its UUID fails.
-    /// - Checking connectivity status (`is_stale_node`, `is_incoming_node`, or `is_output_node`) fails.
+    /// - Checking connectivity status (`is_stale_node` or `is_incoming_node`) fails.
     /// - Retrieving incoming light data for a node fails.
     /// - Analysis of any individual or referenced node fails.
     pub fn analyze_energy(
@@ -353,11 +321,8 @@ impl OpticGraph {
                     AnalysisEnergy::analyze(&mut **node, incoming_edges, config)
                 })?;
 
-                // Using the unified helper for group port mapping
-                guard.collect_group_output_ports(node_id, &outgoing_edges, &mut light_result)?;
-
-                for outgoing_edge in outgoing_edges {
-                    guard.set_outgoing_edge_data(idx, &outgoing_edge.0, outgoing_edge.1);
+                for (port, data) in outgoing_edges {
+                    guard.set_outgoing_edge_data(idx, &port, data, &mut light_result);
                 }
             }
         }
@@ -548,32 +513,44 @@ impl OpticGraph {
         }
         self.g[idx].axis_entrance_frame(port_name)
     }
-    /// Sets the outgoing edge data of this [`OpticGraph`].
-    /// Returns `None` if data has been assigned to an edge, or `Some(data)` if no matching edge was found.
+    /// Routes outgoing `data` from `port` of the node at `idx`.
+    ///
+    /// - If an internal outgoing edge starts at `port`, stores `data` on that edge and returns `None`.
+    /// - Otherwise, if `port` is mapped to an external output port of this group (respecting graph
+    ///   inversion), moves `data` into `group_output` under the external port name and returns `None`.
+    /// - Otherwise returns `Some(data)` (an unconnected, unmapped output).
     pub fn set_outgoing_edge_data(
         &mut self,
         idx: NodeIndex,
         port: &str,
         data: LightData,
+        group_output: &mut LightResult,
     ) -> Option<LightData> {
-        let edges = self.g.edges_directed(idx, Direction::Outgoing);
-        let mut target_edge_idx = None;
-
-        for edge in edges {
-            if edge.weight().src_port() == port {
-                target_edge_idx = Some(edge.id());
-                break;
-            }
-        }
+        let target_edge_idx = self
+            .g
+            .edges_directed(idx, Direction::Outgoing)
+            .find(|edge| edge.weight().src_port() == port)
+            .map(|edge| edge.id());
 
         if let Some(edge_idx) = target_edge_idx {
             if let Some(light) = self.g.edge_weight_mut(edge_idx) {
                 light.set_data(Some(data));
             }
-            None
-        } else {
-            Some(data)
+            return None;
         }
+
+        let node_id = self.g[idx].uuid();
+        let portmap = if self.is_inverted() {
+            &self.input_port_map
+        } else {
+            &self.output_port_map
+        };
+        if let Some(ext_port) = portmap.external_port_name(node_id, port) {
+            group_output.insert(ext_port, data);
+            return None;
+        }
+
+        Some(data)
     }
 
     fn incoming_edges(&self, node_id: Uuid) -> LightResult {
@@ -927,6 +904,62 @@ mod test {
 
         let output = graph.analyze_energy(&input, &EnergyConfig::default());
         assert!(output.is_ok());
+
+        Ok(())
+    }
+
+    #[test]
+    fn set_outgoing_edge_data_routes_edge_mapped_and_leftover() -> OpmResult<()> {
+        let mut graph = OpticGraph::default();
+        let splitter = graph.add_node(BeamSplitter::default())?;
+        let sink = graph.add_node(Dummy::default())?;
+        graph.connect_nodes(splitter, "out1_trans1_refl2", sink, "input_1", Length::zero())?;
+        graph.map_port(splitter, &PortType::Output, "out2_trans2_refl1", "ext_out")?;
+        graph.map_port(splitter, &PortType::Input, "input_1", "ext_in")?;
+
+        let splitter_idx = graph.node_idx_by_uuid(splitter).unwrap();
+        let mut group_output = LightResult::default();
+
+        // 1. Connected internal port -> stored on edge, returns None.
+        let leftover = graph.set_outgoing_edge_data(
+            splitter_idx,
+            "out1_trans1_refl2",
+            LightData::Fourier,
+            &mut group_output,
+        );
+        assert!(leftover.is_none());
+        assert!(group_output.is_empty());
+        assert!(graph.incoming_edges(sink).contains_key("input_1"));
+
+        // 2. Mapped external output port -> moved to group_output, returns None.
+        let leftover = graph.set_outgoing_edge_data(
+            splitter_idx,
+            "out2_trans2_refl1",
+            LightData::Fourier,
+            &mut group_output,
+        );
+        assert!(leftover.is_none());
+        assert!(group_output.contains_key("ext_out"));
+
+        // 3. Unconnected and unmapped port -> returned as leftover.
+        let sink_idx = graph.node_idx_by_uuid(sink).unwrap();
+        let leftover =
+            graph.set_outgoing_edge_data(sink_idx, "output_1", LightData::Fourier, &mut group_output);
+        assert!(leftover.is_some());
+        assert_eq!(group_output.len(), 1);
+
+        // 4. Inverted graph routes mapped input ports into group_output.
+        let mut inv_output = LightResult::default();
+        graph.set_is_inverted(true);
+        let mut guard = InvertGraphGuard::new(&mut graph, true);
+        let leftover = guard.set_outgoing_edge_data(
+            splitter_idx,
+            "input_1",
+            LightData::Fourier,
+            &mut inv_output,
+        );
+        assert!(leftover.is_none());
+        assert!(inv_output.contains_key("ext_in"));
 
         Ok(())
     }

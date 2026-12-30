@@ -21,11 +21,14 @@ pub struct PortMap(BTreeMap<String, (Uuid, String)>);
 impl PortMap {
     /// Add a new mapping to this [`PortMap`].
     ///
-    /// This function adds a new port mapping to this [`PortMap`] by assigning an external port name to an
-    /// internal node index and its respective internal port name
+    /// Maps a unique `external_name` to a unique `(node_id, internal_name)` pair.
     ///
     /// # Errors
-    /// Returns an error if either the internal or the extrnal name is empty
+    ///
+    /// Returns an [`OpossumError::OpticPort`] if:
+    /// - either `external_name` or `internal_name` is empty,
+    /// - `external_name` is already assigned in this map, or
+    /// - the internal port `(node_id, internal_name)` is already mapped.
     pub fn add(
         &mut self,
         external_name: &str,
@@ -36,6 +39,16 @@ impl PortMap {
             return Err(OpossumError::OpticPort(
                 "internal and external port names must not be empty".into(),
             ));
+        }
+        if self.contains_external_name(external_name) {
+            return Err(OpossumError::OpticPort(format!(
+                "external port name '{external_name}' is already assigned"
+            )));
+        }
+        if self.contains_port_of_node(node_id, internal_name) {
+            return Err(OpossumError::OpticPort(format!(
+                "internal port '{internal_name}' of node {node_id} is already mapped"
+            )));
         }
         self.0.insert(
             external_name.to_string(),
@@ -200,8 +213,23 @@ mod tests {
         assert!(port_map.0.is_empty());
         assert!(port_map.add("", Uuid::new_v4(), "internal1").is_err());
         assert!(port_map.add("external1", Uuid::new_v4(), "").is_err());
-        port_map.add("external1", Uuid::new_v4(), "internal1")?;
+
+        let node1 = Uuid::new_v4();
+        let node2 = Uuid::new_v4();
+        port_map.add("external1", node1, "internal1")?;
         assert_eq!(port_map.0.len(), 1);
+
+        // Reject duplicate external port name (same or different internal port).
+        assert!(port_map.add("external1", node2, "internal2").is_err());
+        assert!(port_map.add("external1", node1, "internal1").is_err());
+        // Reject mapping the same internal node port to a second external name.
+        assert!(port_map.add("external2", node1, "internal1").is_err());
+        assert_eq!(port_map.0.len(), 1);
+
+        // Different internal port on same node, and same internal port name on another node, are allowed.
+        port_map.add("external2", node1, "internal2")?;
+        port_map.add("external3", node2, "internal1")?;
+        assert_eq!(port_map.0.len(), 3);
         Ok(())
     }
     #[test]

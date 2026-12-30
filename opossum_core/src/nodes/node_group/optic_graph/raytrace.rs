@@ -69,11 +69,9 @@ impl OpticGraph {
                     AnalysisRayTrace::analyze(&mut **node, incoming_edges, config)
                 })?;
 
-                // Map outgoing ports to external group ports
-                guard.collect_group_output_ports(node_id, &outgoing_edges, &mut light_result)?;
-
                 for (port, data) in outgoing_edges {
-                    let leftover = guard.set_outgoing_edge_data(idx, &port, data);
+                    let leftover =
+                        guard.set_outgoing_edge_data(idx, &port, data, &mut light_result);
                     // Only an actual output port can be an end: a nested group returns its
                     // incoming data along with its outputs, so input-port keys show up here too.
                     if let Some(ray_ends) = ray_ends.as_deref_mut()
@@ -82,7 +80,6 @@ impl OpticGraph {
                             .ports()
                             .names(&PortType::Output)
                             .contains(&port)
-                        && !guard.is_mapped_output_port(node_id, &port)
                     {
                         ray_ends.push(rays);
                     }
@@ -991,21 +988,21 @@ fn calculate_single_node_position(
             ))
         })?;
 
-    graph.collect_group_output_ports(node_id, &outgoing_edges, light_result)?;
-    for (port, data) in outgoing_edges {
+    for (port, data) in &outgoing_edges {
         // The first ray of a bundle carries the axis. Swallowed by the node or stopped beside it
         // (`RayTraceConfig::for_positioning`), it gives no direction to go on along.
-        if matches!(&data, LightData::Geometric(rays) if rays.iter().next().is_none_or(|ray| !ray.valid()))
+        if matches!(data, LightData::Geometric(rays) if rays.iter().next().is_none_or(|ray| !ray.valid()))
         {
             return Err(OpossumError::Analysis(format!(
                 "no light leaves {node_info} at port '{port}' within its clear aperture: the \
                  optical axis ends there"
             )));
         }
-        let leftover = graph.set_outgoing_edge_data(node_idx, &port, data);
+    }
+    for (port, data) in outgoing_edges {
+        let leftover = graph.set_outgoing_edge_data(node_idx, &port, data, light_result);
         if let Some(ray_ends) = ray_ends.as_deref_mut()
             && let Some(LightData::Geometric(rays)) = leftover
-            && !graph.is_mapped_output_port(node_id, &port)
         {
             ray_ends.push(rays);
         }
