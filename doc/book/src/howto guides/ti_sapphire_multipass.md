@@ -165,8 +165,11 @@ The errors have different signs. More rays alone therefore make the result worse
 0.46 % too high. To check a model of your own, refine everything at once: twice the cells along x and y, four times the
 points and half the step. With all three refined further and further, OPOSSUM approaches the exact solution.
 
-This is the error of the calculation only. What the model itself leaves out is listed in
-[How OPOSSUM computes it](../concepts/amplification.md#how-opossum-computes-it).
+This is the error of the calculation only. The model itself leaves some physics out. In this amplifier that costs more: a
+beam with a radius of 2 mm spreads by diffraction on the 12 m from the first to the last pass, and OPOSSUM's rays do not. A
+real pulse would come out with about 6 % more energy and a peak fluence that is almost 30 % lower.
+[Is this model right for my amplifier?](../concepts/amplifier_validity.md) shows how to check that for an amplifier of your
+own, and what helps.
 
 ## Changing the example
 

@@ -238,9 +238,11 @@ focus analysis, they are in the log only.
 | in pass …, only … rays share a cell of the medium | below 5 rays per cell, the energy comes out too low | use more rays or a coarser grid |
 | in pass …, only … cells of the medium cover the radius of the beam | below 3 cells, or 5 if an earlier pass crossed the same cells, the energy comes out too high | use a finer grid, which needs more rays |
 | pass … begins … before pass … has left the medium | the passes are computed one after the other, so the saturation is wrong where they meet | take the result as an estimate; OPOSSUM cannot compute overlapping passes yet |
+| in pass …, a pulse lasts only … times as long as its spectrum allows at least | its colors share the inversion instead of finding it one after the other: the spectrum shifts too much, and the energy may be too low | stretch the pulse, for example with a larger [GDD](./source_distributions/spectral_phase.md) |
 
 How many rays and cells a beam needs, and why, is described in
-[Rays and cells of a saturating amplifier](./amplifier_resolution.md).
+[Rays and cells of a saturating amplifier](./amplifier_resolution.md). The other limits of the model, also those OPOSSUM
+does not warn about, are explained in [Is this model right for my amplifier?](../concepts/amplifier_validity.md).
 
 - **Rays per cell** is an average, weighted by the energy. What counts is the number of points the rays of a
   source start at. The rays that leave one point for several wavelengths or moments of a pulse count as one.
@@ -253,6 +255,11 @@ How many rays and cells a beam needs, and why, is described in
   [narrowband pulse](./source_distributions/spectral_distributions.md#narrowband-pulse), or if the
   dispersion on the way stretches it. Otherwise all light travels as a single moment, and an overlap due to
   the length of the real pulse goes unnoticed.
+- **How long a pulse has to be** depends on the medium: 10 times its shortest duration, and more if the gain line is
+  not much wider than the spectrum. A pulse without any chirp has its shortest duration, so it is always warned about.
+  Light of a single wavelength is not, and neither are three or more separate laser lines. If the third or fourth order
+  of the [spectral phase](./source_distributions/spectral_phase.md) dominates, OPOSSUM takes the pulse for longer than it
+  is, so the warning may come too late.
 
 ## Pump
 

@@ -10,6 +10,7 @@
   - [Materials](./concepts/materials.md)
   - [Absorption](./concepts/absorption.md)
   - [Amplification](./concepts/amplification.md)
+  - [Is this model right for my amplifier?](./concepts/amplifier_validity.md)
   - [What is measured?](./concepts/measuring.md)
   - [Fluence calculations](./concepts/fluence.md)
   - [Pulse profile](./concepts/pulse_profile.md)

@@ -116,8 +116,35 @@ gain of a single ray: it falls only about in proportion to $1/n$, and it is much
 cells per radius it is 1 % behind one pass with $G_0 = 2$, 3 % with $G_0 = 5$ and 12 % behind eight passes. It comes
 from the flanks of the beam, where the gain changes most across a cell.
 
-For the peak fluence or the shape of the beam behind a multipass amplifier, use more cells than for the energy, with
-the rays to match.
+## The peak fluence
+
+The highest fluence of a beam is that of a single ray, so it needs much more than the energy. With five cells per beam
+radius and five rays per cell, it is often 10 to 30 % too high. Finer cells do not help if each of them still gets five
+rays, and more rays alone help only slowly.
+
+What helps is a **grid of rays with one ray in the middle of every cell**. Every ray then stands for exactly the light of
+its own cell:
+
+1. Take an odd number of cells across the medium, at least five per beam radius. One ray then runs through the middle of
+   the beam.
+2. Choose `Grid` as the position distribution of the source, and set **#Points X** and **#Points Y** to the number of
+   cells.
+3. Set **Length X** and **Length Y** to the width of the medium less one cell. The rays are then one cell apart. For a
+   small beam, fewer points are enough, as long as they stay one cell apart and their number stays odd.
+
+This is the peak fluence behind the amplifier of the [how-to guide](../howto%20guides/ti_sapphire_multipass.md):
+
+| Rays | Cells | Peak fluence |
+|---|---|---|
+| 2600, `Fibonacci, elliptical`, as in the guide | 32 × 32 | 5.5 % too high |
+| 41 600, the same pattern | 32 × 32 | 1.5 % too high |
+| **1089, `Grid`, one in the middle of every cell** | 33 × 33 | 0.6 % too high |
+
+Its crystal is 10 mm wide, so the grid has 33 × 33 points on a length of 9.697 mm. OPOSSUM then warns that too few rays
+share a cell. You can ignore that here: it counts the rays, but does not see how evenly they are spread.
+
+The grid fits only as long as the beam has the same size at the source and in the medium. If lenses change its size in
+between, divide the length of the grid by their magnification.
 
 ## Weak and strong light
 

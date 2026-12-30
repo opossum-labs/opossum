@@ -289,7 +289,10 @@ every pass has waited longer than the one before it. Behind $n$ passes, weak lig
 $\ln G_0 \cdot \frac12 n(n-1)\,\Delta t/\tau_f$ less energy, which is 1.8 % for four passes and $G_0 = 2$. Strong
 light loses less, as it takes most of the ions anyway. The curves on this page leave the decay out.
 
-What the model leaves out:
+What the model leaves out ([Is this model right for my amplifier?](./amplifier_validity.md) tells when it matters):
+
+- **Diffraction.** Rays run straight, while a real beam spreads on its way from pass to pass. This is often the largest
+  error, unless the beam is imaged from pass to pass.
 
 - **Passes that overlap.** The passes are computed one after the other. If a pulse is so long that its front
   comes back before its tail has left the medium, both would share the inversion. The analysis warns about that
