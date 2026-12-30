@@ -475,9 +475,9 @@ impl<'a> Pass<'a> {
     ///
     /// With the RMS widths `σ_t` of the arrival times and `σ_ω` of the spectrum, a pulse lasts
     /// `√(1 + (2·σ_t·σ_ω)²)` times as long as its spectrum allows, exactly so for a Gaussian one with a
-    /// linear chirp. It needs [`MIN_STRETCH`]`·√((1 + q)·(1 + 4·q))`, with `q` the square of the width
-    /// of the spectrum over that of the gain line: a narrow line answers slowly. The second factor is
-    /// fitted to a solver of the electric field.
+    /// linear chirp. It needs [`MIN_STRETCH`] times `√((1 + q)·(1 + 4·q))`, with `q` the square of the
+    /// width of the spectrum over that of the gain line: a narrow line answers slowly. The second factor
+    /// is fitted to a solver of the electric field.
     ///
     /// # Arguments
     ///

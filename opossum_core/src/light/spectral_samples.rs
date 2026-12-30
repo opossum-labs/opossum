@@ -27,7 +27,7 @@ const GRID_TOLERANCE: f64 = 1e-6;
 /// # Returns
 ///
 /// The widths, or `NaN` if the samples carry no energy.
-pub(crate) fn rms_widths(
+pub fn rms_widths(
     samples: &(impl Iterator<Item = (Time, AngularVelocity, Energy)> + Clone),
 ) -> (Time, AngularVelocity) {
     let times = samples.clone().map(|(time, _, e)| (time.value, e.value));
@@ -50,7 +50,7 @@ pub(crate) fn rms_widths(
 ///
 /// The spacing, negative if the frequency falls from place to place, or `None` if there is no such
 /// grid, or only one place or one frequency.
-pub(crate) fn frequency_spacing(
+pub fn frequency_spacing(
     samples: &(impl Iterator<Item = (u32, AngularVelocity)> + Clone),
 ) -> Option<AngularVelocity> {
     let (first_place, first) = samples.clone().min_by_key(|(place, _)| *place)?;
