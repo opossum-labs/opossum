@@ -52,6 +52,7 @@ pub(crate) mod raw_field {
         Box::<RawValue>::deserialize(deserializer).map(Some)
     }
 
+    #[allow(clippy::ref_option)] // `serde(with = ...)` passes `&Option<T>` by reference.
     pub fn serialize<S>(val: &Option<Box<RawValue>>, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
@@ -181,8 +182,7 @@ fn find_node_props_value_ranges(
             b'\'' => i = skip_char_literal(input, i)?,
             b'r' if is_raw_string_start(bytes, i) => i = skip_raw_string(input, i)?,
             b'(' => {
-                if let Some(props_range) =
-                    check_struct_for_node_props(input, i, target_node_type)?
+                if let Some(props_range) = check_struct_for_node_props(input, i, target_node_type)?
                 {
                     ranges.push(props_range.clone());
                     // Advance past `props` value (no nested nodes live inside a leaf node's props).
@@ -245,7 +245,7 @@ fn check_struct_for_node_props(
 
         if ident == "node_type" {
             let expected = format!("\"{target_node_type}\"");
-            if &input[value_start..trimmed_end] == expected {
+            if input[value_start..trimmed_end] == expected {
                 matches_type = true;
             } else {
                 return Ok(None);
@@ -803,18 +803,16 @@ mod tests {
 
     #[test]
     fn golden_reference_v1_migrates_to_current_version() -> OpmResult<()> {
-        let doc = OpmDocument::from_file(Path::new(
-            "./files_for_testing/opm/v1_golden_reference.opm",
-        ))?;
+        let doc =
+            OpmDocument::from_file(Path::new("./files_for_testing/opm/v1_golden_reference.opm"))?;
         assert_eq!(doc.opm_file_version(), CURRENT_OPM_FILE_VERSION);
         Ok(())
     }
 
     #[test]
     fn all_nodes_roundtrip_v2_loads() -> OpmResult<()> {
-        let doc = OpmDocument::from_file(Path::new(
-            "./files_for_testing/opm/all_nodes_roundtrip.opm",
-        ))?;
+        let doc =
+            OpmDocument::from_file(Path::new("./files_for_testing/opm/all_nodes_roundtrip.opm"))?;
         assert_eq!(doc.opm_file_version(), CURRENT_OPM_FILE_VERSION);
         Ok(())
     }

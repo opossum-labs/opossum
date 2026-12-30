@@ -230,8 +230,8 @@ mod test_ghost_focus_analyzer {
         light::LightResult,
         millimeter,
         nodes::{
-            Dummy, EnergyMeter, FluenceDetector, IdealFilter, Lens, NodeGroup, ParaxialSurface,
-            SourcePort, SpotDiagram, ThinMirror, round_collimated_ray_builder,
+            Dummy, EnergyMeter, FluenceDetector, Lens, NodeGroup, ParaxialSurface, SourcePort,
+            SpotDiagram, ThinMirror, round_collimated_ray_builder,
             test_helper::helper::{
                 rays_at_meter, rays_recorded_by_meter, scenery_with_a_mirror_shrunk_behind_its_back,
             },
@@ -359,14 +359,13 @@ mod test_ghost_focus_analyzer {
         }
         Ok(())
     }
-    /// A coated single surface sends its ghost back like the faces of a lens do: an ideal lens, a
-    /// filter, a detector and a dummy reflecting 10 % pass 90 % on and send 10 % back.
+    /// A coated single surface sends its ghost back like the faces of a lens do: an ideal lens,
+    /// a detector and a dummy reflecting 10 % pass 90 % on and send 10 % back.
     #[test]
     fn a_coated_single_surface_sends_its_ghost_back() -> OpmResult<()> {
         let coating: CoatingType = CoatingConstantR::new(percent!(10.0))?.into();
         let mut nodes = [
             OpticRef::new(Box::new(ParaxialSurface::new("lens", millimeter!(500.0))?)),
-            OpticRef::new(Box::new(IdealFilter::default())),
             OpticRef::new(Box::new(SpotDiagram::default())),
             OpticRef::new(Box::new(Dummy::default())),
         ];

@@ -1057,8 +1057,7 @@ impl Rays {
             }
         }
 
-        let spectrum =
-            Spectrum::from_laser_lines(&unique_lines, *resolution)?;
+        let spectrum = Spectrum::from_laser_lines(&unique_lines, *resolution)?;
         Ok(spectrum)
     }
     /// Set the refractive index of the medium all [`Rays`] are propagating in.

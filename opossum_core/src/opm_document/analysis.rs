@@ -329,10 +329,7 @@ mod tests {
         joule,
         light::{
             Ray,
-            lightdata::{
-                energy_data_builder::EnergyDataBuilder,
-                ray_data_builder::RayDataBuilder,
-            },
+            lightdata::{energy_data_builder::EnergyDataBuilder, ray_data_builder::RayDataBuilder},
         },
         material::Material,
         millimeter, nanometer,

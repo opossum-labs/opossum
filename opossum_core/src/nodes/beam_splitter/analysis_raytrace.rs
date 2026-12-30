@@ -65,11 +65,11 @@ mod test {
     use crate::{
         analyzers::{RayTraceConfig, raytrace::AnalysisRayTrace},
         coatings::SplittingConfigBuilder,
-        core_optics::{Alignable, OpticNode, OpticNodeExt, node_attr::NodePositioning},
+        core_optics::{Alignable, NodeAttr, OpticNode, OpticNodeExt, node_attr::NodePositioning},
         degree,
-        error::OpmResult,
+        error::{OpmResult, OpossumError},
         joule,
-        light::{LightData, LightResult, Ray, Rays},
+        light::{LightData, LightResult, Ray, Rays, spectrum_helper::create_he_ne_spec},
         millimeter, nanometer,
         nodes::{
             BeamSplitter, Dummy, NodeGroup, NodeReference, SourcePort, ThinMirror,
@@ -266,6 +266,52 @@ mod test {
             &RayTraceConfig::default(),
         )?;
         assert_separated(&output, "input_1", "input_2");
+        Ok(())
+    }
+    #[test]
+    fn calc_node_positions_empty_input_errors() -> OpmResult<()> {
+        let mut node = tilted_beam_splitter()?;
+        let err = AnalysisRayTrace::calc_node_positions(
+            &mut node,
+            LightResult::default(),
+            &RayTraceConfig::default(),
+        )
+        .expect_err("positioning without input must fail");
+        assert!(
+            matches!(err, OpossumError::Analysis(ref msg) if msg.contains("could not calc optical axis")),
+            "unexpected error: {err}"
+        );
+        Ok(())
+    }
+    #[test]
+    fn calc_node_positions_non_geometric_input_errors() -> OpmResult<()> {
+        let mut node = tilted_beam_splitter()?;
+        let input =
+            LightResult::from([("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?))]);
+        let err =
+            AnalysisRayTrace::calc_node_positions(&mut node, input, &RayTraceConfig::default())
+                .expect_err("positioning with non-geometric input must fail");
+        assert!(
+            matches!(err, OpossumError::Analysis(ref msg) if msg.contains("expected Rays value")),
+            "unexpected error: {err}"
+        );
+        Ok(())
+    }
+    #[test]
+    fn calc_node_positions_without_runtime_geometry_errors() -> OpmResult<()> {
+        let mut node = BeamSplitter {
+            node_attr: NodeAttr::new("beam splitter"),
+        };
+        let err = AnalysisRayTrace::calc_node_positions(
+            &mut node,
+            ray_along_z_at("input_1")?,
+            &RayTraceConfig::default(),
+        )
+        .expect_err("positioning without runtime geometry must fail");
+        assert!(
+            matches!(err, OpossumError::OpticPort(ref msg) if msg.contains("input optic surface not found")),
+            "unexpected error: {err}"
+        );
         Ok(())
     }
     #[test]

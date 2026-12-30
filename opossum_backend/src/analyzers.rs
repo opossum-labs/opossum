@@ -7,8 +7,7 @@ use opossum_core::{
     distributions::spectral::{LaserLines, SpecDistType},
     joule,
     light::lightdata::{
-        energy_data_builder::EnergyDataBuilder,
-        ray_data_builder::RayDataBuilder,
+        energy_data_builder::EnergyDataBuilder, ray_data_builder::RayDataBuilder,
         ray_data_source::RayDataSource,
     },
     nanometer,

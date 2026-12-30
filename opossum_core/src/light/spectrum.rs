@@ -235,7 +235,9 @@ impl Spectrum {
     /// - the list of lines is empty
     pub fn from_laser_lines(lines: &[(Length, Energy)], resolution: Length) -> OpmResult<Self> {
         if lines.is_empty() {
-            return Err(OpossumError::Spectrum("laser lines must not be empty".into()));
+            return Err(OpossumError::Spectrum(
+                "laser lines must not be empty".into(),
+            ));
         }
         let resolution = *Self::validated_resolution(resolution)?.get();
         let mut min_lambda = lines[0].0;
