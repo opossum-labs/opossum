@@ -56,10 +56,10 @@ edited independently. Duplicating is undoable.
   selected.
 
     `Inversion given by`
-    : `Axial gain` or `Stored energy`, the quantity that sets how strongly the medium is inverted.
-      Switching converts the current inversion to the other quantity, so it changes no result. If no ion
-      is excited, for example in an unpumped medium, the new quantity starts at a gain of 1 or an energy
-      of 0.
+    : `Axial gain` or `Stored energy`, the quantity that sets how strongly the medium is inverted when the
+      first light arrives. Switching converts the current inversion to the other quantity, so it changes no
+      result. If no ion is excited, for example in an unpumped medium, the new quantity starts at a gain of
+      1 or an energy of 0.
 
     `Axial gain G₀`
     : The small signal energy gain of one pass along the crystal axis at the reference wavelength.
@@ -83,7 +83,8 @@ edited independently. Duplicating is undoable.
 
     `Light depletes the medium`
     : Whether the light uses up the inversion, so that the later parts of a pulse and later passes find
-      what the earlier ones left. On by default. Turned off, every pass finds the medium as the pump left
+      what the earlier ones left, less what [decays](../concepts/amplification.md#how-opossum-computes-it) in
+      between. On by default. Turned off, nothing decays, and every pass finds the medium as the pump left
       it and gains the small signal gain, whatever its energy. What the depletion does to a pulse is shown
       in [Saturation](../concepts/amplification.md#saturation). In an `.opm` file: `depletion`.
 
@@ -182,9 +183,10 @@ Some of these values do not fit together at first sight:
   middle of the medium more than its surroundings, the light as a whole finds more gain than its center.
 - **The gain may lie below G₀ although the light is weak.** G₀ holds at the reference wavelength, by default the
   peak of the emission. Light of other wavelengths gains less there.
-- **`Extracted` is not exactly what the stored energy loses**, unless all light has the reference wavelength.
-  Every photon the light gains costs one ion. The photon carries the energy of its own wavelength, while the
-  stored energy counts every ion with that of the reference wavelength.
+- **`Extracted` is not exactly what the stored energy loses.** Excited ions also
+  [decay](../concepts/amplification.md#how-opossum-computes-it) from one pass to the next. And every photon the
+  light gains costs one ion, but the photon carries the energy of its own wavelength, while the stored energy
+  counts every ion with that of the reference wavelength.
 - **The stored energy does not change** if `Light depletes the medium` is off, although the light gains energy.
   The entry then says that the depletion is turned off.
 

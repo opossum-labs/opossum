@@ -279,14 +279,29 @@ into its radius. The analysis warns where that is not so (see
 [Rays and cells of a saturating amplifier](../reference/amplifier_resolution.md) tells how many are enough. The
 equations behind it are derived in [Saturation of an amplifier](../reference/derivations/saturation.md).
 
+Excited ions also decay on their own, by spontaneous emission. If light arrives later than all light before it,
+by $\Delta t$, the share $e^{-\Delta t/\tau_f}$ of them is left, with the fluorescence lifetime $\tau_f$ of the
+[material](../reference/materials.md). That holds from one pass to the next and from one part of a pulse to the
+next. The inversion you enter is the one the first light finds.
+
+A single wait costs little: in Ti:sapphire with $\tau_f$ = 3.15 µs, 14 ns take 0.4 % of the excited ions. But
+every pass has waited longer than the one before it. Behind $n$ passes, weak light therefore has about
+$\ln G_0 \cdot \frac12 n(n-1)\,\Delta t/\tau_f$ less energy, which is 1.8 % for four passes and $G_0 = 2$. Strong
+light loses less, as it takes most of the ions anyway. The curves on this page leave the decay out.
+
 What the model leaves out:
 
 - **Passes that overlap.** The passes are computed one after the other. If a pulse is so long that its front
   comes back before its tail has left the medium, both would share the inversion. The analysis warns about that
   too.
+- **The order of pulses on separate ways.** If a beam splitter sends two pulses to the same medium, one of them
+  through a reference, the one computed first finds all of the inversion, even if it arrives later. The analysis
+  warns if both cross the same part of the medium. Two pulses that are combined in front of the medium are in
+  the right order.
 - **The order in a strongly focused beam.** It is exact for parallel light and an approximation for converging
   light.
-- **Decay and pumping during the analysis.** Between two passes the inversion stays as it is.
+- **Pumping during the analysis.** The pump is done when the first light arrives, and nothing makes up for what the
+  light takes or what decays.
 - **Ghosts that deplete the medium.** Only the main beam does (see
   [below](#every-pass-through-the-medium-counts)).
 

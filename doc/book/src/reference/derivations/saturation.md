@@ -9,7 +9,8 @@ This page derives how light depletes the medium of an amplifier, how the [`Spect
 - A slice changes the gain exactly as the law behind the solution says for the gain it finds. Infinitely thin slices therefore give the exact solution.
 - With slices of the thickness $\delta$, the energy behind one pass is off by at most about $\delta/2$: 0.5 % for the default of 0.01. It is too high where the medium amplifies and too low where it absorbs. Over the passes of a multipass amplifier, this can add up to a little more than $\delta$ before saturation removes it again.
 - The result is exact whatever the slices for a transparent medium, for light far above $F_\mathrm{sat}$, and for light so weak that it changes nothing. The number of photons is exact always.
-- Not covered: passes that overlap in time, the decay of the inversion, and the error of too few rays or too coarse cells across the beam.
+- From one arrival to the next, the excited ions also decay with the fluorescence lifetime. The solution of Frantz and Nodvik does not contain that, OPOSSUM does.
+- Not covered: passes that overlap in time, and the error of too few rays or too coarse cells across the beam.
 
 ## The law
 
@@ -85,6 +86,20 @@ where $\mathbf r_i$ is the point at which the ray enters, $\bar{\mathbf r}$ and 
 
 All rays that a source sends out for the same moment and wavelength pass together, at their mean time. A lens delays the middle of a beam against its edge by a fraction of a picosecond. Without this rule, neighboring rays would cross the same cell one after the other, and the later one would find what the earlier one has left.
 
+### From one arrival to the next
+
+Excited ions also decay by spontaneous emission, $\partial N_2/\partial t = -N_2/\tau_f$, with the fluorescence lifetime $\tau_f$ of the material. Before the rays of the next arrival act on the medium, the share
+
+$$e^{-\Delta t/\tau_f} , \qquad \Delta t = \max(0,\; \tau_i - \tau_\mathrm{latest})$$
+
+of the excited ions is left in all cells, also beside the beam. Here $\tau_\mathrm{latest}$ is the latest arrival of all light so far, in this pass or an earlier one. The first light of an analysis finds the inversion that was entered.
+
+Ions that have decayed absorb again, so the exponent of the gain falls towards that of the unpumped medium of the length $L$:
+
+$$\ln G_0 \;\to\; (\ln G_0 + \sigma_a N_\mathrm{tot} L)\,e^{-\Delta t/\tau_f} - \sigma_a N_\mathrm{tot} L .$$
+
+The ions that a slice has excited so far decay with the others. So the number of photons stays exact, whatever decays in between.
+
 ## The error of the slices
 
 Within a slice, the gain is taken as constant although it falls. To see what that costs, measure the fluence that has entered in units of the saturation fluence, $x = F/F_\mathrm{sat}$, and compare the exact $\ln G$ with that of the slices. Let $\varepsilon$ be how much the slices are below. Two effects change it:
@@ -152,6 +167,8 @@ A single ray may be off by more than the pulse as a whole. Within one slice, the
 
 Two more tests approach a limit: a pulse of $10^{-9}$ J/cm² gains $G_0$ to within $10^{-8}$, and extrapolated to a step of zero, the energy is that of Frantz and Nodvik to within $10^{-6}$.
 
+Weak light that arrives after a wait gains what [the formula for the decay](#from-one-arrival-to-the-next) says to within $10^{-12}$, in a pass of its own as well as in one with the light before it.
+
 Two tests send a chirped Gaussian beam through the medium four times and compare the energy behind every pass with an exact solution. Along the axis, extrapolated to a step of zero, it agrees to within $10^{-5}$. In oblique passes that cross in the middle of the medium, extrapolated to cells of zero size as well, it agrees to within $5 \cdot 10^{-4}$.
 
 ## Limits
@@ -159,5 +176,5 @@ Two tests send a chirped Gaussian beam through the medium four times and compare
 - **Passes one after the other.** A pass is computed as a whole before the next one. If a pass begins before an earlier one has left the medium, both would have to share the inversion; the analysis [warns](../pump_scenarios.md#warnings-of-an-analysis) about it.
 - **Converging light.** The order of arrival is that of parallel light. In a strongly focused beam, two rays may meet in one cell in another order than in the next.
 - **One wavelength at one time.** A ray carries one wavelength and one time, so a chirped pulse lets its colors act one after the other. Near the shortest possible duration of a pulse, a wavelength has no definite time any more (see [Pulse profile](./pulse_profile.md)). The dispersion inside the medium does not change the order either: it is taken where the light enters.
-- **No decay.** Between two passes and during a pulse, the inversion changes by the light alone. That holds while both are far shorter than the fluorescence lifetime. Spontaneous emission and its amplification are not modeled.
+- **No amplified spontaneous emission.** The light that decaying ions emit is lost. It is not amplified on its way through the medium, and it takes no inversion with it.
 - **Ghosts.** In a ghost focus analysis, the ghosts find the inversion the pump left and deplete nothing (see [Pump scenarios](../pump_scenarios.md#effect-on-the-individual-analyses)).

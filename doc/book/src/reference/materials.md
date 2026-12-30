@@ -56,8 +56,8 @@ They are set under **Spectroscopic properties** in the Material Editor:
 `Dopant density`
 : The density $N_\mathrm{tot}$ of the active ions, in cm⁻³ (see [Dopant density and absorption](#dopant-density-and-absorption)).
 
-`Fluorescence lifetime (shown only)`
-: The lifetime $\tau_f$ of the upper laser level. It is stored and shown, but no model reads it: the inversion is taken not to decay during a pulse or between two passes, which holds while $\tau_f$ is far longer than both. For Ti:sapphire it is 3.15 µs.
+`Fluorescence lifetime`
+: The lifetime $\tau_f$ of the upper laser level. With it, the excited ions decay from one pass to the next and during a long pulse (see [How OPOSSUM computes it](../concepts/amplification.md#how-opossum-computes-it)). For Ti:sapphire it is 3.15 µs.
 
 The section is saved once both tables are loaded and both values are set; until then, the entries stay in the editor only. **Remove spectroscopic properties** takes the section off the material. Below the inputs, the editor shows the peak of the emission cross section, its wavelength, and the saturation fluence there.
 

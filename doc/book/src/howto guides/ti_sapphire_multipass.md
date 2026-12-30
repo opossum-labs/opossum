@@ -101,25 +101,28 @@ Open the entry `crystal` in the report `With saturation`. The columns are explai
 | Pass | Energy in | Energy out | Gain | Small signal gain G₀ | Extracted | Stored energy left |
 |---|---|---|---|---|---|---|
 | pumped | – | – | – | – | – | 743.172 mJ |
-| 1 | 5.000 mJ | 9.727 mJ | 1.945 | 2.000 | 4.727 mJ | 738.408 mJ |
-| 2 | 9.727 mJ | 18.077 mJ | 1.858 | 1.876 | 8.349 mJ | 729.990 mJ |
-| 3 | 18.077 mJ | 31.398 mJ | 1.737 | 1.708 | 13.322 mJ | 716.551 mJ |
-| 4 | 31.398 mJ | 50.195 mJ | 1.599 | 1.501 | 18.796 mJ | 697.578 mJ |
+| 1 | 5.000 mJ | 9.727 mJ | 1.945 | 2.000 | 4.727 mJ | 738.264 mJ |
+| 2 | 9.727 mJ | 18.027 mJ | 1.853 | 1.871 | 8.300 mJ | 726.720 mJ |
+| 3 | 18.027 mJ | 31.169 mJ | 1.729 | 1.700 | 13.142 mJ | 710.310 mJ |
+| 4 | 31.169 mJ | 49.556 mJ | 1.590 | 1.494 | 18.386 mJ | 688.644 mJ |
 
-- **The gain falls from pass to pass**, from 1.95 to 1.60. The crystal still holds 94 % of its energy after the last
+- **The gain falls from pass to pass**, from 1.95 to 1.59. The crystal still holds 93 % of its energy after the last
   pass, but most of that lies outside the beam. In the middle of the beam, G₀ has fallen from 2 to 1.5 before the last
   pass.
 - **In the third and fourth pass, the gain is higher than G₀.** This is not an error. G₀ holds for the middle of the beam,
   which the earlier passes have used up most. The edge of the beam finds more gain, and the gain counts the whole beam.
-- **The stored energy falls by a little more than what is extracted**, in the first pass by 4.764 instead of 4.727 mJ. Every
-  photon costs one ion, but a photon at 800 nm carries less energy than one at 794 nm, with which the stored energy is
-  counted.
+- **The stored energy falls by more than what is extracted**, from the first to the second pass by 11.544 instead of
+  8.300 mJ. This has two reasons:
+  - Between two passes, [excited ions decay](../concepts/amplification.md#how-opossum-computes-it). The 14 ns of a round
+    trip take 0.4 % of them, here 3.2 mJ. That happens in the whole crystal, also where no light passes.
+  - Every photon costs one ion, but a photon at 800 nm carries less energy than one at 794 nm, with which the stored
+    energy is counted. This makes 0.07 mJ.
 
 The map `Excited ions after the last pass` shows where the light took its energy:
 
 ![The inversion is used up along the beam, most at the rear end, where the passes have fanned out to one side](../images/ti_sapphire_multipass_excited_ions.png)
 
-*Share of excited ions in the crystal, seen from above. The light enters on the left. The pump excited 4.46 % of the ions.*
+*Share of excited ions in the crystal, seen from above. The light enters on the left. The pump excited 4.46 % of the ions, and 4.40 % are left where no light has passed.*
 
 The light gets stronger on its way, so it uses up more at the rear. There the passes have also fanned out to one side,
 as they cross in the middle of the crystal at different angles.
@@ -134,31 +137,32 @@ intended here: they look at the middle of the beam only.
 
 | | With saturation | Without saturation |
 |---|---|---|
-| Energy behind the last pass | 50.2 mJ | 76.9 mJ |
-| Gain from the first to the last pass | 1.95 to 1.60 | 1.98 in every pass |
+| Energy behind the last pass | 49.6 mJ | 76.9 mJ |
+| Gain from the first to the last pass | 1.95 to 1.59 | 1.98 in every pass |
 | Mean wavelength, middle of the beam | 801.7 nm | 799.7 nm |
 | Arrival of the pulse (`time centroid`), middle of the beam | 50.546 ns | 50.558 ns |
 | Duration (`fwhm duration`), middle of the beam | 229 ps | 228 ps |
 
 - **A third of the energy is missing.** Calculated without saturation, this amplifier would look much better than it is.
+  Without saturation nothing decays either. Of the missing 27.3 mJ, the decay takes 0.6 mJ, the rest is saturation.
 - **The spectrum lies 2 nm further to the red.** The red arrives first and finds more inversion than the blue (see
   [The colors of a chirped pulse](../concepts/amplification.md#the-colors-of-a-chirped-pulse)).
 - **The pulse arrives 12 ps earlier**, for the same reason: its front gains more than its tail. Its duration hardly changes.
 
 ## How exact is the result?
 
-For this setup, an independent program can compute the exact solution from the same cross sections, without rays and
-cells. Behind the last pass it gives 50.064 mJ. The 50.195 mJ of the example are 0.26 % too high. This error has three
-parts:
+For this setup, an independent program can compute the exact solution from the same cross sections and the same
+lifetime, without rays and cells. Behind the last pass it gives 49.430 mJ. The 49.556 mJ of the example are 0.25 % too
+high. This error has three parts:
 
 | Source | Error | Why |
 |---|---|---|
 | `Max. fluence per step` of 0.01 | +0.23 % | the inversion is brought up to date in steps, so light at the end of a step gets a little too much gain |
-| 32 × 32 cells | +0.21 % | a cell has one inversion only, so the brightest spot saturates too little |
+| 32 × 32 cells | +0.20 % | a cell has one inversion only, so the brightest spot saturates too little |
 | 2600 points, five rays per cell | −0.18 % | the rays are spread unevenly over the cells |
 
 The errors have different signs. More rays alone therefore make the result worse, not better: with 10 400 points it is
-0.47 % too high. To check a model of your own, refine everything at once: twice the cells along x and y, four times the
+0.46 % too high. To check a model of your own, refine everything at once: twice the cells along x and y, four times the
 points and half the step. With all three refined further and further, OPOSSUM approaches the exact solution.
 
 This is the error of the calculation only. What the model itself leaves out is listed in

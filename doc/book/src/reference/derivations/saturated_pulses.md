@@ -77,4 +77,4 @@ Behind the passes in between, the differences are larger. Behind the eight passe
 
 ## What this does not show
 
-The comparison tests how OPOSSUM solves the equations, not the equations themselves. Both sides share the assumptions listed under [Limits](./saturation.md#limits): no decay of the inversion, one time for each wavelength, and no light that passes the medium in two directions at once.
+The comparison tests how OPOSSUM solves the equations, not the equations themselves. Both sides share the assumptions listed under [Limits](./saturation.md#limits): one time for each wavelength, and no light that passes the medium in two directions at once. The [decay of the inversion](./saturation.md#from-one-arrival-to-the-next) is left out on both sides, as in a medium with a very long fluorescence lifetime.
