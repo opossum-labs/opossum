@@ -552,10 +552,10 @@ impl<'a> Pass<'a> {
                 .or_insert_with(|| Arm::new(self.cells.len()));
             arm.beamlets.insert(tag.beamlet);
             let omega = angular_frequency(passage.ray.wavelength());
-            let (_, _, of_sample) =
-                arm.samples
-                    .entry(tag.sample)
-                    .or_insert((passage.arrival, omega, Energy::zero()));
+            let (_, _, of_sample) = arm
+                .samples
+                .entry(tag.sample)
+                .or_insert_with(|| (passage.arrival, omega, Energy::zero()));
             *of_sample += energy;
             for (number, length) in &passage.segments {
                 arm.light[*number] += (energy * *length).value;

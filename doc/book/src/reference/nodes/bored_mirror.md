@@ -12,7 +12,8 @@ light in the bore passes the plate untouched. It therefore splits a beam in two,
 
 Energy
 : An energy analysis knows no geometry, so it cannot tell the light in the bore from the light on the
-  mirror: it refuses a bored mirror with an error naming the node. Use a ray tracing analysis instead.
+  mirror: it stops with an error naming the node when light reaches a bored mirror. OPOSSUM warns about
+  it in the log before the analysis runs. Use a ray tracing analysis instead.
 
 Ray tracing
 : A ray arriving at `mirror` meets the mirrored front face:

@@ -6,7 +6,7 @@ use crate::{
     core_optics::{NodeAttrExt, OpticNode},
     error::{OpmResult, OpossumError},
     gain::Extraction,
-    nodes::PulseMonitor,
+    nodes::{BoredMirror, PulseMonitor},
     reporting::analysis_report::AnalysisReport,
 };
 use itertools::Itertools;
@@ -234,8 +234,8 @@ impl OpmDocument {
     }
 
     /// Returns what is known to go wrong in the analyses of this model before they run: a pulse
-    /// monitor whose light forms no pulse, and an amplifier that cannot amplify the light of a source,
-    /// where the analysis stops with an error.
+    /// monitor whose light forms no pulse, and an amplifier or a bored mirror that cannot take the light
+    /// of a source, where the analysis stops with an error.
     ///
     /// The analyses can be started all the same. The command line and an editor show these warnings,
     /// so that a user does not first learn of it from the report or from an analysis that stopped.
@@ -245,36 +245,36 @@ impl OpmDocument {
     /// One text for each case.
     #[must_use]
     pub fn warnings_before_analysis(&self) -> Vec<String> {
-        [self.pulse_profile_warnings(), self.amplifier_warnings()].concat()
+        [self.pulse_profile_warnings(), self.refused_light_warnings()].concat()
     }
 
-    /// Returns a warning for every amplifier that cannot amplify the light of a source reaching it (see
-    /// [`reason_against_amplifying`](Self::reason_against_amplifying)), where the analysis stops with an
-    /// error.
+    /// Returns a warning for every component that cannot take the light of a source reaching it, where the
+    /// analysis stops with an error: an amplifier (see
+    /// [`reason_against_amplifying`](Self::reason_against_amplifying)) or a bored mirror (see
+    /// [`reason_against_bored_mirror`](Self::reason_against_bored_mirror)).
     ///
     /// The light is followed along the connections. Whether it gets through is not known, so the
-    /// texts leave that open, and ghosts running back to an amplifier are not looked at.
+    /// texts leave that open, and ghosts running back to a component are not looked at.
     ///
     /// # Returns
     ///
-    /// One text for each analyzer, source, amplifier and reason. The pump scenarios of an analyzer mostly
+    /// One text for each analyzer, source, component and reason. The pump scenarios of an analyzer mostly
     /// differ in the pump alone and give the same reason, so they are not told apart.
-    fn amplifier_warnings(&self) -> Vec<String> {
+    fn refused_light_warnings(&self) -> Vec<String> {
         let mut warnings = Vec::new();
         for analyzer in self.analyzers.values() {
+            let analysis = analyzer.analyzer_type();
             for source_id in self.scenery.find_source_ports().unwrap_or_default() {
                 for node_id in self.scenery.graph().components_fed_by(source_id) {
-                    let reasons = analyzer.pump_scenarios().iter().filter_map(|id| {
+                    let of_mirror = self.reason_against_bored_mirror(node_id, analysis, source_id);
+                    let of_amplifier = analyzer.pump_scenarios().iter().filter_map(|id| {
                         let gain_model = self.pump_scenarios.get(id)?.gain_model(node_id);
-                        self.reason_against_amplifying(
-                            node_id,
-                            gain_model.as_extraction()?,
-                            analyzer.analyzer_type(),
-                            source_id,
-                        )
+                        let model = gain_model.as_extraction()?;
+                        self.reason_against_amplifying(node_id, model, analysis, source_id)
                     });
+                    let reasons = of_mirror.into_iter().chain(of_amplifier).unique();
                     let name = |id| self.scenery.node_path(id).unwrap_or_default();
-                    warnings.extend(reasons.unique().map(|reason| {
+                    warnings.extend(reasons.map(|reason| {
                         format!(
                             "Analysis '{}' stops with an error when the light of '{}' reaches '{}': \
                              {reason}.",
@@ -287,6 +287,35 @@ impl OpmDocument {
             }
         }
         warnings
+    }
+
+    /// Returns why a node cannot pass on the light an energy analysis defines for a source: it is a
+    /// bored mirror, which splits the light by where it arrives.
+    ///
+    /// # Arguments
+    ///
+    /// - `node_id`: the node
+    /// - `analysis`: the analysis
+    /// - `source_id`: the source
+    ///
+    /// # Returns
+    ///
+    /// The reason, or `None` for any other node, for any other analysis, or if the analysis defines no
+    /// light for the source.
+    fn reason_against_bored_mirror(
+        &self,
+        node_id: Uuid,
+        analysis: &AnalyzerType,
+        source_id: Uuid,
+    ) -> Option<String> {
+        let AnalyzerType::Energy(config) = analysis else {
+            return None;
+        };
+        config.get_source(&source_id)?;
+        let (node, _) = self.scenery.node_recursive(node_id).ok()?;
+        node.as_any()
+            .is::<BoredMirror>()
+            .then(|| BoredMirror::REASON_AGAINST_ENERGY_ANALYSIS.to_owned())
     }
 
     /// Returns why a gain model cannot amplify the light an analysis defines for a source, as far as
@@ -498,8 +527,8 @@ mod tests {
         material::{MATERIAL, Material},
         millimeter, nanometer,
         nodes::{
-            Dummy, EnergyMeter, Lens, NodeGroup, NodeReference, ProfileMethod, ReflectiveGrating,
-            SourcePort,
+            BoredMirror, Dummy, EnergyMeter, Lens, NodeGroup, NodeReference, ProfileMethod,
+            ReflectiveGrating, SourcePort,
         },
         prelude::{CollimatedSrc, RayDataSource},
         refractive_index::RefrIndexConst,
@@ -618,7 +647,7 @@ mod tests {
     ///
     /// # Returns
     ///
-    /// The warnings about amplifiers before the analysis, and whether it then stops with an error.
+    /// The warnings about components that will stop the analysis, and whether it then stops with an error.
     fn warned_and_stopped(
         document: &mut OpmDocument,
         analysis: AnalyzerType,
@@ -630,7 +659,7 @@ mod tests {
             .analyzer_mut(analyzer)
             .expect("the analyzer was just added")
             .set_pump_scenarios(scenarios);
-        let warnings = document.amplifier_warnings();
+        let warnings = document.refused_light_warnings();
         (warnings, document.analyze().is_err())
     }
 
@@ -672,6 +701,37 @@ mod tests {
             }
         }
         let (mut document, [seed, _]) = a_pumped_rod(small_signal)?;
+        let mut config = RayTraceConfig::default();
+        config.map_source(seed, RayDataBuilder::default());
+        let (warnings, stopped) = warned_and_stopped(&mut document, AnalyzerType::RayTrace(config));
+        assert!(warnings.is_empty() && !stopped, "{warnings:?}");
+        Ok(())
+    }
+
+    /// An energy analysis knows no geometry, so it stops at a bored mirror, and the warning tells so
+    /// before. Light that does not reach the mirror stops nothing, and a ray trace knows where the bore
+    /// is.
+    #[test]
+    fn a_bored_mirror_is_warned_about_in_an_energy_analysis() -> OpmResult<()> {
+        let mut scenery = NodeGroup::default();
+        let seed = scenery.add_node(SourcePort::new("seed"))?;
+        let mirror = scenery.add_node(BoredMirror::new("scraper"))?;
+        let probe = scenery.add_node(SourcePort::new("probe"))?;
+        let screen = scenery.add_node(Dummy::new("screen"))?;
+        scenery.connect_nodes(seed, "output_1", mirror, "mirror", millimeter!(100.0))?;
+        scenery.connect_nodes(probe, "output_1", screen, "input_1", millimeter!(100.0))?;
+        let mut document = OpmDocument::new(scenery);
+        for (source, stops) in [(seed, true), (probe, false)] {
+            let mut config = EnergyConfig::default();
+            config.map_source(source, EnergyDataBuilder::default());
+            let (warnings, stopped) =
+                warned_and_stopped(&mut document, AnalyzerType::Energy(config));
+            assert_eq!(stopped, stops, "{warnings:?}");
+            assert_eq!(warnings.len(), usize::from(stops), "{warnings:?}");
+            for part in ["Analysis 'Energy'", "'seed'", "'scraper'", "at the bore"] {
+                assert!(warnings.iter().all(|w| w.contains(part)), "{warnings:?}");
+            }
+        }
         let mut config = RayTraceConfig::default();
         config.map_source(seed, RayDataBuilder::default());
         let (warnings, stopped) = warned_and_stopped(&mut document, AnalyzerType::RayTrace(config));

@@ -150,6 +150,9 @@ impl Default for BoredMirror {
     }
 }
 impl BoredMirror {
+    /// Why an energy analysis refuses light that reaches a bored mirror.
+    pub(crate) const REASON_AGAINST_ENERGY_ANALYSIS: &'static str = "an energy analysis knows no geometry, so it cannot split the light at the bore. Use a ray \
+         tracing analysis instead";
     /// Creates a new flat [`BoredMirror`] (see [`BoredMirror::default`]) with the given name.
     #[must_use]
     pub fn new(name: &str) -> Self {
@@ -288,9 +291,9 @@ impl AnalysisEnergy for BoredMirror {
             return Ok(LightResult::default());
         }
         Err(OpossumError::Analysis(format!(
-            "an energy analysis knows no geometry, so it cannot split the light at the bore of \
-             bored mirror '{}': use a ray trace instead",
-            self.node_attr.name()
+            "bored mirror '{}': {}",
+            self.node_attr.name(),
+            Self::REASON_AGAINST_ENERGY_ANALYSIS
         )))
     }
 }
