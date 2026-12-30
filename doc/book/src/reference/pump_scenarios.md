@@ -140,7 +140,32 @@ log names the component and the reason:
 | the pump does not reach the crystal axis | give the stored energy instead |
 
 In an analysis, a ray whose wavelength lies outside a cross section table stops the run with an error
-that names the material.
+that names the material. OPOSSUM [warns](#warnings-before-an-analysis) about it before the run.
+
+### Warnings before an analysis
+
+Some amplifiers can be set up, but an analysis of them stops with an error. OPOSSUM says so before you start it.
+The GUI writes the warning into its log as soon as the model has the problem. The command-line tool writes it before
+the first analysis runs, so the simulation window shows it as well.
+
+Every warning starts with `Analysis '…' stops with an error when the light of '…' reaches '…'`. It names the
+analysis, the source port and the component. A component in a group is named with its path, e.g. `stage / rod`. Then
+comes the reason:
+
+| Reason | Why | What to do |
+|---|---|---|
+| the gain model … needs the path of the light through the medium, which an energy analysis does not know | `Small-Signal-Gain` and `Spectral-Gain` add up the gain along the way of every ray | use a ray tracing analysis, or the gain model `Const` |
+| the cross sections of material … are known from … to …, not at … | the light contains wavelengths for which the material has no data; the message names the one farthest out | choose a spectrum within this range, or another material |
+
+- **Dark parts of a spectrum do not count.** A ray tracing analysis drops the rays below its
+  [`Minimum ray energy`](./analyzers.md#ray-tracing) at the source. So a spectrum may reach beyond the data where it
+  holds hardly any light. A ghost focus analysis follows every ray that carries any energy, and warns earlier.
+- **The light may not get there.** OPOSSUM follows the connections from the source port to the component. It does not
+  know whether an aperture or a filter stops the rays on their way. If so, the analysis runs through in spite of the
+  warning.
+- **Some ways are not followed:** through an [inverted group](./nodes/node_group.md#inverting-a-group), inside a group
+  that the light only passes through a [reference](./nodes/reference_node.md), and back as a ghost. There, an analysis
+  can still stop without a warning before.
 
 ### The amplifier in the report
 
@@ -238,6 +263,7 @@ focus analysis, they are in the log only.
 | in pass …, only … rays share a cell of the medium | below 5 rays per cell, the energy comes out too low | use more rays or a coarser grid |
 | in pass …, only … cells of the medium cover the radius of the beam | below 3 cells, or 5 if an earlier pass crossed the same cells, the energy comes out too high | use a finer grid, which needs more rays |
 | pass … begins … before pass … has left the medium | the passes are computed one after the other, so the saturation is wrong where they meet | take the result as an estimate; OPOSSUM cannot compute overlapping passes yet |
+| in pass …, the same light arrives over several paths at once and interferes | OPOSSUM adds up the energies of the paths; the true fluence is higher or lower, by up to the share the message names | join the paths behind the medium, or make one of them longer |
 | in pass …, a pulse lasts only … times as long as its spectrum allows at least | its colors share the inversion instead of finding it one after the other: the spectrum shifts too much, and the energy may be too low | stretch the pulse, for example with a larger [GDD](./source_distributions/spectral_phase.md) |
 
 How many rays and cells a beam needs, and why, is described in
@@ -255,6 +281,15 @@ does not warn about, are explained in [Is this model right for my amplifier?](..
   [narrowband pulse](./source_distributions/spectral_distributions.md#narrowband-pulse), or if the
   dispersion on the way stretches it. Otherwise all light travels as a single moment, and an overlap due to
   the length of the real pulse goes unnoticed.
+- **The same light over several paths** interferes, for example if a
+  [beam splitter](./nodes/beam_splitter.md) joins the two arms of an interferometer in front of the medium. Whether the
+  fluence is then higher or lower than OPOSSUM says depends on the lengths of the paths, down to a fraction of a
+  wavelength. The warning comes from 1 % on, and only for paths that cross the same cells.
+- **How much longer one path has to be:** by three times the shortest duration the spectrum allows. For 40 nm at 800 nm,
+  that is 72 fs, or 22 µm of way, even if a chirp stretches the pulse to 200 ps. A
+  [narrowband pulse](./source_distributions/spectral_distributions.md#narrowband-pulse) of 5 ns needs 15 ns, or 4.5 m.
+  Laser lines have no duration in OPOSSUM, so there the warning only comes if the paths are equally long. The light of a
+  real laser may interfere behind a longer path as well.
 - **How long a pulse has to be** depends on the medium: 10 times its shortest duration, and more if the gain line is
   not much wider than the spectrum (see [Short pulses in an amplifier](./derivations/short_pulses.md#the-limit-of-the-warning)).
   A pulse without any chirp has its shortest duration, so it is always warned about.
@@ -360,8 +395,8 @@ Ghost Focus Analysis
 Energy Analysis
 : **Not supported.** The gain depends on the path each ray takes through the medium; an energy
   flow analysis carries no spatial or geometric information about individual rays and cannot
-  determine it. A model that assigns one of the two to a component returns an error when an
-  Energy Analysis is run on it.
+  determine it. An Energy Analysis stops with an error when light reaches a component with one of the
+  two, and OPOSSUM [warns](#warnings-before-an-analysis) about it before the run.
 
 Ray Tracing Analysis
 : The gain factor for each ray is computed by integrating the local gain coefficient along the ray's

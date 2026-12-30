@@ -75,7 +75,7 @@ OPOSSUM divides them by their sum. No two lines may have the same wavelength. Al
 
 Laser lines form no pulse: between them there is no light, and a single line has no bandwidth. Measuring
 their duration with a [pulse monitor](../nodes/pulse_monitor.md) therefore makes no sense, whichever profile
-method it uses. The GUI warns about it in its log before an analysis runs. For a pulse, use a
+method it uses. OPOSSUM warns about it in the log before an analysis runs. For a pulse, use a
 [continuous spectrum](#continuous-spectrum) or, for a single wavelength, a
 [narrowband pulse](#narrowband-pulse).
 

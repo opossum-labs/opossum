@@ -121,6 +121,11 @@ passes, OPOSSUM gives 3 % too much energy behind two passes with $G_0 = 2$.
 
 **What helps.** A longer way between the passes, or a shorter pulse.
 
+**The same light over two paths** interferes as well, for example if the two arms of an interferometer come together in front
+of the medium. OPOSSUM adds up the energies of both. If they are equally strong, the true fluence lies anywhere between zero
+and twice that value. OPOSSUM warns about this, too. Join the arms behind the medium, or make one of them longer. For a pulse of
+40 nm, 22 µm are enough ([more about this warning](../reference/pump_scenarios.md#warnings-of-an-analysis)).
+
 ### 4. Is the medium neodymium or a glass?
 
 **What happens.** OPOSSUM assumes two things about the ions that amplify the light: all of them are alike, and each one is
@@ -163,6 +168,7 @@ These effects are smaller in most amplifiers. OPOSSUM does not warn about them.
 | **Thermal lens** | many shots per second | The warm medium focuses the beam, and the true peak fluence is higher. With 1 W of heat in a pump spot of 5 mm diameter, it is 5 % higher after 0.7 m. If you know the focal length, put an ideal lens next to the medium. |
 | **Amplified fluorescence** (ASE) | media pumped much wider than they are long, such as disks | The inversion decays faster than the fluorescence lifetime says, 3 to 4 times as fast in a disk five times as wide as long with a gain of 2 to 2.5. |
 | **Polarization** | light that is not polarized as the cross sections assume | The true gain is lower. The data of Ti:sapphire hold for light polarized along the c axis. |
+| **Memory of the medium** | a very short [narrowband pulse](../reference/source_distributions/spectral_distributions.md#narrowband-pulse): below 27 ps for a gain line of 1 nm at 1 µm, half of that for a line twice as wide, and below 80 fs in Ti:sapphire | The ions follow the light with a short delay. OPOSSUM's energy can then be off by more than 1 %: too low behind one strong pass, too high behind many weak ones. For many passes, give the source the spectrum of the pulse instead of a single wavelength. |
 | **Saturation by ghosts** | strong ghosts in a [ghost focus analysis](./amplification.md#every-pass-through-the-medium-counts) | They take no inversion. |
 
 The decay of the inversion between the passes is *not* left out,

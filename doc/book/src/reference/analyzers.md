@@ -42,7 +42,8 @@ arrives where:
   amplifies the spectrum in between. The absorption of the material is not applied.
 - Every other node passes the spectrum on unchanged. No `optic shape` cuts the light.
 - A model with a [bored mirror](nodes/bored_mirror.md) or with a gain model other than `Const` is
-  refused, since these need to know where the light runs.
+  refused, since these need to know where the light runs. For a gain model, OPOSSUM
+  [warns](pump_scenarios.md#warnings-before-an-analysis) about it before the analysis runs.
 
 The energy analysis has no settings besides those common to every analyzer. Its source definition:
 

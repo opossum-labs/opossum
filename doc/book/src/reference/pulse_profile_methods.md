@@ -176,7 +176,7 @@ The stretch in the last note is $2\,\sigma_t\,\sigma_\omega$, from the RMS width
 the spectrum. At a stretch of ten, the FWHM of a chirped Gaussian pulse is off by 0.5 %.
 
 Some sources can never give a meaningful profile, whichever the method: raw rays, images and laser lines. If the
-light of one can reach a pulse monitor in a ray tracing analysis, the GUI says so in its log before the analysis
+light of one can reach a pulse monitor in a ray tracing analysis, OPOSSUM says so in the log before the analysis
 runs.
 
 ## Limits
