@@ -5,8 +5,9 @@ use opm_macros_lib::EnsureValidated;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uom::si::{
+    angular_velocity::radian_per_second,
     area::{square_centimeter, square_meter},
-    f64::{Area, Length, RadiantExposure, Time, VolumetricNumberDensity},
+    f64::{AngularVelocity, Area, Length, RadiantExposure, Time, VolumetricNumberDensity},
     length::{micrometer, nanometer},
 };
 
@@ -15,7 +16,10 @@ use crate::{
     generic_validators::{AllNormal, AllPositive},
     light::{Spectrum, spectrum::read_two_columns},
     types::SiScalarSchema,
-    utils::physical_constants::photon_energy,
+    utils::{
+        math_utils::full_width_at_half_maximum,
+        physical_constants::{angular_frequency, photon_energy},
+    },
     validated, validated_type,
 };
 
@@ -141,6 +145,19 @@ impl CrossSection {
     #[must_use]
     pub fn peak_wavelength(&self) -> Option<Length> {
         self.table.peak_wavelength()
+    }
+    /// Returns the full width at half maximum in angular frequency, or `None` if the cross section is
+    /// zero everywhere. An end of the table where it is still above half of the maximum counts as a
+    /// half of it.
+    #[must_use]
+    pub(crate) fn line_width(&self) -> Option<AngularVelocity> {
+        // The frequency rises as the wavelength falls.
+        let points = self.table.data().iter().rev().map(|(wavelength, sigma)| {
+            let omega = angular_frequency(Length::new::<micrometer>(*wavelength));
+            (omega.value, *sigma)
+        });
+        full_width_at_half_maximum(&points.collect::<Vec<_>>())
+            .map(AngularVelocity::new::<radian_per_second>)
     }
 }
 

@@ -6,6 +6,7 @@ pub mod lost_light;
 pub mod ray;
 pub mod ray_mesh;
 pub mod rays;
+pub(crate) mod spectral_samples;
 pub mod spectrum;
 pub mod spectrum_helper;
 

@@ -675,7 +675,8 @@ impl Extraction for SpectralGain {
             .then(|| pass.resolution(body, field))
             .flatten();
         let warnings = resolution.map_or_else(Vec::new, |resolution| {
-            pass.warnings(resolution, &population.passes)
+            let line_width = spectroscopy.emission_cross_section().line_width();
+            pass.warnings(resolution, &population.passes, line_width)
         });
         let reference = population.summary.reference_wavelength;
         let (emission, reabsorption) = cross_sections(name, spectroscopy, reference)?;

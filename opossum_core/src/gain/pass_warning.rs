@@ -19,6 +19,12 @@ pub const MIN_CELLS_PER_RADIUS: f64 = 3.0;
 /// The passes add up their errors. Measured with chains of 4 to 16 passes at gains of 1.5 to 5: the
 /// energy errs by up to 25 % divided by the square of that number.
 pub const MIN_CELLS_PER_RADIUS_MULTIPASS: f64 = 5.0;
+/// How many times longer than its spectrum allows at least a pulse has to last, in a medium whose gain
+/// line is far wider than that spectrum.
+///
+/// Measured against a solver of the electric field, in one to eight passes at gains up to 2.5: the
+/// shift of the mean wavelength then errs by less than 5 % and the energy by less than 0.4 %.
+pub const MIN_STRETCH: f64 = 10.0;
 
 /// A reason why the energy or the inversion a pass leaves may be wrong, although the pass could be
 /// computed.
@@ -52,6 +58,15 @@ pub enum PassWarning {
         /// How long before the end of the earlier pass this one begins.
         by: Time,
     },
+    /// A pulse is so short that its colors do not pass one after the other.
+    ShortPulse {
+        /// The number of the pass.
+        pass: usize,
+        /// How many times longer the pulse lasts than its spectrum allows at least.
+        stretch: f64,
+        /// How many times it should.
+        needed: f64,
+    },
 }
 impl Display for PassWarning {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -79,6 +94,17 @@ impl Display for PassWarning {
                 "pass {pass} begins {}s before pass {earlier} has left the medium. The passes are \
                  computed one after the other, so the saturation is wrong where they meet.",
                 format_value_with_prefix(by.get::<second>()).trim_start()
+            ),
+            Self::ShortPulse {
+                pass,
+                stretch,
+                needed,
+            } => write!(
+                f,
+                "in pass {pass}, a pulse lasts only {stretch:.1} times as long as its spectrum allows \
+                 at least. Below {needed:.0}, its colors share the inversion instead of finding it one \
+                 after the other. The energy may come out too low, and a chirp shifts the spectrum too \
+                 much. Stretch the pulse, for example with a larger group delay dispersion (GDD)."
             ),
         }
     }

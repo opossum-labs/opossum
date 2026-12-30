@@ -26,17 +26,22 @@
 use super::{
     inversion_field::{CellIndex, InversionField},
     pass_warning::{
-        MIN_CELLS_PER_RADIUS, MIN_CELLS_PER_RADIUS_MULTIPASS, MIN_RAYS_PER_CELL, PassWarning,
+        MIN_CELLS_PER_RADIUS, MIN_CELLS_PER_RADIUS_MULTIPASS, MIN_RAYS_PER_CELL, MIN_STRETCH,
+        PassWarning,
     },
     population::{Decay, MediumPass},
 };
 use crate::{
     error::{OpmResult, OpossumError},
     geometry::body::Body,
-    light::{LightPath, Ray, Rays, ray::TIME_ROUNDING},
+    light::{
+        LightPath, Ray, Rays,
+        ray::TIME_ROUNDING,
+        spectral_samples::{frequency_spacing, rms_widths},
+    },
     utils::{
         math_utils::weighted_standard_deviation,
-        physical_constants::{photon_energy, speed_of_light_in_vacuum},
+        physical_constants::{angular_frequency, photon_energy, speed_of_light_in_vacuum},
         to_f64,
     },
 };
@@ -45,9 +50,12 @@ use num_traits::Zero;
 use rayon::prelude::*;
 use std::{
     cmp::Ordering,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
+    f64::consts::LN_2,
 };
-use uom::si::f64::{Area, Energy, Length, ReciprocalLength, Time, Volume, VolumetricNumberDensity};
+use uom::si::f64::{
+    AngularVelocity, Area, Energy, Length, ReciprocalLength, Time, Volume, VolumetricNumberDensity,
+};
 use uuid::Uuid;
 
 /// The share of the light at the beginning and at the end of a pass that is not counted when two
@@ -400,10 +408,13 @@ impl<'a> Pass<'a> {
     ///
     /// * `resolution` - how finely the light of this pass is resolved.
     /// * `earlier` - the passes that depleted the medium before.
+    /// * `line_width` - the full width at half maximum of the gain line of the medium, or `None` if it
+    ///   has none.
     pub(super) fn warnings(
         &self,
         resolution: Resolution,
         earlier: &[MediumPass],
+        line_width: Option<AngularVelocity>,
     ) -> Vec<PassWarning> {
         let Resolution {
             rays_per_cell,
@@ -444,7 +455,72 @@ impl<'a> Pass<'a> {
                 });
             }
         }
+        warnings.extend(
+            self.shortest_pulse(line_width)
+                .filter(|(stretch, needed)| stretch < needed)
+                .map(|(stretch, needed)| PassWarning::ShortPulse {
+                    pass,
+                    stretch,
+                    needed,
+                }),
+        );
         warnings
+    }
+    /// Return how many times longer the shortest pulse of this pass lasts than its spectrum allows at
+    /// least, and how many times it should.
+    ///
+    /// A pulse is what a source sends out in a continuous spectrum, on one path through the setup.
+    /// Laser lines and light of a single wavelength are none. The shortest one is that which lacks most
+    /// of what it needs.
+    ///
+    /// With the RMS widths `σ_t` of the arrival times and `σ_ω` of the spectrum, a pulse lasts
+    /// `√(1 + (2·σ_t·σ_ω)²)` times as long as its spectrum allows, exactly so for a Gaussian one with a
+    /// linear chirp. It needs [`MIN_STRETCH`]`·√((1 + q)·(1 + 4·q))`, with `q` the square of the width
+    /// of the spectrum over that of the gain line: a narrow line answers slowly. The second factor is
+    /// fitted to a solver of the electric field.
+    ///
+    /// # Arguments
+    ///
+    /// * `line_width` - as for [`Self::warnings`].
+    ///
+    /// # Returns
+    ///
+    /// The two numbers, or `None` without a pulse.
+    fn shortest_pulse(&self, line_width: Option<AngularVelocity>) -> Option<(f64, f64)> {
+        let mut pulses: HashMap<_, BTreeMap<u32, _>> = HashMap::new();
+        for passage in &self.passages {
+            let Some((bundle, sample, path)) = passage.sample() else {
+                continue;
+            };
+            let omega = angular_frequency(passage.ray.wavelength());
+            let (_, _, energy) = pulses
+                .entry((bundle, path))
+                .or_default()
+                .entry(sample)
+                .or_insert_with(|| (passage.arrival, omega, Energy::zero()));
+            *energy += passage.ray.energy();
+        }
+        pulses
+            .values()
+            .filter_map(|samples| {
+                frequency_spacing(
+                    &samples
+                        .iter()
+                        .map(|(place, (_, omega, _))| (*place, *omega)),
+                )?;
+                let (duration, bandwidth) = rms_widths(&samples.values().copied());
+                let stretch = (2.0 * (duration * bandwidth).value).hypot(1.0);
+                // A Gaussian spectrum is √(8·ln 2) times as wide at half maximum as its RMS width.
+                let q =
+                    line_width.map_or(0.0, |line| 8.0 * LN_2 * (bandwidth / line).value.powi(2));
+                let needed = MIN_STRETCH * ((1.0 + q) * 4.0_f64.mul_add(q, 1.0)).sqrt();
+                Some((stretch, needed))
+            })
+            // The stretch decides between equals, so the order of the map does not count.
+            .min_by(|(one, needs), (other, other_needs)| {
+                let lacks = (one / needs).total_cmp(&(other / other_needs));
+                lacks.then(one.total_cmp(other))
+            })
     }
     /// Return the small-signal gain the light finds when it arrives, before this pass is run: that
     /// along the line through its center, in its mean direction.

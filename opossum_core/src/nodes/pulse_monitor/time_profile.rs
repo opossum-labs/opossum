@@ -9,13 +9,17 @@ use super::{
     footprint::{Doubt, Footprints, MIN_OVERLAP, Overlap},
 };
 use crate::{
-    light::{Rays, SourceSample, ray::TIME_ROUNDING},
+    light::{
+        Rays, SourceSample,
+        ray::TIME_ROUNDING,
+        spectral_samples::{frequency_spacing, rms_widths},
+    },
     properties::Proptype,
     types::SiScalarSchema,
     utils::{
         default_from_name::DefaultFromName,
         math_utils::{full_width_at_half_maximum, weighted_standard_deviation},
-        physical_constants::speed_of_light_in_vacuum,
+        physical_constants::{angular_frequency, speed_of_light_in_vacuum},
         to_f64,
     },
 };
@@ -28,7 +32,6 @@ use serde::{Deserialize, Serialize};
 use strum::EnumIter;
 use uom::si::{
     angle::radian,
-    angular_velocity::radian_per_second,
     energy::joule,
     f64::{Angle, AngularVelocity, Energy, Length, Power, Time},
     power::watt,
@@ -338,9 +341,6 @@ impl UnfitLight {
     }
 }
 
-/// The spread of a frequency grid, a relative deviation of a sample from its grid frequency
-/// beyond which the samples are not on one grid.
-const GRID_TOLERANCE: f64 = 1e-6;
 /// The RMS width `σ_ω` of a spectrum, in spacings δω of its grid, below which it is not resolved. A
 /// sample that holds the share p of the energy leaves `σ_ω² ≥ p·(1 − p)·δω²`, so below a quarter
 /// one sample holds more than 93 %, and `σ_ω` says nothing about the duration of the pulse.
@@ -729,14 +729,8 @@ impl CoherentBeamlet {
             return Err(Unfit::Unresolved);
         }
         let place = |s: &BeamletSample| (s.tag.sample - first.tag.sample) as usize;
-        let spacing = (last.omega - first.omega) / to_f64(place(last));
-        let on_grid = samples().all(|s| {
-            let grid = first.omega + spacing * to_f64(place(s));
-            (s.omega - grid).abs() <= spacing.abs() * GRID_TOLERANCE
-        });
-        if !on_grid || !spacing.value.is_normal() {
-            return Err(Unfit::OffGrid);
-        }
+        let spacing =
+            frequency_spacing(&samples().map(|s| (s.tag.sample, s.omega))).ok_or(Unfit::OffGrid)?;
         let d_omega = spacing.abs();
         let places = place(last) + 1;
         let bandwidth = d_omega * to_f64(places);
@@ -1029,9 +1023,7 @@ pub(super) fn collect_beamlets(rays: &Rays) -> (Vec<Vec<BeamletSample>>, usize) 
                 phase_delay: ray.path_length() / c,
                 surface_phase: ray.surface_phase(),
                 energy: ray.energy(),
-                omega: AngularVelocity::new::<radian_per_second>(
-                    2.0 * PI * (c / ray.wavelength()).value,
-                ),
+                omega: angular_frequency(ray.wavelength()),
             });
         }
     }
@@ -1177,9 +1169,8 @@ fn stretch(chain: &[BeamletSample]) -> Option<f64> {
     if one_frequency(chain) || energy_of_samples(chain) <= Energy::zero() {
         return None;
     }
-    let times = chain.iter().map(|s| (s.time.value, s.energy.value));
-    let omegas = chain.iter().map(|s| (s.omega.value, s.energy.value));
-    Some(2.0 * weighted_standard_deviation(&times) * weighted_standard_deviation(&omegas))
+    let (duration, bandwidth) = rms_widths(&chain.iter().map(|s| (s.time, s.omega, s.energy)));
+    Some(2.0 * (duration * bandwidth).value)
 }
 
 /// Returns how far the times of the pieces may lie apart by rounding alone (see [`TIME_ROUNDING`]).

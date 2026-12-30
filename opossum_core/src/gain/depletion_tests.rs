@@ -41,6 +41,7 @@ use crate::{
 };
 use approx::{assert_abs_diff_eq, assert_relative_eq, relative_eq};
 use nalgebra::Vector3;
+use std::f64::consts::PI;
 use uom::si::{
     energy::joule,
     f64::{Energy, Length, LinearNumberDensity, Time},
@@ -1289,6 +1290,131 @@ fn a_pass_that_meets_an_earlier_one_is_warned_about() -> OpmResult<()> {
         10.0 + transit - 43.0,
         max_relative = 1e-9
     );
+    Ok(())
+}
+/// The wavelength in nm at the given distance, in rad/ps, from the angular frequency of 800 nm.
+fn wavelength_at(distance: f64) -> f64 {
+    let turn = 2.0 * PI * 299_792.458;
+    turn / (turn / 800.0 + distance)
+}
+/// Light of one beamlet with a sample for each pair of a distance from the angular frequency of 800 nm,
+/// in rad/ps, and an energy in J. Each arrives later by `gdd`, in ps², times its distance.
+fn chirped(spectrum: &[(f64, f64)], gdd: f64) -> OpmResult<Vec<Ray>> {
+    let bundle = Uuid::new_v4();
+    let samples = spectrum.iter().enumerate();
+    samples
+        .map(|(sample, (distance, energy))| {
+            let mut ray = arriving_at(wavelength_at(*distance), *energy, 0.0, 0.0)?;
+            let tag = SourceSample::new(bundle, 0, sample)?;
+            let time = Time::new::<picosecond>(gdd * distance);
+            ray.set_start(time, Length::default(), tag);
+            Ok(ray)
+        })
+        .collect()
+}
+/// A Gaussian spectrum for [`chirped`], and its RMS width in rad/ps.
+fn gaussian_spectrum() -> (Vec<(f64, f64)>, f64) {
+    let steps = (-10..=10).map(|i| 5.0 * f64::from(i));
+    let spectrum: Vec<_> = steps
+        .map(|x| (x, 1e-6 * (-0.5 * (x / 20.0).powi(2)).exp()))
+        .collect();
+    let total: f64 = spectrum.iter().map(|(_, energy)| energy).sum();
+    let variance = spectrum
+        .iter()
+        .map(|(x, energy)| x * x * energy)
+        .sum::<f64>()
+        / total;
+    (spectrum, variance.sqrt())
+}
+/// The pulses the first pass of the given light is warned about as too short: how many times longer
+/// each lasts than its spectrum allows at least, and how many times it should.
+fn short_pulses(material: &Material, rays: Vec<Ray>) -> OpmResult<Vec<(f64, f64)>> {
+    let model = amplifier(5.0)?;
+    let mut body = prepared(&model, PumpSource::Const, material.clone())?;
+    let short = |warning| match warning {
+        PassWarning::ShortPulse {
+            pass: 1,
+            stretch,
+            needed,
+        } => Some((stretch, needed)),
+        _ => None,
+    };
+    let warnings = warnings_of(&model, &mut body, rays)?;
+    Ok(warnings.into_iter().filter_map(short).collect())
+}
+/// A pulse is warned about if it is too short for its colors to pass one after the other, also without
+/// any chirp.
+///
+/// A group delay dispersion `φ₂` spreads the arrivals over `σ_t = φ₂·σ_ω`, and a Gaussian pulse then
+/// lasts `S = √(1 + (2·φ₂·σ_ω²)²)` times as long as its spectrum allows. It has to be
+/// `10·√((1 + q)·(1 + 4·q))` times, with `q` the square of the width of the spectrum over that of the
+/// gain line, both at half maximum: 10.04 for the flat line, which counts from one end of its table to
+/// the other, and √10 times 10 for one as wide as the spectrum. That one is a triangle in frequency,
+/// which the table holds exactly. The frequencies pass through the wavelength, which rounds them by
+/// 10⁻¹⁶, or 10⁻¹⁴ of the spectrum: 10⁻¹⁰.
+#[test]
+fn a_pulse_too_short_for_its_colors_is_warned_about() -> OpmResult<()> {
+    let (spectrum, width) = gaussian_spectrum();
+    let at_half_maximum = (8.0 * 2.0_f64.ln()).sqrt() * width;
+    let turn = 2.0 * PI * 299_792.458;
+    let emission: Vec<_> = [500.0, at_half_maximum, 0.0, -at_half_maximum, -500.0]
+        .into_iter()
+        .zip([0.0, 0.0, SIGMA_E, 0.0, 0.0])
+        .map(|(distance, sigma)| (wavelength_at(distance), sigma))
+        .collect();
+    let absorption = [(wavelength_at(500.0), 0.0), (wavelength_at(-500.0), 0.0)];
+    let narrow = medium(table(&emission)?, table(&absorption)?, DOPANTS)?;
+    let wide = flat(SIGMA_E, 0.0, DOPANTS)?;
+    for (material, line) in [
+        (wide, turn / 600.0 - turn / 1100.0),
+        (narrow, at_half_maximum),
+    ] {
+        let q = (at_half_maximum / line).powi(2);
+        let needed = 10.0 * ((1.0 + q) * (1.0 + 4.0 * q)).sqrt();
+        for stretch in [1.0, 0.99 * needed, 1.01 * needed] {
+            let gdd = (stretch * stretch - 1.0).sqrt() / (2.0 * width * width);
+            let warned = short_pulses(&material, chirped(&spectrum, gdd)?)?;
+            if stretch > needed {
+                assert_eq!(warned, []);
+                continue;
+            }
+            let [(found, wanted)] = warned[..] else {
+                panic!("expected one short pulse: {warned:?}");
+            };
+            assert_relative_eq!(found, stretch, max_relative = 1e-10);
+            assert_relative_eq!(wanted, needed, max_relative = 1e-10);
+        }
+    }
+    Ok(())
+}
+/// Only a pulse can be too short: laser lines and light of one wavelength are none, whenever they
+/// arrive. Of two pulses in one pass, each is looked at on its own, and the warning names the shorter
+/// one. Tolerance as in [`a_pulse_too_short_for_its_colors_is_warned_about`].
+#[test]
+fn laser_lines_are_no_short_pulse() -> OpmResult<()> {
+    let material = flat(SIGMA_E, 0.0, DOPANTS)?;
+    let lines = [(0.0, 1e-6), (10.0, 1e-6), (30.0, 1e-6)];
+    for light in [lines, [(0.0, 1e-6); 3]] {
+        assert_eq!(short_pulses(&material, chirped(&light, 1e-3)?)?, []);
+    }
+    let (spectrum, width) = gaussian_spectrum();
+    let gdd = |stretch: f64| (stretch * stretch - 1.0).sqrt() / (2.0 * width * width);
+    let mut both = chirped(&spectrum, gdd(100.0))?;
+    both.extend(chirped(&spectrum, gdd(3.0))?);
+    let warned = short_pulses(&material, both)?;
+    let [(stretch, _)] = warned[..] else {
+        panic!("expected one short pulse: {warned:?}");
+    };
+    assert_relative_eq!(stretch, 3.0, max_relative = 1e-10);
+    let message = PassWarning::ShortPulse {
+        pass: 2,
+        stretch: 3.24,
+        needed: 10.04,
+    }
+    .to_string();
+    for part in ["in pass 2,", "only 3.2 times", "Below 10,"] {
+        assert!(message.contains(part), "{message}");
+    }
     Ok(())
 }
 /// A pass that does not deplete the medium is exact with any rays, cells and times: every ray finds
