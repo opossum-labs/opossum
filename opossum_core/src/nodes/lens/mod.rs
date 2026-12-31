@@ -592,17 +592,19 @@ mod test {
             joule!(1.0),
             &Hexapolar::new(millimeter!(10.0), 3)?,
         )?;
+        let input_ray_count = rays.nr_of_rays(true);
+        assert!(input_ray_count > 0);
         let mut incoming_data = LightResult::default();
         incoming_data.insert("input_1".into(), LightData::Geometric(rays));
         let output =
             AnalysisRayTrace::analyze(&mut node, incoming_data, &RayTraceConfig::default())?;
-        if let Some(LightData::Geometric(rays)) = output.get("output_1") {
-            for ray in rays {
-                assert_eq!(ray.direction(), Vector3::z());
-                assert_eq!(ray.path_length(), millimeter!(30.0));
-            }
-        } else {
-            panic!();
+        let Some(LightData::Geometric(rays)) = output.get("output_1") else {
+            panic!("Expected LightData::Geometric at output_1");
+        };
+        assert_eq!(rays.nr_of_rays(true), input_ray_count);
+        for ray in rays {
+            assert_eq!(ray.direction(), Vector3::z());
+            assert_eq!(ray.path_length(), millimeter!(30.0));
         }
         Ok(())
     }
@@ -622,16 +624,18 @@ mod test {
             joule!(1.0),
             &Hexapolar::new(millimeter!(10.0), 3)?,
         )?;
+        let input_ray_count = rays.nr_of_rays(true);
+        assert!(input_ray_count > 0);
         let mut incoming_data = LightResult::default();
         incoming_data.insert("input_1".into(), LightData::Geometric(rays));
         let output =
             AnalysisRayTrace::analyze(&mut node, incoming_data, &RayTraceConfig::default())?;
-        if let Some(LightData::Geometric(rays)) = output.get("output_1") {
-            for ray in rays {
-                assert_eq!(ray.direction(), Vector3::z());
-            }
-        } else {
-            panic!();
+        let Some(LightData::Geometric(rays)) = output.get("output_1") else {
+            panic!("Expected LightData::Geometric at output_1");
+        };
+        assert_eq!(rays.nr_of_rays(true), input_ray_count);
+        for ray in rays {
+            assert_eq!(ray.direction(), Vector3::z());
         }
         Ok(())
     }
@@ -743,19 +747,21 @@ mod test {
             &Hexapolar::new(millimeter!(10.0), 3)?,
         )?;
         rays.set_refractive_index(config.ambient_material().refractive_index_type())?;
+        let input_ray_count = rays.nr_of_rays(true);
+        assert!(input_ray_count > 0);
 
         let mut incoming_data = LightResult::default();
         incoming_data.insert("input_1".into(), LightData::Geometric(rays));
 
         let output = AnalysisRayTrace::analyze(&mut node, incoming_data, &config)?;
-        if let Some(LightData::Geometric(output_rays)) = output.get("output_1") {
-            for ray in output_rays {
-                // Direction must remain undisturbed along the optical axis
-                approx::assert_relative_eq!(ray.direction(), Vector3::z(), epsilon = 1e-12);
-                approx::assert_relative_eq!(ray.refractive_index(), n_match, epsilon = 1e-12);
-            }
-        } else {
+        let Some(LightData::Geometric(output_rays)) = output.get("output_1") else {
             panic!("Expected LightData::Geometric at output_1");
+        };
+        assert_eq!(output_rays.nr_of_rays(true), input_ray_count);
+        for ray in output_rays {
+            // Direction must remain undisturbed along the optical axis
+            approx::assert_relative_eq!(ray.direction(), Vector3::z(), epsilon = 1e-12);
+            approx::assert_relative_eq!(ray.refractive_index(), n_match, epsilon = 1e-12);
         }
         Ok(())
     }
@@ -780,6 +786,170 @@ mod test {
             edge_thickness.get::<millimeter>(),
             expected_edge,
             epsilon = 1e-6
+        );
+        let as_trait = lens
+            .as_edge_thickness()
+            .expect("Lens should implement EdgeThickness");
+        approx::assert_relative_eq!(
+            as_trait.min_edge_thickness()?.get::<millimeter>(),
+            expected_edge,
+            epsilon = 1e-6
+        );
+        Ok(())
+    }
+    #[test]
+    fn test_lens_edge_thickness_biconcave() -> OpmResult<()> {
+        // Biconcave lens: R1 = -100 mm, R2 = 100 mm, d = 10 mm, aperture radius = 12.5 mm
+        let lens = Lens::new(
+            "biconcave_test",
+            millimeter!(-100.0),
+            millimeter!(100.0),
+            millimeter!(10.0),
+            RefrIndexConst::new(1.5)?,
+        )?;
+        let edge_thickness = lens.min_edge_thickness()?;
+        let expected_sag = 100.0 - (100.0_f64.powi(2) - 12.5_f64.powi(2)).sqrt();
+        let expected_edge = 10.0 + 2.0 * expected_sag;
+        approx::assert_relative_eq!(
+            edge_thickness.get::<millimeter>(),
+            expected_edge,
+            epsilon = 1e-6
+        );
+        Ok(())
+    }
+    #[test]
+    fn test_lens_edge_thickness_plano_and_flat() -> OpmResult<()> {
+        let expected_sag = 100.0 - (100.0_f64.powi(2) - 12.5_f64.powi(2)).sqrt();
+        let mat = RefrIndexConst::new(1.5)?;
+
+        // Plano-convex (flat front, convex rear) and (convex front, flat rear)
+        let plano_convex_1 = Lens::new(
+            "pc1",
+            millimeter!(f64::INFINITY),
+            millimeter!(-100.0),
+            millimeter!(10.0),
+            mat,
+        )?;
+        approx::assert_relative_eq!(
+            plano_convex_1.min_edge_thickness()?.get::<millimeter>(),
+            10.0 - expected_sag,
+            epsilon = 1e-6
+        );
+        let plano_convex_2 = Lens::new(
+            "pc2",
+            millimeter!(100.0),
+            millimeter!(f64::NEG_INFINITY),
+            millimeter!(10.0),
+            mat,
+        )?;
+        approx::assert_relative_eq!(
+            plano_convex_2.min_edge_thickness()?.get::<millimeter>(),
+            10.0 - expected_sag,
+            epsilon = 1e-6
+        );
+
+        // Plano-concave (flat front, concave rear) and (concave front, flat rear)
+        let plano_concave_1 = Lens::new(
+            "pcc1",
+            millimeter!(f64::INFINITY),
+            millimeter!(100.0),
+            millimeter!(10.0),
+            mat,
+        )?;
+        approx::assert_relative_eq!(
+            plano_concave_1.min_edge_thickness()?.get::<millimeter>(),
+            10.0 + expected_sag,
+            epsilon = 1e-6
+        );
+        let plano_concave_2 = Lens::new(
+            "pcc2",
+            millimeter!(-100.0),
+            millimeter!(f64::INFINITY),
+            millimeter!(10.0),
+            mat,
+        )?;
+        approx::assert_relative_eq!(
+            plano_concave_2.min_edge_thickness()?.get::<millimeter>(),
+            10.0 + expected_sag,
+            epsilon = 1e-6
+        );
+
+        // Flat-flat plate: edge thickness equals center thickness
+        let flat_flat = Lens::new(
+            "flat",
+            millimeter!(f64::INFINITY),
+            millimeter!(f64::NEG_INFINITY),
+            millimeter!(10.0),
+            mat,
+        )?;
+        approx::assert_relative_eq!(
+            flat_flat.min_edge_thickness()?.get::<millimeter>(),
+            10.0,
+            epsilon = 1e-12
+        );
+        Ok(())
+    }
+    #[test]
+    fn test_lens_edge_thickness_meniscus() -> OpmResult<()> {
+        let sag_100 = 100.0 - (100.0_f64.powi(2) - 12.5_f64.powi(2)).sqrt();
+        let sag_200 = 200.0 - (200.0_f64.powi(2) - 12.5_f64.powi(2)).sqrt();
+        let mat = RefrIndexConst::new(1.5)?;
+
+        // Positive meniscus: R1 = 100 mm (convex), R2 = 200 mm (concave) -> thinner at edge
+        let pos_meniscus = Lens::new(
+            "pos_meniscus",
+            millimeter!(100.0),
+            millimeter!(200.0),
+            millimeter!(10.0),
+            mat,
+        )?;
+        approx::assert_relative_eq!(
+            pos_meniscus.min_edge_thickness()?.get::<millimeter>(),
+            10.0 - sag_100 + sag_200,
+            epsilon = 1e-6
+        );
+
+        // Negative meniscus: R1 = -100 mm (concave), R2 = -200 mm (convex) -> thicker at edge
+        let neg_meniscus = Lens::new(
+            "neg_meniscus",
+            millimeter!(-100.0),
+            millimeter!(-200.0),
+            millimeter!(10.0),
+            mat,
+        )?;
+        approx::assert_relative_eq!(
+            neg_meniscus.min_edge_thickness()?.get::<millimeter>(),
+            10.0 + sag_100 - sag_200,
+            epsilon = 1e-6
+        );
+        Ok(())
+    }
+    #[test]
+    fn test_lens_edge_thickness_aperture_exceeds_roc_errors() -> OpmResult<()> {
+        let err = Lens::calc_surface_sag(millimeter!(10.0), millimeter!(12.5), true)
+            .expect_err("aperture reach exceeding RoC must fail");
+        let OpossumError::Other(msg) = err else {
+            panic!("Expected OpossumError::Other, got {err:?}");
+        };
+        assert!(
+            msg.contains("exceeds radius of curvature"),
+            "Unexpected error message: {msg}"
+        );
+
+        let mut lens = Lens::default();
+        lens.node_attr.set_property(
+            "front radius of curvature",
+            Proptype::RadiusOfCurvature(millimeter!(10.0)),
+        )?;
+        let err = lens
+            .min_edge_thickness()
+            .expect_err("min_edge_thickness must fail when aperture exceeds RoC");
+        let OpossumError::Other(msg) = err else {
+            panic!("Expected OpossumError::Other, got {err:?}");
+        };
+        assert!(
+            msg.contains("exceeds radius of curvature"),
+            "Unexpected error message: {msg}"
         );
         Ok(())
     }

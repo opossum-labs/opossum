@@ -342,17 +342,19 @@ mod test {
             joule!(1.0),
             &Hexapolar::new(millimeter!(10.0), 3)?,
         )?;
+        let input_ray_count = rays.nr_of_rays(true);
+        assert!(input_ray_count > 0);
         let mut incoming_data = LightResult::default();
         incoming_data.insert("input_1".into(), LightData::Geometric(rays));
         let output =
             AnalysisRayTrace::analyze(&mut node, incoming_data, &RayTraceConfig::default())?;
-        if let Some(LightData::Geometric(rays)) = output.get("output_1") {
-            for ray in rays {
-                assert_eq!(ray.direction(), Vector3::z());
-                assert_eq!(ray.path_length(), millimeter!(30.0));
-            }
-        } else {
-            panic!();
+        let Some(LightData::Geometric(rays)) = output.get("output_1") else {
+            panic!("Expected LightData::Geometric at output_1");
+        };
+        assert_eq!(rays.nr_of_rays(true), input_ray_count);
+        for ray in rays {
+            assert_eq!(ray.direction(), Vector3::z());
+            assert_eq!(ray.path_length(), millimeter!(30.0));
         }
         Ok(())
     }
@@ -372,18 +374,20 @@ mod test {
             joule!(1.0),
             &Hexapolar::new(millimeter!(10.0), 3)?,
         )?;
+        let input_ray_count = rays.nr_of_rays(true);
+        assert!(input_ray_count > 0);
         let mut incoming_data = LightResult::default();
         incoming_data.insert("input_1".into(), LightData::Geometric(rays));
         let output =
             AnalysisRayTrace::analyze(&mut node, incoming_data, &RayTraceConfig::default())?;
-        if let Some(LightData::Geometric(rays)) = output.get("output_1") {
-            for ray in rays {
-                assert_relative_eq!(ray.direction().x, 0.0);
-                assert_relative_eq!(ray.direction().y, 0.0);
-                assert_relative_eq!(ray.direction().z, 1.0);
-            }
-        } else {
-            panic!();
+        let Some(LightData::Geometric(rays)) = output.get("output_1") else {
+            panic!("Expected LightData::Geometric at output_1");
+        };
+        assert_eq!(rays.nr_of_rays(true), input_ray_count);
+        for ray in rays {
+            assert_relative_eq!(ray.direction().x, 0.0);
+            assert_relative_eq!(ray.direction().y, 0.0);
+            assert_relative_eq!(ray.direction().z, 1.0);
         }
         Ok(())
     }
