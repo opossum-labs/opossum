@@ -198,7 +198,7 @@ impl OpticNode for FluenceDetector {
 
         let map = self.calc_fluence_data();
         if let Ok(Some(fluence_data)) = map {
-            // Einheitliche kanonische Eigenschaftsnamen
+            // Consistent canonical property names
             props.create(
                 "Fluence",
                 "2D spatial energy distribution",
@@ -217,7 +217,7 @@ impl OpticNode for FluenceDetector {
                 "Energy of the light that hit the detector",
                 Proptype::Energy(energy),
             )?;
-            // Explizite Angabe der verwendeten Schätzmethode
+            // Explicit indication of the estimation method used
             props.create(
                 "Estimator",
                 "Fluence estimation algorithm used",
@@ -294,11 +294,11 @@ impl OpticNode for FluenceDetector {
     fn read_observable(&self, metric_name: &str) -> Option<f64> {
         let lower = metric_name.to_lowercase();
         match lower.as_str() {
-            // SI-Basiseinheit: J / m² (1 J/cm² = 10.000 J/m²)
+            // SI base unit: J / m² (1 J/cm² = 10,000 J/m²)
             "peak fluence" | "peak" | "peak_fluence" => {
                 Some(self.calc_fluence_data().ok().flatten()?.peak().value)
             }
-            // SI-Basiseinheit: Joule (J)
+            // SI base unit: Joule (J)
             "total energy" | "energy" | "total_energy" => {
                 Some(self.recorded_hits()?.energy().value)
             }

@@ -71,7 +71,7 @@ mod test {
     fn get_ver() -> OpmResult<()> {
         let version_string = get_version();
 
-        // Akzeptiert entweder Datum "YYYY/MM/DD HH:MM" ODER Fallback "unknown date"
+        // Accepts either a "YYYY/MM/DD HH:MM" timestamp OR the "unknown date" fallback.
         let re = Regex::new(r"^.+ \((?:\d{4}/\d{2}/\d{2} \d{2}:\d{2}|unknown date)\)$")
             .map_err(|e| OpossumError::Other(format!("Error in regular expression: {e}")))?;
 

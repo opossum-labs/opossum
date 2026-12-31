@@ -295,7 +295,7 @@ impl WaveFrontMap {
             m[(i, 0)] = self.x[i];
             m[(i, 1)] = self.y[i];
             m[(i, 2)] = 1.0;
-            z[i] = self.opd[i]; // (Hier 'opd' oder 'wf_map' nutzen, je nachdem, ob du es umbenannt hast)
+            z[i] = self.opd[i];
         }
 
         // Solve the least-squares problem using Singular Value Decomposition (SVD)
@@ -517,9 +517,9 @@ mod test {
     }
     #[test]
     fn test_wavefront_statistics_math() -> OpmResult<()> {
-        // Erstelle eine Matrix mit fixen Werten: X, Y, Z (OPD)
-        // Z-Werte: -1.0, 0.0, 1.0 -> PtV sollte 2.0 sein.
-        // Durchschnitt ist 0.0. Varianz = ((-1-0)^2 + (0-0)^2 + (1-0)^2) / 3 = 2/3.
+        // Create a matrix with fixed values: X, Y, Z (OPD)
+        // Z values: -1.0, 0.0, 1.0 -> PtV should be 2.0.
+        // Mean is 0.0. Variance = ((-1-0)^2 + (0-0)^2 + (1-0)^2) / 3 = 2/3.
         // RMS = sqrt(2/3) ≈ 0.81649658
 
         let mut wf_dat = MatrixXx3::zeros(3);
@@ -582,7 +582,7 @@ mod test {
     }
     #[test]
     fn remove_tilt_with_aberration() -> OpmResult<()> {
-        // Test Wavefront with Defokus und strong Tilt.
+        // Test wavefront with defocus and strong tilt.
         // Z = (X^2 + Y^2) + 5.0*X
         let n = 5;
         let mut wf_dat = MatrixXx3::zeros(n);

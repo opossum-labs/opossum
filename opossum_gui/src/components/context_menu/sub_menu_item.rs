@@ -2,11 +2,11 @@ use dioxus::prelude::*;
 
 #[component]
 pub fn MenuItem(
-    // Optional, falls du mal keine spezielle Klasse brauchst
+    // Optional, in case no custom CSS class is needed
     #[props(default = "context-menu-item".to_string())] class: String,
-    // EventHandler ist oft angenehmer als Option<Callback>
+    // EventHandler is often more convenient than Option<Callback>
     onclick: EventHandler<MouseEvent>,
-    // Erlaubt Icons oder formatierten Text statt nur String
+    // Allows icons or formatted markup instead of plain strings
     children: Element,
 ) -> Element {
     rsx! {

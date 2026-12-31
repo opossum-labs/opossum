@@ -107,16 +107,16 @@ fn test_optimize_kepler_best_form_lens_curvature() -> OpmResult<()> {
 
     let optimized_rms = MetricReader::read_metric(&doc, &spot_observable_addr)?;
 
-    // 1. Kosten müssen sich verbessert haben
+    // 1. Cost must have improved
     assert!(summary.final_cost < summary.initial_cost);
 
-    // 2. RMS-Spotgröße muss makroskopisch deutlich unter 1 mm liegen (liegt typischerweise bei < 100 µm)
+    // 2. RMS spot size must be well below 1 mm (typically < 100 µm)
     assert!(optimized_rms < 1.0e-3);
 
-    // 3. Krümmungsradien müssen physikalisch finite Werte annehmen
+    // 3. Radii of curvature must be physically finite values
     assert!(r_front.is_finite() && r_rear.is_finite());
 
-    // 4. Formfaktor q = (R2 + R1) / (R2 - R1) muss endlich sein
+    // 4. Shape factor q = (R2 + R1) / (R2 - R1) must be finite
     let shape_factor_q = (r_rear + r_front) / (r_rear - r_front);
     assert!(shape_factor_q.is_finite());
 

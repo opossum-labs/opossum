@@ -154,15 +154,15 @@ input[type=number] {
 .file-selection-wrapper > label {
     display: block;
     width: 100%;
-    height: 2rem;               /* macht die Klickfläche größer */
+    height: 2rem;               /* increases the clickable area */
     cursor: pointer;
     position: relative;
     background: transparent;
     font-size: 0.7rem;
-    padding: 0;                 /* kein Padding, nur das innere "Text-Label" */
+    padding: 0;                 /* no padding, only the inner text label */
 }
 
-/* Text innerhalb des Labels */
+/* Text inside the label */
 .file-selection-wrapper > label::before {
     position: absolute;
     top: 0;

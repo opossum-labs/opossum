@@ -22,7 +22,7 @@ impl PlotLayout {
 struct PlotData {
     x: Vec<f64>,
     y: Vec<f64>,
-    r#type: &'static str, // `type` ist ein reserviertes Wort in Rust -> `r#type`
+    r#type: &'static str, // `type` is a reserved keyword in Rust -> `r#type`
     layout: PlotLayout,
 }
 
@@ -30,7 +30,7 @@ struct PlotData {
 pub fn PlotComponent() -> Element {
     let plot_id = "plot_div";
 
-    // Beispielhafte Daten für den Plot
+    // Sample data for the plot
     let plot_data = PlotData {
         x: vec![1.0, 2.0, 3.0],
         y: vec![8.0, 6.0, 3.0],
@@ -48,10 +48,10 @@ pub fn PlotComponent() -> Element {
                 if (typeof opossumPlots !== 'undefined' && typeof Plotly !== 'undefined'){{
                     const plotData = {plot_data_json}
                     opossumPlots.createPlot('{plot_id}', plotData)
-                    clearInterval(interval);  // Stoppe das Polling, sobald der Plot erstellt wurde
+                    clearInterval(interval);  // Stop polling once the plot has been created
                 }}
             }}
-            const interval = setInterval(createPlot, 100);  // Alle 100ms nach dem Element suchen
+            const interval = setInterval(createPlot, 100);  // Poll every 100ms for the target element
             "
             );
 

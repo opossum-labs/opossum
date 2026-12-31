@@ -1046,14 +1046,14 @@ button.material-btn:hover{
     color: white;
     overflow: hidden;
     white-space: nowrap;
-    /* Kein Zeilenumbruch */
+    /* Prevent line wrapping */
 }
 
 .node:hover{
     cursor:grab
 }
 .node:active {
-    cursor: grabbing; /* Wenn man klickt und hält */
+    cursor: grabbing; /* While clicking and holding */
 }
 
 .dragging{

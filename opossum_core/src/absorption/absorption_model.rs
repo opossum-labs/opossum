@@ -491,7 +491,7 @@ mod tests {
         let ec_model = AbsorptionModel::ExtinctionCoefficient(1e-4);
         assert_relative_eq!(ec_model.transmittance(wvl, zero_path)?, 1.0);
 
-        // Constant Attenuation liefert den konstanten Faktor
+        // Constant attenuation returns the constant factor.
         let ca_model = AbsorptionModel::new_constant_attenuation(0.8)?;
         assert_relative_eq!(ca_model.transmittance(wvl, zero_path)?, 0.8);
 
@@ -577,7 +577,7 @@ mod tests {
             Some(AbsorptionModel::CatalogTransmittance(AbsCatTrans::default()))
         );
 
-        // Ungültige Namen müssen None liefern
+        // Invalid names must return None.
         assert_eq!(AbsorptionModel::default_from_name("Unknown"), None);
         assert_eq!(AbsorptionModel::default_from_name(""), None);
     }

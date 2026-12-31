@@ -2,7 +2,7 @@
 use actix_web::{HttpResponse, ResponseError, http::StatusCode};
 use opossum_core::{error::OpossumError, types::api_types::ErrorResponse};
 
-/// Der Actix-kompatible Wrapper für unsere Fehler
+/// Actix-compatible wrapper for backend error responses.
 #[derive(Debug)]
 pub struct BackEndErrorResponse(pub ErrorResponse);
 
@@ -20,7 +20,7 @@ impl BackEndErrorResponse {
         Self::new(404, "Opossum", "UUID not found in pump scenarios")
     }
 }
-// Display ist für Actix Pflicht
+// Display is required by Actix ResponseError.
 impl std::fmt::Display for BackEndErrorResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -37,13 +37,13 @@ impl ResponseError for BackEndErrorResponse {
     }
 
     fn error_response(&self) -> HttpResponse {
-        // HIER IST DER TRICK: Wir serialisieren self.0 (das DTO) ans Frontend!
+        // Serialize `self.0` (the error DTO) as JSON for the frontend.
         let mut res = actix_web::HttpResponseBuilder::new(self.status_code());
         res.json(&self.0)
     }
 }
 
-// Übersetzung von Core-Fehlern in Backend-Fehler
+// Convert core errors into backend error responses.
 impl From<OpossumError> for BackEndErrorResponse {
     fn from(error: OpossumError) -> Self {
         let (status, category) = match &error {

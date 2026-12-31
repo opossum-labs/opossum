@@ -1,9 +1,9 @@
 // plotly_integration.js
 (function(global) {
-    // Erstelle ein Objekt namens `plotlyNamespace` im globalen Namensraum
+    // Create an `opossumPlots` object in the global namespace
     global.opossumPlots = global.opossumPlots || {};
 
-    // Funktion zum Erstellen eines Plots
+    // Function to create a plot
     global.opossumPlots.createPlot = function(plotId, plotData) {
         const plotElement = document.getElementById(plotId);
         const layout = {
@@ -13,7 +13,7 @@
             showlegend: plotData.layout.legend
         };
 
-        // Plotly Plot erstellen
+        // Create Plotly plot
         Plotly.newPlot(plotElement, [{
             x: plotData.x,
             y: plotData.y,

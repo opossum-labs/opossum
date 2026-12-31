@@ -33,7 +33,7 @@ where
     fn observe_iter(&mut self, state: &I, _kv: &KV) -> Result<(), Error> {
         let param_vec = state.get_best_param().or_else(|| state.get_param());
 
-        // Bisherigen Best-Zustand für einen vorzeitigen Abort sichern
+        // Preserve the best state so far in case of an early abort.
         if let Some(p) = param_vec
             && let Ok(mut lock) = self.best_tracker.lock()
         {

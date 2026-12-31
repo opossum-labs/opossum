@@ -1,9 +1,9 @@
 use dioxus::prelude::*;
-use opossum_core::types::api_types::VersionInfo; // Passe den Pfad an
+use opossum_core::types::api_types::VersionInfo;
 
 #[component]
 pub fn UpdateNotifier(version_info: VersionInfo) -> Element {
-    // Zeige nur etwas an, wenn ein Update verfügbar ist und wir eine URL haben
+    // Only render when an update is available and a release URL is present.
     if version_info.update_available
         && let (Some(latest_version), Some(url)) =
             (version_info.latest_github_version, version_info.release_url)

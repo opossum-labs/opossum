@@ -180,7 +180,7 @@ mod tests {
         assert!(result.is_err(), "NaN radius must be rejected");
     }
 
-    // --- Setter Validierung ----------------------------------------------------
+    // --- Setter Validation -----------------------------------------------------
 
     #[test]
     fn set_radius_to_valid_value_should_succeed() {

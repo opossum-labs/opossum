@@ -9,6 +9,7 @@ use crate::parser::{UnitExpr, parse_quantity};
 use crate::quantity::UnitQuantity;
 use crate::step::step_quantity_digit;
 use dioxus::prelude::*;
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_FIELD_ID: AtomicU64 = AtomicU64::new(1);
@@ -32,7 +33,7 @@ struct QuantityFieldState {
     ///
     /// Using `initial_value` (instead of Dioxus's volatile `value` attribute) guarantees that
     /// re-renders during typing (e.g. toggling `uom-input--invalid`) never emit `SetAttribute`
-    /// mutations for `value` back to the WebView.
+    /// mutations for `value` back to the `WebView`.
     dom_value: Signal<String>,
     /// Live draft text updated on every `oninput` without triggering a re-render.
     draft_text: Signal<String>,
@@ -50,7 +51,7 @@ struct QuantityFieldState {
     /// revert.
     input_seq: Signal<u64>,
     /// Queued imperative DOM `.value` write for commits/reverts/steps where `dom_value` did not
-    /// change (so VirtualDOM diffing would skip patching `el.value`), tagged with `input_seq`.
+    /// change (so `VirtualDOM` diffing would skip patching `el.value`), tagged with `input_seq`.
     pending_dom_value: Signal<Option<(u64, String)>>,
     pending_selection: Signal<Option<(usize, usize)>>,
 }
@@ -498,14 +499,16 @@ fn use_dom_sync_effect(
             );
             if let Some(text) = valid_dom_val {
                 let escaped = escape_js_string(&text);
-                js.push_str(&format!(
+                let _ = write!(
+                    js,
                     " if (el.value !== \"{escaped}\") {{ el.value = \"{escaped}\"; }}"
-                ));
+                );
             }
             if let Some((start, end)) = active_sel {
-                js.push_str(&format!(
+                let _ = write!(
+                    js,
                     " if (document.activeElement === el) {{ el.setSelectionRange({start}, {end}); }}"
-                ));
+                );
             }
             js.push_str(" }");
             let _ = dioxus::document::eval(&js).await;

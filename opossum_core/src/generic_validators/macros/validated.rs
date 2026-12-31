@@ -492,7 +492,7 @@ mod nested_macro_tests {
             ((AllPositive || !AllNotZero) && AllFinite) || AllNotZero
         );
 
-        // Kompiliertest + statische Typgleichheit
+        // Compile-time check + static type equality
         assert_type_eq_all!(ManualType, MacroType);
     }
 }

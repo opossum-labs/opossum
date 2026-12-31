@@ -30,7 +30,7 @@ pub fn EnergyDataBuilderSelector(
                         EnergyDataBuilder::SpectralDist(_) => {
                             default_energy_data_builder(default_wvl)
                         }
-                        other => other,
+                        other @ EnergyDataBuilder::Raw(_) => other,
                     };
                     on_energy_data_builder_save.call(configured_edb);
                 }

@@ -116,7 +116,7 @@ inventory::collect!(NodeRegistration);
 ///
 /// This function will return an [`OpossumError`] if there is no node with the given type.
 pub fn create_node_ref(node_type: &str) -> OpmResult<OpticRef> {
-    // Wir iterieren durch das Inventory und suchen den passenden Namen.
+    // Iterate through the inventory and look up the matching node name.
     inventory::iter::<NodeRegistration>
         .into_iter()
         .find(|info| info.name == node_type)

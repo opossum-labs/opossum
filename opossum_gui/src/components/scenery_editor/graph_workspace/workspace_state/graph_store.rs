@@ -298,7 +298,7 @@ impl<Lens> Store<GraphStore, Lens> {
     fn set_z_level_to_top(&mut self, node_id: Uuid, _z_level: usize) {
         let number_of_nodes = self.nodes().len();
         if let Some(mut elem) = self.nodes().get(node_id) {
-            // Nur diese EINE Node mutieren, alle anderen in Ruhe lassen
+            // Mutate only this single node and leave all others untouched.
             elem.write().set_z_index(number_of_nodes + 1);
         }
     }

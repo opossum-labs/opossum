@@ -507,14 +507,14 @@ impl From<BandFilter> for Spectrum {
                             let abs_diff = wvl_diff.abs();
 
                             let amp = if abs_diff <= (half_band - transition) {
-                                in_band // Voll im Durchlassbereich
+                                in_band // Fully inside the passband
                             } else if abs_diff >= (half_band + transition) {
-                                out_of_band // Sicher im Sperrbereich
+                                out_of_band // Fully inside the stopband
                             } else {
-                                // Wir befinden uns in einer der beiden Übergangszonen
-                                // Normierung des Abstands zur Kante auf [0, 1]
+                                // Inside one of the two transition zones
+                                // Normalize distance to the edge onto [0, 1]
                                 let x = (abs_diff - (half_band - transition)) / (2.0 * transition);
-                                // Je nach Filtertyp (Notch/Pass) von in_band nach out_of_band oder umgekehrt
+                                // Depending on filter type (Notch/Pass), transition from in_band to out_of_band or vice versa
                                 interpolate_transition(x, in_band, out_of_band)
                             };
                             (*lambda, amp.value)

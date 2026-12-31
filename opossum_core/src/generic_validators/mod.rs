@@ -170,7 +170,7 @@ where
     T: utoipa::ToSchema,
 {
     fn name() -> Cow<'static, str> {
-        // delegiere einfach den Schema-Namen an T
+        // Simply delegate the schema name to T.
         T::name()
     }
 }
@@ -180,7 +180,7 @@ where
     T: utoipa::PartialSchema,
 {
     fn schema() -> RefOr<Schema> {
-        // delegiere das tatsächliche Schema an T
+        // Delegate the actual schema to T.
         T::schema()
     }
 }
@@ -548,7 +548,7 @@ impl<'a, T: Clone, EV: Validate<T>, CV: ValidateVec<T>> IntoIterator
 impl<T: Clone, EV: Validate<T>, CV: ValidateVec<T>> Index<usize> for ValidatedVec<T, EV, CV> {
     type Output = T;
 
-    /// Ermöglicht `vec[idx]` für immutable Zugriff.
+    /// Enables `vec[idx]` for immutable indexing.
     fn index(&self, index: usize) -> &Self::Output {
         &self.values[index]
     }

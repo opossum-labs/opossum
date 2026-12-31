@@ -22,7 +22,7 @@ pub async fn get_ports(
     data: web::Data<AppState>,
     path: web::Path<Uuid>,
 ) -> Result<HttpResponse, BackEndErrorResponse> {
-    // <-- Konsistente HttpResponse
+    // Consistent `HttpResponse` return type.
     let uuid = path.into_inner();
     let document = data.document.lock();
 
@@ -46,7 +46,7 @@ pub async fn get_ports(
         outputs: ports.ports(&PortType::Output).clone(),
     };
 
-    Ok(HttpResponse::Ok().json(response)) // <-- Saubere Serialisierung
+    Ok(HttpResponse::Ok().json(response)) // Clean JSON serialization
 }
 
 #[cfg(test)]

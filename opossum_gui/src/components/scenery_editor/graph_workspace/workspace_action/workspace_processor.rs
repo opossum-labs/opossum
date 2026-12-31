@@ -332,7 +332,7 @@ pub fn use_workspace_processor(
                                 group_name,
                                 workspace_handlers,
                                 root_graph_id.into(),
-                                workspace, // <-- Hier übergeben wir workspace
+                                workspace,
                             )
                             .await;
                         }
@@ -358,7 +358,7 @@ pub fn use_workspace_processor(
                             to_graph_id,
                             workspace_handlers,
                             root_graph_id,
-                            workspace, // <-- Hier übergeben wir workspace
+                            workspace,
                         )
                         .await;
                     }
@@ -497,7 +497,7 @@ pub fn use_workspace_processor(
                     } => {
                         process_jump_to_mapped_port(
                             root_graph_id.into(),
-                            workspace, // <-- workspace war hier schon drin
+                            workspace,
                             workspace_handlers,
                             mapped_node_id,
                             parent.0,
@@ -1576,9 +1576,9 @@ async fn process_paste_nodes(
                 }
             }
             for a in &pasted_analyzers {
-                let analyzer_id = a.id; // <-- ID aus dem DTO
+                let analyzer_id = a.id;
                 ws_handler.nodes.add_analyzer_node(
-                    NewAnalyzerInfo::from(a.info.clone()), // <-- info aus dem DTO extrahieren
+                    NewAnalyzerInfo::from(a.info.clone()),
                     analyzer_id,
                     graph_id,
                 );

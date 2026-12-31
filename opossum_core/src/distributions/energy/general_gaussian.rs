@@ -769,8 +769,8 @@ mod test {
         let center = Point2::new(millimeter!(0.0), millimeter!(0.0));
         let sigma = Point2::new(millimeter!(1.0), millimeter!(1.0));
 
-        // Wir brauchen mindestens zwei Punkte, damit die Normalisierung
-        // die relative Verteilung beibehält.
+        // We need at least two points so normalization preserves
+        // the relative distribution.
         let points = vec![
             Point2::new(millimeter!(0.0), millimeter!(0.0)),
             Point2::new(millimeter!(0.5), millimeter!(0.5)),
@@ -782,9 +782,9 @@ mod test {
         let e1 = dist_1.apply(&points);
         let e2 = dist_2.apply(&points);
 
-        // Vergleiche die Energie am zweiten Punkt (0.5, 0.5)
-        // Bei power=2 (Super-Gauß) fällt die Flanke steiler ab oder ist flacher
-        // (je nach Definition), was die Anteile verschiebt.
+        // Compare the energy at the second point (0.5, 0.5).
+        // With power=2 (super-Gaussian), the flank slope changes,
+        // which shifts the relative energy shares.
         assert!(
             (e1[1].get::<joule>() - e2[1].get::<joule>()).abs() > 1e-5,
             "Power parameter should influence relative distribution between points"
@@ -797,7 +797,7 @@ mod test {
         let center = Point2::new(millimeter!(0.0), millimeter!(0.0));
         let sigma = Point2::new(millimeter!(1.0), millimeter!(0.5));
 
-        // Auch hier: Zwei Punkte verwenden
+        // Use two points here as well.
         let points = vec![
             Point2::new(millimeter!(0.0), millimeter!(0.0)),
             Point2::new(millimeter!(0.8), millimeter!(0.4)),
