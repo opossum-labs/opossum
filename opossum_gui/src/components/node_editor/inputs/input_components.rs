@@ -6,7 +6,30 @@ use dioxus_uom_input::{
 };
 use opossum_core::opm_document::optimization::ParameterUnit;
 use std::ops::{AddAssign, SubAssign};
+use std::sync::atomic::{AtomicU64, Ordering};
 use uom::si::f64::{Angle, Energy, Length, LinearNumberDensity, RadiantExposure, Ratio};
+
+static NEXT_FLUSHABLE_FIELD_ID: AtomicU64 = AtomicU64::new(1);
+
+fn escape_js_string(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct FormContext {
@@ -405,18 +428,36 @@ pub fn FlushableTextInput(
     #[props(default = false)] readonly: bool,
 ) -> Element {
     let resolved_ctx = form_context.or_else(try_use_context::<FormContext>);
-    let mut local_value = use_signal(|| value.clone());
+    let field_uid = use_hook(|| NEXT_FLUSHABLE_FIELD_ID.fetch_add(1, Ordering::Relaxed));
+    let mut dom_value = use_signal(|| value.clone());
+    let mut draft_value = use_signal(|| value.clone());
+    let mut dom_dirty = use_signal(|| false);
     let mut is_locally_dirty = use_signal(|| false);
     let mut last_prop_value = use_signal(|| value.clone());
+    let mut input_seq = use_signal(|| 0_u64);
+    let mut pending_dom_value = use_signal(|| None::<(u64, String)>);
+
+    let mut sync_dom_value = move |next_text: String| {
+        let prev_draft = draft_value.peek().clone();
+        let prev_dom = dom_value.peek().clone();
+        draft_value.set(next_text.clone());
+        if prev_dom != next_text {
+            dom_value.set(next_text.clone());
+        }
+        if *dom_dirty.peek() || prev_draft != next_text && prev_dom == next_text {
+            pending_dom_value.set(Some((*input_seq.peek(), next_text)));
+        }
+    };
+
     if *last_prop_value.peek() != value {
         last_prop_value.set(value.clone());
         if !*is_locally_dirty.peek() {
-            local_value.set(value);
+            sync_dom_value(value);
         }
     }
     let mut perform_save = move || {
         if *is_locally_dirty.peek() {
-            let val = local_value.peek().clone();
+            let val = draft_value.peek().clone();
             on_save.call(val);
             is_locally_dirty.set(false);
             if let Some(mut ctx) = resolved_ctx {
@@ -432,8 +473,26 @@ pub fn FlushableTextInput(
     });
     use_effect(move || {
         if !*is_locally_dirty.read() {
-            local_value.set(last_prop_value.peek().clone());
+            sync_dom_value(last_prop_value.peek().clone());
         }
+    });
+    use_effect(move || {
+        let queued = pending_dom_value.read().clone();
+        let Some((seq, text)) = queued else {
+            return;
+        };
+        pending_dom_value.set(None);
+        spawn(async move {
+            if *input_seq.peek() != seq {
+                return;
+            }
+            let escaped = escape_js_string(&text);
+            let js = format!(
+                "const el = document.querySelector('input[data-flushable-field-id=\"{field_uid}\"]'); \
+                 if (el && el.value !== \"{escaped}\") {{ el.value = \"{escaped}\"; }}"
+            );
+            let _ = dioxus::document::eval(&js).await;
+        });
     });
     rsx! {
         div { class: container_class, "data-mdb-input-init": "",
@@ -441,8 +500,9 @@ pub fn FlushableTextInput(
                 class: input_class,
                 id: id.as_str(),
                 name: id.as_str(),
+                "data-flushable-field-id": "{field_uid}",
                 placeholder: label,
-                value: local_value.read().clone(),
+                initial_value: "{dom_value}",
                 readonly,
                 disabled: readonly,
                 r#type,
@@ -450,8 +510,13 @@ pub fn FlushableTextInput(
                 min: min.unwrap_or_default(),
                 max: max.unwrap_or_default(),
                 oninput: move |e: Event<FormData>| {
+                    let next_seq = input_seq.peek().wrapping_add(1);
+                    input_seq.set(next_seq);
+                    if !*dom_dirty.peek() {
+                        dom_dirty.set(true);
+                    }
                     let new_value = e.data.value();
-                    local_value.set(new_value);
+                    draft_value.set(new_value);
                     if !*is_locally_dirty.peek() {
                         is_locally_dirty.set(true);
                         if let Some(mut ctx) = resolved_ctx {

@@ -244,4 +244,30 @@ test.describe('dioxus_uom_input component behavior', () => {
     await expect(page.locator('#display-pressure-mbar')).toHaveText('1e-5 mBar');
     await expect(page.locator('#display-pressure-pa')).toHaveText('1e-3 Pa');
   });
+
+  test('keeps caret before unit during rapid mid-string typing and reformats same-value bare input on Enter', async ({ page }) => {
+    const focalInput = page.locator('#input-focal-length');
+    await expect(focalInput).toHaveValue('500 mm');
+
+    // Place caret right before " mm" ("500| mm") and type digits rapidly without delay.
+    await focalInput.focus();
+    await focalInput.evaluate((el: HTMLInputElement) => el.setSelectionRange(3, 3));
+    await focalInput.pressSequentially('123', { delay: 0 });
+
+    // Digits must stay before the unit, never jumping behind " mm".
+    await expect(focalInput).toHaveValue('500123 mm');
+
+    await focalInput.press('Enter');
+    await expect(focalInput).toHaveValue('500123 mm');
+
+    // Revert to 500 mm, then enter bare "500" (same formatted result as dom_value "500 mm")
+    // and verify Enter still reformats the live DOM input via imperative sync.
+    await focalInput.fill('500 mm');
+    await focalInput.press('Enter');
+    await expect(focalInput).toHaveValue('500 mm');
+
+    await focalInput.fill('500');
+    await focalInput.press('Enter');
+    await expect(focalInput).toHaveValue('500 mm');
+  });
 });
