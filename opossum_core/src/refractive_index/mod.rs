@@ -211,10 +211,13 @@ mod test {
         let result = sneaky_enum.get_refractive_index(nanometer!(1050.0));
 
         // This must be caught by the central check in RefractiveIndexType.
-        assert!(result.is_err());
-        if let Err(OpossumError::Other(msg)) = result {
-            assert!(msg.contains("<1.0 or not finite"));
-        }
+        let Err(OpossumError::Other(msg)) = result else {
+            panic!("Expected OpossumError::Other, got {result:?}");
+        };
+        assert!(
+            msg.contains("<1.0 or not finite"),
+            "Unexpected error message: {msg}"
+        );
         Ok(())
     }
 

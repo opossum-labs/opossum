@@ -925,15 +925,13 @@ mod tests {
         let mut src = PointSrc::default();
 
         let res = src.set_reference_length(meter!(-1.0));
-        assert!(res.is_err(), "Negative length should be rejected");
-
-        if let Err(OpossumError::Other(msg)) = res {
-            assert!(
-                msg.contains("positive") || msg.contains("negative"),
-                "Error message should mention positivity: {}",
-                msg
-            );
-        }
+        let Err(OpossumError::Other(msg)) = res else {
+            panic!("Expected OpossumError::Other for negative length, got {res:?}");
+        };
+        assert!(
+            msg.contains("positive") || msg.contains("negative"),
+            "Error message should mention positivity: {msg}"
+        );
     }
 
     #[test]

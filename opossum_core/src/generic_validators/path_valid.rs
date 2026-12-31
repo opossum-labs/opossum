@@ -137,13 +137,13 @@ mod tests {
         let validator = PathValid::new(Some(vec!["png"]));
         let path = PathBuf::from("file_without_extension");
         let result = validator.validate(&path);
-        assert!(result.is_err(), "Expected error when file has no extension");
-        if let Err(OpossumError::Other(msg)) = result {
-            assert!(
-                msg.contains("cannot be extracted"),
-                "Unexpected error message: {msg}"
-            );
-        }
+        let Err(OpossumError::Other(msg)) = result else {
+            panic!("Expected OpossumError::Other when file has no extension, got {result:?}");
+        };
+        assert!(
+            msg.contains("cannot be extracted"),
+            "Unexpected error message: {msg}"
+        );
     }
 
     #[test]
