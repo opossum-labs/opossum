@@ -14,7 +14,7 @@ use crate::{
     degree,
     error::{OpmResult, OpossumError},
     geometry::{Extruded, Geometry, body::OPTIC_SHAPE},
-    light::{LightRays, LightResult, Rays},
+    light::{LightRayBundles, LightRays, LightSpectra, Rays},
     material::{MATERIAL, Material},
     millimeter,
     nodes::NodeRegistration,
@@ -214,16 +214,16 @@ impl Splitter for BoredMirror {}
 impl AnalysisRayTrace for BoredMirror {
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         self.split_rays(incoming_data, config)
     }
     fn calc_node_positions(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         self.split_axis(incoming_data, config)
     }
     /// Return the frame, relative to the mirror's position, the optical axis enters the given
@@ -268,11 +268,11 @@ impl AnalysisRayTrace for BoredMirror {
 impl AnalysisGhostFocus for BoredMirror {
     fn analyze(
         &mut self,
-        incoming_data: LightRays,
+        incoming_data: LightRayBundles,
         config: &GhostFocusConfig,
         _ray_collection: &mut Vec<Rays>,
         _bounce_lvl: usize,
-    ) -> OpmResult<LightRays> {
+    ) -> OpmResult<LightRayBundles> {
         self.split_ghost_bundles(incoming_data, config)
     }
 }
@@ -281,11 +281,11 @@ impl AnalysisEnergy for BoredMirror {
     /// light on the mirror: light reaching a bored mirror is refused.
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightSpectra,
         _config: &EnergyConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightSpectra> {
         if incoming_data.is_empty() {
-            return Ok(LightResult::default());
+            return Ok(LightSpectra::default());
         }
         Err(OpossumError::Analysis(format!(
             "an energy analysis knows no geometry, so it cannot split the light at the bore of \
@@ -302,7 +302,7 @@ mod test {
         coatings::CoatingType,
         core_optics::{NodeAttrExt, PortType, node_attr::NodePositioning},
         joule,
-        light::{LightData, Ray, spectrum_helper::create_he_ne_spec},
+        light::{Ray, spectrum_helper::create_he_ne_spec},
         nanometer,
         nodes::{
             Dummy, EnergyMeter, NodeGroup, SourcePort, round_collimated_ray_builder,
@@ -361,12 +361,12 @@ mod test {
     fn ray_trace(mirror: &mut BoredMirror, input: &str, rays: Rays) -> OpmResult<(Rays, Rays)> {
         let output = AnalysisRayTrace::analyze(
             mirror,
-            LightResult::from([(input.into(), LightData::Geometric(rays))]),
+            LightRays::from([(input.into(), rays)]),
             &RayTraceConfig::default(),
         )?;
         let bundle = |port: &str| match output.get(port) {
-            Some(LightData::Geometric(rays)) => rays.clone(),
-            _ => panic!("expected rays at port {port}"),
+            Some(rays) => rays.clone(),
+            None => panic!("expected rays at port {port}"),
         };
         Ok((bundle("behind"), bundle("in_front")))
     }
@@ -500,7 +500,7 @@ mod test {
         );
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
         Ok((placed(&scenery, behind)?, placed(&scenery, reflected)?))
@@ -559,10 +559,10 @@ mod test {
         let axis = rays_along_z_from(&[millimeter!(0.0, 0.0, -10.0)], nanometer!(1000.0))?;
         let output = AnalysisRayTrace::calc_node_positions(
             &mut mirror,
-            LightResult::from([("mirror".into(), LightData::Geometric(axis))]),
+            LightRays::from([("mirror".into(), axis)]),
             &RayTraceConfig::default(),
         )?;
-        let Some(LightData::Geometric(behind)) = output.get("behind") else {
+        let Some(behind) = output.get("behind") else {
             panic!("expected the axis behind the plate");
         };
         let path = behind
@@ -626,10 +626,10 @@ mod test {
         )?);
         let output = AnalysisRayTrace::calc_node_positions(
             &mut mirror,
-            LightResult::from([("through_bore".into(), LightData::Geometric(axis))]),
+            LightRays::from([("through_bore".into(), axis)]),
             &RayTraceConfig::default(),
         )?;
-        let Some(LightData::Geometric(in_front)) = output.get("in_front") else {
+        let Some(in_front) = output.get("in_front") else {
             panic!("expected the axis in front of the plate");
         };
         let path = in_front
@@ -833,7 +833,7 @@ mod test {
         testing_logger::setup();
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
         testing_logger::validate(|logs| {
@@ -864,14 +864,13 @@ mod test {
     #[test]
     fn an_energy_analysis_refuses_the_mirror() -> OpmResult<()> {
         let mut mirror = BoredMirror::new("scraper");
-        let input =
-            LightResult::from([("mirror".into(), LightData::Energy(create_he_ne_spec(1.0)?))]);
+        let input = LightSpectra::from([("mirror".into(), create_he_ne_spec(1.0)?)]);
         let error = AnalysisEnergy::analyze(&mut mirror, input, &EnergyConfig::default())
             .expect_err("the energy analysis split the light at the bore");
         assert!(error.to_string().contains("'scraper'"), "{error}");
         let nothing = AnalysisEnergy::analyze(
             &mut mirror,
-            LightResult::default(),
+            LightSpectra::default(),
             &EnergyConfig::default(),
         )?;
         assert!(nothing.is_empty());

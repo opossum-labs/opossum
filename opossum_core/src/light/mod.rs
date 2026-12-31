@@ -9,8 +9,7 @@ pub mod spectrum;
 pub mod spectrum_helper;
 
 pub use light_flow::LightFlow;
-pub use light_result::{LightRays, LightResult};
-pub use lightdata::LightData;
+pub use light_result::{LightRayBundles, LightRays, LightSpectra, PortData};
 pub use lost_light::{LightAmount, LossCause, LostLight};
 pub use ray::Ray;
 pub use ray_mesh::{RayMesh, RaySource};

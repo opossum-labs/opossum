@@ -47,7 +47,6 @@ pub enum Validator {
     AndValidator {
         validators: Vec<Self>,
     },
-    LightDataBuilderValidator,
 }
 
 impl Validator {
@@ -76,7 +75,6 @@ impl Validator {
             Self::SurfaceCoating { splitting } => Self::validate_surface_coating(prop, *splitting),
             Self::OrValidator { validators } => Self::validate_or_validator(prop, validators),
             Self::AndValidator { validators } => Self::validate_and_validator(prop, validators),
-            Self::LightDataBuilderValidator => Self::validate_light_data_builder(prop),
         }
     }
     /// Return whether a value of the kind of `prop` can pass this validator, judged by its kind
@@ -116,8 +114,7 @@ impl Validator {
                 | Self::AngleInRange { .. }
                 | Self::StringIsNotEmpty
                 | Self::OpticShape { .. }
-                | Self::SurfaceCoating { .. }
-                | Self::LightDataBuilderValidator,
+                | Self::SurfaceCoating { .. },
                 _,
             ) => true,
         }
@@ -327,18 +324,6 @@ impl Validator {
             validator.validate(prop)?;
         }
         Ok(())
-    }
-
-    fn validate_light_data_builder(prop: &Proptype) -> OpmResult<()> {
-        if let Proptype::LightDataBuilder(ldb) = prop {
-            ldb.clone().build().map(|_| ()).map_err(|e| {
-                OpossumError::Properties(format!("LightDataBuilder validation failed: {e}"))
-            })
-        } else {
-            Err(OpossumError::Properties(
-                "LightDataBuilder validator only applies to Proptype::LightDataBuilder".into(),
-            ))
-        }
     }
 }
 

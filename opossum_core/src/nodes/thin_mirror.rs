@@ -18,7 +18,7 @@ use crate::{
         Geometry, SurfaceGeometry, SurfaceShape,
         body::{OPTIC_SHAPE, default_optic_shape},
     },
-    light::{LightData, LightResult, Rays, light_result::LightRays, rays::ReflectedPart},
+    light::{LightRayBundles, LightRays, LightSpectra, Rays, rays::ReflectedPart},
     millimeter,
     nodes::NodeRegistration,
     percent,
@@ -140,11 +140,11 @@ impl OpticNode for ThinMirror {
 impl AnalysisGhostFocus for ThinMirror {
     fn analyze(
         &mut self,
-        incoming_data: LightRays,
+        incoming_data: LightRayBundles,
         config: &GhostFocusConfig,
         _ray_collection: &mut Vec<Rays>,
         _bounce_lvl: usize,
-    ) -> OpmResult<LightRays> {
+    ) -> OpmResult<LightRayBundles> {
         let in_port = &self.ports().names(&PortType::Input)[0];
         let out_port = &self.ports().names(&PortType::Output)[0];
 
@@ -154,11 +154,11 @@ impl AnalysisGhostFocus for ThinMirror {
         let mut ray_trace_config = RayTraceConfig::default();
         ray_trace_config.set_missed_surface_strategy(MissedSurfaceStrategy::Ignore);
         for rays in &mut rays_bundle {
-            let mut input = LightResult::default();
-            input.insert(in_port.clone(), LightData::Geometric(rays.clone()));
+            let mut input = LightRays::default();
+            input.insert(in_port.clone(), rays.clone());
             let out = AnalysisRayTrace::analyze(self, input, &ray_trace_config)?;
 
-            if let Some(LightData::Geometric(r)) = out.get(out_port) {
+            if let Some(r) = out.get(out_port) {
                 *rays = r.clone();
             }
         }
@@ -172,7 +172,7 @@ impl AnalysisGhostFocus for ThinMirror {
             surf.evaluate_fluence_of_ray_bundle(rays, config.fluence_estimator())?;
         }
 
-        let mut out_light_rays = LightRays::default();
+        let mut out_light_rays = LightRayBundles::default();
         out_light_rays.insert(out_port.clone(), rays_bundle.clone());
         Ok(out_light_rays)
     }
@@ -181,51 +181,44 @@ impl AnalysisEnergy for ThinMirror {
     /// A mirror sends on what its coating reflects.
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightSpectra,
         config: &EnergyConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightSpectra> {
         self.reflect_incoming_energy(incoming_data, config)
     }
 }
 impl AnalysisRayTrace for ThinMirror {
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         let in_port = &self.ports().names(&PortType::Input)[0];
         let out_port = &self.ports().names(&PortType::Output)[0];
         let Some(data) = incoming_data.get(in_port) else {
-            return Ok(LightResult::default());
+            return Ok(LightRays::default());
         };
-        if let LightData::Geometric(mut rays) = data.clone() {
-            let face = self.face_of_port(in_port)?;
-            let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
-                return Err(OpossumError::Analysis("no surface found. Aborting".into()));
-            };
-            let (mut reflected, lost) = geometry.interact_with_rays(
-                face,
-                &mut rays,
-                &Refraction(None),
-                ReflectedPart::Main,
-                *config.missed_surface_strategy(),
-            )?;
-            self.drop_weak_rays(in_port, &mut reflected, lost, config)?;
-            let light_data = LightData::Geometric(reflected);
-            let light_result = LightResult::from([(out_port.into(), light_data)]);
-            Ok(light_result)
-        } else {
-            Err(OpossumError::Analysis(
-                "expected ray data at input port".into(),
-            ))
-        }
+        let mut rays = data.clone();
+        let face = self.face_of_port(in_port)?;
+        let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
+            return Err(OpossumError::Analysis("no surface found. Aborting".into()));
+        };
+        let (mut reflected, lost) = geometry.interact_with_rays(
+            face,
+            &mut rays,
+            &Refraction(None),
+            ReflectedPart::Main,
+            *config.missed_surface_strategy(),
+        )?;
+        self.drop_weak_rays(in_port, &mut reflected, lost, config)?;
+        Ok(LightRays::from([(out_port.into(), reflected)]))
     }
 
     fn calc_node_positions(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         AnalysisRayTrace::analyze(self, incoming_data, config)
     }
 }
@@ -356,10 +349,9 @@ mod test {
         ] {
             let ray =
                 Ray::new_collimated(millimeter!(x, y, -10.0), nanometer!(1000.0), joule!(1.0))?;
-            let input =
-                LightResult::from([("input_1".into(), LightData::Geometric(Rays::from(ray)))]);
+            let input = LightRays::from([("input_1".into(), Rays::from(ray))]);
             let output = AnalysisRayTrace::analyze(&mut mirror, input, &RayTraceConfig::default())?;
-            let Some(LightData::Geometric(reflected)) = output.get("output_1") else {
+            let Some(reflected) = output.get("output_1") else {
                 panic!("expected ray data at the output port");
             };
             assert_eq!(
@@ -376,10 +368,10 @@ mod test {
     fn energy_analysis_ignores_the_optic_shape() -> OpmResult<()> {
         let mut mirror = ThinMirror::default();
         mirror.set_optic_shape(CircleShape::new(millimeter!(0.1))?)?;
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let input_light = create_he_ne_spec(1.0)?;
         let output = AnalysisEnergy::analyze(
             &mut mirror,
-            LightResult::from([("input_1".into(), input_light.clone())]),
+            LightSpectra::from([("input_1".into(), input_light.clone())]),
             &EnergyConfig::default(),
         )?;
         assert_eq!(output.get("output_1"), Some(&input_light));
@@ -401,9 +393,9 @@ mod test {
     #[test]
     fn analyze_wrong() -> OpmResult<()> {
         let mut node = ThinMirror::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
-        input.insert("output_1".into(), input_light.clone());
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
+        input.insert("output_1".into(), input_light);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.is_empty());
         Ok(())
@@ -411,8 +403,8 @@ mod test {
     #[test]
     fn analyze_energy_ok() -> OpmResult<()> {
         let mut node = ThinMirror::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
         input.insert("input_1".into(), input_light.clone());
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.contains_key("output_1"));
@@ -424,22 +416,17 @@ mod test {
         Ok(())
     }
     #[test]
-    fn analyze_geometric_wrong_data_type() -> OpmResult<()> {
-        test_analyze_wrong_data_type::<ThinMirror>("input_1")
-    }
-    #[test]
     fn analyze_geometric_ok() -> OpmResult<()> {
         let mut node = ThinMirror::default();
         node.set_positioning(NodePositioning::Absolute(Isometry::new(
             millimeter!(0.0, 0.0, 10.0),
             degree!(0.0, 0.0, 0.0),
         )?))?;
-        let mut input = LightResult::default();
+        let mut input = LightRays::default();
         let rays = Rays::from(Ray::origin_along_z(nanometer!(1000.0), joule!(1.0))?);
-        let input_light = LightData::Geometric(rays);
-        input.insert("input_1".into(), input_light.clone());
+        input.insert("input_1".into(), rays);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
-        if let Some(LightData::Geometric(rays)) = output.get("output_1") {
+        if let Some(rays) = output.get("output_1") {
             assert_eq!(rays.nr_of_rays(true), 1);
             let ray = rays
                 .iter()
@@ -449,7 +436,7 @@ mod test {
             let dir = vector![0.0, 0.0, -1.0];
             assert_eq!(ray.direction(), dir);
         } else {
-            panic!("could not get LightData");
+            panic!("could not get output rays");
         }
         Ok(())
     }
@@ -469,12 +456,12 @@ mod test {
             nanometer!(1000.0),
             joule!(1.0),
         )?);
-        let input = LightResult::from([("input_1".into(), LightData::Geometric(rays))]);
+        let input = LightRays::from([("input_1".into(), rays)]);
 
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
 
-        let Some(LightData::Geometric(reflected)) = output.get("output_1") else {
-            panic!("could not get LightData");
+        let Some(reflected) = output.get("output_1") else {
+            panic!("could not get output rays");
         };
         assert_eq!(
             reflected.nr_of_rays(true),

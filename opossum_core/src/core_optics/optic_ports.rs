@@ -25,9 +25,9 @@ use utoipa::ToSchema;
 /// Type of an [`OpticPorts`]
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Serialize, Deserialize, ToSchema)]
 pub enum PortType {
-    /// input port, receiving [`LightData`](crate::light::LightData)
+    /// input port, receiving light from an upstream node
     Input,
-    /// ouput port, sending [`LightData`](crate::light::LightData)
+    /// output port, sending light to a downstream node
     Output,
 }
 

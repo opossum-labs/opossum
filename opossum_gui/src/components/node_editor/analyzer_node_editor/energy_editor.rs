@@ -8,9 +8,7 @@ use crate::components::node_editor::{
 
 use dioxus::prelude::*;
 use opossum_core::{
-    analyzers::energy::EnergyConfig,
-    prelude::{AnalyzerType, LightDataBuilder},
-    types::api_types::SourcePortDto,
+    analyzers::energy::EnergyConfig, prelude::AnalyzerType, types::api_types::SourcePortDto,
 };
 use uuid::Uuid;
 
@@ -75,16 +73,13 @@ fn SourcePortCard(
         EnergySourceEditor {
             energy_data_builder: existing_source,
             readonly: false,
-            on_save: move |light_builder| {
-                if let LightDataBuilder::Energy(updated_builder) = light_builder {
-                    let mut updated_config = energy_config.peek().clone();
-                    updated_config.map_source(port_uuid, updated_builder);
-                    on_change
-                        .call(NodeChangeEvent {
-                            node_id: analyzer_id,
-                            action: NodeChangeAction::AnalyzerType(AnalyzerType::Energy(updated_config)),
-                        });
-                }
+            on_save: move |updated_builder| {
+                let mut updated_config = energy_config.peek().clone();
+                updated_config.map_source(port_uuid, updated_builder);
+                on_change.call(NodeChangeEvent {
+                    node_id: analyzer_id,
+                    action: NodeChangeAction::AnalyzerType(AnalyzerType::Energy(updated_config)),
+                });
             },
         }
     }];

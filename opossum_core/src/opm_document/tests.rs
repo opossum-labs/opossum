@@ -6,7 +6,7 @@ use crate::{
     gain::{ConstGain, GainModel},
     joule,
     light::{
-        LightResult,
+        LightRays,
         lightdata::{energy_data_builder::EnergyDataBuilder, ray_data_builder::RayDataBuilder},
     },
     millimeter, nanometer,
@@ -673,7 +673,7 @@ fn an_empty_outgoing_bundle_names_the_node_and_port() -> OpmResult<()> {
 
     let Err(error) = AnalysisRayTrace::calc_node_positions(
         &mut scenery,
-        LightResult::default(),
+        LightRays::default(),
         &single_ray_config(source)?,
     ) else {
         panic!("the mirror after the grating cannot be placed");
@@ -693,7 +693,7 @@ fn an_empty_outgoing_bundle_at_the_last_node_stops_nothing() -> OpmResult<()> {
 
     AnalysisRayTrace::calc_node_positions(
         &mut scenery,
-        LightResult::default(),
+        LightRays::default(),
         &single_ray_config(source)?,
     )?;
 

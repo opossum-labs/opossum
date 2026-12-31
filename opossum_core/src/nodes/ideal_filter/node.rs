@@ -19,7 +19,7 @@ use crate::{
         Geometry, SurfaceGeometry, SurfaceHit,
         body::{OPTIC_SHAPE, default_optic_shape},
     },
-    light::{LightData, LightRays, LightResult, Ray, Rays, rays::ReflectedPart},
+    light::{LightRayBundles, LightRays, LightSpectra, Ray, Rays, rays::ReflectedPart},
     nodes::NodeRegistration,
     percent,
     prelude::{GhostFocusConfig, OpticNode, PortType, RayTraceConfig},
@@ -187,11 +187,11 @@ impl OpticNode for IdealFilter {
 impl AnalysisGhostFocus for IdealFilter {
     fn analyze(
         &mut self,
-        mut incoming_data: LightRays,
+        mut incoming_data: LightRayBundles,
         config: &GhostFocusConfig,
         _ray_collection: &mut Vec<Rays>,
         _bounce_lvl: usize,
-    ) -> OpmResult<LightRays> {
+    ) -> OpmResult<LightRayBundles> {
         let in_port = &self.ports().names(&PortType::Input)[0];
         let out_port = &self.ports().names(&PortType::Output)[0];
         let Some(mut rays_bundle) = incoming_data.remove(in_port) else {
@@ -204,51 +204,41 @@ impl AnalysisGhostFocus for IdealFilter {
             config,
             ReflectedPart::Ghost,
         )?;
-        Ok(LightRays::from([(out_port.clone(), rays_bundle)]))
+        Ok(LightRayBundles::from([(out_port.clone(), rays_bundle)]))
     }
 }
 impl AnalysisEnergy for IdealFilter {
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightSpectra,
         _config: &EnergyConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightSpectra> {
         let filter_config = self.filter_config()?;
         let in_port = &self.ports().names(&PortType::Input)[0];
         let out_port = &self.ports().names(&PortType::Output)[0];
-        let Some(input) = incoming_data.get(in_port) else {
-            return Ok(LightResult::default());
+        let Some(s) = incoming_data.get(in_port) else {
+            return Ok(LightSpectra::default());
         };
-        if let LightData::Energy(s) = input {
-            let mut new_spectrum = s.clone();
-            match filter_config {
-                SplittingConfig::Ratio(r) => new_spectrum.scale_vertical(&r.value)?,
-                SplittingConfig::Spectrum(spec) => {
-                    let _ = new_spectrum.split_by_spectrum(&spec);
-                }
+        let mut new_spectrum = s.clone();
+        match filter_config {
+            SplittingConfig::Ratio(r) => new_spectrum.scale_vertical(&r.value)?,
+            SplittingConfig::Spectrum(spec) => {
+                let _ = new_spectrum.split_by_spectrum(&spec);
             }
-            let light_data = LightData::Energy(new_spectrum);
-            Ok(LightResult::from([(out_port.into(), light_data)]))
-        } else {
-            Err(OpossumError::Analysis("expected energy light data".into()))
         }
+        Ok(LightSpectra::from([(out_port.into(), new_spectrum)]))
     }
 }
 impl AnalysisRayTrace for IdealFilter {
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         let in_port = &self.ports().names(&PortType::Input)[0];
         let out_port = &self.ports().names(&PortType::Output)[0];
-        let Some(input) = incoming_data.get(in_port) else {
-            return Ok(LightResult::default());
-        };
-        let LightData::Geometric(r) = input else {
-            return Err(OpossumError::Analysis(
-                "expected geometric light data".into(),
-            ));
+        let Some(r) = incoming_data.get(in_port) else {
+            return Ok(LightRays::default());
         };
         let mut rays = r.clone();
         let face = self.face_of_port(in_port)?;
@@ -263,8 +253,7 @@ impl AnalysisRayTrace for IdealFilter {
             *config.missed_surface_strategy(),
         )?;
         self.drop_weak_rays(in_port, &mut rays, lost, config)?;
-        let light_data = LightData::Geometric(rays);
-        Ok(LightResult::from([(out_port.into(), light_data)]))
+        Ok(LightRays::from([(out_port.into(), rays)]))
     }
 }
 #[cfg(test)]
@@ -281,7 +270,7 @@ mod test {
             ideal_filter::SpectralFilterBuilder,
             test_helper::helper::{
                 assert_valid_energies, placed_at_origin, rays_along_z_from, test_analyze_empty,
-                test_analyze_wrong_data_type, test_inverted, test_optic_shape_absent_in_file,
+                test_inverted, test_optic_shape_absent_in_file,
                 test_rays_beyond_optic_shape_are_lost,
             },
         },
@@ -411,35 +400,27 @@ mod test {
     #[test]
     fn analyze_wrong() -> OpmResult<()> {
         let mut node = IdealFilter::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
-        input.insert("output_1".into(), input_light.clone());
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
+        input.insert("output_1".into(), input_light);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.is_empty());
         Ok(())
     }
     #[test]
-    fn analyze_geometric_wrong_data_type() -> OpmResult<()> {
-        test_analyze_wrong_data_type::<IdealFilter>("input_1")
-    }
-    #[test]
     fn analyze_energy_ok() -> OpmResult<()> {
         let mut node =
             IdealFilter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(50.0)))?;
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
-        input.insert("input_1".into(), input_light.clone());
-        assert!(
-            AnalysisRayTrace::analyze(&mut node, input.clone(), &RayTraceConfig::default())
-                .is_err()
-        );
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
+        input.insert("input_1".into(), input_light);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.contains_key("output_1"));
         assert_eq!(output.len(), 1);
         let output = output.get("output_1");
         assert!(output.is_some());
         let output = output.unwrap();
-        let expected_output_light = LightData::Energy(create_he_ne_spec(0.5)?);
+        let expected_output_light = create_he_ne_spec(0.5)?;
         assert_eq!(*output, expected_output_light);
         Ok(())
     }
@@ -448,26 +429,18 @@ mod test {
         let mut node =
             IdealFilter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(30.0)))?;
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
-        let mut input = LightResult::default();
-        let input_light = LightData::Geometric(Rays::new_uniform_collimated(
+        let mut input = LightRays::default();
+        let input_light = Rays::new_uniform_collimated(
             nanometer!(1054.0),
             joule!(1.0),
             &Hexapolar::new(millimeter!(5.0), 1)?,
-        )?);
-        input.insert("input_1".into(), input_light.clone());
-        assert!(
-            AnalysisEnergy::analyze(&mut node, input.clone(), &EnergyConfig::default()).is_err()
-        );
+        )?;
+        input.insert("input_1".into(), input_light);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
         assert!(output.contains_key("output_1"));
         assert_eq!(output.len(), 1);
-        let output = output.get("output_1");
-        assert!(output.is_some());
-        if let LightData::Geometric(output) = output.unwrap() {
-            assert_abs_diff_eq!(output.total_energy().get::<joule>(), 0.3);
-        } else {
-            panic!("wrong data LightData format")
-        }
+        let output = output.get("output_1").unwrap();
+        assert_abs_diff_eq!(output.total_energy().get::<joule>(), 0.3);
         Ok(())
     }
     /// A ghost focus analysis attenuates the light passing a filter just as a ray trace does,
@@ -484,7 +457,7 @@ mod test {
         )?;
         let output = AnalysisGhostFocus::analyze(
             &mut node,
-            LightRays::from([("input_1".into(), vec![rays])]),
+            LightRayBundles::from([("input_1".into(), vec![rays])]),
             &GhostFocusConfig::default(),
             &mut Vec::new(),
             0,
@@ -537,7 +510,7 @@ mod test {
         testing_logger::setup();
         AnalysisRayTrace::analyze(
             &mut node,
-            LightResult::from([("input_1".into(), LightData::Geometric(rays_at(&[0.0])?))]),
+            LightRays::from([("input_1".into(), rays_at(&[0.0])?)]),
             &RayTraceConfig::default(),
         )?;
         check_logs(
@@ -569,7 +542,7 @@ mod test {
     fn a_filter_does_not_filter_a_ray_beyond_its_rim() -> OpmResult<()> {
         let output = AnalysisGhostFocus::analyze(
             &mut placed_filter()?,
-            LightRays::from([("input_1".into(), vec![rays_at(&[12.4, 12.6])?])]),
+            LightRayBundles::from([("input_1".into(), vec![rays_at(&[12.4, 12.6])?])]),
             &GhostFocusConfig::default(),
             &mut Vec::new(),
             0,
@@ -589,14 +562,14 @@ mod test {
         let mut node =
             IdealFilter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(50.0)))?;
         node.set_inverted(true)?;
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
-        input.insert("output_1".into(), input_light.clone());
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
+        input.insert("output_1".into(), input_light);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.contains_key("input_1"));
         assert_eq!(output.len(), 1);
         let output = output.get("input_1");
-        let expected_output_light = LightData::Energy(create_he_ne_spec(0.5)?);
+        let expected_output_light = create_he_ne_spec(0.5)?;
         assert_eq!(output, Some(&expected_output_light));
         Ok(())
     }

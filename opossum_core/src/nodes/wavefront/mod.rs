@@ -5,13 +5,11 @@ pub mod zernike;
 
 use crate::{
     analyzers::{
-        AnalyzerKind,
-        energy::{AnalysisEnergy, EnergyConfig},
-        ghostfocus::AnalysisGhostFocus,
+        AnalyzerKind, energy::AnalysisEnergy, ghostfocus::AnalysisGhostFocus,
         raytrace::AnalysisRayTrace,
     },
     core_optics::{
-        NodeAttr, NodeAttrExt, OpticNode, OpticNodeExt, PortType, SurfacePorts,
+        NodeAttr, NodeAttrExt, OpticNode, OpticNodeExt, SurfacePorts,
         observable::{MetricDimension, ObservableDescriptor},
         optic_node::APERTURE_LIMIT_NOTE,
     },
@@ -20,7 +18,7 @@ use crate::{
         Geometry, SurfaceShape,
         body::{OPTIC_SHAPE, default_square_optic_shape},
     },
-    light::{LightData, LightResult},
+    light::Rays,
     millimeter,
     nodes::{
         NodeRegistration,
@@ -62,7 +60,8 @@ inventory::submit! {
 #[derive(OpmNode, Serialize, Deserialize, Clone, Debug)]
 #[opm_node("goldenrod1")]
 pub struct WaveFront {
-    light_data: Option<LightData>,
+    #[serde(skip)]
+    rays: Option<Rays>,
     node_attr: NodeAttr,
     apodization_warning: bool,
     /// Optional custom reference surface for wavefront evaluation (e.g. a sphere), with its vertex
@@ -108,7 +107,7 @@ impl Default for WaveFront {
             )
             .unwrap();
         let mut wf = Self {
-            light_data: None,
+            rays: None,
             node_attr,
             apodization_warning: false,
             reference_surface: None,
@@ -217,9 +216,8 @@ impl OpticNode for WaveFront {
             )));
         }
         let mut props = Properties::default();
-        let data = &self.light_data;
 
-        if let Some(LightData::Geometric(rays)) = data {
+        if let Some(rays) = &self.rays {
             let iso = self
                 .effective_surface_iso("input_1")
                 .unwrap_or_else(|_| Isometry::identity());
@@ -302,8 +300,11 @@ impl OpticNode for WaveFront {
         }
         Ok(NodeReportResult::Report(report))
     }
-    fn set_light_data(&mut self, ld: Option<LightData>) {
-        self.light_data = ld;
+    fn record_rays(&mut self, rays: &Rays) {
+        self.rays = Some(rays.clone());
+    }
+    fn clear_recorded_data(&mut self) {
+        self.rays = None;
     }
     fn observable_metrics(&self, analyzer: AnalyzerKind) -> Vec<ObservableDescriptor> {
         match analyzer {
@@ -353,9 +354,7 @@ impl OpticNode for WaveFront {
     }
 
     fn read_observable(&self, metric_name: &str) -> Option<f64> {
-        let LightData::Geometric(rays) = self.light_data.as_ref()? else {
-            return None;
-        };
+        let rays = self.rays.as_ref()?;
 
         let iso = self
             .effective_surface_iso("input_1")
@@ -403,9 +402,7 @@ impl OpticNode for WaveFront {
     }
 
     fn read_observable_vector(&self, metric_name: &str) -> Option<Vec<f64>> {
-        let LightData::Geometric(rays) = self.light_data.as_ref()? else {
-            return None;
-        };
+        let rays = self.rays.as_ref()?;
 
         let iso = self
             .effective_surface_iso("input_1")
@@ -455,31 +452,18 @@ impl From<WaveFrontMap> for Proptype {
     }
 }
 impl AnalysisGhostFocus for WaveFront {}
-impl AnalysisEnergy for WaveFront {
-    fn analyze(
-        &mut self,
-        incoming_data: LightResult,
-        config: &EnergyConfig,
-    ) -> OpmResult<LightResult> {
-        let result = self.unified_analyze_single_surface_node(incoming_data, config, "input_1")?;
-        let out_port = &self.ports().names(&PortType::Output)[0];
-        if let Some(data) = result.get(out_port) {
-            self.light_data = Some(data.clone());
-        }
-        Ok(result)
-    }
-}
+impl AnalysisEnergy for WaveFront {}
 impl AnalysisRayTrace for WaveFront {}
 
 #[cfg(test)]
 mod test {
     use super::*;
     use crate::{
-        analyzers::RayTraceConfig,
+        analyzers::{RayTraceConfig, energy::EnergyConfig},
         core_optics::{PortType, node_attr::NodePositioning},
         distributions::position::Hexapolar,
         joule,
-        light::{Rays, spectrum_helper::create_he_ne_spec},
+        light::{LightRays, LightSpectra, Rays, spectrum_helper::create_he_ne_spec},
         millimeter, nanometer,
         nodes::test_helper::helper::*,
         utils::geom_transformation::Isometry,
@@ -488,7 +472,7 @@ mod test {
     #[test]
     fn default() {
         let node = WaveFront::default();
-        assert!(node.light_data.is_none());
+        assert!(node.rays.is_none());
         assert_eq!(node.name(), "wavefront monitor");
         assert_eq!(node.node_type(), "wavefront monitor");
         assert!(!node.inverted());
@@ -498,7 +482,7 @@ mod test {
     fn new() -> OpmResult<()> {
         let meter = WaveFront::new("test")?;
         assert_eq!(meter.name(), "test");
-        assert!(meter.light_data.is_none());
+        assert!(meter.rays.is_none());
         Ok(())
     }
     #[test]
@@ -526,9 +510,9 @@ mod test {
     #[test]
     fn analyze_wrong() -> OpmResult<()> {
         let mut node = WaveFront::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Geometric(Rays::default());
-        input.insert("output_1".into(), input_light.clone());
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
+        input.insert("output_1".into(), input_light);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.is_empty());
         Ok(())
@@ -537,18 +521,14 @@ mod test {
     fn analyze_ok() -> OpmResult<()> {
         let mut node = WaveFront::default();
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
-        let mut input = LightResult::default();
-        let input_light = LightData::Geometric(Rays::new_uniform_collimated(
+        let mut input = LightRays::default();
+        let input_light = Rays::new_uniform_collimated(
             nanometer!(1053.0),
             joule!(1.0),
             &Hexapolar::new(millimeter!(1.), 1)?,
-        )?);
-        input.insert("input_1".into(), input_light.clone());
-        let output = AnalysisEnergy::analyze(&mut node, input.clone(), &EnergyConfig::default());
-        assert!(output.is_ok());
-        let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default());
-        assert!(output.is_ok());
-        let output = output?;
+        )?;
+        input.insert("input_1".into(), input_light);
+        let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
         assert!(output.contains_key("output_1"));
         assert_eq!(output.len(), 1);
         let output = output.get("output_1");
@@ -561,16 +541,21 @@ mod test {
     }
     #[test]
     fn records_inside_and_passes_all() -> OpmResult<()> {
-        test_detector_records_inside_and_passes_all::<WaveFront>(|monitor| {
-            monitor.light_data.as_ref()
+        test_detector_records_inside_and_passes_all::<WaveFront>(|monitor, expected, is_ghost| {
+            if !is_ghost {
+                assert_recorded_ray_heights(
+                    monitor.rays.as_ref().expect("wavefront recorded rays"),
+                    expected,
+                );
+            }
         })
     }
     #[test]
     fn analyze_inverse() -> OpmResult<()> {
         let mut node = WaveFront::default();
         node.set_inverted(true)?;
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
         input.insert("output_1".into(), input_light.clone());
         let output_map = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert_eq!(output_map.len(), 1);
@@ -585,11 +570,11 @@ mod test {
             wf.node_report("", AnalyzerKind::Energy)?,
             NodeReportResult::Incompatible(_)
         ));
-        wf.light_data = Some(LightData::Geometric(Rays::new_uniform_collimated(
+        wf.rays = Some(Rays::new_uniform_collimated(
             nanometer!(1053.0),
             joule!(1.0),
             &Hexapolar::new(millimeter!(1.), 1)?,
-        )?));
+        )?);
         let NodeReportResult::Report(node_report) = wf.node_report("", AnalyzerKind::RayTrace)?
         else {
             panic!("Wrong report variant");
@@ -613,11 +598,11 @@ mod test {
         wf.node_attr.set_property("zernike max order", 2.into())?; // Order 2: 6 modes (j=1..6)
 
         // Generate hexapolar rays with 2 rings (enough points for 6 modes)
-        wf.light_data = Some(LightData::Geometric(Rays::new_uniform_collimated(
+        wf.rays = Some(Rays::new_uniform_collimated(
             nanometer!(1053.0),
             joule!(1.0),
             &Hexapolar::new(millimeter!(2.0), 2)?,
-        )?));
+        )?);
 
         let NodeReportResult::Report(node_report) = wf.node_report("", AnalyzerKind::RayTrace)?
         else {
@@ -637,12 +622,12 @@ mod test {
     fn test_read_observable_vector() -> OpmResult<()> {
         let mut node = WaveFront::default();
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
-        let mut input = LightResult::default();
-        let input_light = LightData::Geometric(Rays::new_uniform_collimated(
+        let mut input = LightRays::default();
+        let input_light = Rays::new_uniform_collimated(
             nanometer!(1053.0),
             joule!(1.0),
             &Hexapolar::new(millimeter!(1.0), 2)?,
-        )?);
+        )?;
         input.insert("input_1".into(), input_light);
         let _ = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
 

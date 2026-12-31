@@ -16,7 +16,7 @@ use crate::{
         Geometry, SurfaceHit,
         body::{OPTIC_SHAPE, default_optic_shape},
     },
-    light::{LightData, LightRays, LightResult, Ray, Rays, rays::ReflectedPart},
+    light::{LightRayBundles, LightRays, Ray, Rays, rays::ReflectedPart},
     millimeter,
     nodes::NodeRegistration,
     properties::{Proptype, validator::Validator},
@@ -36,7 +36,7 @@ inventory::submit! {
 /// and achromatic. A positive `focal length` corresponds to a focussing (convex) lens while a negative `focal length` represents a
 /// defocussing (concave) lens.
 ///
-/// The propagation is performed for [`LightData::Geometric`] only. For [`LightData::Energy`] this node is "transparent" which means
+/// The propagation is performed for ray tracing only. For energy analysis this node is "transparent" which means
 /// that the input data is simply forward unmodified to the output (such as a `Dummy` node).
 ///
 /// ## Optical Ports
@@ -159,16 +159,16 @@ impl OpticNode for ParaxialSurface {
 impl AnalysisGhostFocus for ParaxialSurface {
     fn analyze(
         &mut self,
-        mut incoming_data: LightRays,
+        mut incoming_data: LightRayBundles,
         config: &GhostFocusConfig,
         _ray_collection: &mut Vec<Rays>,
         _bounce_lvl: usize,
-    ) -> OpmResult<LightRays> {
+    ) -> OpmResult<LightRayBundles> {
         let in_port = &self.ports().names(&PortType::Input)[0];
         let out_port = &self.ports().names(&PortType::Output)[0];
 
         let Some(mut rays_bundle) = incoming_data.remove(in_port) else {
-            let mut out_light_rays = LightRays::default();
+            let mut out_light_rays = LightRayBundles::default();
             out_light_rays.insert(out_port.into(), Vec::<Rays>::new());
             return Ok(out_light_rays);
         };
@@ -180,7 +180,7 @@ impl AnalysisGhostFocus for ParaxialSurface {
             config,
             ReflectedPart::Ghost,
         )?;
-        let mut out_light_rays = LightRays::default();
+        let mut out_light_rays = LightRayBundles::default();
         out_light_rays.insert(out_port.clone(), rays_bundle);
         Ok(out_light_rays)
     }
@@ -189,18 +189,13 @@ impl AnalysisEnergy for ParaxialSurface {}
 impl AnalysisRayTrace for ParaxialSurface {
     fn analyze(
         &mut self,
-        mut incoming_data: LightResult,
+        mut incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         let in_port = &self.ports().names(&PortType::Input)[0];
         let out_port = &self.ports().names(&PortType::Output)[0];
-        let Some(data) = incoming_data.remove(in_port) else {
-            return Ok(LightResult::default());
-        };
-        let LightData::Geometric(rays) = data else {
-            return Err(crate::error::OpossumError::Analysis(
-                "No LightData::Geometric for analyzer type RayTrace".into(),
-            ));
+        let Some(rays) = incoming_data.remove(in_port) else {
+            return Ok(LightRays::default());
         };
         let lens = self.lens(in_port)?;
         let mut rays_bundle = vec![rays];
@@ -211,8 +206,8 @@ impl AnalysisRayTrace for ParaxialSurface {
             config,
             ReflectedPart::Ghost,
         )?;
-        let mut light_result = LightResult::default();
-        light_result.insert(out_port.into(), LightData::Geometric(rays_bundle.remove(0)));
+        let mut light_result = LightRays::default();
+        light_result.insert(out_port.into(), rays_bundle.remove(0));
         Ok(light_result)
     }
 }
@@ -307,10 +302,10 @@ mod test {
         let far_off = rays_along_z_from(&[millimeter!(0.0, 100.0, -10.0)], nanometer!(1000.0))?;
         let output = AnalysisRayTrace::analyze(
             &mut node,
-            LightResult::from([("input_1".into(), LightData::Geometric(far_off))]),
+            LightRays::from([("input_1".into(), far_off)]),
             &RayTraceConfig::default(),
         )?;
-        let Some(LightData::Geometric(rays)) = output.get("output_1") else {
+        let Some(rays) = output.get("output_1") else {
             panic!("expected ray data at the output port");
         };
         let ray = rays.iter().next().expect("one ray");
@@ -389,7 +384,7 @@ mod test {
         }
         let output = AnalysisGhostFocus::analyze(
             &mut node,
-            LightRays::from([("input_1".into(), vec![Rays::from(ray)])]),
+            LightRayBundles::from([("input_1".into(), vec![Rays::from(ray)])]),
             &GhostFocusConfig::default(),
             &mut Vec::new(),
             0,
@@ -409,16 +404,11 @@ mod test {
     #[test]
     fn analyze_wrong_port() -> OpmResult<()> {
         let mut node = ParaxialSurface::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Geometric(Rays::default());
-        input.insert("output_1".into(), input_light.clone());
+        let mut input = LightRays::default();
+        input.insert("output_1".into(), Rays::default());
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
         assert!(output.is_empty());
         Ok(())
-    }
-    #[test]
-    fn analyze_geometric_wrong_data_type() -> OpmResult<()> {
-        test_analyze_wrong_data_type::<ParaxialSurface>("input_1")
     }
     #[test]
     fn analyze_geometric_no_isometry() {
@@ -437,11 +427,11 @@ mod test {
         initial_ray.add_to_pos_hist(millimeter!(0., 0., -10.));
         rays.add_ray(initial_ray);
 
-        let mut input = LightResult::default();
-        input.insert("input_1".into(), LightData::Geometric(rays));
+        let mut input = LightRays::default();
+        input.insert("input_1".into(), rays);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
 
-        if let Some(LightData::Geometric(rays)) = output.get("output_1") {
+        if let Some(rays) = output.get("output_1") {
             assert_eq!(rays.nr_of_rays(true), 1);
             let ray = rays.iter().next().unwrap();
             assert_eq!(ray.position(), millimeter!(0.0, 0.0, 10.0));
@@ -452,7 +442,7 @@ mod test {
                 "Ray position history was lost or not updated during propagation!"
             );
         } else {
-            panic!("could not get LightData");
+            panic!("could not get output rays");
         }
         Ok(())
     }
@@ -468,17 +458,17 @@ mod test {
             nanometer!(1000.0),
             joule!(1.0),
         )?);
-        let mut input = LightResult::default();
-        input.insert("input_1".into(), LightData::Geometric(rays));
+        let mut input = LightRays::default();
+        input.insert("input_1".into(), rays);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
 
-        if let Some(LightData::Geometric(rays)) = output.get("output_1") {
+        if let Some(rays) = output.get("output_1") {
             assert_eq!(rays.nr_of_rays(true), 1);
             let ray = rays.iter().next().unwrap();
             assert_eq!(ray.position(), millimeter!(0.0, 0.0, 10.0));
             assert_eq!(ray.direction(), Vector3::new(1., 0., 1.).normalize());
         } else {
-            panic!("could not get LightData");
+            panic!("could not get output rays");
         }
         Ok(())
     }
@@ -494,17 +484,17 @@ mod test {
             nanometer!(1000.0),
             joule!(1.0),
         )?);
-        let mut input = LightResult::default();
-        input.insert("input_1".into(), LightData::Geometric(rays));
+        let mut input = LightRays::default();
+        input.insert("input_1".into(), rays);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
 
-        if let Some(LightData::Geometric(rays)) = output.get("output_1") {
+        if let Some(rays) = output.get("output_1") {
             assert_eq!(rays.nr_of_rays(true), 1);
             let ray = rays.iter().next().unwrap();
             assert_eq!(ray.position(), millimeter!(0.0, 0.0, 10.0));
             assert_eq!(ray.direction(), Vector3::new(0., 1., 1.).normalize());
         } else {
-            panic!("could not get LightData");
+            panic!("could not get output rays");
         }
         Ok(())
     }
@@ -521,11 +511,11 @@ mod test {
             nanometer!(1000.0),
             joule!(1.0),
         )?);
-        let mut input = LightResult::default();
-        input.insert("input_1".into(), LightData::Geometric(rays));
+        let mut input = LightRays::default();
+        input.insert("input_1".into(), rays);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
 
-        if let Some(LightData::Geometric(rays)) = output.get("output_1") {
+        if let Some(rays) = output.get("output_1") {
             assert_eq!(rays.nr_of_rays(true), 1);
             let ray = rays.iter().next().unwrap();
             assert_relative_eq!(ray.position()[0].value, 0.0);
@@ -533,7 +523,7 @@ mod test {
             assert_relative_eq!(ray.position()[2].value, 0.01 / f64::sqrt(2.) + 0.01);
             assert_relative_eq!(ray.direction(), Vector3::new(0., -1., 1.).normalize());
         } else {
-            panic!("could not get LightData");
+            panic!("could not get output rays");
         }
         Ok(())
     }
@@ -550,11 +540,11 @@ mod test {
             nanometer!(1000.0),
             joule!(1.0),
         )?);
-        let mut input = LightResult::default();
-        input.insert("input_1".into(), LightData::Geometric(rays));
+        let mut input = LightRays::default();
+        input.insert("input_1".into(), rays);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
 
-        if let Some(LightData::Geometric(rays)) = output.get("output_1") {
+        if let Some(rays) = output.get("output_1") {
             assert_eq!(rays.nr_of_rays(true), 1);
             let ray = rays.iter().next().unwrap();
             assert_relative_eq!(ray.position()[0].value, -0.01 / f64::sqrt(2.));
@@ -562,7 +552,7 @@ mod test {
             assert_relative_eq!(ray.position()[2].value, 0.01 / f64::sqrt(2.) + 0.01);
             assert_relative_eq!(ray.direction(), Vector3::new(1., 0., 1.).normalize());
         } else {
-            panic!("could not get LightData");
+            panic!("could not get output rays");
         }
         Ok(())
     }

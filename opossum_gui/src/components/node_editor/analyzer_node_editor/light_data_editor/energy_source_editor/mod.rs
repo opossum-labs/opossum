@@ -16,21 +16,21 @@ use dioxus_uom_input::UnitDisplayMode;
 use energy_type_selection::EnergyDataBuilderSelector;
 use opossum_core::{
     distributions::spectral::SpecDistType,
-    prelude::{EnergyDataBuilder, EnergySpectralDist, LightDataBuilder},
+    prelude::{EnergyDataBuilder, EnergySpectralDist},
 };
 use uom::si::f64::{Energy, Length};
 
 #[component]
 pub fn EnergySourceEditor(
     energy_data_builder: EnergyDataBuilder,
-    on_save: EventHandler<LightDataBuilder>,
+    on_save: EventHandler<EnergyDataBuilder>,
     readonly: bool,
 ) -> Element {
     let mut energy_data_builder_sig = use_synced_signal(energy_data_builder);
 
     let on_energy_data_builder_save = EventHandler::new(move |new_builder: EnergyDataBuilder| {
         if new_builder != *energy_data_builder_sig.read() {
-            on_save.call(new_builder.clone().into());
+            on_save.call(new_builder.clone());
             energy_data_builder_sig.set(new_builder);
         }
     });

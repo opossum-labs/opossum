@@ -3,15 +3,15 @@ use crate::{
     analyzers::energy::{AnalysisEnergy, EnergyConfig},
     core_optics::NodeAttrExt,
     error::OpmResult,
-    light::LightResult,
+    light::LightSpectra,
 };
 
 impl AnalysisEnergy for BeamSplitter {
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightSpectra,
         _config: &EnergyConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightSpectra> {
         let (input_port1, input_port2) = if self.passes_inverted() {
             ("out1_trans1_refl2", "out2_trans2_refl1")
         } else {
@@ -28,12 +28,12 @@ impl AnalysisEnergy for BeamSplitter {
             } else {
                 ("out1_trans1_refl2", "out2_trans2_refl1")
             };
-            Ok(LightResult::from([
+            Ok(LightSpectra::from([
                 (target1.into(), out1_data),
                 (target2.into(), out2_data),
             ]))
         } else {
-            Ok(LightResult::default())
+            Ok(LightSpectra::default())
         }
     }
 }
@@ -48,19 +48,17 @@ mod test {
         core_optics::OpticNode,
         error::OpmResult,
         joule,
-        light::{LightData, LightResult, spectrum_helper::create_he_ne_spec},
+        light::{LightSpectra, spectrum_helper::create_he_ne_spec},
         nanometer,
         nodes::BeamSplitter,
         percent,
-        prelude::{
-            EdgeFilter, EdgeFilterType, EnergyDataBuilder, LightDataBuilder, SpectralFilterBuilder,
-        },
+        prelude::{EdgeFilter, EdgeFilterType, EnergyDataBuilder, SpectralFilterBuilder},
     };
 
     #[test]
     fn analyze_empty_input() -> OpmResult<()> {
         let mut node = BeamSplitter::default();
-        let input = LightResult::default();
+        let input = LightSpectra::default();
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.is_empty());
         Ok(())
@@ -69,22 +67,12 @@ mod test {
     fn analyze_one_input() -> OpmResult<()> {
         let mut node =
             BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
-        let mut input = LightResult::default();
-        input.insert("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?));
+        let mut input = LightSpectra::default();
+        input.insert("input_1".into(), create_he_ne_spec(1.0)?);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
-        let result = output.clone().get("out1_trans1_refl2").unwrap().clone();
-        let energy = if let LightData::Energy(s) = result {
-            s.total_energy()
-        } else {
-            0.0
-        };
+        let energy = output.get("out1_trans1_refl2").unwrap().total_energy();
         assert_eq!(energy, 0.6);
-        let result = output.clone().get("out2_trans2_refl1").unwrap().clone();
-        let energy = if let LightData::Energy(s) = result {
-            s.total_energy()
-        } else {
-            0.0
-        };
+        let energy = output.get("out2_trans2_refl1").unwrap().total_energy();
         assert_eq!(energy, 0.4);
         Ok(())
     }
@@ -92,25 +80,13 @@ mod test {
     fn analyze_two_input_fixed_ratio() -> OpmResult<()> {
         let mut node =
             BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
-        let mut input = LightResult::default();
-        input.insert("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?));
-        input.insert("input_2".into(), LightData::Energy(create_he_ne_spec(0.5)?));
+        let mut input = LightSpectra::default();
+        input.insert("input_1".into(), create_he_ne_spec(1.0)?);
+        input.insert("input_2".into(), create_he_ne_spec(0.5)?);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
-        let energy_output1 = if let LightData::Energy(s) =
-            output.clone().get("out1_trans1_refl2").unwrap().clone()
-        {
-            s.total_energy()
-        } else {
-            0.0
-        };
+        let energy_output1 = output.get("out1_trans1_refl2").unwrap().total_energy();
         assert!(energy_output1.abs_diff_eq(&0.8, f64::EPSILON));
-        let energy_output2 = if let LightData::Energy(s) =
-            output.clone().get("out2_trans2_refl1").unwrap().clone()
-        {
-            s.total_energy()
-        } else {
-            0.0
-        };
+        let energy_output2 = output.get("out2_trans2_refl1").unwrap().total_energy();
         assert!(energy_output2.abs_diff_eq(&0.7, f64::EPSILON));
         Ok(())
     }
@@ -126,19 +102,15 @@ mod test {
         )?;
         let longpass = SpectralFilterBuilder::EdgeFilter(edge_filter);
         let mut node = BeamSplitter::new("test", &SplittingConfigBuilder::Spectrum(longpass))?;
-        let light_data = LightDataBuilder::Energy(EnergyDataBuilder::from_laser_lines(
+        let light_data = EnergyDataBuilder::from_laser_lines(
             vec![(nanometer!(1054.0), joule!(100.0))],
             nanometer!(5.0),
-        )?);
-        let mut input = LightResult::default();
+        )?;
+        let mut input = LightSpectra::default();
         input.insert("input_1".into(), light_data.build()?);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
-        let LightData::Energy(s1) = output.clone().get("out1_trans1_refl2").unwrap().clone() else {
-            panic!();
-        };
-        let LightData::Energy(s2) = output.clone().get("out2_trans2_refl1").unwrap().clone() else {
-            panic!();
-        };
+        let s1 = output.get("out1_trans1_refl2").unwrap();
+        let s2 = output.get("out2_trans2_refl1").unwrap();
         assert_abs_diff_eq!(s1.total_energy(), 100.0, epsilon = 0.0001);
         assert_abs_diff_eq!(s2.total_energy(), 0.0);
         Ok(())
@@ -148,29 +120,12 @@ mod test {
         let mut node =
             BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
         node.set_inverted(true)?;
-        let mut input = LightResult::default();
-        input.insert(
-            "out1_trans1_refl2".into(),
-            LightData::Energy(create_he_ne_spec(1.0)?),
-        );
-        input.insert(
-            "out2_trans2_refl1".into(),
-            LightData::Energy(create_he_ne_spec(0.5)?),
-        );
+        let mut input = LightSpectra::default();
+        input.insert("out1_trans1_refl2".into(), create_he_ne_spec(1.0)?);
+        input.insert("out2_trans2_refl1".into(), create_he_ne_spec(0.5)?);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
-        let energy_output1 =
-            if let LightData::Energy(s) = output.clone().get("input_1").unwrap().clone() {
-                s.total_energy()
-            } else {
-                0.0
-            };
-
-        let energy_output2 =
-            if let LightData::Energy(s) = output.clone().get("input_2").unwrap().clone() {
-                s.total_energy()
-            } else {
-                0.0
-            };
+        let energy_output1 = output.get("input_1").unwrap().total_energy();
+        let energy_output2 = output.get("input_2").unwrap().total_energy();
         assert_abs_diff_eq!(energy_output1, &0.8);
         assert_abs_diff_eq!(energy_output2, &0.7);
         Ok(())

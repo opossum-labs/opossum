@@ -3,15 +3,15 @@ use crate::{
     analyzers::{RayTraceConfig, raytrace::AnalysisRayTrace},
     core_optics::OpticNodeExt,
     error::OpmResult,
-    light::LightResult,
+    light::LightRays,
 };
 
 impl AnalysisRayTrace for Lens {
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         self.unified_analyze_volume_node(incoming_data, config)
     }
 }

@@ -9,7 +9,7 @@ use crate::{
     core_optics::{OpticNode, OpticNodeExt, node_attr::HasNodeAttr, optic_surface::OpticSurface},
     error::{OpmResult, OpossumError},
     gain::{ActiveScenario, PumpConfig, PumpScenario},
-    light::{LightAmount, LightResult, Rays, lightdata::ray_data_builder::RayDataBuilder},
+    light::{LightAmount, LightRays, Rays, lightdata::ray_data_builder::RayDataBuilder},
     material::Material,
     nodes::NodeGroup,
     picojoule,
@@ -351,7 +351,7 @@ impl RayTracingAnalyzer {
         };
         scenery.reset_data();
         scenery.prepare_volume(&config)?;
-        AnalysisRayTrace::analyze(scenery, LightResult::default(), &config)?;
+        AnalysisRayTrace::analyze(scenery, LightRays::default(), &config)?;
         Ok(())
     }
 }
@@ -382,10 +382,10 @@ pub trait AnalysisRayTrace: OpticNode {
     /// This function will return an error if internal element-specific errors occur and the analysis cannot be performed.
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
-        self.unified_analyze_single_surface_node(incoming_data, config, "input_1")
+    ) -> OpmResult<LightRays> {
+        self.analyze_single_surface_raytrace(incoming_data, config, "input_1")
     }
     /// Calculate the position of this [`OpticNode`] element.
     ///
@@ -398,9 +398,9 @@ pub trait AnalysisRayTrace: OpticNode {
     /// This function will return an error if internal element-specific errors occur and the analysis cannot be performed.
     fn calc_node_positions(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         self.analyze(incoming_data, config)
     }
     /// Return the frame, relative to the node's position, from which the optical axis enters the
@@ -443,11 +443,10 @@ mod test {
         core_optics::hit_map::fluence_estimator::FluenceEstimator,
         degree, joule, millimeter,
         nodes::{
-            CylindricLens, Dummy, EnergyMeter, FluenceDetector, Lens, ParaxialSurface, SourcePort,
+            CylindricLens, Dummy, FluenceDetector, Lens, ParaxialSurface, SourcePort, SpotDiagram,
             Wedge, round_collimated_ray_builder,
             test_helper::helper::{
-                rays_at_meter, rays_recorded_by_meter,
-                scenery_with_a_mirror_changed_behind_its_back,
+                rays_recorded_by_meter, scenery_with_a_mirror_changed_behind_its_back,
                 scenery_with_a_mirror_shrunk_behind_its_back,
             },
         },
@@ -496,7 +495,7 @@ mod test {
         config.set_collect_ray_ends(true);
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
         scenery.update_connection_distance(source, "output_1", millimeter!(80.0))?;
@@ -567,7 +566,7 @@ mod test {
     fn rays_reach_the_meter_in_tubes(estimator: Option<FluenceEstimator>) -> OpmResult<bool> {
         let mut scenery = NodeGroup::default();
         let source = scenery.add_node(SourcePort::default())?;
-        let meter = scenery.add_node(EnergyMeter::default())?;
+        let meter = scenery.add_node(SpotDiagram::default())?;
         if let Some(estimator) = estimator {
             let mut detector = FluenceDetector::default();
             detector
@@ -585,7 +584,12 @@ mod test {
             round_collimated_ray_builder(millimeter!(1.0), joule!(1.0), 1)?,
         );
         RayTracingAnalyzer::new(config).analyze(&mut scenery)?;
-        let rays = rays_at_meter(&scenery, meter)?;
+        let node = scenery.node(meter)?;
+        let rays = node
+            .as_any()
+            .downcast_ref::<SpotDiagram>()
+            .and_then(SpotDiagram::recorded_rays)
+            .expect("the detector recorded rays");
         let in_tubes = rays.iter().all(|ray| ray.source().is_some());
         assert_eq!(
             in_tubes,

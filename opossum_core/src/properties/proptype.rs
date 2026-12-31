@@ -9,14 +9,7 @@ use crate::{
         hit_map::{HitMap, fluence_estimator::FluenceEstimator},
     },
     error::{OpmResult, OpossumError},
-    light::{
-        Spectrum,
-        lightdata::{
-            LightData,
-            light_data_builder::LightDataBuilder,
-            ray_data_source::{CollimatedSrc, ImageSrc, PointSrc, RayDataSource},
-        },
-    },
+    light::Spectrum,
     material::Material,
     nodes::{
         Metertype, SpectrometerType, SpotDiagramData, WaveFrontMap, WavefrontDecomposition,
@@ -174,8 +167,6 @@ pub enum Proptype {
     F64(f64),
     /// A boolean property
     Bool(bool),
-    /// An optional [`LightData`] property
-    LightData(Option<LightData>),
     /// Property for storing a [`SpectrometerType`] of a [`Sepctrometer`](crate::nodes::Spectrometer) node.
     SpectrometerType(SpectrometerType),
     /// Property for storing a [`Metertype`] of an [`Energymeter`](crate::nodes::EnergyMeter) node.
@@ -239,8 +230,6 @@ pub enum Proptype {
     /// 2-dimenstional vector
     #[schemars(with = "Vector2Schema")]
     Vec2(Vector2<f64>),
-    /// [`LightData`] build configuration
-    LightDataBuilder(LightDataBuilder),
     /// An optical material property
     Material(AssetRef<Material>),
     /// The coating and the laser induced damage threshold of one surface of a component
@@ -392,26 +381,6 @@ impl From<Vector2<f64>> for Proptype {
 impl From<Vector3<f64>> for Proptype {
     fn from(value: Vector3<f64>) -> Self {
         Self::Vec3(value)
-    }
-}
-impl From<CollimatedSrc> for Proptype {
-    fn from(val: CollimatedSrc) -> Self {
-        Self::LightDataBuilder(LightDataBuilder::Geometric(RayDataSource::Collimated(val)))
-    }
-}
-impl From<PointSrc> for Proptype {
-    fn from(val: PointSrc) -> Self {
-        Self::LightDataBuilder(LightDataBuilder::Geometric(RayDataSource::PointSrc(val)))
-    }
-}
-impl From<ImageSrc> for Proptype {
-    fn from(val: ImageSrc) -> Self {
-        Self::LightDataBuilder(LightDataBuilder::Geometric(RayDataSource::Image(val)))
-    }
-}
-impl From<LightDataBuilder> for Proptype {
-    fn from(val: LightDataBuilder) -> Self {
-        Self::LightDataBuilder(val)
     }
 }
 

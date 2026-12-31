@@ -5,13 +5,10 @@
 //! through the optical system. It represents the data structure for the edges of the underlying
 //! `OpticGraph`.
 //!
-//! [`LightFlow`] represents the information / data flowing from one node to another node. It contains information about
-//! the respective source an target port names this edge connects as well as the actual light information (stored as
-//! [`LightData`]).
-use crate::{
-    error::{OpmResult, OpossumError},
-    light::LightData,
-};
+//! [`LightFlow`] represents the connection between two optical nodes. It contains information about
+//! the respective source and target port names this edge connects as well as the optical distance
+//! between them.
+use crate::error::{OpmResult, OpossumError};
 use serde::Serialize;
 use uom::si::f64::Length;
 
@@ -22,9 +19,6 @@ pub struct LightFlow {
     src_port: String,
     /// name of the optic port of the target node
     target_port: String,
-    #[serde(skip)]
-    /// the data (payload) "flowing" from a source to a target node.
-    data: Option<LightData>,
     #[serde(skip)]
     /// the length along the optical axis from where the light leaves the source node to where it
     /// enters the target node
@@ -49,7 +43,6 @@ impl LightFlow {
         Ok(Self {
             src_port: src_port.into(),
             target_port: target_port.into(),
-            data: None,
             distance,
             placed_by_distance: false,
         })
@@ -63,19 +56,6 @@ impl LightFlow {
     #[must_use]
     pub fn target_port(&self) -> &str {
         self.target_port.as_ref()
-    }
-    /// Returns the data of this [`LightFlow`].
-    #[must_use]
-    pub const fn data(&self) -> Option<&LightData> {
-        self.data.as_ref()
-    }
-    /// Returns a mutable reference to the data of this [`LightFlow`].
-    pub const fn data_mut(&mut self) -> &mut Option<LightData> {
-        &mut self.data
-    }
-    /// Sets the data of this [`LightFlow`].
-    pub fn set_data(&mut self, data: Option<LightData>) {
-        self.data = data;
     }
     /// Swaps source and target port [`LightFlow`].
     pub const fn inverse(&mut self) {
@@ -132,7 +112,6 @@ mod test {
         let light = LightFlow::new("test1", "test2", Length::zero())?;
         assert_eq!(light.src_port, "test1");
         assert_eq!(light.target_port, "test2");
-        assert!(light.data.is_none());
         assert_eq!(light.distance, Length::zero());
         Ok(())
     }

@@ -5,15 +5,15 @@ use crate::{
     analyzers::{RayTraceConfig, raytrace::AnalysisRayTrace},
     core_optics::OpticNode,
     error::OpmResult,
-    light::LightResult,
+    light::LightRays,
 };
 
 impl AnalysisRayTrace for NodeGroup {
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         let ray_ends = config.collect_ray_ends().then_some(&mut self.ray_ends);
         self.graph
             .analyze_raytrace(&incoming_data, config, ray_ends)
@@ -21,9 +21,9 @@ impl AnalysisRayTrace for NodeGroup {
 
     fn calc_node_positions(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         self.graph
             .set_external_distances(self.input_port_distances.clone());
         let ray_ends = config.collect_ray_ends().then_some(&mut self.ray_ends);
@@ -49,7 +49,7 @@ mod test {
         degree,
         error::OpmResult,
         joule,
-        light::LightResult,
+        light::LightRays,
         millimeter,
         nodes::{
             BeamSplitter, Dummy, NodeReference, SourcePort, ThinMirror,
@@ -89,7 +89,7 @@ mod test {
     fn ray_ends_collected_after_analyze_with_flag() -> OpmResult<()> {
         let (mut group, src_id) = setup_source_dummy()?;
         let config = config_with_flag(src_id, true)?;
-        AnalysisRayTrace::analyze(&mut group, LightResult::default(), &config)?;
+        AnalysisRayTrace::analyze(&mut group, LightRays::default(), &config)?;
         let ends = group.ray_ends();
         assert_eq!(ends.len(), 1, "Expected exactly one ray end bundle");
         assert!(
@@ -109,7 +109,7 @@ mod test {
     fn ray_ends_empty_after_analyze_without_flag() -> OpmResult<()> {
         let (mut group, src_id) = setup_source_dummy()?;
         let config = config_with_flag(src_id, false)?;
-        AnalysisRayTrace::analyze(&mut group, LightResult::default(), &config)?;
+        AnalysisRayTrace::analyze(&mut group, LightRays::default(), &config)?;
         assert!(
             group.ray_ends().is_empty(),
             "ray_ends() must be empty when collect_ray_ends is false"
@@ -122,7 +122,7 @@ mod test {
         let (mut group, src_id) = setup_source_dummy()?;
         let config = config_with_flag(src_id, true)?;
         // calc_node_positions calls reset_data() internally at its end — ray_ends must survive
-        AnalysisRayTrace::calc_node_positions(&mut group, LightResult::default(), &config)?;
+        AnalysisRayTrace::calc_node_positions(&mut group, LightRays::default(), &config)?;
         let ends = group.ray_ends();
         assert_eq!(
             ends.len(),
@@ -140,7 +140,7 @@ mod test {
     fn ray_ends_empty_after_positioning_without_flag() -> OpmResult<()> {
         let (mut group, src_id) = setup_source_dummy()?;
         let config = config_with_flag(src_id, false)?;
-        AnalysisRayTrace::calc_node_positions(&mut group, LightResult::default(), &config)?;
+        AnalysisRayTrace::calc_node_positions(&mut group, LightRays::default(), &config)?;
         assert!(
             group.ray_ends().is_empty(),
             "ray_ends() must be empty when collect_ray_ends is false"
@@ -152,8 +152,8 @@ mod test {
     fn ray_ends_accumulate_over_repeated_walks() -> OpmResult<()> {
         let (mut group, src_id) = setup_source_dummy()?;
         let config = config_with_flag(src_id, true)?;
-        AnalysisRayTrace::analyze(&mut group, LightResult::default(), &config)?;
-        AnalysisRayTrace::analyze(&mut group, LightResult::default(), &config)?;
+        AnalysisRayTrace::analyze(&mut group, LightRays::default(), &config)?;
+        AnalysisRayTrace::analyze(&mut group, LightRays::default(), &config)?;
         assert_eq!(group.ray_ends().len(), 2);
         Ok(())
     }
@@ -167,7 +167,7 @@ mod test {
     /// Runs only the positioning walk over `model`, with ray ends collected.
     fn position(model: &mut NodeGroup, source: Uuid) -> OpmResult<()> {
         let config = config_with_flag(source, true)?;
-        AnalysisRayTrace::calc_node_positions(model, LightResult::default(), &config)?;
+        AnalysisRayTrace::calc_node_positions(model, LightRays::default(), &config)?;
         Ok(())
     }
 

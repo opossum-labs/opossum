@@ -6,7 +6,10 @@ use std::fmt::{Debug, Display};
 use opm_macros_lib::OpmNode;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use uom::si::f64::Energy;
+use uom::{
+    fmt::DisplayStyle::Abbreviation,
+    si::{energy::joule, f64::Energy},
+};
 
 use crate::{
     analyzers::{
@@ -24,7 +27,7 @@ use crate::{
         body::{OPTIC_SHAPE, default_square_optic_shape},
     },
     joule,
-    light::LightData,
+    light::{Rays, Spectrum},
     nodes::NodeRegistration,
     properties::{Properties, Proptype, validator::Validator},
     reporting::{
@@ -95,7 +98,7 @@ inventory::submit! {
 #[derive(OpmNode, Clone)]
 #[opm_node("whitesmoke")]
 pub struct EnergyMeter {
-    light_data: Option<LightData>,
+    energy: Option<Energy>,
     node_attr: NodeAttr,
     apodization_warning: bool,
 }
@@ -122,7 +125,7 @@ impl Default for EnergyMeter {
             )
             .expect("Hardcoded property creation must not fail");
         let mut em = Self {
-            light_data: None,
+            energy: None,
             node_attr,
             apodization_warning: false,
         };
@@ -175,12 +178,6 @@ impl EnergyMeter {
         Ok(())
     }
 
-    /// Returns the captured light data from the latest analysis pass, if any.
-    #[must_use]
-    pub const fn light_data(&self) -> Option<&LightData> {
-        self.light_data.as_ref()
-    }
-
     /// Returns `true` if an apodization warning occurred during light propagation.
     #[must_use]
     pub const fn has_apodization_warning(&self) -> bool {
@@ -189,18 +186,10 @@ impl EnergyMeter {
 
     /// Returns the total energy measured by this [`EnergyMeter`].
     ///
-    /// Returns `None` if no light data has been captured or for incompatible data representations (e.g. Fourier).
+    /// Returns `None` if no light data has been captured.
     #[must_use]
-    pub fn get_energy(&self) -> Option<Energy> {
-        self.light_data.as_ref().and_then(|data| match data {
-            LightData::Energy(s) => Some(joule!(s.total_energy())),
-            LightData::Geometric(r) => Some(r.total_energy()),
-            LightData::GhostFocus(r) => Some(
-                r.iter()
-                    .fold(joule!(0.0), |acc, rays| acc + rays.total_energy()),
-            ),
-            LightData::Fourier => None,
-        })
+    pub const fn get_energy(&self) -> Option<Energy> {
+        self.energy
     }
 }
 
@@ -238,8 +227,23 @@ impl OpticNode for EnergyMeter {
         self.apodization_warning = apodized;
     }
 
-    fn set_light_data(&mut self, new_data: Option<LightData>) {
-        self.light_data = new_data;
+    fn record_spectrum(&mut self, spectrum: &Spectrum) {
+        self.energy = Some(joule!(spectrum.total_energy()));
+    }
+
+    fn record_rays(&mut self, rays: &Rays) {
+        self.energy = Some(rays.total_energy());
+    }
+
+    fn record_ghost_rays(&mut self, rays: &[Rays]) {
+        self.energy = Some(
+            rays.iter()
+                .fold(joule!(0.0), |acc, bundle| acc + bundle.total_energy()),
+        );
+    }
+
+    fn clear_recorded_data(&mut self) {
+        self.energy = None;
     }
     fn observable_metrics(&self, _analyzer: AnalyzerKind) -> Vec<ObservableDescriptor> {
         vec![
@@ -259,8 +263,13 @@ impl OpticNode for EnergyMeter {
 
 impl Debug for EnergyMeter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.light_data {
-            Some(data) => write!(f, "{data} (Type: {:?})", self.meter_type()),
+        match self.energy {
+            Some(energy) => write!(
+                f,
+                "Energy: {} (Type: {:?})",
+                energy.into_format_args(joule, Abbreviation),
+                self.meter_type()
+            ),
             None => write!(f, "no data"),
         }
     }
@@ -276,7 +285,7 @@ mod test {
     use crate::{
         analyzers::{RayTraceConfig, energy::EnergyConfig},
         core_optics::{PortType, node_attr::NodePositioning},
-        light::{LightResult, Ray, Rays, spectrum_helper::create_he_ne_spec},
+        light::{LightRays, LightSpectra, Ray, Rays, spectrum_helper::create_he_ne_spec},
         millimeter, nanometer,
         nodes::test_helper::helper::*,
         utils::geom_transformation::Isometry,
@@ -285,7 +294,7 @@ mod test {
     #[test]
     fn default() {
         let node = EnergyMeter::default();
-        assert!(node.light_data.is_none());
+        assert!(node.energy.is_none());
         assert_eq!(node.meter_type(), Metertype::IdealEnergyMeter);
         assert_eq!(node.name(), "energy meter");
         assert_eq!(node.node_type(), "energy meter");
@@ -296,7 +305,7 @@ mod test {
     #[test]
     fn new() -> OpmResult<()> {
         let meter = EnergyMeter::new("test", Metertype::IdealPowerMeter)?;
-        assert!(meter.light_data.is_none());
+        assert!(meter.energy.is_none());
         assert_eq!(meter.meter_type(), Metertype::IdealPowerMeter);
         assert_eq!(meter.name(), "test");
         Ok(())
@@ -339,8 +348,8 @@ mod test {
     #[test]
     fn analyze_wrong() -> OpmResult<()> {
         let mut node = EnergyMeter::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
         input.insert("output_1".into(), input_light);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.is_empty());
@@ -350,8 +359,8 @@ mod test {
     #[test]
     fn analyze_ok() -> OpmResult<()> {
         let mut meter = EnergyMeter::default();
-        let mut input = LightResult::default();
-        let input_data = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_data = create_he_ne_spec(1.0)?;
         input.insert("input_1".into(), input_data.clone());
         let result = AnalysisEnergy::analyze(&mut meter, input, &EnergyConfig::default())?;
         assert_eq!(result.get("output_1"), Some(&input_data));
@@ -367,8 +376,8 @@ mod test {
         let ray = Ray::new_collimated(millimeter!(0.0, 0.0, 0.0), nanometer!(1064.0), joule!(2.5))?;
         let rays = Rays::from(ray);
 
-        let mut input = LightResult::default();
-        input.insert("input_1".into(), LightData::Geometric(rays));
+        let mut input = LightRays::default();
+        input.insert("input_1".into(), rays);
 
         let result = AnalysisRayTrace::analyze(&mut meter, input, &RayTraceConfig::default())?;
         assert!(result.contains_key("output_1"));
@@ -382,17 +391,17 @@ mod test {
     }
     #[test]
     fn records_inside_and_passes_all() -> OpmResult<()> {
-        test_detector_records_inside_and_passes_all::<EnergyMeter>(|meter| {
-            meter.light_data.as_ref()
+        test_detector_records_inside_and_passes_all::<EnergyMeter>(|meter, expected, _| {
+            assert_eq!(meter.get_energy(), Some(joule!(expected.len() as f64)));
         })
     }
 
     #[test]
     fn analyze_inverted() -> OpmResult<()> {
         let mut meter = EnergyMeter::default();
-        let mut input = LightResult::default();
+        let mut input = LightSpectra::default();
         meter.set_inverted(true)?;
-        let input_data = LightData::Energy(create_he_ne_spec(1.0)?);
+        let input_data = create_he_ne_spec(1.0)?;
         input.insert("output_1".into(), input_data.clone());
         let result = AnalysisEnergy::analyze(&mut meter, input, &EnergyConfig::default())?;
         assert_eq!(result.get("input_1"), Some(&input_data));
@@ -402,15 +411,14 @@ mod test {
     #[test]
     fn reset_data() -> OpmResult<()> {
         let mut meter = EnergyMeter::default();
-        meter.set_light_data(Some(LightData::Energy(create_he_ne_spec(1.0)?)));
+        meter.record_spectrum(&create_he_ne_spec(1.0)?);
         meter.set_apodization_warning(true);
 
-        assert!(meter.light_data().is_some());
+        assert!(meter.get_energy().is_some());
         assert!(meter.has_apodization_warning());
 
         meter.reset_data();
 
-        assert!(meter.light_data().is_none());
         assert!(!meter.has_apodization_warning());
         assert_eq!(meter.get_energy(), None);
         Ok(())
@@ -420,9 +428,9 @@ mod test {
     fn debug() -> OpmResult<()> {
         let mut meter = EnergyMeter::default();
         assert_eq!(format!("{meter:?}"), "no data");
-        let mut input = LightResult::default();
-        let input_data = LightData::Energy(create_he_ne_spec(1.0)?);
-        input.insert("input_1".into(), input_data.clone());
+        let mut input = LightSpectra::default();
+        let input_data = create_he_ne_spec(1.0)?;
+        input.insert("input_1".into(), input_data);
         AnalysisEnergy::analyze(&mut meter, input, &EnergyConfig::default())?;
         assert_eq!(format!("{meter:?}"), "Energy: 1 J (Type: IdealEnergyMeter)");
         Ok(())
@@ -450,9 +458,9 @@ mod test {
             panic!("could not read Model property");
         }
 
-        let mut input = LightResult::default();
-        let input_data = LightData::Energy(create_he_ne_spec(1.0)?);
-        input.insert("input_1".into(), input_data.clone());
+        let mut input = LightSpectra::default();
+        let input_data = create_he_ne_spec(1.0)?;
+        input.insert("input_1".into(), input_data);
         AnalysisEnergy::analyze(&mut meter, input, &EnergyConfig::default())?;
         meter.set_apodization_warning(true);
 
@@ -491,13 +499,13 @@ mod test {
         assert_eq!(meter.read_observable("Energy"), None);
 
         // 1. Test with spectral energy data
-        meter.set_light_data(Some(LightData::Energy(create_he_ne_spec(1.5)?)));
+        meter.record_spectrum(&create_he_ne_spec(1.5)?);
         assert_eq!(meter.read_observable("Energy"), Some(1.5));
         assert_eq!(meter.read_observable("energy"), Some(1.5)); // Case-insensitive alias
 
         // 2. Test with geometric ray data
         let ray = Ray::new_collimated(millimeter!(0.0, 0.0, 0.0), nanometer!(1064.0), joule!(3.0))?;
-        meter.set_light_data(Some(LightData::Geometric(Rays::from(ray))));
+        meter.record_rays(&Rays::from(ray));
         assert_eq!(meter.read_observable("Energy"), Some(3.0));
 
         assert_eq!(meter.read_observable("unknown_metric"), None);

@@ -216,7 +216,6 @@ fn get_optical_editor(
                 readonly,
             }
         }),
-        Proptype::LightDataBuilder(_light_data_builder) => Some(rsx! { "no longer available" }),
         Proptype::SurfaceConfig(surface_config) => Some(rsx! {
             SurfaceConfigEditor {
                 node_id,

@@ -168,7 +168,7 @@ mod test {
         },
         core_optics::{NodeAttrExt, PortType, node_attr::NodePositioning},
         degree, joule,
-        light::{LightData, LightResult, Ray, Rays, spectrum_helper::create_he_ne_spec},
+        light::{LightRays, LightSpectra, Ray, Rays, spectrum_helper::create_he_ne_spec},
         material::RefrIndexConst,
         nanometer,
         nodes::test_helper::helper::*,
@@ -369,10 +369,10 @@ mod test {
         )?;
         let traced = AnalysisRayTrace::analyze(
             &mut wedge,
-            LightResult::from([("input_1".into(), LightData::Geometric(Rays::from(ray)))]),
+            LightRays::from([("input_1".into(), Rays::from(ray))]),
             &RayTraceConfig::default(),
         )?;
-        let Some(LightData::Geometric(rays)) = traced.get("output_1") else {
+        let Some(rays) = traced.get("output_1") else {
             panic!("expected ray data at the output port");
         };
         assert_eq!(rays.nr_of_rays(true), 0);
@@ -389,9 +389,8 @@ mod test {
     #[test]
     fn analyze_wrong_port() -> OpmResult<()> {
         let mut node = Wedge::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Geometric(Rays::default());
-        input.insert("output_1".into(), input_light.clone());
+        let mut input = LightRays::default();
+        input.insert("output_1".into(), Rays::default());
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
         assert!(output.is_empty());
         Ok(())
@@ -399,8 +398,8 @@ mod test {
     #[test]
     fn analyze_energy_ok() -> OpmResult<()> {
         let mut node = Wedge::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
         input.insert("input_1".into(), input_light.clone());
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.contains_key("output_1"));
@@ -412,29 +411,24 @@ mod test {
         Ok(())
     }
     #[test]
-    fn analyze_geometric_wrong_data_type() -> OpmResult<()> {
-        test_analyze_wrong_data_type::<Wedge>("input_1")
-    }
-    #[test]
     fn analyze_geometric_ok() -> OpmResult<()> {
         let mut node = Wedge::default();
         node.set_positioning(NodePositioning::Absolute(Isometry::new(
             millimeter!(0.0, 0.0, 10.0),
             degree!(0.0, 0.0, 0.0),
         )?))?;
-        let mut input = LightResult::default();
+        let mut input = LightRays::default();
         let rays = Rays::from(Ray::origin_along_z(nanometer!(1000.0), joule!(1.0))?);
-        let input_light = LightData::Geometric(rays);
-        input.insert("input_1".into(), input_light.clone());
+        input.insert("input_1".into(), rays);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
-        if let Some(LightData::Geometric(rays)) = output.get("output_1") {
+        if let Some(rays) = output.get("output_1") {
             assert_eq!(rays.nr_of_rays(true), 1);
             let ray = rays.iter().next().unwrap();
             assert_eq!(ray.position(), millimeter!(0.0, 0.0, 20.0));
             let dir = Vector3::new(0.0_f64, 0.0, 1.0);
             assert_eq!(ray.direction(), dir);
         } else {
-            panic!("could not get LightData");
+            panic!("could not get output rays");
         }
         Ok(())
     }

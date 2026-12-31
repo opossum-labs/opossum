@@ -19,7 +19,7 @@ use crate::{
         Geometry, SurfaceShape,
         body::{OPTIC_SHAPE, default_square_optic_shape},
     },
-    light::{LightData, Rays, Spectrum},
+    light::{Rays, Spectrum},
     nodes::NodeRegistration,
     properties::{Properties, Proptype, validator::Validator},
     reporting::node_report::{NodeReport, NodeReportResult},
@@ -74,7 +74,7 @@ inventory::submit! {
 #[derive(OpmNode, Clone)]
 #[opm_node("lightseagreen")]
 pub struct Spectrometer {
-    light_data: Option<LightData>,
+    spectrum: Option<Spectrum>,
     node_attr: NodeAttr,
     apodization_warning: bool,
 }
@@ -102,7 +102,7 @@ impl Default for Spectrometer {
             )
             .unwrap();
         let mut spect = Self {
-            light_data: None,
+            spectrum: None,
             node_attr,
             apodization_warning: false,
         };
@@ -154,26 +154,12 @@ impl Spectrometer {
             .set_property("spectrometer type", meter_type.into())?;
         Ok(())
     }
-    /// Returns the spectrum stored in the lightdata of this [`Spectrometer`].
+    /// Returns the spectrum captured by this [`Spectrometer`].
     ///
-    /// Returns `None` if no lightdata is available, Some(Spectrum) otherwise.
+    /// Returns `None` if no spectral data is available, `Some(Spectrum)` otherwise.
     #[must_use]
     pub fn get_spectrum(&self) -> Option<Spectrum> {
-        self.light_data
-            .as_ref()
-            .and_then(|light_data| match light_data {
-                LightData::Energy(s) => Some(s.clone()),
-                LightData::Geometric(r) => r.to_auto_spectrum().ok(),
-                LightData::Fourier => None,
-                LightData::GhostFocus(r) => {
-                    let mut all_rays = Rays::default();
-                    for rays in r {
-                        all_rays.merge(rays);
-                    }
-                    // Prefer adaptive binning consistent with geometric rays
-                    all_rays.to_auto_spectrum().ok()
-                }
-            })
+        self.spectrum.clone()
     }
 }
 impl OpticNode for Spectrometer {
@@ -215,8 +201,24 @@ impl OpticNode for Spectrometer {
         Ok(NodeReportResult::Report(report))
     }
 
-    fn set_light_data(&mut self, ld: Option<LightData>) {
-        self.light_data = ld;
+    fn record_spectrum(&mut self, spectrum: &Spectrum) {
+        self.spectrum = Some(spectrum.clone());
+    }
+
+    fn record_rays(&mut self, rays: &Rays) {
+        self.spectrum = rays.to_auto_spectrum().ok();
+    }
+
+    fn record_ghost_rays(&mut self, rays: &[Rays]) {
+        let mut all_rays = Rays::default();
+        for bundle in rays {
+            all_rays.merge(bundle);
+        }
+        self.spectrum = all_rays.to_auto_spectrum().ok();
+    }
+
+    fn clear_recorded_data(&mut self) {
+        self.spectrum = None;
     }
 
     fn observable_metrics(&self, _analyzer: AnalyzerKind) -> Vec<ObservableDescriptor> {
@@ -278,12 +280,7 @@ impl OpticNode for Spectrometer {
 }
 impl Debug for Spectrometer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.light_data.is_none() {
-            return write!(f, "no data");
-        }
-
-        // Use get_spectrum to cover Energy, Geometric, and GhostFocus light data
-        if let Some(spectrum) = self.get_spectrum() {
+        if let Some(spectrum) = &self.spectrum {
             let spectrum_range = spectrum.range();
             write!(
                 f,
@@ -293,7 +290,7 @@ impl Debug for Spectrometer {
                 self.spectrometer_type()
             )
         } else {
-            write!(f, "no spectrum data to display")
+            write!(f, "no data")
         }
     }
 }
@@ -310,7 +307,7 @@ mod test {
         distributions::position::Hexapolar,
         joule,
         light::{
-            LightResult, Rays,
+            LightSpectra, Rays,
             spectrum_helper::{create_he_ne_spec, create_visible_spec},
         },
         nanometer,
@@ -323,13 +320,9 @@ mod test {
     fn debug() -> OpmResult<()> {
         let mut node = Spectrometer::default();
         assert_eq!(format!("{:?}", node), "no data");
-        let mut input = LightResult::default();
-        input.insert("input_1".into(), LightData::Fourier);
-        let _ = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default());
-        assert_eq!(format!("{:?}", node), "no spectrum data to display");
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_visible_spec()?);
-        input.insert("input_1".into(), input_light.clone());
+        let mut input = LightSpectra::default();
+        let input_light = create_visible_spec()?;
+        input.insert("input_1".into(), input_light);
         AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert_eq!(
             format!("{:?}", node),
@@ -340,7 +333,7 @@ mod test {
     #[test]
     fn default() {
         let node = Spectrometer::default();
-        assert!(node.light_data.is_none());
+        assert!(node.spectrum.is_none());
         assert_eq!(node.spectrometer_type(), SpectrometerType::Ideal);
         assert_eq!(node.name(), "spectrometer");
         assert_eq!(node.node_type(), "spectrometer");
@@ -351,7 +344,7 @@ mod test {
     fn new() -> OpmResult<()> {
         let sm = Spectrometer::new("test", SpectrometerType::HR2000)?;
         assert_eq!(sm.name(), "test");
-        assert!(sm.light_data.is_none());
+        assert!(sm.spectrum.is_none());
         assert_eq!(sm.spectrometer_type(), SpectrometerType::HR2000);
         Ok(())
     }
@@ -387,9 +380,9 @@ mod test {
     #[test]
     fn analyze_wrong() -> OpmResult<()> {
         let mut node = Spectrometer::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
-        input.insert("output_1".into(), input_light.clone());
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
+        input.insert("output_1".into(), input_light);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.is_empty());
         Ok(())
@@ -397,8 +390,8 @@ mod test {
     #[test]
     fn analyze_ok() -> OpmResult<()> {
         let mut node = Spectrometer::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
         input.insert("input_1".into(), input_light.clone());
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.contains_key("output_1"));
@@ -413,16 +406,20 @@ mod test {
     }
     #[test]
     fn records_inside_and_passes_all() -> OpmResult<()> {
-        test_detector_records_inside_and_passes_all::<Spectrometer>(|spectrometer| {
-            spectrometer.light_data.as_ref()
+        test_detector_records_inside_and_passes_all::<Spectrometer>(|spectrometer, expected, _| {
+            let energy = spectrometer
+                .get_spectrum()
+                .expect("spectrometer recorded a spectrum")
+                .total_energy();
+            approx::assert_abs_diff_eq!(energy, expected.len() as f64, epsilon = 1e-9);
         })
     }
     #[test]
     fn analyze_inverse() -> OpmResult<()> {
         let mut node = Spectrometer::default();
         node.set_inverted(true)?;
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
         input.insert("output_1".into(), input_light.clone());
 
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
@@ -444,11 +441,11 @@ mod test {
         let node_props = node_report.properties();
         let nr_of_props = node_props.iter().fold(0, |c, _p| c + 1);
         assert_eq!(nr_of_props, 0);
-        sd.light_data = Some(LightData::Geometric(Rays::new_uniform_collimated(
+        sd.record_rays(&Rays::new_uniform_collimated(
             nanometer!(1053.0),
             joule!(1.0),
             &Hexapolar::new(Length::zero(), 1)?,
-        )?));
+        )?);
         let NodeReportResult::Report(node_report) = sd.node_report("", AnalyzerKind::RayTrace)?
         else {
             panic!("Node report should not be `None`");
@@ -489,7 +486,7 @@ mod test {
         assert_eq!(spectrometer.read_observable("center wavelength"), None);
 
         // 1. Evaluate with spectral light data (He-Ne laser at 632.8 nm, 1.0 J)
-        spectrometer.set_light_data(Some(LightData::Energy(create_he_ne_spec(1.0)?)));
+        spectrometer.record_spectrum(&create_he_ne_spec(1.0)?);
 
         let center_wvl = spectrometer
             .read_observable("center wavelength")

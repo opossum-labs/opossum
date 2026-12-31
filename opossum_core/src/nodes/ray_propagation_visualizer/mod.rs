@@ -13,9 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     analyzers::{
-        AnalyzerKind,
-        energy::{AnalysisEnergy, EnergyConfig},
-        ghostfocus::AnalysisGhostFocus,
+        AnalyzerKind, energy::AnalysisEnergy, ghostfocus::AnalysisGhostFocus,
         raytrace::AnalysisRayTrace,
     },
     core_optics::{
@@ -24,7 +22,7 @@ use crate::{
     },
     error::OpmResult,
     geometry::Geometry,
-    light::{LightData, LightResult, Spectrum},
+    light::Rays,
     nodes::NodeRegistration,
     properties::{Properties, Proptype, validator::Validator},
     reporting::{
@@ -51,7 +49,8 @@ inventory::submit! {
 #[derive(OpmNode, Serialize, Deserialize, Clone, Debug)]
 #[opm_node("darkgreen")]
 pub struct RayPropagationVisualizer {
-    light_data: Option<LightData>,
+    #[serde(skip)]
+    rays: Option<Rays>,
     node_attr: NodeAttr,
     apodization_warning: bool,
 }
@@ -77,7 +76,7 @@ impl Default for RayPropagationVisualizer {
             .unwrap();
 
         let mut rpv = Self {
-            light_data: None,
+            rays: None,
             node_attr,
             apodization_warning: false,
         };
@@ -135,8 +134,7 @@ impl OpticNode for RayPropagationVisualizer {
         let mut report =
             NodeReport::new(self.node_type(), self.name(), uuid, Properties::default());
 
-        let data = &self.light_data;
-        if let Some(LightData::Geometric(rays)) = data
+        if let Some(rays) = &self.rays
             && let Ok(mut ray_position_histories) = rays.get_rays_position_history(true)
         {
             // Use the exact property key "view direction" (with space) matching Default::default()
@@ -162,24 +160,15 @@ impl OpticNode for RayPropagationVisualizer {
         Ok(NodeReportResult::Report(report))
     }
 
-    fn set_light_data(&mut self, new_data: Option<LightData>) {
-        self.light_data = new_data;
+    fn record_rays(&mut self, rays: &Rays) {
+        self.rays = Some(rays.clone());
+    }
+
+    fn clear_recorded_data(&mut self) {
+        self.rays = None;
     }
 }
 
 impl AnalysisGhostFocus for RayPropagationVisualizer {}
-
-impl AnalysisEnergy for RayPropagationVisualizer {
-    fn analyze(
-        &mut self,
-        incoming_data: LightResult,
-        config: &EnergyConfig,
-    ) -> OpmResult<LightResult> {
-        let result = self.unified_analyze_single_surface_node(incoming_data, config, "input_1")?;
-        // Energy analysis is not supported for propagation visualization; triggers report warning
-        self.light_data = Some(LightData::Energy(Spectrum::default()));
-        Ok(result)
-    }
-}
-
+impl AnalysisEnergy for RayPropagationVisualizer {}
 impl AnalysisRayTrace for RayPropagationVisualizer {}

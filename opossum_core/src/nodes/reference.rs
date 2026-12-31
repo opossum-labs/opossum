@@ -11,7 +11,7 @@ use crate::{
     },
     error::{OpmResult, OpossumError},
     geometry::Geometry,
-    light::LightResult,
+    light::{LightRays, LightSpectra},
     nodes::NodeRegistration,
     properties::Proptype,
 };
@@ -164,9 +164,9 @@ impl AnalysisGhostFocus for NodeReference {}
 impl AnalysisEnergy for NodeReference {
     fn analyze(
         &mut self,
-        _incoming_data: LightResult,
+        _incoming_data: LightSpectra,
         _config: &EnergyConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightSpectra> {
         Err(OpossumError::Analysis(
             "NodeReference cannot be analyzed in isolation without a graph context".into(),
         ))
@@ -176,9 +176,9 @@ impl AnalysisEnergy for NodeReference {
 impl AnalysisRayTrace for NodeReference {
     fn analyze(
         &mut self,
-        _incoming_data: LightResult,
+        _incoming_data: LightRays,
         _config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         Err(OpossumError::Analysis(
             "NodeReference cannot be analyzed in isolation without a graph context".into(),
         ))
@@ -199,7 +199,7 @@ mod test {
         degree,
         geometry::Extruded,
         joule,
-        light::{LightData, Rays, lightdata::energy_data_builder::EnergyDataBuilder},
+        light::{LightRays, Rays, lightdata::energy_data_builder::EnergyDataBuilder},
         millimeter,
         nodes::{
             Dummy, EnergyMeter, Lens, NodeGroup, ParaxialSurface, RayPropagationVisualizer,
@@ -256,14 +256,13 @@ mod test {
         }
         Ok((model, source))
     }
-    /// The light the meter of `model` recorded.
-    fn metered(model: &NodeGroup, meter: Uuid) -> OpmResult<LightData> {
+    /// The energy the meter of `model` recorded.
+    fn metered_energy(model: &NodeGroup, meter: Uuid) -> OpmResult<uom::si::f64::Energy> {
         let (meter, _) = model.node_recursive(meter)?;
         meter
             .as_any()
             .downcast_ref::<EnergyMeter>()
-            .and_then(EnergyMeter::light_data)
-            .cloned()
+            .and_then(EnergyMeter::get_energy)
             .ok_or_else(|| OpossumError::Other("the meter recorded nothing".into()))
     }
     /// What a model of `parts` delivers in every analysis: where each part was placed, what its
@@ -271,9 +270,9 @@ mod test {
     /// focus analysis collected (here only the beam, which ends at the meter).
     struct Outcome {
         placements: Vec<Isometry>,
-        traced: LightData,
-        energy: LightData,
-        ghosts: LightData,
+        traced: Vec<Rays>,
+        energy: uom::si::f64::Energy,
+        ghosts: Vec<Rays>,
     }
     fn outcome(parts: &[OpticRef], grouped: &[bool]) -> OpmResult<Outcome> {
         let ids: Vec<Uuid> = parts.iter().map(OpticRef::uuid).collect();
@@ -285,7 +284,7 @@ mod test {
         config.map_source(source, rays()?);
         AnalysisRayTrace::calc_node_positions(
             &mut placed,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
         let placements = ids
@@ -303,6 +302,7 @@ mod test {
         let (mut traced, source) = model(parts, grouped)?;
         let mut config = RayTraceConfig::default();
         config.map_source(source, rays()?);
+        config.set_collect_ray_ends(true);
         reposition_in_vacuum(&mut traced)?;
         RayTracingAnalyzer::new(config).analyze(&mut traced)?;
 
@@ -321,18 +321,10 @@ mod test {
         let collected = ghosted.accumulated_rays().iter();
         Ok(Outcome {
             placements,
-            traced: metered(&traced, meter)?,
-            energy: metered(&flown, meter)?,
-            ghosts: LightData::GhostFocus(collected.flat_map(|b| b.values().cloned()).collect()),
+            traced: traced.take_ray_ends(),
+            energy: metered_energy(&flown, meter)?,
+            ghosts: collected.flat_map(|b| b.values().cloned()).collect(),
         })
-    }
-    /// The rays in `light`, one bundle per entry.
-    fn bundles(light: &LightData) -> Vec<Rays> {
-        match light {
-            LightData::Geometric(rays) => vec![rays.clone()],
-            LightData::GhostFocus(bundles) => bundles.clone(),
-            _ => Vec::new(),
-        }
     }
     fn assert_same_outcome(expected: &Outcome, actual: &Outcome) {
         assert_eq!(expected.placements.len(), actual.placements.len());
@@ -347,22 +339,16 @@ mod test {
             (&expected.traced, &actual.traced),
             (&expected.ghosts, &actual.ghosts),
         ] {
-            let (expected, actual) = (bundles(expected), bundles(actual));
             assert!(!expected.is_empty());
             assert_eq!(expected.len(), actual.len());
-            for (expected, actual) in expected.iter().zip(&actual) {
+            for (expected, actual) in expected.iter().zip(actual) {
                 assert_ray_bundle_snapshot(
                     &ray_bundle_snapshot(actual),
                     &ray_bundle_snapshot(expected),
                 );
             }
         }
-        let (LightData::Energy(expected), LightData::Energy(actual)) =
-            (&expected.energy, &actual.energy)
-        else {
-            panic!("the meter recorded no energy");
-        };
-        assert_relative_eq!(expected.total_energy(), actual.total_energy());
+        assert_relative_eq!(expected.energy.value, actual.energy.value);
     }
     /// A reference finds the node it refers to inside a group, as when the optics before the main
     /// amplifiers of `workshop_09_phelix` are grouped: every analysis gives what the flat model

@@ -10,7 +10,6 @@ pub use super::{
     joule,
     light::lightdata::{
         energy_data_builder::{EnergyDataBuilder, EnergySpectralDist},
-        light_data_builder::LightDataBuilder,
         ray_data_source::{CollimatedSrc, ImageSrc, PointSrc, RayDataSource},
     },
     meter, micrometer, millimeter, nanometer,

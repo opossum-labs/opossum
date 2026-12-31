@@ -16,7 +16,7 @@ use crate::{
     },
     error::{OpmResult, OpossumError},
     geometry::{FaceIndex, Geometry},
-    light::LightData,
+    light::{Rays, Spectrum},
     nodes::{EdgeThickness, fluence_detector::Fluence},
     reporting::node_report::NodeReportResult,
     utils::geom_transformation::Isometry,
@@ -53,10 +53,23 @@ pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
     /// Only detectors report it; every other node ignores it.
     fn set_apodization_warning(&mut self, _apodized: bool) {}
 
-    /// Hook to store light data during analysis.
+    /// Hook to record an incoming [`Spectrum`] during an energy analysis.
     ///
-    /// Overridden by detector nodes to capture passing light data for reports.
-    fn set_light_data(&mut self, _ld: Option<LightData>) {}
+    /// Overridden by detector nodes to capture passing spectral data for reports.
+    fn record_spectrum(&mut self, _spectrum: &Spectrum) {}
+
+    /// Hook to record an incoming [`Rays`] bundle during a ray-tracing analysis.
+    ///
+    /// Overridden by detector nodes to capture passing ray data for reports.
+    fn record_rays(&mut self, _rays: &Rays) {}
+
+    /// Hook to record incoming [`Rays`] bundles during a ghost-focus analysis.
+    ///
+    /// Overridden by detector nodes to capture passing ray bundles for reports.
+    fn record_ghost_rays(&mut self, _rays: &[Rays]) {}
+
+    /// Clears any recorded light data captured by detector nodes.
+    fn clear_recorded_data(&mut self) {}
 
     /// Whether this node computes a fluence map that follows the ray tubes of the sources (see
     /// [`RayMesh`](crate::light::RayMesh)). A ray tracing analysis has its sources span them only
@@ -91,7 +104,7 @@ pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
     /// Resets internal data: the captured light data, the apodization warning, the caches and hit
     /// maps of the optic surfaces and the inversion in the body of the runtime geometry.
     fn reset_data(&mut self) {
-        self.set_light_data(None);
+        self.clear_recorded_data();
         self.set_apodization_warning(false);
         self.reset_optic_surfaces();
         if let Some(body) = self
