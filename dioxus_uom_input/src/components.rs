@@ -9,6 +9,9 @@ use crate::parser::{UnitExpr, parse_quantity};
 use crate::quantity::UnitQuantity;
 use crate::step::step_quantity_digit;
 use dioxus::prelude::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_FIELD_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Snapshot of all external inputs that affect how an input field formats its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,13 +26,32 @@ struct SyncSnapshot {
 /// Shared reactive state bundle for both [`QuantityInput`] and [`OptionalQuantityInput`].
 #[derive(Clone, Copy)]
 struct QuantityFieldState {
+    field_uid: u64,
     active_unit: Signal<UnitExpr>,
-    text: Signal<String>,
+    /// Value bound to the non-volatile `<input initial_value=...>` attribute.
+    ///
+    /// Using `initial_value` (instead of Dioxus's volatile `value` attribute) guarantees that
+    /// re-renders during typing (e.g. toggling `uom-input--invalid`) never emit `SetAttribute`
+    /// mutations for `value` back to the WebView.
+    dom_value: Signal<String>,
+    /// Live draft text updated on every `oninput` without triggering a re-render.
+    draft_text: Signal<String>,
+    /// Tracks whether the DOM `<input>` dirty-value flag has been set (by user typing or an
+    /// imperative `.value` write). Once `true`, updating `initial_value` (`defaultValue`) alone no
+    /// longer updates the visible DOM value, so programmatic updates also write `el.value`.
+    dom_dirty: Signal<bool>,
     last_synced: Signal<SyncSnapshot>,
     is_invalid: Signal<bool>,
     is_focused: Signal<bool>,
     is_dirty: Signal<bool>,
     edit_seq: Signal<u64>,
+    /// Monotonic counter incremented exclusively on `oninput` to prevent a stale imperative DOM
+    /// write from overwriting newer user keystrokes without letting `onblur` cancel an `Escape`
+    /// revert.
+    input_seq: Signal<u64>,
+    /// Queued imperative DOM `.value` write for commits/reverts/steps where `dom_value` did not
+    /// change (so VirtualDOM diffing would skip patching `el.value`), tagged with `input_seq`.
+    pending_dom_value: Signal<Option<(u64, String)>>,
     pending_selection: Signal<Option<(usize, usize)>>,
 }
 
@@ -228,17 +250,30 @@ fn use_quantity_field_state(
         default_unit: config.default_unit,
     };
 
+    let field_uid = use_hook(|| NEXT_FIELD_ID.fetch_add(1, Ordering::Relaxed));
+    let initial_draft = initial_text.clone();
     let state = QuantityFieldState {
+        field_uid,
         active_unit: use_signal(move || initial_unit),
-        text: use_signal(move || initial_text),
+        dom_value: use_signal(move || initial_text),
+        draft_text: use_signal(move || initial_draft),
+        dom_dirty: use_signal(|| false),
         last_synced: use_signal(move || initial_snapshot),
         is_invalid: use_signal(|| false),
         is_focused: use_signal(|| false),
         is_dirty: use_signal(|| false),
         edit_seq: use_signal(|| 0_u64),
+        input_seq: use_signal(|| 0_u64),
+        pending_dom_value: use_signal(|| None::<(u64, String)>),
         pending_selection: use_signal(|| None::<(usize, usize)>),
     };
-    use_selection_effect(state.pending_selection, state.is_focused);
+    use_dom_sync_effect(
+        state.field_uid,
+        state.pending_dom_value,
+        state.pending_selection,
+        state.is_focused,
+        state.input_seq,
+    );
     state
 }
 
@@ -272,8 +307,10 @@ fn sync_external_state(
             config.number_format,
         );
         state.active_unit.set(next_unit);
-        state.text.set(formatted);
-        state.is_invalid.set(false);
+        apply_dom_text(state, formatted);
+        if *state.is_invalid.peek() {
+            state.is_invalid.set(false);
+        }
         set_dirty_state(state.is_dirty, false, config.on_dirty_change);
         state.last_synced.set(current_snapshot);
     }
@@ -310,20 +347,27 @@ where
         input {
             r#type: "text",
             id: id,
+            "data-uom-field-id": "{state.field_uid}",
             class: "{classes}",
             style: "text-align: right;",
-            value: "{state.text}",
+            initial_value: "{state.dom_value}",
             placeholder: placeholder,
             readonly: config.readonly,
             aria_invalid: *state.is_invalid.read(),
             oninput: move |evt| {
                 if !config.readonly {
                     bump_sequence(state.edit_seq);
+                    bump_sequence(state.input_seq);
+                    if !*state.dom_dirty.peek() {
+                        state.dom_dirty.set(true);
+                    }
                     let current = evt.value();
                     let invalid = !(config.allow_empty && current.trim().is_empty())
                         && parse_quantity::<Q>(&current, &default_expr_input).is_err();
-                    state.is_invalid.set(invalid);
-                    state.text.set(current);
+                    if *state.is_invalid.peek() != invalid {
+                        state.is_invalid.set(invalid);
+                    }
+                    state.draft_text.set(current);
                     set_dirty_state(state.is_dirty, true, config.on_dirty_change);
                 }
             },
@@ -375,24 +419,97 @@ fn bump_sequence(mut seq: Signal<u64>) -> u64 {
     next
 }
 
-fn use_selection_effect(
+/// Updates the logical draft and synchronizes the displayed DOM `<input>.value`.
+///
+/// Before the user has edited the element (`dom_dirty == false`), updating `dom_value` (bound to
+/// `initial_value` / `defaultValue`) updates the visible DOM value directly. Once `dom_dirty` is
+/// `true`, the HTML dirty-value flag prevents `defaultValue` from changing `el.value`, so we also
+/// queue an imperative `el.value` write via `pending_dom_value`.
+fn apply_dom_text(mut state: QuantityFieldState, next_text: String) {
+    let prev_draft = state.draft_text.peek().clone();
+    let prev_dom = state.dom_value.peek().clone();
+    state.draft_text.set(next_text.clone());
+    if prev_dom != next_text {
+        state.dom_value.set(next_text.clone());
+    }
+    if *state.dom_dirty.peek() || prev_draft != next_text && prev_dom == next_text {
+        let seq = *state.input_seq.peek();
+        state.pending_dom_value.set(Some((seq, next_text)));
+    }
+}
+
+/// Escapes an arbitrary Rust string for safe inclusion inside a JS double-quoted string literal.
+fn escape_js_string(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn use_dom_sync_effect(
+    field_uid: u64,
+    mut pending_dom_value: Signal<Option<(u64, String)>>,
     mut pending_selection: Signal<Option<(usize, usize)>>,
     is_focused: Signal<bool>,
+    input_seq: Signal<u64>,
 ) {
     use_effect(move || {
+        let dom_val = pending_dom_value.read().clone();
         let sel = *pending_selection.read();
-        if let Some((start, end)) = sel {
-            pending_selection.set(None);
-            if *is_focused.peek() {
-                spawn(async move {
-                    let js = format!(
-                        "const el = document.activeElement; \
-                         if (el && el.tagName === 'INPUT') {{ el.setSelectionRange({start}, {end}); }}"
-                    );
-                    let _ = dioxus::document::eval(&js).await;
-                });
-            }
+        if dom_val.is_none() && sel.is_none() {
+            return;
         }
+        if dom_val.is_some() {
+            pending_dom_value.set(None);
+        }
+        if sel.is_some() {
+            pending_selection.set(None);
+        }
+
+        let valid_sel = sel.filter(|_| *is_focused.peek());
+        if dom_val.is_none() && valid_sel.is_none() {
+            return;
+        }
+
+        spawn(async move {
+            let valid_dom_val =
+                dom_val.and_then(|(seq, text)| (*input_seq.peek() == seq).then_some(text));
+            let active_sel = valid_sel.filter(|_| *is_focused.peek());
+            if valid_dom_val.is_none() && active_sel.is_none() {
+                return;
+            }
+
+            let mut js = format!(
+                "const el = document.querySelector('input[data-uom-field-id=\"{field_uid}\"]'); \
+                 if (el) {{"
+            );
+            if let Some(text) = valid_dom_val {
+                let escaped = escape_js_string(&text);
+                js.push_str(&format!(
+                    " if (el.value !== \"{escaped}\") {{ el.value = \"{escaped}\"; }}"
+                ));
+            }
+            if let Some((start, end)) = active_sel {
+                js.push_str(&format!(
+                    " if (document.activeElement === el) {{ el.setSelectionRange({start}, {end}); }}"
+                ));
+            }
+            js.push_str(" }");
+            let _ = dioxus::document::eval(&js).await;
+        });
     });
 }
 
@@ -438,10 +555,12 @@ fn commit_field<Q, FCommit>(
     Q: UnitQuantity,
     FCommit: Fn(Option<Q>),
 {
-    let raw = state.text.read().clone();
+    let raw = state.draft_text.peek().clone();
     if config.allow_empty && raw.trim().is_empty() {
-        state.is_invalid.set(false);
-        state.text.set(String::new());
+        if *state.is_invalid.peek() {
+            state.is_invalid.set(false);
+        }
+        apply_dom_text(state, String::new());
         state.active_unit.set(default_expr.clone());
         let was_some = state.last_synced.peek().si_bits.is_some();
         state.last_synced.with_mut(|snap| {
@@ -455,7 +574,9 @@ fn commit_field<Q, FCommit>(
     }
 
     if let Ok(parsed) = parse_quantity::<Q>(&raw, default_expr) {
-        state.is_invalid.set(false);
+        if *state.is_invalid.peek() {
+            state.is_invalid.set(false);
+        }
         let normalized_si = normalize_zero(parsed.si_value);
         let previous_bits = state.last_synced.peek().si_bits;
         let next_unit = match config.display_mode {
@@ -463,12 +584,13 @@ fn commit_field<Q, FCommit>(
             UnitDisplayMode::DefaultUnit => default_expr.clone(),
             UnitDisplayMode::AutoSiPrefix => auto_scale_unit(&parsed.unit, normalized_si),
         };
-        state.text.set(format_quantity_value_with_format(
+        let formatted = format_quantity_value_with_format(
             normalized_si,
             &next_unit,
             config.decimals,
             config.number_format,
-        ));
+        );
+        apply_dom_text(state, formatted);
         state.active_unit.set(next_unit);
         state.last_synced.with_mut(|snap| {
             snap.si_bits = Some(normalized_si.to_bits());
@@ -478,7 +600,9 @@ fn commit_field<Q, FCommit>(
             on_commit(Some(parsed.quantity));
         }
     } else {
-        state.is_invalid.set(true);
+        if !*state.is_invalid.peek() {
+            state.is_invalid.set(true);
+        }
         if clear_dirty_on_err {
             set_dirty_state(state.is_dirty, false, config.on_dirty_change);
         }
@@ -501,11 +625,13 @@ fn revert_field(
         config.number_format,
     );
     state.active_unit.set(revert_unit);
-    state.text.set(formatted);
+    apply_dom_text(state, formatted);
     state.last_synced.with_mut(|snap| {
         snap.si_bits = revert_si.map(f64::to_bits);
     });
-    state.is_invalid.set(false);
+    if *state.is_invalid.peek() {
+        state.is_invalid.set(false);
+    }
     set_dirty_state(state.is_dirty, false, config.on_dirty_change);
 }
 
@@ -520,20 +646,22 @@ fn spawn_field_arrow_step<Q, FCommit>(
     FCommit: Fn(Option<Q>) + 'static,
 {
     let my_seq = bump_sequence(state.edit_seq);
+    let field_uid = state.field_uid;
     spawn(async move {
-        let mut eval = dioxus::document::eval(
-            "const el = document.activeElement; \
-             if (el && el.tagName === 'INPUT' && el.selectionStart !== null && el.selectionEnd !== null) { \
+        let js = format!(
+            "const el = document.querySelector('input[data-uom-field-id=\"{field_uid}\"]'); \
+             if (el && document.activeElement === el && el.selectionStart !== null && el.selectionEnd !== null) {{ \
                  dioxus.send([el.selectionStart, el.selectionEnd]); \
-             } else { \
+             }} else {{ \
                  dioxus.send(null); \
-             }",
+             }}"
         );
+        let mut eval = dioxus::document::eval(&js);
         if let Ok(Some([sel_start, sel_end])) = eval.recv::<Option<[usize; 2]>>().await {
             if !*state.is_focused.peek() || *state.edit_seq.peek() != my_seq {
                 return;
             }
-            let raw = state.text.read().clone();
+            let raw = state.draft_text.peek().clone();
             if let Some(stepped) = step_quantity_digit::<Q>(
                 &raw,
                 sel_start,
@@ -545,12 +673,17 @@ fn spawn_field_arrow_step<Q, FCommit>(
                 config.decimals,
             ) {
                 let previous_bits = state.last_synced.peek().si_bits;
+                if !*state.dom_dirty.peek() {
+                    state.dom_dirty.set(true);
+                }
                 state.active_unit.set(stepped.unit);
-                state.text.set(stepped.formatted);
+                apply_dom_text(state, stepped.formatted);
                 state.last_synced.with_mut(|snap| {
                     snap.si_bits = Some(stepped.si_value.to_bits());
                 });
-                state.is_invalid.set(false);
+                if *state.is_invalid.peek() {
+                    state.is_invalid.set(false);
+                }
                 set_dirty_state(state.is_dirty, false, config.on_dirty_change);
                 state.pending_selection.set(Some(stepped.selection_utf16));
                 if previous_bits != Some(stepped.si_value.to_bits()) {
@@ -675,5 +808,19 @@ fn compute_display_unit(
         UnitDisplayMode::KeepUnit => current_unit.clone(),
         UnitDisplayMode::DefaultUnit => default_unit.clone(),
         UnitDisplayMode::AutoSiPrefix => auto_scale_unit(current_unit, si_value),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_js_string;
+
+    #[test]
+    fn escape_js_string_handles_quotes_backslashes_and_unicode() {
+        assert_eq!(escape_js_string(r#"2""#), r#"2\""#);
+        assert_eq!(escape_js_string(r"a\b"), r"a\\b");
+        assert_eq!(escape_js_string("15 mJ/mm²"), "15 mJ/mm²");
+        assert_eq!(escape_js_string("a\nb\rc\t"), r"a\nb\rc\u0009");
+        assert_eq!(escape_js_string("\u{2028}\u{2029}"), r"\u2028\u2029");
     }
 }
