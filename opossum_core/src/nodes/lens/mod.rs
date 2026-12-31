@@ -275,7 +275,7 @@ mod test {
         distributions::position::Hexapolar,
         geometry::Extruded,
         joule,
-        light::{LightData, LightResult, Rays, spectrum_helper::create_he_ne_spec},
+        light::{LightRays, LightSpectra, Rays, spectrum_helper::create_he_ne_spec},
         material::RefrIndexConst,
         millimeter, nanometer,
         nodes::test_helper::helper::*,
@@ -552,10 +552,10 @@ mod test {
         lens.set_coating(Extruded::REAR, &CoatingType::Fresnel)?;
         let output = AnalysisEnergy::analyze(
             &mut lens,
-            LightResult::from([("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?))]),
+            LightSpectra::from([("input_1".into(), create_he_ne_spec(1.0)?)]),
             &EnergyConfig::default(),
         )?;
-        let Some(LightData::Energy(spectrum)) = output.get("output_1") else {
+        let Some(spectrum) = output.get("output_1") else {
             panic!("expected an energy spectrum at the output port");
         };
         assert_abs_diff_eq!(spectrum.total_energy(), 0.96 * 0.96, epsilon = 1e-12);
@@ -564,16 +564,12 @@ mod test {
     #[test]
     fn analyze_wrong_port() -> OpmResult<()> {
         let mut node = Lens::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Geometric(Rays::default());
-        input.insert("output_1".into(), input_light.clone());
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
+        input.insert("output_1".into(), input_light);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.is_empty());
         Ok(())
-    }
-    #[test]
-    fn analyze_geometric_wrong_data_type() -> OpmResult<()> {
-        test_analyze_wrong_data_type::<Lens>("input_1")
     }
     #[test]
     fn analyze_flatflat() -> OpmResult<()> {
@@ -594,12 +590,12 @@ mod test {
         )?;
         let input_ray_count = rays.nr_of_rays(true);
         assert!(input_ray_count > 0);
-        let mut incoming_data = LightResult::default();
-        incoming_data.insert("input_1".into(), LightData::Geometric(rays));
+        let mut incoming_data = LightRays::default();
+        incoming_data.insert("input_1".into(), rays);
         let output =
             AnalysisRayTrace::analyze(&mut node, incoming_data, &RayTraceConfig::default())?;
-        let Some(LightData::Geometric(rays)) = output.get("output_1") else {
-            panic!("Expected LightData::Geometric at output_1");
+        let Some(rays) = output.get("output_1") else {
+            panic!("Expected rays at output_1");
         };
         assert_eq!(rays.nr_of_rays(true), input_ray_count);
         for ray in rays {
@@ -626,12 +622,12 @@ mod test {
         )?;
         let input_ray_count = rays.nr_of_rays(true);
         assert!(input_ray_count > 0);
-        let mut incoming_data = LightResult::default();
-        incoming_data.insert("input_1".into(), LightData::Geometric(rays));
+        let mut incoming_data = LightRays::default();
+        incoming_data.insert("input_1".into(), rays);
         let output =
             AnalysisRayTrace::analyze(&mut node, incoming_data, &RayTraceConfig::default())?;
-        let Some(LightData::Geometric(rays)) = output.get("output_1") else {
-            panic!("Expected LightData::Geometric at output_1");
+        let Some(rays) = output.get("output_1") else {
+            panic!("Expected rays at output_1");
         };
         assert_eq!(rays.nr_of_rays(true), input_ray_count);
         for ray in rays {
@@ -750,12 +746,12 @@ mod test {
         let input_ray_count = rays.nr_of_rays(true);
         assert!(input_ray_count > 0);
 
-        let mut incoming_data = LightResult::default();
-        incoming_data.insert("input_1".into(), LightData::Geometric(rays));
+        let mut incoming_data = LightRays::default();
+        incoming_data.insert("input_1".into(), rays);
 
         let output = AnalysisRayTrace::analyze(&mut node, incoming_data, &config)?;
-        let Some(LightData::Geometric(output_rays)) = output.get("output_1") else {
-            panic!("Expected LightData::Geometric at output_1");
+        let Some(output_rays) = output.get("output_1") else {
+            panic!("Expected rays at output_1");
         };
         assert_eq!(output_rays.nr_of_rays(true), input_ray_count);
         for ray in output_rays {

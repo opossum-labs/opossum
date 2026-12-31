@@ -6,9 +6,7 @@ pub use spot_data::SpotDiagramData;
 
 use crate::{
     analyzers::{
-        AnalyzerKind,
-        energy::{AnalysisEnergy, EnergyConfig},
-        ghostfocus::AnalysisGhostFocus,
+        AnalyzerKind, energy::AnalysisEnergy, ghostfocus::AnalysisGhostFocus,
         raytrace::AnalysisRayTrace,
     },
     core_optics::{
@@ -21,7 +19,7 @@ use crate::{
         Geometry, SurfaceShape,
         body::{OPTIC_SHAPE, default_square_optic_shape},
     },
-    light::{LightData, LightResult, Rays},
+    light::Rays,
     nanometer,
     nodes::NodeRegistration,
     properties::{Properties, validator::Validator},
@@ -56,7 +54,7 @@ inventory::submit! {
 #[derive(OpmNode, Clone, Debug)]
 #[opm_node("darkorange")]
 pub struct SpotDiagram {
-    light_data: Option<LightData>,
+    rays: Option<Rays>,
     node_attr: NodeAttr,
     apodization_warning: bool,
 }
@@ -83,7 +81,7 @@ impl Default for SpotDiagram {
             )
             .expect("Hardcoded property creation must not fail");
         let mut sd = Self {
-            light_data: None,
+            rays: None,
             node_attr,
             apodization_warning: false,
         };
@@ -107,14 +105,18 @@ impl SpotDiagram {
         Ok(sd)
     }
 
+    /// Returns the raw ray bundle recorded by this [`SpotDiagram`], if any.
+    #[must_use]
+    pub const fn recorded_rays(&self) -> Option<&Rays> {
+        self.rays.as_ref()
+    }
+
     /// Returns the ray bundle transformed into local detector surface coordinates.
     ///
     /// Returns `None` if no geometric ray data has been recorded.
     #[must_use]
     pub fn transformed_rays(&self) -> Option<Rays> {
-        let LightData::Geometric(rays) = self.light_data.as_ref()? else {
-            return None;
-        };
+        let rays = self.rays.as_ref()?;
 
         let input_port = self
             .ports()
@@ -252,7 +254,7 @@ impl OpticNode for SpotDiagram {
                 .unwrap_or_else(|_| Isometry::identity());
 
             // Create compact wavelength-resolved spot diagram property from raw rays
-            if let Some(LightData::Geometric(rays)) = &self.light_data {
+            if let Some(rays) = &self.rays {
                 if let Ok(spot_data) = SpotDiagramData::from_rays(rays, &iso, nanometer!(0.2)) {
                     props.create("Spot diagram", "2D spot diagram", spot_data.into())?;
                 } else {
@@ -301,26 +303,16 @@ impl OpticNode for SpotDiagram {
         SurfacePorts::SINGLE_SURFACE
     }
 
-    fn set_light_data(&mut self, ld: Option<LightData>) {
-        self.light_data = ld;
+    fn record_rays(&mut self, rays: &Rays) {
+        self.rays = Some(rays.clone());
+    }
+
+    fn clear_recorded_data(&mut self) {
+        self.rays = None;
     }
 }
 
-impl AnalysisEnergy for SpotDiagram {
-    fn analyze(
-        &mut self,
-        incoming_data: LightResult,
-        config: &EnergyConfig,
-    ) -> OpmResult<LightResult> {
-        let result = self.unified_analyze_single_surface_node(incoming_data, config, "input_1")?;
-        let out_port = &self.ports().names(&PortType::Output)[0];
-        if let Some(data) = result.get(out_port) {
-            self.light_data = Some(data.clone());
-        }
-        Ok(result)
-    }
-}
-
+impl AnalysisEnergy for SpotDiagram {}
 impl AnalysisGhostFocus for SpotDiagram {}
 impl AnalysisRayTrace for SpotDiagram {}
 
@@ -328,10 +320,11 @@ impl AnalysisRayTrace for SpotDiagram {}
 mod test {
     use super::*;
     use crate::{
+        analyzers::energy::EnergyConfig,
         core_optics::{PortType, node_attr::NodePositioning},
         distributions::position::Hexapolar,
         joule,
-        light::{Rays, light_result::LightRays, spectrum_helper::create_he_ne_spec},
+        light::{LightRayBundles, LightSpectra, Rays, spectrum_helper::create_he_ne_spec},
         nodes::{NodeGroup, SourcePort, test_helper::helper::*},
         prelude::{AnalyzerType, EnergyDataBuilder, GhostFocusConfig, OpmDocument},
     };
@@ -340,7 +333,7 @@ mod test {
     #[test]
     fn default() {
         let node = SpotDiagram::default();
-        assert!(node.light_data.is_none());
+        assert!(node.rays.is_none());
         assert_eq!(node.name(), "spot diagram");
         assert_eq!(node.node_type(), "spot diagram");
         assert!(!node.inverted());
@@ -351,7 +344,7 @@ mod test {
     fn new() -> OpmResult<()> {
         let spot = SpotDiagram::new("test")?;
         assert_eq!(spot.name(), "test");
-        assert!(spot.light_data.is_none());
+        assert!(spot.rays.is_none());
         Ok(())
     }
 
@@ -379,11 +372,11 @@ mod test {
     #[test]
     fn reset_data() {
         let mut spot = SpotDiagram {
-            light_data: Some(LightData::Geometric(Rays::default())),
+            rays: Some(Rays::default()),
             ..Default::default()
         };
         spot.reset_data();
-        assert!(spot.light_data.is_none());
+        assert!(spot.rays.is_none());
     }
 
     #[test]
@@ -394,9 +387,9 @@ mod test {
     #[test]
     fn analyze_energy_wrong() -> OpmResult<()> {
         let mut node = SpotDiagram::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Geometric(Rays::default());
-        input.insert("output_1".into(), input_light.clone());
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
+        input.insert("output_1".into(), input_light);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.is_empty());
         Ok(())
@@ -405,8 +398,8 @@ mod test {
     #[test]
     fn analyze_energy_ok() -> OpmResult<()> {
         let mut node = SpotDiagram::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
         input.insert("input_1".into(), input_light.clone());
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.contains_key("output_1"));
@@ -425,8 +418,13 @@ mod test {
 
     #[test]
     fn records_inside_and_passes_all() -> OpmResult<()> {
-        test_detector_records_inside_and_passes_all::<SpotDiagram>(|diagram| {
-            diagram.light_data.as_ref()
+        test_detector_records_inside_and_passes_all::<SpotDiagram>(|diagram, expected, is_ghost| {
+            if !is_ghost {
+                assert_recorded_ray_heights(
+                    diagram.rays.as_ref().expect("spot diagram recorded rays"),
+                    expected,
+                );
+            }
         })
     }
 
@@ -434,8 +432,8 @@ mod test {
     fn analyze_energy_inverse() -> OpmResult<()> {
         let mut node = SpotDiagram::default();
         node.set_inverted(true)?;
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
         input.insert("output_1".into(), input_light.clone());
 
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
@@ -452,7 +450,7 @@ mod test {
     fn analyze_ghostfocus_ok() -> OpmResult<()> {
         let mut node = SpotDiagram::default();
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
-        let mut input = LightRays::default();
+        let mut input = LightRayBundles::default();
         let light_rays = Rays::default();
         input.insert("input_1".into(), vec![light_rays.clone()]);
         let output = AnalysisGhostFocus::analyze(
@@ -484,18 +482,18 @@ mod test {
         let nr_of_props = node_props.iter().fold(0, |c, _p| c + 1);
         assert_eq!(nr_of_props, 0);
 
-        sd.light_data = Some(LightData::Geometric(Rays::default()));
+        sd.rays = Some(Rays::default());
         let NodeReportResult::Report(node_report) = sd.node_report("", AnalyzerKind::RayTrace)?
         else {
             panic!("Node report should be `Report` variant");
         };
         assert!(node_report.properties().contains("Spot diagram"));
 
-        sd.light_data = Some(LightData::Geometric(Rays::new_uniform_collimated(
+        sd.rays = Some(Rays::new_uniform_collimated(
             nanometer!(1053.0),
             joule!(1.0),
             &Hexapolar::new(Length::zero(), 1)?,
-        )?));
+        )?);
         let NodeReportResult::Report(node_report) = sd.node_report("", AnalyzerKind::RayTrace)?
         else {
             panic!("Node report should be `Report` variant");
@@ -567,11 +565,11 @@ mod test {
         let mut sd = SpotDiagram::default();
         assert_eq!(sd.read_observable("rms beam radius"), None);
 
-        sd.light_data = Some(LightData::Geometric(Rays::new_uniform_collimated(
+        sd.rays = Some(Rays::new_uniform_collimated(
             nanometer!(1053.0),
             joule!(1.0),
             &Hexapolar::new(Length::zero(), 1)?,
-        )?));
+        )?);
 
         assert!(sd.read_observable("rms beam radius").is_some());
         assert!(sd.read_observable("geo beam radius").is_some());
@@ -601,11 +599,11 @@ mod test {
             radian!(0.0),
             true,
         )?;
-        sd.light_data = Some(LightData::Geometric(Rays::new_collimated(
+        sd.rays = Some(Rays::new_collimated(
             nanometer!(1053.0),
             &energy_strategy,
             &pos_strategy,
-        )?));
+        )?);
 
         let rms_scalar = sd
             .read_observable("rms beam radius")

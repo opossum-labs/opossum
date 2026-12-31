@@ -4,11 +4,12 @@ use uom::si::length::{millimeter, nanometer};
 
 use super::*;
 use crate::{
+    analyzers::energy::EnergyConfig,
     core_optics::PortType,
     distributions::position::Hexapolar,
     error::OpmResult,
     joule,
-    light::{Rays, spectrum_helper::create_he_ne_spec},
+    light::{LightSpectra, Rays, spectrum_helper::create_he_ne_spec},
     millimeter, nanometer,
     nodes::test_helper::helper::*,
 };
@@ -16,7 +17,7 @@ use crate::{
 #[test]
 fn default() {
     let node = RayPropagationVisualizer::default();
-    assert!(node.light_data.is_none());
+    assert!(node.rays.is_none());
     assert_eq!(node.name(), "ray propagation");
     assert_eq!(node.node_type(), "ray propagation");
     assert!(!node.inverted());
@@ -27,7 +28,7 @@ fn default() {
 fn new() -> OpmResult<()> {
     let meter = RayPropagationVisualizer::new("test", None)?;
     assert_eq!(meter.name(), "test");
-    assert!(meter.light_data.is_none());
+    assert!(meter.rays.is_none());
     Ok(())
 }
 
@@ -60,9 +61,9 @@ fn analyze_empty() -> OpmResult<()> {
 #[test]
 fn analyze_wrong() -> OpmResult<()> {
     let mut node = RayPropagationVisualizer::default();
-    let mut input = LightResult::default();
-    let input_light = LightData::Geometric(Rays::default());
-    input.insert("output_1".into(), input_light.clone());
+    let mut input = LightSpectra::default();
+    let input_light = create_he_ne_spec(1.0)?;
+    input.insert("output_1".into(), input_light);
     let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
     assert!(output.is_empty());
     Ok(())
@@ -71,8 +72,8 @@ fn analyze_wrong() -> OpmResult<()> {
 #[test]
 fn analyze_ok() -> OpmResult<()> {
     let mut node = RayPropagationVisualizer::default();
-    let mut input = LightResult::default();
-    let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+    let mut input = LightSpectra::default();
+    let input_light = create_he_ne_spec(1.0)?;
     input.insert("input_1".into(), input_light.clone());
     let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
     assert!(output.contains_key("output_1"));
@@ -86,8 +87,8 @@ fn analyze_ok() -> OpmResult<()> {
 fn analyze_inverse() -> OpmResult<()> {
     let mut node = RayPropagationVisualizer::default();
     node.set_inverted(true)?;
-    let mut input = LightResult::default();
-    let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+    let mut input = LightSpectra::default();
+    let input_light = create_he_ne_spec(1.0)?;
     input.insert("output_1".into(), input_light.clone());
 
     let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
@@ -110,17 +111,17 @@ fn report() -> OpmResult<()> {
     let nr_of_props = node_props.iter().fold(0, |c, _p| c + 1);
     assert_eq!(nr_of_props, 0);
 
-    fd.light_data = Some(LightData::Geometric(Rays::default()));
+    fd.rays = Some(Rays::default());
     let NodeReportResult::Report(node_report) = fd.node_report("", AnalyzerKind::RayTrace)? else {
         panic!("Report should not be `None`");
     };
     assert!(!node_report.properties().contains("Ray plot"));
 
-    fd.light_data = Some(LightData::Geometric(Rays::new_uniform_collimated(
+    fd.rays = Some(Rays::new_uniform_collimated(
         nanometer!(1053.0),
         joule!(1.0),
         &Hexapolar::new(millimeter!(1.), 1)?,
-    )?));
+    )?);
     let NodeReportResult::Report(node_report) = fd.node_report("", AnalyzerKind::RayTrace)? else {
         panic!("Report should not be `None`");
     };
@@ -147,7 +148,6 @@ fn report() -> OpmResult<()> {
 
     // Energy warning test
     fd.set_apodization_warning(false);
-    fd.light_data = Some(LightData::Energy(crate::light::Spectrum::default()));
     let NodeReportResult::Incompatible(report_note) = fd.node_report("", AnalyzerKind::Energy)?
     else {
         panic!("Report should not be `None`");
@@ -334,7 +334,7 @@ fn node_report_applies_plot_view_direction_from_properties() -> OpmResult<()> {
         joule!(1.0),
         &Hexapolar::new(millimeter!(1.0), 1)?,
     )?;
-    visualizer.set_light_data(Some(LightData::Geometric(rays)));
+    visualizer.record_rays(&rays);
 
     // Act: Generate the node report for a raytrace analysis
     let NodeReportResult::Report(report) =

@@ -317,7 +317,7 @@ mod test {
     use crate::{
         analyzers::energy::EnergyConfig,
         core_optics::PortType,
-        light::{LightData, LightResult, spectrum_helper::create_he_ne_spec},
+        light::{LightRays, LightSpectra, spectrum_helper::create_he_ne_spec},
         nanometer,
         nodes::test_helper::helper::*,
         utils::test_helper::helper::fluence_near,
@@ -360,9 +360,9 @@ mod test {
     #[test]
     fn analyze_wrong() -> OpmResult<()> {
         let mut node = FluenceDetector::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
-        input.insert("wrong".into(), input_light.clone());
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
+        input.insert("wrong".into(), input_light);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.is_empty());
         Ok(())
@@ -370,8 +370,8 @@ mod test {
     #[test]
     fn analyze_ok() -> OpmResult<()> {
         let mut node = FluenceDetector::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
         input.insert("input_1".into(), input_light.clone());
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.contains_key("output_1"));
@@ -390,8 +390,8 @@ mod test {
     fn analyze_inverse() -> OpmResult<()> {
         let mut node = FluenceDetector::default();
         node.set_inverted(true)?;
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
         input.insert("output_1".into(), input_light.clone());
 
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
@@ -470,7 +470,7 @@ mod test {
             joule!(1.0),
             &Hexapolar::new(millimeter!(5.0), 2)?,
         )?;
-        let input = LightResult::from([("input_1".into(), LightData::Geometric(rays))]);
+        let input = LightRays::from([("input_1".into(), rays)]);
         AnalysisRayTrace::analyze(&mut detector, input, &RayTraceConfig::default())?;
         let NodeReportResult::Report(report) =
             detector.node_report("test_uuid", AnalyzerKind::RayTrace)?
@@ -504,8 +504,8 @@ mod test {
         )?;
         rays.attach_mesh()?;
 
-        let mut input = LightResult::default();
-        input.insert("input_1".into(), LightData::Geometric(rays));
+        let mut input = LightRays::default();
+        input.insert("input_1".into(), rays);
 
         let _ = AnalysisRayTrace::analyze(&mut detector, input, &RayTraceConfig::default())?;
 

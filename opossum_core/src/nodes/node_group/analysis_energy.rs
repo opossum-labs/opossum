@@ -3,15 +3,15 @@ use super::NodeGroup;
 use crate::{
     analyzers::energy::{AnalysisEnergy, EnergyConfig},
     error::OpmResult,
-    light::LightResult,
+    light::LightSpectra,
 };
 
 impl AnalysisEnergy for NodeGroup {
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightSpectra,
         config: &EnergyConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightSpectra> {
         self.graph.analyze_energy(&incoming_data, config)
     }
 }

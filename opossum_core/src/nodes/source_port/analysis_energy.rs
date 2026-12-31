@@ -1,28 +1,28 @@
 use crate::{
     analyzers::energy::{AnalysisEnergy, EnergyConfig},
     core_optics::{NodeAttrExt, node_attr::HasNodeAttr},
-    light::{LightData, LightResult},
+    light::LightSpectra,
     nodes::SourcePort,
 };
 
 impl AnalysisEnergy for SourcePort {
     fn analyze(
         &mut self,
-        _incoming_data: LightResult,
+        _incoming_data: LightSpectra,
         config: &EnergyConfig,
-    ) -> crate::prelude::OpmResult<LightResult> {
+    ) -> crate::prelude::OpmResult<LightSpectra> {
         // If the source port is inverted it acts as sink and does not emit any rays (since then it has no outgoing ports).
         if self.passes_inverted() {
-            return Ok(LightResult::default());
+            return Ok(LightSpectra::default());
         }
         let Some(energy_data_builder) =
             self.light_or_warn(config.get_source(&self.node_attr().uuid()))
         else {
-            return Ok(LightResult::default());
+            return Ok(LightSpectra::default());
         };
-        Ok(LightResult::from([(
+        Ok(LightSpectra::from([(
             "output_1".into(),
-            LightData::Energy(energy_data_builder.build()?),
+            energy_data_builder.build()?,
         )]))
     }
 }
@@ -40,7 +40,7 @@ mod test {
         let mut node = SourcePort::default();
         testing_logger::setup();
         let output =
-            AnalysisEnergy::analyze(&mut node, LightResult::default(), &EnergyConfig::default())?;
+            AnalysisEnergy::analyze(&mut node, LightSpectra::default(), &EnergyConfig::default())?;
         assert!(output.is_empty());
         crate::utils::test_helper::helper::assert_warned("has no light in this analysis");
         Ok(())
@@ -51,13 +51,9 @@ mod test {
         let mut node = SourcePort::default();
         let mut config = EnergyConfig::default();
         config.map_source(node.node_attr().uuid(), light_builder.clone());
-        let output = AnalysisEnergy::analyze(&mut node, LightResult::default(), &config)?;
+        let output = AnalysisEnergy::analyze(&mut node, LightSpectra::default(), &config)?;
         assert_eq!(output.len(), 1);
-        let output = output.get("output_1");
-        assert!(output.is_some());
-        let LightData::Energy(spectrum) = output.unwrap() else {
-            panic!("wrong type for output")
-        };
+        let spectrum = output.get("output_1").expect("output_1 present");
         assert_eq!(*spectrum, light_builder.build()?);
         Ok(())
     }

@@ -54,9 +54,7 @@ impl OpmDocument {
                         "No analyzer implementation found for type: {analyzer_type:?}"
                     ))
                 })?;
-            // 1. Remove previous ray paths from graph
-            self.scenery.clear_edges();
-            // 2. Execute raw physics/raytracing directly on scenery
+            // Execute raw physics/raytracing directly on scenery
             analyzer_box.analyze(&mut self.scenery)?;
             // 3. Collect scalar and vector observables of all detector nodes for this run
             let nodes = self.scenery.collect_all_nodes_recursive();
@@ -133,7 +131,6 @@ impl OpmDocument {
             }
             reports.push(report);
 
-            self.scenery.clear_edges();
             self.scenery.reset_data();
         }
 

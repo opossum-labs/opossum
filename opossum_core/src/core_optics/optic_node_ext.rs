@@ -11,7 +11,7 @@ use crate::{
     },
     error::{OpmResult, OpossumError},
     geometry::{FaceIndex, Geometry, body::OPTIC_SHAPE},
-    light::{LightData, LightRays, LightResult, LossCause, LostLight, Rays, rays::ReflectedPart},
+    light::{LightRayBundles, LightRays, LossCause, LostLight, Rays, rays::ReflectedPart},
     material::{MATERIAL, Material},
     nodes::fluence_detector::Fluence,
     properties::{Proptype, proptype::AssetRef, validator::Validator},
@@ -272,29 +272,46 @@ pub trait OpticNodeExt {
         part: ReflectedPart,
     ) -> OpmResult<()>;
 
-    /// A unified helper function to analyze optical nodes that feature a single interacting surface.
+    /// Analyzes a single-surface transmissive node during a ray-tracing pass.
     ///
-    /// This function simplifies the implementation of the analysis traits (`Energy`, `RayTrace`, `GhostFocus`)
-    /// for simple transmissive nodes like detectors, monitors, or dummy nodes. It automatically:
-    /// 1. Extracts incoming light from the single input port.
-    /// 2. Propagates light through the specified surface using the given [`PropagationStrategy`].
-    /// 3. Triggers the internal `set_light_data` hook so detector nodes can store results for reporting.
-    /// 4. Packages the processed light data and maps it to the single output port.
+    /// Extracts the incoming [`Rays`] bundle from the single input port, propagates it through
+    /// `optic_surf_name`, records the clipped bundle via [`OpticNode::record_rays`], and routes the
+    /// bundle to the single output port.
     ///
     /// # Parameters
-    /// * `incoming_data`: The [`LightResult`] arriving at the node's input port.
+    /// * `incoming_data`: The [`LightRays`] arriving at the node's input port.
     /// * `strategy`: The analyzer-specific [`PropagationStrategy`] determining thresholds and physical rules.
     /// * `optic_surf_name`: The name of the interacting surface (typically `"input_1"`).
     ///
     /// # Errors
     ///
     /// This function returns an error if the specified optical surface cannot be found or if geometric surface propagation fails.
-    fn unified_analyze_single_surface_node(
+    fn analyze_single_surface_raytrace(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         strategy: &dyn PropagationStrategy,
         optic_surf_name: &str,
-    ) -> OpmResult<LightResult>;
+    ) -> OpmResult<LightRays>;
+
+    /// Analyzes a single-surface transmissive node during a ghost-focus pass.
+    ///
+    /// Propagates the incoming ray bundles through `optic_surf_name`, records the clipped bundles
+    /// via [`OpticNode::record_ghost_rays`], and routes the bundles to the single output port.
+    ///
+    /// # Parameters
+    /// * `incoming_data`: The [`LightRayBundles`] arriving at the node's input port.
+    /// * `strategy`: The analyzer-specific [`PropagationStrategy`] determining thresholds and physical rules.
+    /// * `optic_surf_name`: The name of the interacting surface (typically `"input_1"`).
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the specified optical surface cannot be found or if geometric surface propagation fails.
+    fn analyze_single_surface_ghostfocus(
+        &mut self,
+        incoming_data: LightRayBundles,
+        strategy: &dyn PropagationStrategy,
+        optic_surf_name: &str,
+    ) -> OpmResult<LightRayBundles>;
 
     /// Guides a ray bundle through the volume of a node: in through its entry surface, through the
     /// medium, out through its exit surface.
@@ -328,35 +345,13 @@ pub trait OpticNodeExt {
 
     /// A unified helper function to analyze optical nodes that enclose a volume of material.
     ///
-    /// This is the volume counterpart of [`OpticNodeExt::unified_analyze_single_surface_node`]: it
-    /// resolves the node's single input and output port, unwraps the incoming ray data, guides it
-    /// through the volume via [`OpticNodeExt::pass_through_volume_generic`] and packs the result
-    /// back onto the output port.
+    /// This is the volume counterpart of [`OpticNodeExt::analyze_single_surface_raytrace`]: it
+    /// resolves the node's single input and output port, guides the incoming ray bundle through
+    /// the volume via [`OpticNodeExt::pass_through_volume_generic`] and packs the result back onto
+    /// the output port.
     ///
-    /// Unlike the single-surface helper this does **not** call `set_light_data`: volume nodes are
+    /// Unlike the single-surface helper this does **not** call `record_rays`: volume nodes are
     /// never detectors, and the hook would clone the whole ray bundle for nothing.
-    ///
-    /// # Parameters
-    ///
-    /// * `incoming_data`: the [`LightResult`] arriving at the node's input port.
-    /// * `strategy`: the analyzer-specific [`PropagationStrategy`].
-    ///
-    /// # Errors
-    ///
-    /// This function returns an error if the node does not have exactly one input and one output
-    /// port, if the incoming data is not geometric ray data, or if the propagation through the
-    /// volume fails.
-    fn unified_analyze_volume_node(
-        &mut self,
-        incoming_data: LightResult,
-        strategy: &dyn PropagationStrategy,
-    ) -> OpmResult<LightResult>;
-
-    /// The ghost focus variant of [`OpticNodeExt::unified_analyze_volume_node`].
-    ///
-    /// It is a separate function rather than a branch of the ray trace variant because the two
-    /// differ in how they treat an unconnected input port: ray tracing yields no output at all,
-    /// while a ghost focus analysis still reports the (then empty) bundle on the output port.
     ///
     /// # Parameters
     ///
@@ -367,11 +362,32 @@ pub trait OpticNodeExt {
     ///
     /// This function returns an error if the node does not have exactly one input and one output
     /// port, or if the propagation through the volume fails.
-    fn unified_analyze_volume_node_ghost_focus(
+    fn unified_analyze_volume_node(
         &mut self,
         incoming_data: LightRays,
         strategy: &dyn PropagationStrategy,
     ) -> OpmResult<LightRays>;
+
+    /// The ghost focus variant of [`OpticNodeExt::unified_analyze_volume_node`].
+    ///
+    /// It is a separate function rather than a branch of the ray trace variant because the two
+    /// differ in how they treat an unconnected input port: ray tracing yields no output at all,
+    /// while a ghost focus analysis still reports the (then empty) bundle on the output port.
+    ///
+    /// # Parameters
+    ///
+    /// * `incoming_data`: the [`LightRayBundles`] arriving at the node's input port.
+    /// * `strategy`: the analyzer-specific [`PropagationStrategy`].
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the node does not have exactly one input and one output
+    /// port, or if the propagation through the volume fails.
+    fn unified_analyze_volume_node_ghost_focus(
+        &mut self,
+        incoming_data: LightRayBundles,
+        strategy: &dyn PropagationStrategy,
+    ) -> OpmResult<LightRayBundles>;
 
     /// Return whether this node's geometry encloses a volume of material.
     ///
@@ -752,55 +768,53 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
         Ok(())
     }
 
-    fn unified_analyze_single_surface_node(
+    fn analyze_single_surface_raytrace(
         &mut self,
-        mut incoming_data: LightResult,
+        mut incoming_data: LightRays,
         strategy: &dyn PropagationStrategy,
         optic_surf_name: &str,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         let (in_port_name, out_port_name) = single_io_port_names(self)?;
-        let Some(data) = incoming_data.remove(&in_port_name) else {
-            return Ok(LightResult::default());
+        let Some(rays) = incoming_data.remove(&in_port_name) else {
+            return Ok(LightRays::default());
         };
         let refraction = Refraction(None);
+        let mut rays_bundle = vec![rays];
+        self.pass_through_surface_generic(
+            optic_surf_name,
+            &refraction,
+            &mut rays_bundle,
+            strategy,
+            ReflectedPart::Ghost,
+        )?;
+        let mut recorded = rays_bundle.clone();
+        self.record_within_window(optic_surf_name, &mut recorded, strategy)?;
+        self.record_rays(&recorded[0]);
+        Ok(LightRays::from([(out_port_name, rays_bundle.remove(0))]))
+    }
 
-        match data {
-            LightData::Geometric(rays) => {
-                let mut rays_bundle = vec![rays];
-                self.pass_through_surface_generic(
-                    optic_surf_name,
-                    &refraction,
-                    &mut rays_bundle,
-                    strategy,
-                    ReflectedPart::Ghost,
-                )?;
-                let mut recorded = rays_bundle.clone();
-                self.record_within_window(optic_surf_name, &mut recorded, strategy)?;
-                self.set_light_data(Some(LightData::Geometric(recorded.remove(0))));
-                let out_data = LightData::Geometric(rays_bundle.remove(0));
-                Ok(LightResult::from([(out_port_name, out_data)]))
-            }
-            LightData::GhostFocus(mut rays_bundle) => {
-                self.pass_through_surface_generic(
-                    optic_surf_name,
-                    &refraction,
-                    &mut rays_bundle,
-                    strategy,
-                    ReflectedPart::Ghost,
-                )?;
-                let mut recorded = rays_bundle.clone();
-                self.record_within_window(optic_surf_name, &mut recorded, strategy)?;
-                self.set_light_data(Some(LightData::GhostFocus(recorded)));
-                let out_data = LightData::GhostFocus(rays_bundle);
-                Ok(LightResult::from([(out_port_name, out_data)]))
-            }
-            LightData::Energy(energy) => {
-                let out_data = LightData::Energy(energy);
-                self.set_light_data(Some(out_data.clone()));
-                Ok(LightResult::from([(out_port_name, out_data)]))
-            }
-            LightData::Fourier => Ok(LightResult::default()),
-        }
+    fn analyze_single_surface_ghostfocus(
+        &mut self,
+        mut incoming_data: LightRayBundles,
+        strategy: &dyn PropagationStrategy,
+        optic_surf_name: &str,
+    ) -> OpmResult<LightRayBundles> {
+        let (in_port_name, out_port_name) = single_io_port_names(self)?;
+        let Some(mut rays_bundle) = incoming_data.remove(&in_port_name) else {
+            return Ok(LightRayBundles::default());
+        };
+        let refraction = Refraction(None);
+        self.pass_through_surface_generic(
+            optic_surf_name,
+            &refraction,
+            &mut rays_bundle,
+            strategy,
+            ReflectedPart::Ghost,
+        )?;
+        let mut recorded = rays_bundle.clone();
+        self.record_within_window(optic_surf_name, &mut recorded, strategy)?;
+        self.record_ghost_rays(&recorded);
+        Ok(LightRayBundles::from([(out_port_name, rays_bundle)]))
     }
 
     fn pass_through_volume_generic(
@@ -846,17 +860,12 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
 
     fn unified_analyze_volume_node(
         &mut self,
-        mut incoming_data: LightResult,
+        mut incoming_data: LightRays,
         strategy: &dyn PropagationStrategy,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         let (in_port_name, out_port_name) = single_io_port_names(self)?;
-        let Some(data) = incoming_data.remove(&in_port_name) else {
-            return Ok(LightResult::default());
-        };
-        let LightData::Geometric(rays) = data else {
-            return Err(OpossumError::Analysis(
-                "expected ray data at input port".into(),
-            ));
+        let Some(rays) = incoming_data.remove(&in_port_name) else {
+            return Ok(LightRays::default());
         };
         let mut rays_bundle = vec![rays];
         self.pass_through_volume_generic(
@@ -865,17 +874,14 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
             &mut rays_bundle,
             strategy,
         )?;
-        Ok(LightResult::from([(
-            out_port_name,
-            LightData::Geometric(rays_bundle.remove(0)),
-        )]))
+        Ok(LightRays::from([(out_port_name, rays_bundle.remove(0))]))
     }
 
     fn unified_analyze_volume_node_ghost_focus(
         &mut self,
-        incoming_data: LightRays,
+        incoming_data: LightRayBundles,
         strategy: &dyn PropagationStrategy,
-    ) -> OpmResult<LightRays> {
+    ) -> OpmResult<LightRayBundles> {
         let (in_port_name, out_port_name) = single_io_port_names(self)?;
         let mut rays_bundle = incoming_data
             .get(&in_port_name)
@@ -886,7 +892,7 @@ impl<T: ?Sized + crate::core_optics::node_attr::HasNodeAttr + OpticNode> OpticNo
             &mut rays_bundle,
             strategy,
         )?;
-        Ok(LightRays::from([(out_port_name, rays_bundle)]))
+        Ok(LightRayBundles::from([(out_port_name, rays_bundle)]))
     }
 
     fn encloses_volume(&self) -> OpmResult<bool> {
@@ -1110,8 +1116,8 @@ mod test {
     fn unified_helpers_reject_a_multi_port_node() {
         let mut node = BeamSplitter::default();
         let err = node
-            .unified_analyze_single_surface_node(
-                LightResult::default(),
+            .analyze_single_surface_raytrace(
+                LightRays::default(),
                 &RayTraceConfig::default(),
                 "input_1",
             )
@@ -1127,8 +1133,8 @@ mod test {
     #[test]
     fn unified_helpers_accept_a_single_port_node() -> OpmResult<()> {
         let mut node = Dummy::default();
-        let out = node.unified_analyze_single_surface_node(
-            LightResult::default(),
+        let out = node.analyze_single_surface_raytrace(
+            LightRays::default(),
             &RayTraceConfig::default(),
             "input_1",
         )?;

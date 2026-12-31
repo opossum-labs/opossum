@@ -4,7 +4,7 @@ use crate::{
     analyzers::{RayTraceConfig, raytrace::AnalysisRayTrace},
     core_optics::PortType,
     error::OpmResult,
-    light::LightResult,
+    light::LightRays,
     meter,
     nodes::splitter::Splitter,
     utils::geom_transformation::Isometry,
@@ -15,16 +15,16 @@ use super::BeamSplitter;
 impl AnalysisRayTrace for BeamSplitter {
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         self.split_rays(incoming_data, config)
     }
     fn calc_node_positions(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         self.split_axis(incoming_data, config)
     }
     /// Return the local frame the optical axis enters the given input port from (see
@@ -69,7 +69,7 @@ mod test {
         degree,
         error::{OpmResult, OpossumError},
         joule,
-        light::{LightData, LightResult, Ray, Rays, spectrum_helper::create_he_ne_spec},
+        light::{LightRays, Ray, Rays},
         millimeter, nanometer,
         nodes::{
             BeamSplitter, Dummy, NodeGroup, NodeReference, SourcePort, ThinMirror,
@@ -83,7 +83,7 @@ mod test {
     #[test]
     fn analyze_empty() -> OpmResult<()> {
         let mut node = BeamSplitter::default();
-        let input = LightResult::default();
+        let input = LightRays::default();
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
         assert!(output.is_empty());
         Ok(())
@@ -93,27 +93,25 @@ mod test {
         let mut node =
             BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
-        let mut input = LightResult::default();
+        let mut input = LightRays::default();
         let rays = Rays::from(Ray::new_collimated(
             millimeter!(0., 0., 0.),
             nanometer!(1053.0),
             joule!(1.0),
         )?);
-        input.insert("input_1".into(), LightData::Geometric(rays));
+        input.insert("input_1".into(), rays);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
-        let result = output.clone().get("out1_trans1_refl2").unwrap().clone();
-        let energy = if let LightData::Geometric(r) = result {
-            r.total_energy().get::<uom::si::energy::joule>()
-        } else {
-            0.0
-        };
+        let energy = output
+            .get("out1_trans1_refl2")
+            .unwrap()
+            .total_energy()
+            .get::<uom::si::energy::joule>();
         assert_eq!(energy, 0.6);
-        let result = output.clone().get("out2_trans2_refl1").unwrap().clone();
-        let energy = if let LightData::Geometric(r) = result {
-            r.total_energy().get::<uom::si::energy::joule>()
-        } else {
-            0.0
-        };
+        let energy = output
+            .get("out2_trans2_refl1")
+            .unwrap()
+            .total_energy()
+            .get::<uom::si::energy::joule>();
         assert_eq!(energy, 0.4);
         Ok(())
     }
@@ -122,35 +120,31 @@ mod test {
         let mut node =
             BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
-        let mut input = LightResult::default();
+        let mut input = LightRays::default();
         let rays = Rays::from(Ray::new_collimated(
             millimeter!(0., 0., -10.),
             nanometer!(1053.0),
             joule!(1.0),
         )?);
-        input.insert("input_1".into(), LightData::Geometric(rays));
+        input.insert("input_1".into(), rays);
         let rays = Rays::from(Ray::new_collimated(
             millimeter!(0., 0., -10.),
             nanometer!(1053.0),
             joule!(0.5),
         )?);
-        input.insert("input_2".into(), LightData::Geometric(rays));
+        input.insert("input_2".into(), rays);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
-        let energy_output1 = if let LightData::Geometric(r) =
-            output.clone().get("out1_trans1_refl2").unwrap().clone()
-        {
-            r.total_energy().get::<uom::si::energy::joule>()
-        } else {
-            0.0
-        };
+        let energy_output1 = output
+            .get("out1_trans1_refl2")
+            .unwrap()
+            .total_energy()
+            .get::<uom::si::energy::joule>();
         assert_abs_diff_eq!(energy_output1, &0.8);
-        let energy_output2 = if let LightData::Geometric(r) =
-            output.clone().get("out2_trans2_refl1").unwrap().clone()
-        {
-            r.total_energy().get::<uom::si::energy::joule>()
-        } else {
-            0.0
-        };
+        let energy_output2 = output
+            .get("out2_trans2_refl1")
+            .unwrap()
+            .total_energy()
+            .get::<uom::si::energy::joule>();
         assert_abs_diff_eq!(energy_output2, &0.7);
         Ok(())
     }
@@ -160,33 +154,31 @@ mod test {
             BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
         node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         node.set_inverted(true)?;
-        let mut input = LightResult::default();
+        let mut input = LightRays::default();
         let rays = Rays::from(Ray::new_collimated(
             millimeter!(0., 0., -10.),
             nanometer!(1053.0),
             joule!(1.0),
         )?);
-        input.insert("out1_trans1_refl2".into(), LightData::Geometric(rays));
+        input.insert("out1_trans1_refl2".into(), rays);
         let rays = Rays::from(Ray::new_collimated(
             millimeter!(0., 0., -10.),
             nanometer!(1053.0),
             joule!(0.5),
         )?);
-        input.insert("out2_trans2_refl1".into(), LightData::Geometric(rays));
+        input.insert("out2_trans2_refl1".into(), rays);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
-        let energy_output1 =
-            if let LightData::Geometric(r) = output.clone().get("input_1").unwrap().clone() {
-                r.total_energy().get::<uom::si::energy::joule>()
-            } else {
-                0.0
-            };
+        let energy_output1 = output
+            .get("input_1")
+            .unwrap()
+            .total_energy()
+            .get::<uom::si::energy::joule>();
         assert_abs_diff_eq!(energy_output1, &0.8);
-        let energy_output2 =
-            if let LightData::Geometric(r) = output.clone().get("input_2").unwrap().clone() {
-                r.total_energy().get::<uom::si::energy::joule>()
-            } else {
-                0.0
-            };
+        let energy_output2 = output
+            .get("input_2")
+            .unwrap()
+            .total_energy()
+            .get::<uom::si::energy::joule>();
         assert_abs_diff_eq!(energy_output2, &0.7);
         Ok(())
     }
@@ -199,26 +191,23 @@ mod test {
         Ok(node)
     }
     /// A single collimated ray along the z axis, arriving at the given port.
-    fn ray_along_z_at(port: &str) -> OpmResult<LightResult> {
+    fn ray_along_z_at(port: &str) -> OpmResult<LightRays> {
         let rays = Rays::from(Ray::new_collimated(
             millimeter!(0., 0., -10.),
             nanometer!(1053.0),
             joule!(1.0),
         )?);
-        Ok(LightResult::from([(
-            port.into(),
-            LightData::Geometric(rays),
-        )]))
+        Ok(LightRays::from([(port.into(), rays)]))
     }
-    fn output_rays(output: &LightResult, port: &str) -> Rays {
-        let Some(LightData::Geometric(rays)) = output.get(port) else {
+    fn output_rays(output: &LightRays, port: &str) -> Rays {
+        let Some(rays) = output.get(port) else {
             panic!("expected rays at port {port}");
         };
         rays.clone()
     }
     /// Asserts that the rays leaving `transmitted_port` still travel along z, while the rays leaving
     /// `reflected_port` travel perpendicular to it, as reflected by a surface tilted by 45°.
-    fn assert_separated(output: &LightResult, transmitted_port: &str, reflected_port: &str) {
+    fn assert_separated(output: &LightRays, transmitted_port: &str, reflected_port: &str) {
         let transmitted = output_rays(output, transmitted_port);
         let reflected = output_rays(output, reflected_port);
         let transmitted_dir = transmitted.iter().next().unwrap().direction();
@@ -273,26 +262,12 @@ mod test {
         let mut node = tilted_beam_splitter()?;
         let err = AnalysisRayTrace::calc_node_positions(
             &mut node,
-            LightResult::default(),
+            LightRays::default(),
             &RayTraceConfig::default(),
         )
         .expect_err("positioning without input must fail");
         assert!(
             matches!(err, OpossumError::Analysis(ref msg) if msg.contains("could not calc optical axis")),
-            "unexpected error: {err}"
-        );
-        Ok(())
-    }
-    #[test]
-    fn calc_node_positions_non_geometric_input_errors() -> OpmResult<()> {
-        let mut node = tilted_beam_splitter()?;
-        let input =
-            LightResult::from([("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?))]);
-        let err =
-            AnalysisRayTrace::calc_node_positions(&mut node, input, &RayTraceConfig::default())
-                .expect_err("positioning with non-geometric input must fail");
-        assert!(
-            matches!(err, OpossumError::Analysis(ref msg) if msg.contains("expected Rays value")),
             "unexpected error: {err}"
         );
         Ok(())
@@ -388,7 +363,7 @@ mod test {
         );
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
 
@@ -431,7 +406,7 @@ mod test {
         );
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
 
@@ -474,7 +449,7 @@ mod test {
         );
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
 
@@ -598,7 +573,7 @@ mod test {
         testing_logger::setup();
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
         testing_logger::validate(|logs| {
@@ -640,7 +615,7 @@ mod test {
         testing_logger::setup();
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
         testing_logger::validate(|logs| {
@@ -695,7 +670,7 @@ mod test {
         );
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
 
@@ -715,7 +690,7 @@ mod test {
         );
         AnalysisRayTrace::calc_node_positions(
             scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
         Ok(())
@@ -759,7 +734,7 @@ mod test {
         let mut bs = BeamSplitter::default();
         let output = AnalysisRayTrace::analyze(
             &mut bs,
-            LightResult::default(),
+            LightRays::default(),
             &RayTraceConfig::default().for_positioning(),
         )?;
         assert!(output.is_empty());

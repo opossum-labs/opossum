@@ -7,10 +7,7 @@ use crate::{
     analyzers::{Analyzer, raytrace::AnalysisRayTrace},
     core_optics::{NodeAttrExt, OpticNodeExt, node_attr::HasNodeAttr},
     error::OpmResult,
-    light::{
-        Rays,
-        light_result::{LightRays, light_rays_to_light_result, light_result_to_light_rays},
-    },
+    light::{LightRayBundles, Rays},
     nodes::NodeGroup,
     prelude::{OpticNode, Properties, Proptype},
     properties::proptype::{count_str, format_value_with_prefix},
@@ -140,7 +137,6 @@ impl Analyzer for GhostFocusAnalyzer {
             "Performing ghost focus analysis of scenery{scenery_name} up to {} ray bounces.",
             config.max_bounces()
         );
-        scenery.clear_edges();
         for bounce in 0..=config.max_bounces() {
             let mut ray_collection = Vec::<Rays>::new();
             if bounce % 2 == 0 {
@@ -153,14 +149,13 @@ impl Analyzer for GhostFocusAnalyzer {
             // What leaves the scenery at an output port of its own ends there as well.
             let leaving = AnalysisGhostFocus::analyze(
                 scenery,
-                LightRays::default(),
+                LightRayBundles::default(),
                 &config,
                 &mut ray_collection,
                 bounce,
             )?;
             ray_collection.extend(leaving.into_values().flatten());
             scenery.set_inverted(false)?;
-            scenery.clear_edges();
             for rays in &ray_collection {
                 scenery.add_to_accumulated_rays(rays, bounce);
             }
@@ -191,7 +186,7 @@ impl Analyzer for GhostFocusAnalyzer {
 ///
 /// This trait extends the [`AnalysisRayTrace`] trait and provides a default implementation
 /// of the `analyze` function that performs a ghost focus analysis of an [`OpticNode`]. The
-/// `analyze` function takes into account possible reflected [`Rays`] and returns the resulting [`LightRays`].
+/// `analyze` function takes into account possible reflected [`Rays`] and returns the resulting [`LightRayBundles`].
 pub trait AnalysisGhostFocus: OpticNode + AnalysisRayTrace {
     /// Perform a ghost focus analysis of an [`OpticNode`].
     ///
@@ -204,15 +199,12 @@ pub trait AnalysisGhostFocus: OpticNode + AnalysisRayTrace {
     /// the input data is invalid or if the node cannot be analyzed.
     fn analyze(
         &mut self,
-        incoming_data: LightRays,
+        incoming_data: LightRayBundles,
         config: &GhostFocusConfig,
         _ray_collection: &mut Vec<Rays>,
         _bounce_lvl: usize,
-    ) -> OpmResult<LightRays> {
-        let incoming_result = light_rays_to_light_result(incoming_data);
-        let out_result =
-            self.unified_analyze_single_surface_node(incoming_result, config, "input_1")?;
-        light_result_to_light_rays(out_result)
+    ) -> OpmResult<LightRayBundles> {
+        self.analyze_single_surface_ghostfocus(incoming_data, config, "input_1")
     }
 }
 #[cfg(test)]
@@ -226,14 +218,12 @@ mod test_ghost_focus_analyzer {
         },
         degree,
         geometry::{Extruded, SurfaceGeometry},
-        joule,
-        light::LightResult,
-        millimeter,
+        joule, millimeter,
         nodes::{
             Dummy, EnergyMeter, FluenceDetector, Lens, NodeGroup, ParaxialSurface, SourcePort,
             SpotDiagram, ThinMirror, round_collimated_ray_builder,
             test_helper::helper::{
-                rays_at_meter, rays_recorded_by_meter, scenery_with_a_mirror_shrunk_behind_its_back,
+                rays_recorded_by_meter, scenery_with_a_mirror_shrunk_behind_its_back,
             },
         },
         percent,
@@ -285,7 +275,12 @@ mod test_ghost_focus_analyzer {
             round_collimated_ray_builder(millimeter!(5.0), joule!(1.0), 5)?,
         );
         GhostFocusAnalyzer::new(config).analyze(&mut scenery)?;
-        let rays = rays_at_meter(&scenery, meter)?;
+        let rays: Vec<_> = scenery
+            .accumulated_rays()
+            .iter()
+            .flat_map(|map| map.values())
+            .flat_map(Rays::iter)
+            .collect();
         assert!(!rays.is_empty());
         assert!(rays.iter().all(|ray| ray.source().is_none()));
         Ok(())
@@ -458,17 +453,8 @@ mod test_ghost_focus_analyzer {
         let mut sd = SpotDiagram::default();
         let config = GhostFocusConfig::default();
         let out_result =
-            sd.unified_analyze_single_surface_node(LightResult::default(), &config, "input_1")?;
-        let output_data = out_result.get("output_1");
-
-        match output_data {
-            Some(crate::light::lightdata::LightData::GhostFocus(rays)) => assert_eq!(rays.len(), 0),
-            Some(crate::light::lightdata::LightData::Geometric(rays)) => {
-                assert_eq!(rays.nr_of_rays(false), 0)
-            }
-            None => assert!(out_result.is_empty()),
-            _ => panic!("Unerwarteter Datentyp auf dem Output Port"),
-        }
+            sd.analyze_single_surface_ghostfocus(LightRayBundles::default(), &config, "input_1")?;
+        assert!(out_result.is_empty());
         Ok(())
     }
 }

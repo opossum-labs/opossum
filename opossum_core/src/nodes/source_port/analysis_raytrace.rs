@@ -5,7 +5,7 @@ use crate::{
     core_optics::{NodeAttrExt, OpticNode, OpticNodeExt, node_attr::HasNodeAttr},
     error::OpmResult,
     joule,
-    light::{LightData, LightResult, LossCause, LostLight, Ray, Rays},
+    light::{LightRays, LossCause, LostLight, Ray, Rays},
     millimeter,
     nodes::SourcePort,
     prelude::RayTraceConfig,
@@ -14,21 +14,21 @@ use crate::{
 impl AnalysisRayTrace for SourcePort {
     fn analyze(
         &mut self,
-        _incoming_data: LightResult,
+        _incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         // If the source port is inverted it acts as sink and does not emit any rays (since then it has no outgoing ports).
         if self.passes_inverted() {
-            return Ok(LightResult::default());
+            return Ok(LightRays::default());
         }
         if self.effective_position().is_none() {
             warn!("{self} is not placed, so it sends out no light");
-            return Ok(LightResult::default());
+            return Ok(LightRays::default());
         }
         let Some(ray_data_builder) =
             self.light_or_warn(config.get_source(&self.node_attr().uuid()))
         else {
-            return Ok(LightResult::default());
+            return Ok(LightRays::default());
         };
         let mut rays = self.sent_out_rays(ray_data_builder, config)?;
         let mut lost = LostLight::none_of(&rays);
@@ -38,10 +38,7 @@ impl AnalysisRayTrace for SourcePort {
             lost.add_lost(LossCause::BelowThreshold, dropped);
         }
         self.warn_about_lost_light("output_1", &lost);
-        Ok(LightResult::from([(
-            "output_1".into(),
-            LightData::Geometric(rays),
-        )]))
+        Ok(LightRays::from([("output_1".into(), rays)]))
     }
 
     /// Sends out the optical axis: one ray from the center of the output face, along its normal,
@@ -51,9 +48,9 @@ impl AnalysisRayTrace for SourcePort {
     /// stands, whatever is sent through it.
     fn calc_node_positions(
         &mut self,
-        _incoming_data: LightResult,
+        _incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         let mut axis_ray = Ray::new_collimated(
             millimeter!(0.0, 0.0, 0.0),
             self.alignment_wavelength()?,
@@ -71,8 +68,8 @@ impl AnalysisRayTrace for SourcePort {
         // The axis carries the up direction that places every node along it.
         axis_ray.set_up_direction(axis_ray.define_up_direction());
         let rays = Rays::from(axis_ray);
-        let mut outgoing_edges = LightResult::new();
-        outgoing_edges.insert("output_1".into(), LightData::Geometric(rays));
+        let mut outgoing_edges = LightRays::new();
+        outgoing_edges.insert("output_1".into(), rays);
         Ok(outgoing_edges)
     }
 }
@@ -116,8 +113,8 @@ mod test {
 
     /// The optical axis a positioning run sends out of `node`: a single ray.
     fn axis_ray_of(node: &mut SourcePort, config: &RayTraceConfig) -> OpmResult<Ray> {
-        let output = AnalysisRayTrace::calc_node_positions(node, LightResult::default(), config)?;
-        let Some(LightData::Geometric(rays)) = output.get("output_1") else {
+        let output = AnalysisRayTrace::calc_node_positions(node, LightRays::default(), config)?;
+        let Some(rays) = output.get("output_1") else {
             return Err(OpossumError::Other("no axis left the source".into()));
         };
         assert_eq!(rays.nr_of_rays(true), 1, "the axis is a single ray");
@@ -204,7 +201,7 @@ mod test {
         node.set_positioning(NodePositioning::Automatic(None))?;
         let config = feeding(&node, collimated_at(nanometer!(1000.0))?);
         testing_logger::setup();
-        let output = AnalysisRayTrace::analyze(&mut node, LightResult::default(), &config)?;
+        let output = AnalysisRayTrace::analyze(&mut node, LightRays::default(), &config)?;
         assert!(output.is_empty(), "{output:?}");
         assert_warned("is not placed");
         Ok(())
@@ -216,7 +213,7 @@ mod test {
         let mut node = SourcePort::default();
         let config = RayTraceConfig::default();
         testing_logger::setup();
-        assert!(AnalysisRayTrace::analyze(&mut node, LightResult::default(), &config)?.is_empty());
+        assert!(AnalysisRayTrace::analyze(&mut node, LightRays::default(), &config)?.is_empty());
         assert_warned("has no light in this analysis");
         Ok(())
     }
@@ -243,7 +240,7 @@ mod test {
             let mut config = feeding(&node, builder);
             config.set_min_energy_per_ray(joule!(0.5))?;
             testing_logger::setup();
-            AnalysisRayTrace::analyze(&mut node, LightResult::default(), &config)?;
+            AnalysisRayTrace::analyze(&mut node, LightRays::default(), &config)?;
             check_logs(log::Level::Warn, warnings);
         }
         Ok(())
@@ -266,11 +263,9 @@ mod test {
         ray_tracing_config.map_source(node.node_attr().uuid(), ray_data_builder.clone());
 
         let output =
-            AnalysisRayTrace::analyze(&mut node, LightResult::default(), &ray_tracing_config)?;
+            AnalysisRayTrace::analyze(&mut node, LightRays::default(), &ray_tracing_config)?;
 
-        let LightData::Geometric(rays) = output.get("output_1").unwrap().clone() else {
-            panic!("Expected LightData::Geometric");
-        };
+        let rays = output.get("output_1").unwrap();
 
         let rays_from_ray_data_builder = ray_data_builder.build()?;
         assert_eq!(
@@ -305,12 +300,10 @@ mod test {
         config.set_ambient_material(ambient_mat);
         config.map_source(node.node_attr().uuid(), ray_data_builder);
 
-        let output = AnalysisRayTrace::analyze(&mut node, LightResult::default(), &config)?;
-        let LightData::Geometric(rays) = output.get("output_1").unwrap().clone() else {
-            panic!("Expected LightData::Geometric");
-        };
+        let output = AnalysisRayTrace::analyze(&mut node, LightRays::default(), &config)?;
+        let rays = output.get("output_1").unwrap();
 
-        for ray in &rays {
+        for ray in rays {
             approx::assert_relative_eq!(ray.refractive_index(), ambient_index, epsilon = 1e-12);
         }
         Ok(())

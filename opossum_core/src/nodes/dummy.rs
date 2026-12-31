@@ -14,7 +14,7 @@ use crate::{
     },
     error::OpmResult,
     geometry::{Geometry, body::OPTIC_SHAPE},
-    light::LightResult,
+    light::LightRays,
     nodes::NodeRegistration,
     properties::validator::Validator,
 };
@@ -92,11 +92,11 @@ impl AnalysisEnergy for Dummy {}
 impl AnalysisRayTrace for Dummy {
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         let (in_port, _) = single_io_port_names(self)?;
-        self.unified_analyze_single_surface_node(incoming_data, config, &in_port)
+        self.analyze_single_surface_raytrace(incoming_data, config, &in_port)
     }
 }
 
@@ -116,7 +116,7 @@ mod test {
         analyzers::energy::EnergyConfig,
         core_optics::{NodeAttrExt, PortType, node_attr::NodePositioning},
         joule,
-        light::{LightData, Ray, Rays, spectrum_helper::create_he_ne_spec},
+        light::{LightSpectra, Ray, Rays, spectrum_helper::create_he_ne_spec},
         millimeter, nanometer,
         nodes::test_helper::helper::*,
         reporting::node_report::NodeReportResult,
@@ -186,8 +186,8 @@ mod test {
     #[test]
     fn analyze_wrong() -> OpmResult<()> {
         let mut dummy = Dummy::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
         input.insert("output_1".into(), input_light);
         let output = AnalysisEnergy::analyze(&mut dummy, input, &EnergyConfig::default())?;
         assert!(output.is_empty());
@@ -197,8 +197,8 @@ mod test {
     #[test]
     fn analyze_ok() -> OpmResult<()> {
         let mut dummy = Dummy::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
         input.insert("input_1".into(), input_light.clone());
         let output = AnalysisEnergy::analyze(&mut dummy, input, &EnergyConfig::default())?;
         assert!(output.contains_key("output_1"));
@@ -212,8 +212,8 @@ mod test {
     fn analyze_inverse() -> OpmResult<()> {
         let mut dummy = Dummy::default();
         dummy.set_inverted(true)?;
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
+        let mut input = LightSpectra::default();
+        let input_light = create_he_ne_spec(1.0)?;
         input.insert("output_1".into(), input_light.clone());
 
         let output = AnalysisEnergy::analyze(&mut dummy, input, &EnergyConfig::default())?;
@@ -231,14 +231,14 @@ mod test {
         let ray = Ray::new_collimated(millimeter!(0.0, 0.0, 0.0), nanometer!(1064.0), joule!(1.0))?;
         let rays = Rays::from(ray);
 
-        let mut input = LightResult::default();
-        input.insert("input_1".into(), LightData::Geometric(rays));
+        let mut input = LightRays::default();
+        input.insert("input_1".into(), rays);
 
         // Raytracing must succeed without any apertures set on the dummy node
         let output = AnalysisRayTrace::analyze(&mut dummy, input, &RayTraceConfig::default())?;
         assert!(output.contains_key("output_1"));
 
-        if let Some(LightData::Geometric(out_rays)) = output.get("output_1") {
+        if let Some(out_rays) = output.get("output_1") {
             assert_eq!(out_rays.nr_of_rays(true), 1);
         } else {
             panic!("Expected geometric ray bundle in output port");
@@ -259,10 +259,10 @@ mod test {
         let rays = rays_along_z_from(&[millimeter!(0.0, 100.0, -10.0)], nanometer!(1000.0))?;
         let output = AnalysisRayTrace::analyze(
             &mut placed_at_origin::<Dummy>()?,
-            LightResult::from([("input_1".into(), LightData::Geometric(rays))]),
+            LightRays::from([("input_1".into(), rays)]),
             &RayTraceConfig::default(),
         )?;
-        let Some(LightData::Geometric(passed)) = output.get("output_1") else {
+        let Some(passed) = output.get("output_1") else {
             panic!("expected ray data at the output port");
         };
         assert_eq!(passed.nr_of_rays(true), 1);
@@ -278,8 +278,8 @@ mod test {
         let ray = Ray::new_collimated(millimeter!(0.0, 0.0, 0.0), nanometer!(1064.0), joule!(1.0))?;
         let rays = Rays::from(ray);
 
-        let mut input = LightResult::default();
-        input.insert("output_1".into(), LightData::Geometric(rays));
+        let mut input = LightRays::default();
+        input.insert("output_1".into(), rays);
 
         let output = AnalysisRayTrace::analyze(&mut dummy, input, &RayTraceConfig::default())?;
         assert!(output.contains_key("input_1"));

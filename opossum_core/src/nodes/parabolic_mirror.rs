@@ -17,7 +17,7 @@ use crate::{
         Geometry, Parabola, SurfaceGeometry, SurfaceShape,
         body::{OPTIC_SHAPE, default_optic_shape},
     },
-    light::{LightData, LightRays, LightResult, Rays, rays::ReflectedPart},
+    light::{LightRayBundles, LightRays, LightSpectra, Rays, rays::ReflectedPart},
     meter,
     nodes::NodeRegistration,
     percent,
@@ -392,11 +392,11 @@ impl OpticNode for ParabolicMirror {
 impl AnalysisGhostFocus for ParabolicMirror {
     fn analyze(
         &mut self,
-        incoming_data: LightRays,
+        incoming_data: LightRayBundles,
         config: &GhostFocusConfig,
         _ray_collection: &mut Vec<Rays>,
         _bounce_lvl: usize,
-    ) -> OpmResult<LightRays> {
+    ) -> OpmResult<LightRayBundles> {
         let in_port = &self.ports().names(&PortType::Input)[0];
         let out_port = &self.ports().names(&PortType::Output)[0];
 
@@ -406,11 +406,11 @@ impl AnalysisGhostFocus for ParabolicMirror {
         let mut ray_trace_config = RayTraceConfig::default();
         ray_trace_config.set_missed_surface_strategy(MissedSurfaceStrategy::Ignore);
         for rays in &mut rays_bundle {
-            let mut input = LightResult::default();
-            input.insert(in_port.clone(), LightData::Geometric(rays.clone()));
+            let mut input = LightRays::default();
+            input.insert(in_port.clone(), rays.clone());
             let out = AnalysisRayTrace::analyze(self, input, &ray_trace_config)?;
 
-            if let Some(LightData::Geometric(r)) = out.get(out_port) {
+            if let Some(r) = out.get(out_port) {
                 *rays = r.clone();
             }
         }
@@ -425,7 +425,7 @@ impl AnalysisGhostFocus for ParabolicMirror {
             surf.evaluate_fluence_of_ray_bundle(rays, config.fluence_estimator())?;
         }
 
-        let mut out_light_rays = LightRays::default();
+        let mut out_light_rays = LightRayBundles::default();
         out_light_rays.insert(out_port.clone(), rays_bundle.clone());
         Ok(out_light_rays)
     }
@@ -434,31 +434,27 @@ impl AnalysisEnergy for ParabolicMirror {
     /// A mirror sends on what its coating reflects.
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightSpectra,
         config: &EnergyConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightSpectra> {
         self.reflect_incoming_energy(incoming_data, config)
     }
 }
 impl AnalysisRayTrace for ParabolicMirror {
     fn analyze(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         let in_port = &self.ports().names(&PortType::Input)[0];
         let out_port = &self.ports().names(&PortType::Output)[0];
 
         let Some(data) = incoming_data.get(in_port) else {
-            return Ok(LightResult::default());
+            return Ok(LightRays::default());
         };
-        let LightData::Geometric(mut rays) = data.clone() else {
-            return Err(OpossumError::Analysis(
-                "expected ray data at input port".into(),
-            ));
-        };
+        let mut rays = data.clone();
         if rays.is_empty() {
-            return Ok(LightResult::default());
+            return Ok(LightRays::default());
         }
         let face = self.face_of_port(in_port)?;
         let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
@@ -472,16 +468,14 @@ impl AnalysisRayTrace for ParabolicMirror {
             *config.missed_surface_strategy(),
         )?;
         self.drop_weak_rays(in_port, &mut reflected_rays, lost, config)?;
-        let light_data = LightData::Geometric(reflected_rays);
-        let light_result = LightResult::from([(out_port.into(), light_data)]);
-        Ok(light_result)
+        Ok(LightRays::from([(out_port.into(), reflected_rays)]))
     }
 
     fn calc_node_positions(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         AnalysisRayTrace::analyze(self, incoming_data, config)
     }
 }
@@ -504,8 +498,7 @@ mod test {
         error::OpmResult,
         joule,
         light::{
-            LightData, LightResult, Ray, Rays, light_result::light_result_to_light_rays,
-            spectrum_helper::create_he_ne_spec,
+            LightRayBundles, LightRays, LightSpectra, Ray, Rays, spectrum_helper::create_he_ne_spec,
         },
         meter, millimeter, nanometer,
         nodes::{
@@ -573,11 +566,10 @@ mod test {
         parabola.set_optic_shape(CircleShape::new(millimeter!(25.0))?)?;
         parabola.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
         let mut reflect = |ray: Ray| -> OpmResult<Option<Ray>> {
-            let input =
-                LightResult::from([("input_1".into(), LightData::Geometric(Rays::from(ray)))]);
+            let input = LightRays::from([("input_1".into(), Rays::from(ray))]);
             let output =
                 AnalysisRayTrace::analyze(&mut parabola, input, &RayTraceConfig::default())?;
-            let Some(LightData::Geometric(reflected)) = output.get("output_1") else {
+            let Some(reflected) = output.get("output_1") else {
                 panic!("expected ray data at the output port");
             };
             Ok(reflected.iter().find(|ray| ray.valid()).cloned())
@@ -942,13 +934,10 @@ mod test {
                 nanometer!(1000.0),
                 joule!(1.0),
             )?;
-            let input = LightResult::from([(
-                "input_1".into(),
-                LightData::Geometric(Rays::from(chief_ray)),
-            )]);
+            let input = LightRays::from([("input_1".into(), Rays::from(chief_ray))]);
             let output =
                 AnalysisRayTrace::analyze(&mut parabola, input, &RayTraceConfig::default())?;
-            let Some(LightData::Geometric(reflected)) = output.get("output_1") else {
+            let Some(reflected) = output.get("output_1") else {
                 panic!("the mirror reflects the chief ray");
             };
             let along_parent_axis = if collimating {
@@ -1005,8 +994,7 @@ mod test {
     #[test]
     fn analysis_raytrace_empty_input() -> OpmResult<()> {
         let mut node = ParabolicMirror::default();
-        let light_data = LightData::Geometric(Rays::default());
-        let input = LightResult::from([("input_1".into(), light_data)]);
+        let input = LightRays::from([("input_1".into(), Rays::default())]);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
         assert!(output.is_empty());
         Ok(())
@@ -1015,35 +1003,10 @@ mod test {
     #[test]
     fn analysis_raytrace_no_input() -> OpmResult<()> {
         let mut node = ParabolicMirror::default();
-        let light_data = LightData::Fourier;
-        let input = LightResult::from([("output_1".into(), light_data)]);
+        let input = LightRays::from([("output_1".into(), Rays::default())]);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default())?;
         assert!(output.is_empty());
         Ok(())
-    }
-
-    #[test]
-    fn analysis_raytrace_lightdata_energy() -> OpmResult<()> {
-        let mut node = ParabolicMirror::default();
-        let light_data = LightData::Energy(create_he_ne_spec(1.0)?);
-        let input = LightResult::from([("input_1".into(), light_data)]);
-        assert!(AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default()).is_err());
-        Ok(())
-    }
-    #[test]
-    fn analysis_raytrace_lightdata_ghost_focus() {
-        let mut node = ParabolicMirror::default();
-        let light_data = LightData::GhostFocus(vec![Rays::default()]);
-        let input = LightResult::from([("input_1".into(), light_data)]);
-        assert!(AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default()).is_err());
-    }
-
-    #[test]
-    fn analysis_raytrace_lightdata_fourier() {
-        let mut node = ParabolicMirror::default();
-        let light_data = LightData::Fourier;
-        let input = LightResult::from([("input_1".into(), light_data)]);
-        assert!(AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default()).is_err());
     }
 
     #[test]
@@ -1055,8 +1018,7 @@ mod test {
             joule!(1.),
             &Hexapolar::new(millimeter!(1.), 3)?,
         )?;
-        let light_data = LightData::Geometric(rays);
-        let input = LightResult::from([("input_1".into(), light_data)]);
+        let input = LightRays::from([("input_1".into(), rays)]);
         assert!(AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default()).is_ok());
         Ok(())
     }
@@ -1064,8 +1026,7 @@ mod test {
     #[test]
     fn analysis_energy() -> OpmResult<()> {
         let mut node = ParabolicMirror::default();
-        let light_data = LightData::Energy(create_he_ne_spec(1.0)?);
-        let input = LightResult::from([("input_1".into(), light_data)]);
+        let input = LightSpectra::from([("input_1".into(), create_he_ne_spec(1.0)?)]);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default());
         assert!(output.is_ok());
         assert!(!output?.is_empty());
@@ -1083,40 +1044,16 @@ mod test {
     #[test]
     fn analysis_energy_no_input() -> OpmResult<()> {
         let mut node = ParabolicMirror::default();
-        let light_data = LightData::Fourier;
-        let input = LightResult::from([("output_1".into(), light_data)]);
+        let input = LightSpectra::from([("output_1".into(), create_he_ne_spec(1.0)?)]);
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.is_empty());
         Ok(())
     }
 
     #[test]
-    fn analysis_energy_lightdata_raytrace() {
-        let mut node = ParabolicMirror::default();
-        let light_data = LightData::Geometric(Rays::default());
-        let input = LightResult::from([("input_1".into(), light_data)]);
-        assert!(AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default()).is_ok());
-    }
-    #[test]
-    fn analysis_energy_lightdata_ghost_focus() {
-        let mut node = ParabolicMirror::default();
-        let light_data = LightData::GhostFocus(vec![Rays::default()]);
-        let input = LightResult::from([("input_1".into(), light_data)]);
-        assert!(AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default()).is_ok());
-    }
-    #[test]
-    fn analysis_energy_lightdata_fourier() {
-        let mut node = ParabolicMirror::default();
-        let light_data = LightData::Fourier;
-        let input = LightResult::from([("input_1".into(), light_data)]);
-        assert!(AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default()).is_ok());
-    }
-    #[test]
     fn analysis_ghost_focus_empty_input() -> OpmResult<()> {
         let mut node = ParabolicMirror::default();
-        let light_data = LightData::GhostFocus(Vec::<Rays>::new());
-        let input =
-            light_result_to_light_rays(LightResult::from([("input_1".into(), light_data)]))?;
+        let input = LightRayBundles::from([("input_1".into(), Vec::<Rays>::new())]);
         let output = AnalysisGhostFocus::analyze(
             &mut node,
             input,
@@ -1130,9 +1067,7 @@ mod test {
     #[test]
     fn analysis_ghost_focus_no_input() -> OpmResult<()> {
         let mut node = ParabolicMirror::default();
-        let light_data = LightData::GhostFocus(vec![Rays::default()]);
-        let input =
-            light_result_to_light_rays(LightResult::from([("output_1".into(), light_data)]))?;
+        let input = LightRayBundles::from([("output_1".into(), vec![Rays::default()])]);
         let output = AnalysisGhostFocus::analyze(
             &mut node,
             input,
@@ -1154,9 +1089,7 @@ mod test {
             joule!(1.),
             &Hexapolar::new(millimeter!(1.), 3)?,
         )?;
-        let light_data = LightData::GhostFocus(vec![rays]);
-        let input =
-            light_result_to_light_rays(LightResult::from([("input_1".into(), light_data)]))?;
+        let input = LightRayBundles::from([("input_1".into(), vec![rays])]);
         let output = AnalysisGhostFocus::analyze(
             &mut node,
             input,
@@ -1176,8 +1109,7 @@ mod test {
             joule!(1.),
             &Hexapolar::new(millimeter!(1.), 3)?,
         )?;
-        let light_data = LightData::Geometric(rays);
-        let input = LightResult::from([("input_1".into(), light_data)]);
+        let input = LightRays::from([("input_1".into(), rays)]);
         assert!(
             node.calc_node_positions(input, &RayTraceConfig::default())
                 .is_ok()

@@ -21,7 +21,9 @@ pub mod helper {
             body::{Body, OPTIC_SHAPE, default_optic_shape},
         },
         joule,
-        light::{LightData, LightRays, LightResult, Ray, Rays, spectrum_helper::create_he_ne_spec},
+        light::{
+            LightRayBundles, LightRays, LightSpectra, Ray, Rays, spectrum_helper::create_he_ne_spec,
+        },
         millimeter, nanometer,
         nodes::{
             EnergyMeter, NodeGroup, SourcePort, ThinMirror, fluence_detector::Fluence,
@@ -101,7 +103,7 @@ pub mod helper {
     }
     pub fn test_analyze_empty<T: Default + AnalysisEnergy>() -> OpmResult<()> {
         let mut node = T::default();
-        let input = LightResult::default();
+        let input = LightSpectra::default();
         let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
         assert!(output.is_empty());
         Ok(())
@@ -115,10 +117,10 @@ pub mod helper {
         node.set_coating(face, &CoatingConstantR::new(percent!(50.0))?.into())?;
         let output = AnalysisEnergy::analyze(
             &mut node,
-            LightResult::from([("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?))]),
+            LightSpectra::from([("input_1".into(), create_he_ne_spec(1.0)?)]),
             &EnergyConfig::default(),
         )?;
-        let Some(LightData::Energy(spectrum)) = output.get("output_1") else {
+        let Some(spectrum) = output.get("output_1") else {
             panic!("expected an energy spectrum at the output port");
         };
         assert_abs_diff_eq!(spectrum.total_energy(), 0.5);
@@ -135,10 +137,10 @@ pub mod helper {
         node.set_coating(exit, &CoatingConstantR::new(percent!(20.0))?.into())?;
         let output = AnalysisEnergy::analyze(
             &mut node,
-            LightResult::from([("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?))]),
+            LightSpectra::from([("input_1".into(), create_he_ne_spec(1.0)?)]),
             &EnergyConfig::default(),
         )?;
-        let Some(LightData::Energy(spectrum)) = output.get("output_1") else {
+        let Some(spectrum) = output.get("output_1") else {
             panic!("expected an energy spectrum at the output port");
         };
         assert_abs_diff_eq!(spectrum.total_energy(), 0.72, epsilon = 1e-12);
@@ -185,22 +187,6 @@ pub mod helper {
         assert_eq!(full, half);
         Ok(())
     }
-    pub fn test_analyze_wrong_data_type<T: Default + AnalysisRayTrace>(
-        input_port_name: &str,
-    ) -> OpmResult<()> {
-        let mut node = T::default();
-        let mut input = LightResult::default();
-        let input_light = LightData::Energy(create_he_ne_spec(1.0)?);
-        assert!(
-            node.ports()
-                .names(&PortType::Input)
-                .contains(&(input_port_name.into())),
-            "wrong input port name used"
-        );
-        input.insert(input_port_name.into(), input_light.clone());
-        assert!(AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default()).is_err());
-        Ok(())
-    }
     /// Return the warning a node gives when one of two rays of 1 J each reaching it at `input_1`
     /// misses its surface.
     pub fn one_of_two_rays_missed_at_input_1(node: &impl OpticNode) -> String {
@@ -238,11 +224,11 @@ pub mod helper {
         testing_logger::setup();
         let traced = AnalysisRayTrace::analyze(
             &mut node,
-            LightResult::from([("input_1".into(), LightData::Geometric(rays()?))]),
+            LightRays::from([("input_1".into(), rays()?)]),
             &RayTraceConfig::default(),
         )?;
         check_logs(log::Level::Warn, vec![&warning]);
-        let Some(LightData::Geometric(traced)) = traced.get("output_1") else {
+        let Some(traced) = traced.get("output_1") else {
             panic!("expected ray data at the output port");
         };
         let valid: Vec<bool> = traced.iter().map(Ray::valid).collect();
@@ -254,7 +240,7 @@ pub mod helper {
         testing_logger::setup();
         let passed = AnalysisGhostFocus::analyze(
             &mut make()?,
-            LightRays::from([("input_1".into(), vec![rays()?])]),
+            LightRayBundles::from([("input_1".into(), vec![rays()?])]),
             &GhostFocusConfig::default(),
             &mut Vec::new(),
             0,
@@ -301,19 +287,19 @@ pub mod helper {
         testing_logger::setup();
         let traced = AnalysisRayTrace::analyze(
             &mut node,
-            LightResult::from([("input_1".into(), LightData::Geometric(rays()?))]),
+            LightRays::from([("input_1".into(), rays()?)]),
             &RayTraceConfig::default(),
         )?;
         check_logs(
             log::Level::Warn,
             vec![&one_of_two_rays_missed_at_input_1(&node)],
         );
-        let Some(LightData::Geometric(traced)) = traced.get("output_1") else {
+        let Some(traced) = traced.get("output_1") else {
             panic!("expected ray data at the output port");
         };
         let ghosts = AnalysisGhostFocus::analyze(
             &mut placed_at_origin::<T>()?,
-            LightRays::from([("input_1".into(), vec![rays()?])]),
+            LightRayBundles::from([("input_1".into(), vec![rays()?])]),
             &GhostFocusConfig::default(),
             &mut Vec::new(),
             0,
@@ -354,7 +340,7 @@ pub mod helper {
         testing_logger::setup();
         AnalysisRayTrace::analyze(
             &mut node,
-            LightResult::from([("input_1".into(), LightData::Geometric(rays))]),
+            LightRays::from([("input_1".into(), rays)]),
             &config,
         )?;
         check_logs(
@@ -387,19 +373,30 @@ pub mod helper {
     /// # Panics
     ///
     /// Panics if the detector holds back a ray, records other rays than expected or does not warn.
+    /// Assert that the valid rays in `rays` have the expected y-heights in millimeter.
+    pub fn assert_recorded_ray_heights(rays: &Rays, expected: &[f64]) {
+        let recorded: Vec<f64> = rays
+            .iter()
+            .filter(|ray| ray.valid())
+            .map(|ray| ray.position().y.get::<millimeter>())
+            .collect();
+        assert_eq!(
+            recorded.len(),
+            expected.len(),
+            "recorded {recorded:?}, expected {expected:?}"
+        );
+        for (height, expected) in recorded.iter().zip(expected) {
+            assert_abs_diff_eq!(height, expected, epsilon = 1e-9);
+        }
+    }
+
     pub fn test_detector_records_inside_and_passes_all<
         T: Default + AnalysisRayTrace + AnalysisGhostFocus,
     >(
-        recorded: impl Fn(&T) -> Option<&LightData>,
+        check_recorded: impl Fn(&T, &[f64], bool),
     ) -> OpmResult<()> {
         let starts = [millimeter!(0.0, 5.0, -10.0), millimeter!(0.0, 20.0, -10.0)];
         let rays = || rays_along_z_from(&starts, nanometer!(1000.0));
-        let heights = |rays: &Rays| -> Vec<f64> {
-            rays.iter()
-                .filter(|ray| ray.valid())
-                .map(|ray| ray.position().y.get::<millimeter>())
-                .collect()
-        };
         let assert_passed = |passed: &Rays, analysis: &str| {
             assert_valid_energies(
                 passed,
@@ -426,31 +423,18 @@ pub mod helper {
             }
             let expected: &[f64] = if bounded { &[5.0] } else { &[5.0, 20.0] };
             let context = if bounded { "bounded" } else { "unbounded" };
-            let assert_recorded = |recorded: &[f64], analysis: &str| {
-                assert_eq!(
-                    recorded.len(),
-                    expected.len(),
-                    "{context}, {analysis}: recorded {recorded:?}"
-                );
-                for (height, expected) in recorded.iter().zip(expected) {
-                    assert_abs_diff_eq!(height, expected, epsilon = 1e-9);
-                }
-            };
 
             testing_logger::setup();
             let output = AnalysisRayTrace::analyze(
                 &mut detector,
-                LightResult::from([("input_1".into(), LightData::Geometric(rays()?))]),
+                LightRays::from([("input_1".into(), rays()?)]),
                 &RayTraceConfig::default(),
             )?;
-            let Some(LightData::Geometric(passed)) = output.get("output_1") else {
+            let Some(passed) = output.get("output_1") else {
                 panic!("expected ray data at the output port");
             };
             assert_passed(passed, "ray trace");
-            let Some(LightData::Geometric(traced)) = recorded(&detector) else {
-                panic!("the detector recorded no rays in a ray trace");
-            };
-            assert_recorded(&heights(traced), "ray trace");
+            check_recorded(&detector, expected, false);
             let hit_points = detector
                 .get_optic_surface("input_1")
                 .and_then(|surface| surface.hit_map().get_first_hitpoints())
@@ -470,7 +454,7 @@ pub mod helper {
 
             let output = AnalysisGhostFocus::analyze(
                 &mut detector,
-                LightRays::from([("input_1".into(), vec![rays()?])]),
+                LightRayBundles::from([("input_1".into(), vec![rays()?])]),
                 &GhostFocusConfig::default(),
                 &mut Vec::new(),
                 0,
@@ -479,11 +463,7 @@ pub mod helper {
                 panic!("expected a ray bundle at the output port");
             };
             assert_passed(passed, "ghost focus analysis");
-            let Some(LightData::GhostFocus(ghosts)) = recorded(&detector) else {
-                panic!("the detector recorded no rays in a ghost focus analysis");
-            };
-            let ghost_heights: Vec<f64> = ghosts.iter().flat_map(heights).collect();
-            assert_recorded(&ghost_heights, "ghost focus analysis");
+            check_recorded(&detector, expected, true);
 
             detector.reset_data();
             assert!(
@@ -543,7 +523,7 @@ pub mod helper {
         scenery.with_node_attr_mut(mirror, |node_attr| node_attr.set_property(name, value))??;
         Ok((scenery, source, meter))
     }
-    /// Return the rays, of all bundles, the energy meter with the given id recorded.
+    /// Return the number of ray hits the energy meter with the given id recorded.
     ///
     /// # Errors
     ///
@@ -551,34 +531,17 @@ pub mod helper {
     ///
     /// # Panics
     ///
-    /// Panics if the node is no energy meter or recorded no rays.
-    pub fn rays_at_meter(scenery: &NodeGroup, meter: Uuid) -> OpmResult<Vec<Ray>> {
-        let node = scenery.node(meter)?;
-        let Some(meter) = node.as_any().downcast_ref::<EnergyMeter>() else {
-            panic!("the node is no energy meter");
-        };
-        match meter.light_data() {
-            Some(LightData::Geometric(rays)) => Ok(rays.iter().cloned().collect()),
-            Some(LightData::GhostFocus(bundles)) => {
-                Ok(bundles.iter().flat_map(Rays::iter).cloned().collect())
-            }
-            _ => panic!("the energy meter recorded no rays"),
-        }
-    }
-    /// Return the number of valid rays the energy meter with the given id recorded.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the scenery has no such node.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the node is no energy meter or recorded no rays.
+    /// Panics if the node has no `input_1` surface.
     pub fn rays_recorded_by_meter(scenery: &NodeGroup, meter: Uuid) -> OpmResult<usize> {
-        Ok(rays_at_meter(scenery, meter)?
-            .iter()
-            .filter(|ray| ray.valid())
-            .count())
+        let node = scenery.node(meter)?;
+        let Some(surface) = node.get_optic_surface("input_1") else {
+            panic!("the meter has no input_1 surface");
+        };
+        Ok(surface
+            .hit_map()
+            .get_merged_rays_hit_map()
+            .hit_points()
+            .len())
     }
     /// Return the start points of two rays, 12.4 mm and 12.6 mm off the axis: just inside and
     /// just outside the default optic shape of 12.5 mm, 10 mm in front of a node at the origin.
@@ -972,13 +935,10 @@ pub mod helper {
         node: &mut T,
         expected: &[[f64; SNAPSHOT_WIDTH]],
     ) -> OpmResult<()> {
-        let mut incoming_data = LightResult::default();
-        incoming_data.insert(
-            "input_1".into(),
-            LightData::Geometric(volume_regression_rays()?),
-        );
+        let mut incoming_data = LightRays::default();
+        incoming_data.insert("input_1".into(), volume_regression_rays()?);
         let output = AnalysisRayTrace::analyze(node, incoming_data, &RayTraceConfig::default())?;
-        let Some(LightData::Geometric(rays)) = output.get("output_1") else {
+        let Some(rays) = output.get("output_1") else {
             panic!("expected geometric ray data at the output port");
         };
         assert_ray_bundle_snapshot(&ray_bundle_snapshot(rays), expected);
@@ -1519,9 +1479,9 @@ pub mod helper {
                 .contains(&(input_port_name.into())),
             "wrong input port name used"
         );
-        let mut input = LightResult::default();
-        let input_light = LightData::Geometric(Rays::default());
-        input.insert(input_port_name.into(), input_light.clone());
+        let mut input = LightRays::default();
+        let input_light = Rays::default();
+        input.insert(input_port_name.into(), input_light);
         let output = AnalysisRayTrace::analyze(&mut node, input, &RayTraceConfig::default());
         assert!(output.is_err());
     }

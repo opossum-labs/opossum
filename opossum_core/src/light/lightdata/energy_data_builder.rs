@@ -1,6 +1,6 @@
 //! Builder for the generation of energy spectra.
 //!
-//! This module provides a builder for the generation of energy spectra to be used in `LightData::Energy`.
+//! This module provides a builder for the generation of energy spectra for energy analysis.
 //! Using this builder allows easier serialization / deserialization in OPM files.
 //!
 //! Non-raw spectra reuse [`SpecDistType`] from `distributions::spectral` and pair it with a

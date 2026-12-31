@@ -8,7 +8,7 @@ use crate::{
     core_optics::{NodeAttrExt, OpticNodeExt, OpticRef, PortType, node_attr::NodePositioning},
     error::{OpmResult, OpossumError},
     joule,
-    light::{LightData, LightResult, Ray, Rays},
+    light::{LightRays, Ray, Rays},
     millimeter,
     nodes::{NodeGroup, PositioningStop, SourcePort},
     radian,
@@ -23,8 +23,18 @@ use petgraph::{
     graph::{EdgeIndex, NodeIndex},
     visit::EdgeRef,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use uom::si::f64::Length;
+
+/// Mutable run state carried through a positioning walk of an [`OpticGraph`].
+struct PositioningState<'a> {
+    incoming_data: &'a LightRays,
+    edge_data: HashMap<EdgeIndex, Rays>,
+    config: &'a RayTraceConfig,
+    light_result: LightRays,
+    ray_ends: Option<&'a mut Vec<Rays>>,
+    stops: &'a mut Vec<PositioningStop>,
+}
 
 impl OpticGraph {
     /// Performs ray tracing analysis through the optical graph.
@@ -41,10 +51,10 @@ impl OpticGraph {
     /// This function returns an error if underlying functions fail.
     pub fn analyze_raytrace(
         &mut self,
-        incoming_data: &LightResult,
+        incoming_data: &LightRays,
         config: &RayTraceConfig,
         mut ray_ends: Option<&mut Vec<Rays>>,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         let is_inverted = self.is_inverted();
         let mut guard = InvertGraphGuard::new(self, is_inverted);
 
@@ -53,6 +63,7 @@ impl OpticGraph {
         }
 
         let sorted = guard.topologically_sorted()?;
+        let mut edge_data = HashMap::<EdgeIndex, Rays>::new();
         let mut light_result = incoming_data.clone();
 
         for idx in sorted {
@@ -62,7 +73,7 @@ impl OpticGraph {
             if guard.is_stale_node(node_id)? {
                 warn!("graph contains stale (completely unconnected) node {node_info}. Skipping.");
             } else {
-                let incoming_edges = guard.take_incoming(node_id, incoming_data)?;
+                let incoming_edges = guard.take_incoming(node_id, incoming_data, &mut edge_data)?;
 
                 // Evaluate node or reference proxy using shared helper
                 let outgoing_edges = guard.evaluate_node_or_reference(idx, |node| {
@@ -70,12 +81,17 @@ impl OpticGraph {
                 })?;
 
                 for (port, data) in outgoing_edges {
-                    let leftover =
-                        guard.set_outgoing_edge_data(idx, &port, data, &mut light_result);
+                    let leftover = guard.set_outgoing_edge_data(
+                        idx,
+                        &port,
+                        data,
+                        &mut edge_data,
+                        &mut light_result,
+                    );
                     // Only an actual output port can be an end: a nested group returns its
                     // incoming data along with its outputs, so input-port keys show up here too.
                     if let Some(ray_ends) = ray_ends.as_deref_mut()
-                        && let Some(LightData::Geometric(rays)) = leftover
+                        && let Some(rays) = leftover
                         && guard.g[idx]
                             .ports()
                             .names(&PortType::Output)
@@ -116,41 +132,33 @@ impl OpticGraph {
     /// it).
     pub fn calc_node_positions(
         &mut self,
-        incoming_data: &LightResult,
+        incoming_data: &LightRays,
         config: &RayTraceConfig,
-        mut ray_ends: Option<&mut Vec<Rays>>,
+        ray_ends: Option<&mut Vec<Rays>>,
         stops: &mut Vec<PositioningStop>,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         let mut order = PlacingOrder::new(self)?;
-        let mut light_result = LightResult::default();
+        let mut state = PositioningState {
+            incoming_data,
+            edge_data: HashMap::new(),
+            config,
+            light_result: LightRays::default(),
+            ray_ends,
+            stops,
+        };
         for flow in self.g.edge_weights_mut() {
             flow.set_placed_by_distance(false);
         }
 
         while let Some(idx) = order.next_node() {
-            let visited = self.visit_node(
-                idx,
-                &mut order,
-                incoming_data,
-                config,
-                &mut light_result,
-                ray_ends.as_deref_mut(),
-            );
-            if let Err(reason) = visited {
-                self.stop_at(idx, reason, incoming_data, stops, ray_ends.as_deref_mut())?;
+            if let Err(reason) = self.visit_node(idx, &mut order, &mut state) {
+                self.stop_at(idx, reason, &mut state)?;
             }
         }
 
         let deferred_nodes = order.into_deferred_nodes();
-        self.place_nodes_back_to_front(
-            &deferred_nodes,
-            incoming_data,
-            config,
-            &mut light_result,
-            ray_ends,
-            stops,
-        )?;
-        Ok(light_result)
+        self.place_nodes_back_to_front(&deferred_nodes, &mut state)?;
+        Ok(state.light_result)
     }
 
     /// Places the `deferred_nodes` back to front, each in front of what it feeds, and then traces
@@ -164,11 +172,7 @@ impl OpticGraph {
     /// # Arguments
     ///
     /// * `deferred_nodes` - the deferred nodes, in the order they were deferred.
-    /// * `incoming_data` - the optical axis entering the graph through its external input ports.
-    /// * `config` - the ray tracing configuration of the positioning run.
-    /// * `light_result` - collects what leaves the graph through its mapped output ports.
-    /// * `ray_ends` - if given, collects the unconnected, unmapped ray bundles and the ends.
-    /// * `stops` - receives the stops the run notes.
+    /// * `state` - the run state of the positioning walk.
     ///
     /// # Errors
     ///
@@ -176,34 +180,24 @@ impl OpticGraph {
     fn place_nodes_back_to_front(
         &mut self,
         deferred_nodes: &[NodeIndex],
-        incoming_data: &LightResult,
-        config: &RayTraceConfig,
-        light_result: &mut LightResult,
-        mut ray_ends: Option<&mut Vec<Rays>>,
-        stops: &mut Vec<PositioningStop>,
+        state: &mut PositioningState<'_>,
     ) -> OpmResult<()> {
         for &idx in deferred_nodes.iter().rev() {
             let placed = self
                 .placement_of(idx)
                 .and_then(|placement| match placement {
                     Some(_) => Ok(()),
-                    None => self.place_in_front_of_successor(idx, config).map(|_| ()),
+                    None => self
+                        .place_in_front_of_successor(idx, state.config)
+                        .map(|_| ()),
                 });
             if let Err(reason) = placed {
-                self.stop_at(idx, reason, incoming_data, stops, ray_ends.as_deref_mut())?;
+                self.stop_at(idx, reason, state)?;
             }
         }
         for &idx in deferred_nodes {
-            let traced = self.trace_deferred_node(
-                idx,
-                deferred_nodes,
-                incoming_data,
-                config,
-                light_result,
-                ray_ends.as_deref_mut(),
-            );
-            if let Err(reason) = traced {
-                self.stop_at(idx, reason, incoming_data, stops, ray_ends.as_deref_mut())?;
+            if let Err(reason) = self.trace_deferred_node(idx, deferred_nodes, state) {
+                self.stop_at(idx, reason, state)?;
             }
         }
         Ok(())
@@ -220,10 +214,7 @@ impl OpticGraph {
     ///
     /// * `idx` - the node.
     /// * `order` - the order the run visits the nodes in, told what became of the node.
-    /// * `incoming_data` - the optical axis entering the graph through its external input ports.
-    /// * `config` - the ray tracing configuration of the positioning run.
-    /// * `light_result` - collects what leaves the graph through its mapped output ports.
-    /// * `ray_ends` - if given, collects the unconnected, unmapped ray bundles.
+    /// * `state` - the run state of the positioning walk.
     ///
     /// # Errors
     ///
@@ -232,21 +223,20 @@ impl OpticGraph {
         &mut self,
         idx: NodeIndex,
         order: &mut PlacingOrder,
-        incoming_data: &LightResult,
-        config: &RayTraceConfig,
-        light_result: &mut LightResult,
-        ray_ends: Option<&mut Vec<Rays>>,
+        state: &mut PositioningState<'_>,
     ) -> OpmResult<()> {
         let node_id = self.g[idx].uuid();
         if self.placement_of(idx)?.is_none()
-            && self.get_incoming(node_id, incoming_data)?.is_empty()
+            && self
+                .get_incoming(node_id, state.incoming_data, &state.edge_data)?
+                .is_empty()
         {
             // What feeds it was deferred, so it is traced after that.
             if self.has_input_connections(node_id)? {
                 order.defer_node(self, idx);
                 return Ok(());
             }
-            match self.place_in_front_of_successor(idx, config)? {
+            match self.place_in_front_of_successor(idx, state.config)? {
                 InFront::Placed => {}
                 InFront::NothingPlaced => {
                     order.defer_node(self, idx);
@@ -258,7 +248,7 @@ impl OpticGraph {
                 }
             }
         }
-        calculate_single_node_position(self, idx, incoming_data, config, light_result, ray_ends)?;
+        calculate_single_node_position(self, idx, state)?;
         order.release_successors(self, idx);
         Ok(())
     }
@@ -275,10 +265,7 @@ impl OpticGraph {
     ///
     /// * `idx` - the node.
     /// * `deferred_nodes` - the deferred nodes, whose axes are passed on rather than ended.
-    /// * `incoming_data` - the optical axis entering the graph through its external input ports.
-    /// * `config` - the ray tracing configuration of the positioning run.
-    /// * `light_result` - collects what leaves the graph through its mapped output ports.
-    /// * `ray_ends` - if given, collects the unconnected, unmapped ray bundles and the ends.
+    /// * `state` - the run state of the positioning walk.
     ///
     /// # Errors
     ///
@@ -288,10 +275,7 @@ impl OpticGraph {
         &mut self,
         idx: NodeIndex,
         deferred_nodes: &[NodeIndex],
-        incoming_data: &LightResult,
-        config: &RayTraceConfig,
-        light_result: &mut LightResult,
-        mut ray_ends: Option<&mut Vec<Rays>>,
+        state: &mut PositioningState<'_>,
     ) -> OpmResult<()> {
         if self.placement_of(idx)?.is_none() {
             warn!(
@@ -300,15 +284,8 @@ impl OpticGraph {
             );
             return Ok(());
         }
-        calculate_single_node_position(
-            self,
-            idx,
-            incoming_data,
-            config,
-            light_result,
-            ray_ends.as_deref_mut(),
-        )?;
-        self.end_axes_where_they_arrive(idx, deferred_nodes, ray_ends)
+        calculate_single_node_position(self, idx, state)?;
+        self.end_axes_where_they_arrive(idx, deferred_nodes, state)
     }
 
     /// Notes a stop at the node at `idx`, whose handling failed for `reason`, and ends the optical
@@ -323,9 +300,7 @@ impl OpticGraph {
     ///
     /// * `idx` - the node.
     /// * `reason` - why handling it failed.
-    /// * `incoming_data` - the optical axis entering the graph through its external input ports.
-    /// * `stops` - receives the stop.
-    /// * `ray_ends` - if given, receives the axis arriving at the node.
+    /// * `state` - the run state of the positioning walk.
     ///
     /// # Errors
     ///
@@ -335,14 +310,14 @@ impl OpticGraph {
         &self,
         idx: NodeIndex,
         reason: OpossumError,
-        incoming_data: &LightResult,
-        stops: &mut Vec<PositioningStop>,
-        ray_ends: Option<&mut Vec<Rays>>,
+        state: &mut PositioningState<'_>,
     ) -> OpmResult<()> {
         let node_id = self.g[idx].uuid();
-        stops.push(PositioningStop::new(node_id, reason.clone()));
-        if let Some(ray_ends) = ray_ends {
-            let arriving = self.get_incoming(node_id, incoming_data)?;
+        state
+            .stops
+            .push(PositioningStop::new(node_id, reason.clone()));
+        if let Some(ray_ends) = state.ray_ends.as_deref_mut() {
+            let arriving = self.get_incoming(node_id, state.incoming_data, &state.edge_data)?;
             for port in self.g[idx].ports().names(&PortType::Input) {
                 if let Some(light) = arriving.get(&port) {
                     ray_ends.push(self.axis_arriving_at(node_id, &port, light)?);
@@ -372,7 +347,7 @@ impl OpticGraph {
     /// * `idx` - the node traced after the nodes it feeds.
     /// * `still_traced` - the nodes traced the same way, whose axes are passed on rather than
     ///   ended.
-    /// * `ray_ends` - if given, collects the ends.
+    /// * `state` - the run state of the positioning walk.
     ///
     /// # Errors
     ///
@@ -381,7 +356,7 @@ impl OpticGraph {
         &mut self,
         idx: NodeIndex,
         still_traced: &[NodeIndex],
-        mut ray_ends: Option<&mut Vec<Rays>>,
+        state: &mut PositioningState<'_>,
     ) -> OpmResult<()> {
         let edges: Vec<(EdgeIndex, NodeIndex)> = self
             .g
@@ -390,21 +365,21 @@ impl OpticGraph {
             .map(|edge| (edge.id(), edge.target()))
             .collect();
         for (edge, target) in edges {
-            let Some(flow) = self.g.edge_weight_mut(edge) else {
+            let Some(light) = state.edge_data.remove(&edge) else {
                 continue;
             };
-            let Some(light) = flow.data_mut().take() else {
+            let Some(flow) = self.g.edge_weight(edge) else {
                 continue;
             };
             let port = flow.target_port().to_owned();
             let target_id = self.g[target].uuid();
             if self.placement_of(target)?.is_some() {
                 self.set_node_isometry(
-                    &LightResult::from([(port.clone(), light.clone())]),
+                    &LightRays::from([(port.clone(), light.clone())]),
                     target_id,
                 )?;
             }
-            if let Some(ray_ends) = ray_ends.as_deref_mut() {
+            if let Some(ray_ends) = state.ray_ends.as_deref_mut() {
                 ray_ends.push(self.axis_arriving_at(target_id, &port, &light)?);
             }
         }
@@ -618,10 +593,10 @@ impl OpticGraph {
         axis.set_up_direction(frame.transform_vector_f64(&Vector3::y()));
         let left = AnalysisRayTrace::calc_node_positions(
             &mut *probe,
-            LightResult::from([(entrance, LightData::Geometric(Rays::from(axis)))]),
+            LightRays::from([(entrance, Rays::from(axis))]),
             config,
         )?;
-        let Some(LightData::Geometric(rays)) = left.get(port) else {
+        let Some(rays) = left.get(port) else {
             return Ok(None);
         };
         rays.iter()
@@ -801,7 +776,7 @@ enum Rank {
 fn position_node(
     graph: &mut OpticGraph,
     node_idx: NodeIndex,
-    incoming_edges: &LightResult,
+    incoming_edges: &LightRays,
 ) -> OpmResult<()> {
     let node_attr = graph.g[node_idx].node_attr().clone();
     let node_id = node_attr.uuid();
@@ -852,7 +827,7 @@ fn position_node(
 fn ensure_node_isometry(
     graph: &mut OpticGraph,
     node_idx: NodeIndex,
-    incoming_edges: &LightResult,
+    incoming_edges: &LightRays,
 ) -> OpmResult<()> {
     let node_attr = graph.g[node_idx].node_attr().clone();
     let node_info = format!("{}", graph.g[node_idx]);
@@ -923,9 +898,9 @@ fn ensure_node_isometry(
 fn execute_node_calculation(
     graph: &mut OpticGraph,
     node_idx: NodeIndex,
-    incoming_edges: LightResult,
+    incoming_edges: LightRays,
     config: &RayTraceConfig,
-) -> OpmResult<LightResult> {
+) -> OpmResult<LightRays> {
     if graph.passes_its_predecessor_again(node_idx) {
         return Err(OpossumError::Analysis(format!(
             "{} is passed twice in a row, which only an energy analysis can follow: a ray needs \
@@ -964,14 +939,12 @@ fn execute_node_calculation(
 fn calculate_single_node_position(
     graph: &mut OpticGraph,
     node_idx: NodeIndex,
-    incoming_data: &LightResult,
-    config: &RayTraceConfig,
-    light_result: &mut LightResult,
-    mut ray_ends: Option<&mut Vec<Rays>>,
+    state: &mut PositioningState<'_>,
 ) -> OpmResult<()> {
     let node_id = graph.g[node_idx].uuid();
     let node_info = format!("{}", graph.g[node_idx]);
-    let incoming_edges: LightResult = graph.get_incoming(node_id, incoming_data)?;
+    let incoming_edges: LightRays =
+        graph.get_incoming(node_id, state.incoming_data, &state.edge_data)?;
 
     ensure_node_isometry(graph, node_idx, &incoming_edges)?;
 
@@ -981,18 +954,17 @@ fn calculate_single_node_position(
         );
         return Ok(());
     }
-    let outgoing_edges = execute_node_calculation(graph, node_idx, incoming_edges, config)
+    let outgoing_edges = execute_node_calculation(graph, node_idx, incoming_edges, state.config)
         .map_err(|e| {
             OpossumError::Analysis(format!(
                 "calculation of optical axis for node {node_info} failed: {e}"
             ))
         })?;
 
-    for (port, data) in &outgoing_edges {
+    for (port, rays) in &outgoing_edges {
         // The first ray of a bundle carries the axis. Swallowed by the node or stopped beside it
         // (`RayTraceConfig::for_positioning`), it gives no direction to go on along.
-        if matches!(data, LightData::Geometric(rays) if rays.iter().next().is_none_or(|ray| !ray.valid()))
-        {
+        if rays.iter().next().is_none_or(|ray| !ray.valid()) {
             return Err(OpossumError::Analysis(format!(
                 "no light leaves {node_info} at port '{port}' within its clear aperture: the \
                  optical axis ends there"
@@ -1000,9 +972,15 @@ fn calculate_single_node_position(
         }
     }
     for (port, data) in outgoing_edges {
-        let leftover = graph.set_outgoing_edge_data(node_idx, &port, data, light_result);
-        if let Some(ray_ends) = ray_ends.as_deref_mut()
-            && let Some(LightData::Geometric(rays)) = leftover
+        let leftover = graph.set_outgoing_edge_data(
+            node_idx,
+            &port,
+            data,
+            &mut state.edge_data,
+            &mut state.light_result,
+        );
+        if let Some(ray_ends) = state.ray_ends.as_deref_mut()
+            && let Some(rays) = leftover
         {
             ray_ends.push(rays);
         }
@@ -1023,7 +1001,7 @@ mod test {
         error::{OpmResult, OpossumError},
         geometry::body::default_optic_shape,
         joule,
-        light::LightResult,
+        light::LightRays,
         material::Material,
         millimeter, nanometer,
         nodes::{
@@ -1094,7 +1072,7 @@ mod test {
         );
         AnalysisRayTrace::calc_node_positions(
             scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
         Ok(())
@@ -1267,7 +1245,7 @@ mod test {
         );
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
         placed
@@ -1410,7 +1388,7 @@ mod test {
         }
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
         Ok((scenery, lens, second))
@@ -1563,7 +1541,7 @@ mod test {
         }
         let mut config = config.for_positioning();
         config.set_collect_ray_ends(true);
-        AnalysisRayTrace::calc_node_positions(&mut scenery, LightResult::default(), &config)?;
+        AnalysisRayTrace::calc_node_positions(&mut scenery, LightRays::default(), &config)?;
         Ok((scenery, splitter, second))
     }
     /// Assert that `source` stands `distance` meters from `target`, aimed at it from the side,
@@ -1602,7 +1580,7 @@ mod test {
         );
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
         assert!(scenery.node(source)?.effective_position().is_none());
@@ -1674,7 +1652,7 @@ mod test {
         );
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
         let placing = placed_by_distance(&scenery);
@@ -1683,7 +1661,7 @@ mod test {
         // A second run, as a ray trace makes, finds every node placed: no distance places one.
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )?;
         assert_eq!(placed_by_distance(&scenery), Vec::<(Uuid, Uuid)>::new());
@@ -1714,7 +1692,7 @@ mod test {
             testing_logger::setup();
             let placed = AnalysisRayTrace::calc_node_positions(
                 &mut scenery,
-                LightResult::default(),
+                LightRays::default(),
                 &config.for_positioning(),
             );
             if with_successor {
@@ -1781,7 +1759,7 @@ mod test {
             let mut config = config.for_positioning();
             config.set_collect_ray_ends(true);
             testing_logger::setup();
-            AnalysisRayTrace::calc_node_positions(&mut scenery, LightResult::default(), &config)?;
+            AnalysisRayTrace::calc_node_positions(&mut scenery, LightRays::default(), &config)?;
 
             let case = format!(
                 "splitter placed by a source: {splitter_placed_by_a_source}, through a reference: \
@@ -1849,7 +1827,7 @@ mod test {
             let mut config = config.for_positioning();
             config.set_collect_ray_ends(true);
             testing_logger::setup();
-            AnalysisRayTrace::calc_node_positions(&mut scenery, LightResult::default(), &config)?;
+            AnalysisRayTrace::calc_node_positions(&mut scenery, LightRays::default(), &config)?;
 
             let center = placement(&scenery, screen)?.translation();
             let start = placement(&scenery, source)?.translation();
@@ -2127,7 +2105,7 @@ mod test {
             }
             AnalysisRayTrace::calc_node_positions(
                 &mut scenery,
-                LightResult::default(),
+                LightRays::default(),
                 &config.for_positioning(),
             )?;
             let at = placement(&scenery, automatic)?;

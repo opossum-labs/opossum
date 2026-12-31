@@ -26,15 +26,12 @@ use crate::{
     },
     error::{OpmResult, OpossumError},
     geometry::Geometry,
-    light::{
-        LightResult, Rays,
-        lightdata::{LightData, light_data_builder::LightDataBuilder},
-    },
+    light::{LightRays, Rays},
     nodes::{
         NodeRegistration,
         node_group::optic_graph::delta::{GraphDeletionDelta, GraphDelta, RemovedPortMapping},
     },
-    properties::{Properties, Proptype},
+    properties::Properties,
     reporting::{
         analysis_report::AnalysisReport,
         node_report::{NodeReport, NodeReportResult},
@@ -145,7 +142,6 @@ impl NodeGroup {
     ) -> OpmResult<(Uuid, GraphDelta)> {
         let group_id = self.node_attr().uuid();
         let node_id = self.graph.add_node(node)?;
-        self.store_node_uuid_in_rays_bundle(node_id)?;
         let node_ref = self.graph.node(node_id)?;
 
         let delta = GraphDelta::NodeAdded {
@@ -472,23 +468,6 @@ impl NodeGroup {
         Err(OpossumError::OpticGroup(format!(
             "the model contains references that cannot reach the node they refer to:\n  - {list}"
         )))
-    }
-
-    fn store_node_uuid_in_rays_bundle(&mut self, node_id: Uuid) -> OpmResult<()> {
-        let node_ref = self.graph.node_mut(node_id)?;
-        let Ok(node_props) = node_ref.node_attr().get_property("light data") else {
-            return Ok(());
-        };
-        let node_props = node_props.clone();
-        if let Proptype::LightData(Some(LightData::Geometric(rays))) = node_props {
-            let mut new_rays = rays;
-            new_rays.set_node_origin_uuid(node_id);
-            node_ref.node_attr_mut().set_property(
-                "light data",
-                LightDataBuilder::Geometric(new_rays.into()).into(),
-            )?;
-        }
-        Ok(())
     }
 
     /// Return a reference to the optical node specified by its [`Uuid`].
@@ -1095,11 +1074,6 @@ impl NodeGroup {
         }
     }
 
-    /// Clears the data stored on all edges in this graph.
-    pub fn clear_edges(&mut self) {
-        self.graph.clear_edges();
-    }
-
     /// Sets the underlying [`OpticGraph`].
     pub fn set_graph(&mut self, graph: OpticGraph) {
         self.graph = graph;
@@ -1138,7 +1112,7 @@ impl NodeGroup {
     pub fn reposition(&mut self, config: &RayTraceConfig) -> OpmResult<()> {
         self.clear_cached_positions();
         self.rebuild_surfaces()?;
-        AnalysisRayTrace::calc_node_positions(self, LightResult::default(), config).map(|_| ())
+        AnalysisRayTrace::calc_node_positions(self, LightRays::default(), config).map(|_| ())
     }
 }
 
@@ -1312,10 +1286,11 @@ mod test {
         core_optics::VisualNode,
         core_optics::{OpticNode, OpticNodeExt, node_attr::NodePositioning},
         joule,
-        light::{LightResult, Ray, Rays},
+        light::{LightRays, LightSpectra, Ray, Rays},
         millimeter, nanometer,
         nodes::{Dummy, EnergyMeter, NodeReference, SourcePort, test_helper::helper::*},
         prelude::RayDataSource,
+        properties::Proptype,
         utils::geom_transformation::Isometry,
     };
     use num_traits::Zero;
@@ -1501,7 +1476,7 @@ mod test {
         let mut scenery = NodeGroup::default();
         AnalysisEnergy::analyze(
             &mut scenery,
-            LightResult::default(),
+            LightSpectra::default(),
             &EnergyConfig::default(),
         )?;
         scenery.toplevel_report(AnalyzerKind::Energy)?;
@@ -1516,7 +1491,7 @@ mod test {
         scenery.connect_nodes(node1, "output_1", node2, "input_1", Length::zero())?;
         AnalysisEnergy::analyze(
             &mut scenery,
-            LightResult::default(),
+            LightSpectra::default(),
             &EnergyConfig::default(),
         )?;
         Ok(())
@@ -1527,7 +1502,7 @@ mod test {
         let mut scenery = NodeGroup::default();
         AnalysisEnergy::analyze(
             &mut scenery,
-            LightResult::default(),
+            LightSpectra::default(),
             &EnergyConfig::default(),
         )?;
         Ok(())
@@ -1556,7 +1531,7 @@ mod test {
         let mut raytrace_config = RayTraceConfig::default();
         raytrace_config.set_min_energy_per_ray(joule!(0.5))?;
         raytrace_config.map_source(i_s, ray_data_builder.into());
-        AnalysisRayTrace::analyze(&mut scenery, LightResult::default(), &raytrace_config)?;
+        AnalysisRayTrace::analyze(&mut scenery, LightRays::default(), &raytrace_config)?;
         let uuid = scenery.node(i_e)?.uuid().as_simple().to_string();
         let NodeReportResult::Report(report) = scenery
             .node(i_e)?

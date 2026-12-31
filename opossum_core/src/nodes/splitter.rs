@@ -15,7 +15,7 @@ use crate::{
     core_optics::{NodeAttrExt, OpticNode, OpticNodeExt, PortType, surface_effect::Refraction},
     error::{OpmResult, OpossumError},
     joule,
-    light::{LightData, LightRays, LightResult, LossCause, LostLight, Rays, rays::ReflectedPart},
+    light::{LightRayBundles, LightRays, LossCause, LostLight, Rays, rays::ReflectedPart},
     percent,
 };
 
@@ -54,12 +54,12 @@ pub trait Splitter: OpticNode {
     /// found or if the split fails.
     fn split_rays(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         if config.is_positioning_run() {
             if incoming_data.is_empty() {
-                return Ok(LightResult::default());
+                return Ok(LightRays::default());
             }
             return self.split_axis(incoming_data, config);
         }
@@ -73,9 +73,9 @@ pub trait Splitter: OpticNode {
             && let Some(out2_data) = out2_data
         {
             let (out_1, out_2) = self.port_pair(PortType::Output)?;
-            Ok(LightResult::from([(out_1, out1_data), (out_2, out2_data)]))
+            Ok(LightRays::from([(out_1, out1_data), (out_2, out2_data)]))
         } else {
-            Ok(LightResult::default())
+            Ok(LightRays::default())
         }
     }
     /// Calculate the outgoing axis rays of this node for positioning the following nodes (see
@@ -104,9 +104,9 @@ pub trait Splitter: OpticNode {
     /// surface cannot be found.
     fn split_axis(
         &mut self,
-        incoming_data: LightResult,
+        incoming_data: LightRays,
         config: &RayTraceConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightRays> {
         let (input_1, input_2) = self.port_pair(PortType::Input)?;
         let (out_1, out_2) = self.port_pair(PortType::Output)?;
         // Transmission keeps the beam direction, reflection exits on the other output. So the first
@@ -132,10 +132,7 @@ pub trait Splitter: OpticNode {
             on_out_1.merge(&to_out_1);
             on_out_2.merge(&to_out_2);
         }
-        Ok(LightResult::from([
-            (out_1, LightData::Geometric(on_out_1)),
-            (out_2, LightData::Geometric(on_out_2)),
-        ]))
+        Ok(LightRays::from([(out_1, on_out_1), (out_2, on_out_2)]))
     }
     /// Split the ray bundles arriving at both inputs one by one, as a ghost focus analysis does
     /// (see [`AnalysisGhostFocus::analyze`](crate::analyzers::ghostfocus::AnalysisGhostFocus::analyze)),
@@ -156,9 +153,9 @@ pub trait Splitter: OpticNode {
     /// surface of an input cannot be found, if a split fails or if the fluence cannot be weighed.
     fn split_ghost_bundles(
         &mut self,
-        incoming_data: LightRays,
+        incoming_data: LightRayBundles,
         config: &GhostFocusConfig,
-    ) -> OpmResult<LightRays> {
+    ) -> OpmResult<LightRayBundles> {
         let (in1_port, in2_port) = self.port_pair(PortType::Input)?;
         let (out1_port, out2_port) = self.port_pair(PortType::Output)?;
 
@@ -174,27 +171,27 @@ pub trait Splitter: OpticNode {
         let mut light_data_out2: Vec<Rays> = vec![];
         for rays in &mut rays1_bundle {
             let (out1_data, out2_data) = self.split_both_inputs(
-                Some(&LightData::Geometric(rays.clone())),
+                Some(rays),
                 None,
                 &AnalyzerType::GhostFocus(config.clone()),
             )?;
-            if let Some(LightData::Geometric(rays)) = out1_data {
+            if let Some(rays) = out1_data {
                 light_data_out1.push(rays);
             }
-            if let Some(LightData::Geometric(rays)) = out2_data {
+            if let Some(rays) = out2_data {
                 light_data_out2.push(rays);
             }
         }
         for rays in &mut rays2_bundle {
             let (out1_data, out2_data) = self.split_both_inputs(
                 None,
-                Some(&LightData::Geometric(rays.clone())),
+                Some(rays),
                 &AnalyzerType::GhostFocus(config.clone()),
             )?;
-            if let Some(LightData::Geometric(rays)) = out1_data {
+            if let Some(rays) = out1_data {
                 light_data_out1.push(rays);
             }
-            if let Some(LightData::Geometric(rays)) = out2_data {
+            if let Some(rays) = out2_data {
                 light_data_out2.push(rays);
             }
         }
@@ -216,7 +213,7 @@ pub trait Splitter: OpticNode {
         for rays in &mut rays2_bundle {
             surf.evaluate_fluence_of_ray_bundle(rays, config.fluence_estimator())?;
         }
-        let mut out_light_rays = LightRays::default();
+        let mut out_light_rays = LightRayBundles::default();
         out_light_rays.insert(out1_port, light_data_out1);
         out_light_rays.insert(out2_port, light_data_out2);
         Ok(out_light_rays)
@@ -238,14 +235,14 @@ pub trait Splitter: OpticNode {
     ///
     /// # Errors
     ///
-    /// This function returns an error if the node does not have two inputs, if the light is not
-    /// geometric, if the surface cannot be found or if the split fails.
+    /// This function returns an error if the node does not have two inputs, if the surface cannot
+    /// be found or if the split fails.
     fn split_both_inputs(
         &mut self,
-        in1: Option<&LightData>,
-        in2: Option<&LightData>,
+        in1: Option<&Rays>,
+        in2: Option<&Rays>,
         analyzer_type: &AnalyzerType,
-    ) -> OpmResult<(Option<LightData>, Option<LightData>)> {
+    ) -> OpmResult<(Option<Rays>, Option<Rays>)> {
         if in1.is_none() && in2.is_none() {
             return Ok((None, None));
         }
@@ -290,10 +287,7 @@ pub trait Splitter: OpticNode {
             }
         }
 
-        Ok((
-            Some(LightData::Geometric(main_rays1)),
-            Some(LightData::Geometric(main_rays2)),
-        ))
+        Ok((Some(main_rays1), Some(main_rays2)))
     }
     /// Split the rays arriving at a single input port at the face of the port, by its coating: the
     /// transmitted part keeps its direction, the reflected part is mirrored about the surface
@@ -317,23 +311,17 @@ pub trait Splitter: OpticNode {
     /// # Errors
     ///
     /// This function returns an error if
-    ///   - the input is not [`LightData::Geometric`].
     ///   - the surface of the port cannot be found.
     ///   - the splitting of the rays fails.
     fn split_at_input(
         &mut self,
-        input: Option<&LightData>,
+        input: Option<&Rays>,
         port_name: &str,
         exit_port: &str,
         missed_surface_strategy: MissedSurfaceStrategy,
     ) -> OpmResult<(Rays, Rays)> {
-        let Some(light_data) = input else {
+        let Some(rays) = input else {
             return Ok((Rays::default(), Rays::default()));
-        };
-        let LightData::Geometric(rays) = light_data else {
-            return Err(OpossumError::Analysis(format!(
-                "Expected LightData::Geometric at port '{port_name}'"
-            )));
         };
         let mut rays = rays.clone();
         let face = self.face_of_port(port_name)?;
@@ -420,22 +408,16 @@ pub trait Splitter: OpticNode {
     ///
     /// # Errors
     ///
-    /// This function returns an error if `input` is not [`LightData::Geometric`], the surface
-    /// cannot be found, the split fails, or the line through the center of the bore misses the
-    /// face it enters or leaves through.
+    /// This function returns an error if the surface cannot be found, the split fails, or the line
+    /// through the center of the bore misses the face it enters or leaves through.
     fn split_axis_rays(
         &mut self,
-        input: &LightData,
+        input: &Rays,
         port_name: &str,
         exit_port: &str,
         config: &RayTraceConfig,
     ) -> OpmResult<(Rays, Rays)> {
-        let LightData::Geometric(rays) = input else {
-            return Err(OpossumError::Analysis(format!(
-                "expected Rays value at `{port_name}` port"
-            )));
-        };
-        let mut transmitted = rays.clone();
+        let mut transmitted = input.clone();
         let face = self.face_of_port(port_name)?;
         let exit_face = self.face_of_port(exit_port)?;
         let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {

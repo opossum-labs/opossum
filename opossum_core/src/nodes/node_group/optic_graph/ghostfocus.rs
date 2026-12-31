@@ -5,14 +5,13 @@ use crate::{
     analyzers::{GhostFocusConfig, ghostfocus::AnalysisGhostFocus},
     core_optics::PortType,
     error::OpmResult,
-    light::{
-        LightData, LightRays, LightResult, Rays,
-        light_result::{light_rays_to_light_result, light_result_to_light_rays},
-    },
+    light::{LightRayBundles, Rays},
 };
 use log::warn;
+use petgraph::graph::EdgeIndex;
+use std::collections::HashMap;
 
-fn filter_ray_limits(light_rays: &mut LightRays, config: &GhostFocusConfig) {
+fn filter_ray_limits(light_rays: &mut LightRayBundles, config: &GhostFocusConfig) {
     for lr in light_rays {
         for rays in lr.1 {
             rays.filter_by_nr_of_bounces(config.max_bounces());
@@ -43,13 +42,13 @@ impl OpticGraph {
     /// This function returns an error if various underlying functions fail.
     pub fn analyze_ghostfocus(
         &mut self,
-        incoming_data: LightRays,
+        incoming_data: &LightRayBundles,
         config: &GhostFocusConfig,
         ray_collection: &mut Vec<Rays>,
         bounce_lvl: usize,
-    ) -> OpmResult<LightRays> {
-        let incoming_data = light_rays_to_light_result(incoming_data);
-        let mut group_output = LightResult::default();
+    ) -> OpmResult<LightRayBundles> {
+        let mut edge_data = HashMap::<EdgeIndex, Vec<Rays>>::new();
+        let mut group_output = LightRayBundles::default();
         let is_inverted = self.is_inverted();
 
         let mut guard = InvertGraphGuard::new(self, is_inverted);
@@ -66,13 +65,12 @@ impl OpticGraph {
             if guard.is_stale_node(node_id)? {
                 warn!("graph contains stale (completely unconnected) node {node_info}. Skipping.");
             } else {
-                let mut incoming_edges = guard.take_incoming(node_id, &incoming_data)?;
+                let mut incoming_edges =
+                    guard.take_incoming(node_id, incoming_data, &mut edge_data)?;
                 // Every surface is passed, also where no light arrives, so that the ghosts
                 // waiting there leave.
                 for port in guard.g[idx].ports().names(&PortType::Input) {
-                    incoming_edges
-                        .entry(port)
-                        .or_insert_with(|| LightData::GhostFocus(Vec::new()));
+                    incoming_edges.entry(port).or_default();
                 }
 
                 // A ghost reflected in a pass through a reference waits for that reference.
@@ -83,7 +81,7 @@ impl OpticGraph {
                 let mut outgoing_edges = guard.evaluate_node_or_reference(idx, |node| {
                     AnalysisGhostFocus::analyze(
                         &mut **node,
-                        light_result_to_light_rays(incoming_edges)?,
+                        incoming_edges,
                         config,
                         ray_collection,
                         bounce_lvl,
@@ -92,16 +90,20 @@ impl OpticGraph {
 
                 filter_ray_limits(&mut outgoing_edges, config);
 
-                for (port, data) in light_rays_to_light_result(outgoing_edges) {
-                    if let Some(LightData::GhostFocus(rays)) =
-                        guard.set_outgoing_edge_data(idx, &port, data, &mut group_output)
-                    {
-                        ray_collection.extend(rays);
+                for (port, rays) in outgoing_edges {
+                    if let Some(leftover) = guard.set_outgoing_edge_data(
+                        idx,
+                        &port,
+                        rays,
+                        &mut edge_data,
+                        &mut group_output,
+                    ) {
+                        ray_collection.extend(leftover);
                     }
                 }
             }
         }
 
-        light_result_to_light_rays(group_output)
+        Ok(group_output)
     }
 }

@@ -238,26 +238,6 @@
           "additionalProperties": false
         },
         {
-          "description": "An optional [`LightData`] property",
-          "type": "object",
-          "properties": {
-            "LightData": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/LightData"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "LightData"
-          ],
-          "additionalProperties": false
-        },
-        {
           "description": "Property for storing a [`SpectrometerType`] of a [`Sepctrometer`](crate::nodes::Spectrometer) node.",
           "type": "object",
           "properties": {
@@ -622,19 +602,6 @@
           "additionalProperties": false
         },
         {
-          "description": "[`LightData`] build configuration",
-          "type": "object",
-          "properties": {
-            "LightDataBuilder": {
-              "$ref": "#/definitions/LightDataBuilder"
-            }
-          },
-          "required": [
-            "LightDataBuilder"
-          ],
-          "additionalProperties": false
-        },
-        {
           "description": "An optical material property",
           "type": "object",
           "properties": {
@@ -661,225 +628,6 @@
           "additionalProperties": false
         }
       ]
-    },
-    "LightData": {
-      "description": "Data structure defining the light properties.\n\nThe actuals data type used depends on the [`AnalyzerType`](crate::analyzers::AnalyzerType).\nFor example, an energy analysis ([`LightData::Energy`]) only\ncontains a [`Spectrum`] information, while a geometric analysis ([`LightData::Geometric`]) constains a set of optical\nray data.",
-      "oneOf": [
-        {
-          "description": "data type used for energy analysis.",
-          "type": "object",
-          "properties": {
-            "Energy": {
-              "$ref": "#/definitions/Spectrum"
-            }
-          },
-          "required": [
-            "Energy"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "data type used for geometric optics analysis (ray tracing)",
-          "type": "object",
-          "properties": {
-            "Geometric": {
-              "$ref": "#/definitions/Rays"
-            }
-          },
-          "required": [
-            "Geometric"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "data type used for ghost focus analysis (back- and forth ray-tracing)",
-          "type": "object",
-          "properties": {
-            "GhostFocus": {
-              "type": "array",
-              "items": {
-                "$ref": "#/definitions/Rays"
-              }
-            }
-          },
-          "required": [
-            "GhostFocus"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "placeholder value for future Fourier optics analysis, nothing implementd yet.",
-          "type": "string",
-          "const": "Fourier"
-        }
-      ]
-    },
-    "Spectrum": {
-      "description": "Structure for handling spectral data.\n\nThis structure handles an array of values over a given wavelength range. Although the interface\nis still limited, the structure is prepared for handling also non-equidistant wavelength slots.",
-      "type": "object",
-      "properties": {
-        "data": {
-          "$ref": "#/definitions/Tuple2Schema"
-        }
-      },
-      "required": [
-        "data"
-      ]
-    },
-    "Tuple2Schema": {
-      "description": "Helper schema type representing a 2D point `(x, y)` serialized as a 2-element tuple.",
-      "type": "array",
-      "minItems": 2,
-      "maxItems": 2,
-      "items": [
-        {
-          "type": "number",
-          "format": "double"
-        },
-        {
-          "type": "number",
-          "format": "double"
-        }
-      ]
-    },
-    "Rays": {
-      "description": "Struct containing all relevant information of a ray bundle",
-      "type": "object",
-      "properties": {
-        "ray_bundle": {
-          "description": "vector containing the individual rays",
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/Ray"
-          }
-        },
-        "node_origin": {
-          "description": "origin node of this ray bundle",
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "uuid"
-        },
-        "uuid": {
-          "description": "id of this ray bundle",
-          "type": "string",
-          "format": "uuid"
-        },
-        "parent_id": {
-          "description": "parent id of this ray bundle",
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "uuid"
-        },
-        "parent_pos_split_idx": {
-          "description": "the index of the position history of the parent ray bundle at which this ray bundle was generated",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "ray_bundle",
-        "uuid",
-        "parent_pos_split_idx"
-      ]
-    },
-    "Ray": {
-      "description": "Struct that contains all information about an optical ray",
-      "type": "object",
-      "properties": {
-        "pos": {
-          "description": "Current position of the ray in 3D space.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/Vector3Schema"
-            }
-          ]
-        },
-        "pos_hist": {
-          "description": "History of positions traversed by the ray.",
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/Vector3Schema"
-          }
-        },
-        "dir": {
-          "description": "Current propagation direction of the ray (as a normalized direction cosine vector).",
-          "allOf": [
-            {
-              "$ref": "#/definitions/Vector3Schema"
-            }
-          ]
-        },
-        "e": {
-          "description": "Energy carried by the ray.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        },
-        "wvl": {
-          "description": "Wavelength of the ray",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        },
-        "number_of_bounces": {
-          "description": "Number of times the ray has bounced (reflected). Used as stop criterion.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "valid": {
-          "description": "Indicates whether the ray is allowed to propagate further.",
-          "type": "boolean"
-        },
-        "path_length": {
-          "description": "Total optical path length traversed by the ray.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        },
-        "refractive_index": {
-          "description": "Refractive index of the medium in which the ray is propagating.",
-          "type": "number",
-          "format": "double"
-        }
-      },
-      "required": [
-        "pos",
-        "pos_hist",
-        "dir",
-        "e",
-        "wvl",
-        "number_of_bounces",
-        "valid",
-        "path_length",
-        "refractive_index"
-      ]
-    },
-    "Vector3Schema": {
-      "description": "Helper schema type representing a 3D vector `[x, y, z]` serialized as a 3-element array.",
-      "type": "array",
-      "items": {
-        "type": "number",
-        "format": "double"
-      },
-      "minItems": 3,
-      "maxItems": 3
-    },
-    "SiScalarSchema": {
-      "description": "Helper schema type representing a physical scalar quantity serialized as a plain `f64` in SI base units.",
-      "type": "number",
-      "format": "double"
     },
     "SpectrometerType": {
       "description": "Type of the [`Spectrometer`]. This is currently not used.",
@@ -1013,6 +761,11 @@
         "radius"
       ]
     },
+    "SiScalarSchema": {
+      "description": "Helper schema type representing a physical scalar quantity serialized as a plain `f64` in SI base units.",
+      "type": "number",
+      "format": "double"
+    },
     "RectangleShape": {
       "description": "Configuration data for a rectangular aperture.",
       "type": "object",
@@ -1087,6 +840,34 @@
         "shape",
         "center",
         "rotation"
+      ]
+    },
+    "Spectrum": {
+      "description": "Structure for handling spectral data.\n\nThis structure handles an array of values over a given wavelength range. Although the interface\nis still limited, the structure is prepared for handling also non-equidistant wavelength slots.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/definitions/Tuple2Schema"
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "Tuple2Schema": {
+      "description": "Helper schema type representing a 2D point `(x, y)` serialized as a 2-element tuple.",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "number",
+          "format": "double"
+        }
       ]
     },
     "FluenceData": {
@@ -1435,6 +1216,16 @@
         "center_wavelength",
         "wavelength_bin_size"
       ]
+    },
+    "Vector3Schema": {
+      "description": "Helper schema type representing a 3D vector `[x, y, z]` serialized as a 3-element array.",
+      "type": "array",
+      "items": {
+        "type": "number",
+        "format": "double"
+      },
+      "minItems": 3,
+      "maxItems": 3
     },
     "GhostFocusHistory": {
       "description": "struct that holds the history of the ray positions that is needed for report generation",
@@ -2051,627 +1842,6 @@
       },
       "minItems": 2,
       "maxItems": 2
-    },
-    "LightDataBuilder": {
-      "description": "Builder for the generation of [`LightData`].",
-      "oneOf": [
-        {
-          "description": "Builder for the generation of [`LightData::Energy`].",
-          "type": "object",
-          "properties": {
-            "Energy": {
-              "$ref": "#/definitions/EnergyDataBuilder"
-            }
-          },
-          "required": [
-            "Energy"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Builder for the generation of [`LightData::Geometric`].",
-          "type": "object",
-          "properties": {
-            "Geometric": {
-              "$ref": "#/definitions/RayDataSource"
-            }
-          },
-          "required": [
-            "Geometric"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "EnergyDataBuilder": {
-      "description": "Builder for the generation of energy spectra.",
-      "oneOf": [
-        {
-          "description": "Build a spectrum from raw data.",
-          "type": "object",
-          "properties": {
-            "Raw": {
-              "$ref": "#/definitions/Spectrum"
-            }
-          },
-          "required": [
-            "Raw"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Build a spectrum from a normalized [`SpecDistType`] scaled by total energy.",
-          "type": "object",
-          "properties": {
-            "SpectralDist": {
-              "$ref": "#/definitions/EnergySpectralDist"
-            }
-          },
-          "required": [
-            "SpectralDist"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "EnergySpectralDist": {
-      "description": "Parameters pairing a normalized [`SpecDistType`] with total energy and spectral resolution\nfor building an energy [`Spectrum`].",
-      "type": "object",
-      "properties": {
-        "spect_dist": {
-          "$ref": "#/definitions/SpecDistType"
-        },
-        "total_energy": {
-          "$ref": "#/definitions/SiScalarSchema"
-        },
-        "spectral_resolution": {
-          "$ref": "#/definitions/SiScalarSchema"
-        }
-      },
-      "required": [
-        "spect_dist",
-        "total_energy",
-        "spectral_resolution"
-      ]
-    },
-    "SpecDistType": {
-      "description": "Enum representing different types of spectral distributions",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "Gaussian": {
-              "$ref": "#/definitions/Gaussian"
-            }
-          },
-          "required": [
-            "Gaussian"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "LaserLines": {
-              "$ref": "#/definitions/LaserLines"
-            }
-          },
-          "required": [
-            "LaserLines"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "FromFile": {
-              "$ref": "#/definitions/SpectrumFile"
-            }
-          },
-          "required": [
-            "FromFile"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "Gaussian": {
-      "type": "object",
-      "properties": {
-        "wvl_range": {
-          "$ref": "#/definitions/Tuple2Schema"
-        },
-        "num_points": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "mu": {
-          "$ref": "#/definitions/SiScalarSchema"
-        },
-        "fwhm": {
-          "$ref": "#/definitions/SiScalarSchema"
-        },
-        "power": {
-          "type": "number",
-          "format": "double"
-        }
-      },
-      "required": [
-        "wvl_range",
-        "num_points",
-        "mu",
-        "fwhm",
-        "power"
-      ]
-    },
-    "LaserLines": {
-      "description": "A struct representing a collection of laser lines with their respective wavelengths and relative intensities.\n\nNote: Laser lines must have unique wavelengths. Wavelengths are considered equal if their difference is less than [`MIN_WAVELENGTH_DIFF_NM`] nm.",
-      "type": "object",
-      "properties": {
-        "lines": {
-          "$ref": "#/definitions/Vector2Schema"
-        }
-      },
-      "required": [
-        "lines"
-      ]
-    },
-    "SpectrumFile": {
-      "description": "Struct to store a path to read a spectrum from file.",
-      "type": "object",
-      "properties": {
-        "f_path": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "f_path"
-      ]
-    },
-    "RayDataSource": {
-      "description": "Builder for the generation of [`LightData::Geometric`](crate::light::lightdata::LightData::Geometric).",
-      "oneOf": [
-        {
-          "description": "Raw [`Rays`] data.",
-          "type": "object",
-          "properties": {
-            "Raw": {
-              "$ref": "#/definitions/Rays"
-            }
-          },
-          "required": [
-            "Raw"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Collimated [`Rays`] data with a given [`PosDistType`], [`EnergyDistType`], and [`SpecDistType`].",
-          "type": "object",
-          "properties": {
-            "Collimated": {
-              "$ref": "#/definitions/CollimatedSrc"
-            }
-          },
-          "required": [
-            "Collimated"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Point source [`Rays`] data with a given [`PosDistType`], [`EnergyDistType`], and [`SpecDistType`].\nAll rays start on the optical axis and are emitted within a cone. The cone is defined by the\nposition distribution **after the rays have propagated the given reference length**.",
-          "type": "object",
-          "properties": {
-            "PointSrc": {
-              "$ref": "#/definitions/PointSrc"
-            }
-          },
-          "required": [
-            "PointSrc"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A bundle of rays emitted from a 2D black & white image specified by its file path, the actual (x/y) dimenstions of the image as well as the\ntotal energy.",
-          "type": "object",
-          "properties": {
-            "Image": {
-              "$ref": "#/definitions/ImageSrc"
-            }
-          },
-          "required": [
-            "Image"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "CollimatedSrc": {
-      "description": "Represents a collimated source, holding he distributions of the rays for ray tracing,\nstoring distributions related to position, energy, and spectrum.\n\n# Fields\n\n* `pos` - Position distribution (`PosDistType`) describing spatial distribution.\n* `energy` - Energy distribution (`EnergyDistType`) describing energy values of the rays.\n* `spect` - Spectral distribution (`SpecDistType`) defining wavelength properties.",
-      "type": "object",
-      "properties": {
-        "pos_dist": {
-          "$ref": "#/definitions/PosDistType"
-        },
-        "energy_dist": {
-          "$ref": "#/definitions/EnergyDistType"
-        },
-        "spect_dist": {
-          "$ref": "#/definitions/SpecDistType"
-        }
-      },
-      "required": [
-        "pos_dist",
-        "energy_dist",
-        "spect_dist"
-      ]
-    },
-    "PosDistType": {
-      "description": "Enum for the different types of position distributions",
-      "oneOf": [
-        {
-          "description": "Rectangular, uniform random distribution",
-          "type": "object",
-          "properties": {
-            "Random": {
-              "$ref": "#/definitions/Random"
-            }
-          },
-          "required": [
-            "Random"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Rectangular, evenly-sized grid distribution",
-          "type": "object",
-          "properties": {
-            "Grid": {
-              "$ref": "#/definitions/Grid"
-            }
-          },
-          "required": [
-            "Grid"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Hexagonal tiling distribution",
-          "type": "object",
-          "properties": {
-            "HexagonalTiling": {
-              "$ref": "#/definitions/HexagonalTiling"
-            }
-          },
-          "required": [
-            "HexagonalTiling"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Hexapolar distribution",
-          "type": "object",
-          "properties": {
-            "Hexapolar": {
-              "$ref": "#/definitions/Hexapolar"
-            }
-          },
-          "required": [
-            "Hexapolar"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Fibonacci rectangle distribution",
-          "type": "object",
-          "properties": {
-            "FibonacciRectangle": {
-              "$ref": "#/definitions/FibonacciRectangle"
-            }
-          },
-          "required": [
-            "FibonacciRectangle"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Fibonacci ellipse distribution",
-          "type": "object",
-          "properties": {
-            "FibonacciEllipse": {
-              "$ref": "#/definitions/FibonacciEllipse"
-            }
-          },
-          "required": [
-            "FibonacciEllipse"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Pseudo random Sobol distribution",
-          "type": "object",
-          "properties": {
-            "Sobol": {
-              "$ref": "#/definitions/SobolDist"
-            }
-          },
-          "required": [
-            "Sobol"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "Random": {
-      "description": "Rectangular, uniform random distribution",
-      "type": "object",
-      "properties": {
-        "nr_of_points": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "side_length": {
-          "$ref": "#/definitions/Point2Schema"
-        }
-      },
-      "required": [
-        "nr_of_points",
-        "side_length"
-      ]
-    },
-    "Grid": {
-      "description": "Rectangular, evenly-sized grid distribution",
-      "type": "object",
-      "properties": {
-        "nr_of_points": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "side_length": {
-          "$ref": "#/definitions/Point2Schema"
-        }
-      },
-      "required": [
-        "nr_of_points",
-        "side_length"
-      ]
-    },
-    "HexagonalTiling": {
-      "description": "Circular, hexapolar distribution",
-      "type": "object",
-      "properties": {
-        "nr_of_hex_along_radius": {
-          "type": "integer",
-          "format": "uint8",
-          "minimum": 0,
-          "maximum": 255
-        },
-        "radius": {
-          "$ref": "#/definitions/SiScalarSchema"
-        }
-      },
-      "required": [
-        "nr_of_hex_along_radius",
-        "radius"
-      ]
-    },
-    "Hexapolar": {
-      "description": "Circular, hexapolar distribution",
-      "type": "object",
-      "properties": {
-        "nr_of_rings": {
-          "type": "integer",
-          "format": "uint8",
-          "minimum": 0,
-          "maximum": 255
-        },
-        "radius": {
-          "$ref": "#/definitions/SiScalarSchema"
-        }
-      },
-      "required": [
-        "nr_of_rings",
-        "radius"
-      ]
-    },
-    "FibonacciRectangle": {
-      "description": "Rectangular Fibonacci distribution\n\nFor further details see [here](https://en.wikipedia.org/wiki/Fibonacci_sequence)",
-      "type": "object",
-      "properties": {
-        "nr_of_points": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "side_length": {
-          "$ref": "#/definitions/Point2Schema"
-        }
-      },
-      "required": [
-        "nr_of_points",
-        "side_length"
-      ]
-    },
-    "FibonacciEllipse": {
-      "description": "Rectangular Fibbonacci distribution\n\nFor further details see [here](https://en.wikipedia.org/wiki/Fibonacci_sequence)",
-      "type": "object",
-      "properties": {
-        "nr_of_points": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "radius": {
-          "$ref": "#/definitions/Point2Schema"
-        }
-      },
-      "required": [
-        "nr_of_points",
-        "radius"
-      ]
-    },
-    "SobolDist": {
-      "description": "Rectangluar, low-discrepancy quasirandom distribution\n\nFor further details see [here](https://en.wikipedia.org/wiki/Sobol_sequence)",
-      "type": "object",
-      "properties": {
-        "nr_of_points": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "side_length": {
-          "$ref": "#/definitions/Point2Schema"
-        }
-      },
-      "required": [
-        "nr_of_points",
-        "side_length"
-      ]
-    },
-    "EnergyDistType": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "Uniform": {
-              "$ref": "#/definitions/UniformDist"
-            }
-          },
-          "required": [
-            "Uniform"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "General2DGaussian": {
-              "$ref": "#/definitions/General2DGaussian"
-            }
-          },
-          "required": [
-            "General2DGaussian"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "UniformDist": {
-      "type": "object",
-      "properties": {
-        "total_energy": {
-          "$ref": "#/definitions/SiScalarSchema"
-        }
-      },
-      "required": [
-        "total_energy"
-      ]
-    },
-    "General2DGaussian": {
-      "type": "object",
-      "properties": {
-        "total_energy": {
-          "$ref": "#/definitions/SiScalarSchema"
-        },
-        "mu_xy": {
-          "$ref": "#/definitions/Point2Schema"
-        },
-        "sigma_xy": {
-          "$ref": "#/definitions/Point2Schema"
-        },
-        "power": {
-          "$ref": "#/definitions/SiScalarSchema"
-        },
-        "theta": {
-          "$ref": "#/definitions/SiScalarSchema"
-        },
-        "rectangular": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "total_energy",
-        "mu_xy",
-        "sigma_xy",
-        "power",
-        "theta",
-        "rectangular"
-      ]
-    },
-    "PointSrc": {
-      "description": "Represents a point source for ray tracing,\nstoring various distributions related to position, energy, and spectrum,\nalong with a reference length.\n\n# Fields\n\n* `pos` - Position distribution (`PosDistType`) determining how points are spatially distributed.\n* `energy` - Energy distribution (`EnergyDistType`) describing energy values for the rays.\n* `spect` - Spectral distribution (`SpecDistType`) defining wavelength properties of the rays.\n* `reference_length` - A length scale used as a reference in calculations (`Length`).",
-      "type": "object",
-      "properties": {
-        "pos_dist": {
-          "$ref": "#/definitions/PosDistType"
-        },
-        "energy_dist": {
-          "$ref": "#/definitions/EnergyDistType"
-        },
-        "spect_dist": {
-          "$ref": "#/definitions/SpecDistType"
-        },
-        "reference_length": {
-          "$ref": "#/definitions/SiScalarSchema"
-        }
-      },
-      "required": [
-        "pos_dist",
-        "energy_dist",
-        "spect_dist",
-        "reference_length"
-      ]
-    },
-    "ImageSrc": {
-      "description": "A ray source that emits rays from an image, with a defined cone angle per pixel.\n\n`ImageSrc` is used to simulate image-based light sources in optical setups.\nIt emits rays from an image plane, where each pixel launches rays within a\ndefined cone angle. This is particularly useful for visualizing image formation,\nfocus planes, or blur depending on the optical system.\n\n# Fields\n- `file_path`: Path to the input image file.\n- `pixel_size`: Size of each pixel on the image plane (usually in millimeters).\n- `total_energy`: Total energy emitted by the source.\n- `wave_length`: Wavelength of emitted light.\n- `cone_angle`: Angular spread of rays emitted from each pixel.",
-      "type": "object",
-      "properties": {
-        "file_path": {
-          "description": "path to the image file",
-          "type": "string"
-        },
-        "pixel_size": {
-          "description": "x & y dimensions of the image",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        },
-        "total_energy": {
-          "description": "total energy",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        },
-        "wave_length": {
-          "description": "wavelength",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        },
-        "cone_angle": {
-          "description": "cone angle of each point src per pixel",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SiScalarSchema"
-            }
-          ]
-        }
-      },
-      "required": [
-        "file_path",
-        "pixel_size",
-        "total_energy",
-        "wave_length",
-        "cone_angle"
-      ]
     },
     "AssetRef": {
       "description": "Wrapper for registry assets that can hold either the full inline data\nor a lightweight UUID reference for serialization.",
@@ -3564,6 +2734,152 @@
         "source_map"
       ]
     },
+    "EnergyDataBuilder": {
+      "description": "Builder for the generation of energy spectra.",
+      "oneOf": [
+        {
+          "description": "Build a spectrum from raw data.",
+          "type": "object",
+          "properties": {
+            "Raw": {
+              "$ref": "#/definitions/Spectrum"
+            }
+          },
+          "required": [
+            "Raw"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Build a spectrum from a normalized [`SpecDistType`] scaled by total energy.",
+          "type": "object",
+          "properties": {
+            "SpectralDist": {
+              "$ref": "#/definitions/EnergySpectralDist"
+            }
+          },
+          "required": [
+            "SpectralDist"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "EnergySpectralDist": {
+      "description": "Parameters pairing a normalized [`SpecDistType`] with total energy and spectral resolution\nfor building an energy [`Spectrum`].",
+      "type": "object",
+      "properties": {
+        "spect_dist": {
+          "$ref": "#/definitions/SpecDistType"
+        },
+        "total_energy": {
+          "$ref": "#/definitions/SiScalarSchema"
+        },
+        "spectral_resolution": {
+          "$ref": "#/definitions/SiScalarSchema"
+        }
+      },
+      "required": [
+        "spect_dist",
+        "total_energy",
+        "spectral_resolution"
+      ]
+    },
+    "SpecDistType": {
+      "description": "Enum representing different types of spectral distributions",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Gaussian": {
+              "$ref": "#/definitions/Gaussian"
+            }
+          },
+          "required": [
+            "Gaussian"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "LaserLines": {
+              "$ref": "#/definitions/LaserLines"
+            }
+          },
+          "required": [
+            "LaserLines"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "FromFile": {
+              "$ref": "#/definitions/SpectrumFile"
+            }
+          },
+          "required": [
+            "FromFile"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Gaussian": {
+      "type": "object",
+      "properties": {
+        "wvl_range": {
+          "$ref": "#/definitions/Tuple2Schema"
+        },
+        "num_points": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "mu": {
+          "$ref": "#/definitions/SiScalarSchema"
+        },
+        "fwhm": {
+          "$ref": "#/definitions/SiScalarSchema"
+        },
+        "power": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "wvl_range",
+        "num_points",
+        "mu",
+        "fwhm",
+        "power"
+      ]
+    },
+    "LaserLines": {
+      "description": "A struct representing a collection of laser lines with their respective wavelengths and relative intensities.\n\nNote: Laser lines must have unique wavelengths. Wavelengths are considered equal if their difference is less than [`MIN_WAVELENGTH_DIFF_NM`] nm.",
+      "type": "object",
+      "properties": {
+        "lines": {
+          "$ref": "#/definitions/Vector2Schema"
+        }
+      },
+      "required": [
+        "lines"
+      ]
+    },
+    "SpectrumFile": {
+      "description": "Struct to store a path to read a spectrum from file.",
+      "type": "object",
+      "properties": {
+        "f_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "f_path"
+      ]
+    },
     "RayTraceConfig": {
       "description": "Configuration data for a rays tracing analysis.\n\nThe config contains the following info\n - minimum energy / ray\n - map of `SourcePort` nodes to their respective light definition",
       "type": "object",
@@ -3625,6 +2941,574 @@
       },
       "required": [
         "source"
+      ]
+    },
+    "RayDataSource": {
+      "description": "Builder for the generation of geometric [`Rays`](crate::light::Rays).",
+      "oneOf": [
+        {
+          "description": "Raw [`Rays`] data.",
+          "type": "object",
+          "properties": {
+            "Raw": {
+              "$ref": "#/definitions/Rays"
+            }
+          },
+          "required": [
+            "Raw"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Collimated [`Rays`] data with a given [`PosDistType`], [`EnergyDistType`], and [`SpecDistType`].",
+          "type": "object",
+          "properties": {
+            "Collimated": {
+              "$ref": "#/definitions/CollimatedSrc"
+            }
+          },
+          "required": [
+            "Collimated"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Point source [`Rays`] data with a given [`PosDistType`], [`EnergyDistType`], and [`SpecDistType`].\nAll rays start on the optical axis and are emitted within a cone. The cone is defined by the\nposition distribution **after the rays have propagated the given reference length**.",
+          "type": "object",
+          "properties": {
+            "PointSrc": {
+              "$ref": "#/definitions/PointSrc"
+            }
+          },
+          "required": [
+            "PointSrc"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A bundle of rays emitted from a 2D black & white image specified by its file path, the actual (x/y) dimenstions of the image as well as the\ntotal energy.",
+          "type": "object",
+          "properties": {
+            "Image": {
+              "$ref": "#/definitions/ImageSrc"
+            }
+          },
+          "required": [
+            "Image"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Rays": {
+      "description": "Struct containing all relevant information of a ray bundle",
+      "type": "object",
+      "properties": {
+        "ray_bundle": {
+          "description": "vector containing the individual rays",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Ray"
+          }
+        },
+        "node_origin": {
+          "description": "origin node of this ray bundle",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "uuid": {
+          "description": "id of this ray bundle",
+          "type": "string",
+          "format": "uuid"
+        },
+        "parent_id": {
+          "description": "parent id of this ray bundle",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "parent_pos_split_idx": {
+          "description": "the index of the position history of the parent ray bundle at which this ray bundle was generated",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "ray_bundle",
+        "uuid",
+        "parent_pos_split_idx"
+      ]
+    },
+    "Ray": {
+      "description": "Struct that contains all information about an optical ray",
+      "type": "object",
+      "properties": {
+        "pos": {
+          "description": "Current position of the ray in 3D space.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vector3Schema"
+            }
+          ]
+        },
+        "pos_hist": {
+          "description": "History of positions traversed by the ray.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Vector3Schema"
+          }
+        },
+        "dir": {
+          "description": "Current propagation direction of the ray (as a normalized direction cosine vector).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vector3Schema"
+            }
+          ]
+        },
+        "e": {
+          "description": "Energy carried by the ray.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "wvl": {
+          "description": "Wavelength of the ray",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "number_of_bounces": {
+          "description": "Number of times the ray has bounced (reflected). Used as stop criterion.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "valid": {
+          "description": "Indicates whether the ray is allowed to propagate further.",
+          "type": "boolean"
+        },
+        "path_length": {
+          "description": "Total optical path length traversed by the ray.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "refractive_index": {
+          "description": "Refractive index of the medium in which the ray is propagating.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "pos",
+        "pos_hist",
+        "dir",
+        "e",
+        "wvl",
+        "number_of_bounces",
+        "valid",
+        "path_length",
+        "refractive_index"
+      ]
+    },
+    "CollimatedSrc": {
+      "description": "Represents a collimated source, holding he distributions of the rays for ray tracing,\nstoring distributions related to position, energy, and spectrum.\n\n# Fields\n\n* `pos` - Position distribution (`PosDistType`) describing spatial distribution.\n* `energy` - Energy distribution (`EnergyDistType`) describing energy values of the rays.\n* `spect` - Spectral distribution (`SpecDistType`) defining wavelength properties.",
+      "type": "object",
+      "properties": {
+        "pos_dist": {
+          "$ref": "#/definitions/PosDistType"
+        },
+        "energy_dist": {
+          "$ref": "#/definitions/EnergyDistType"
+        },
+        "spect_dist": {
+          "$ref": "#/definitions/SpecDistType"
+        }
+      },
+      "required": [
+        "pos_dist",
+        "energy_dist",
+        "spect_dist"
+      ]
+    },
+    "PosDistType": {
+      "description": "Enum for the different types of position distributions",
+      "oneOf": [
+        {
+          "description": "Rectangular, uniform random distribution",
+          "type": "object",
+          "properties": {
+            "Random": {
+              "$ref": "#/definitions/Random"
+            }
+          },
+          "required": [
+            "Random"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Rectangular, evenly-sized grid distribution",
+          "type": "object",
+          "properties": {
+            "Grid": {
+              "$ref": "#/definitions/Grid"
+            }
+          },
+          "required": [
+            "Grid"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Hexagonal tiling distribution",
+          "type": "object",
+          "properties": {
+            "HexagonalTiling": {
+              "$ref": "#/definitions/HexagonalTiling"
+            }
+          },
+          "required": [
+            "HexagonalTiling"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Hexapolar distribution",
+          "type": "object",
+          "properties": {
+            "Hexapolar": {
+              "$ref": "#/definitions/Hexapolar"
+            }
+          },
+          "required": [
+            "Hexapolar"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Fibonacci rectangle distribution",
+          "type": "object",
+          "properties": {
+            "FibonacciRectangle": {
+              "$ref": "#/definitions/FibonacciRectangle"
+            }
+          },
+          "required": [
+            "FibonacciRectangle"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Fibonacci ellipse distribution",
+          "type": "object",
+          "properties": {
+            "FibonacciEllipse": {
+              "$ref": "#/definitions/FibonacciEllipse"
+            }
+          },
+          "required": [
+            "FibonacciEllipse"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Pseudo random Sobol distribution",
+          "type": "object",
+          "properties": {
+            "Sobol": {
+              "$ref": "#/definitions/SobolDist"
+            }
+          },
+          "required": [
+            "Sobol"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Random": {
+      "description": "Rectangular, uniform random distribution",
+      "type": "object",
+      "properties": {
+        "nr_of_points": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "side_length": {
+          "$ref": "#/definitions/Point2Schema"
+        }
+      },
+      "required": [
+        "nr_of_points",
+        "side_length"
+      ]
+    },
+    "Grid": {
+      "description": "Rectangular, evenly-sized grid distribution",
+      "type": "object",
+      "properties": {
+        "nr_of_points": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "side_length": {
+          "$ref": "#/definitions/Point2Schema"
+        }
+      },
+      "required": [
+        "nr_of_points",
+        "side_length"
+      ]
+    },
+    "HexagonalTiling": {
+      "description": "Circular, hexapolar distribution",
+      "type": "object",
+      "properties": {
+        "nr_of_hex_along_radius": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "radius": {
+          "$ref": "#/definitions/SiScalarSchema"
+        }
+      },
+      "required": [
+        "nr_of_hex_along_radius",
+        "radius"
+      ]
+    },
+    "Hexapolar": {
+      "description": "Circular, hexapolar distribution",
+      "type": "object",
+      "properties": {
+        "nr_of_rings": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "radius": {
+          "$ref": "#/definitions/SiScalarSchema"
+        }
+      },
+      "required": [
+        "nr_of_rings",
+        "radius"
+      ]
+    },
+    "FibonacciRectangle": {
+      "description": "Rectangular Fibonacci distribution\n\nFor further details see [here](https://en.wikipedia.org/wiki/Fibonacci_sequence)",
+      "type": "object",
+      "properties": {
+        "nr_of_points": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "side_length": {
+          "$ref": "#/definitions/Point2Schema"
+        }
+      },
+      "required": [
+        "nr_of_points",
+        "side_length"
+      ]
+    },
+    "FibonacciEllipse": {
+      "description": "Rectangular Fibbonacci distribution\n\nFor further details see [here](https://en.wikipedia.org/wiki/Fibonacci_sequence)",
+      "type": "object",
+      "properties": {
+        "nr_of_points": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "radius": {
+          "$ref": "#/definitions/Point2Schema"
+        }
+      },
+      "required": [
+        "nr_of_points",
+        "radius"
+      ]
+    },
+    "SobolDist": {
+      "description": "Rectangluar, low-discrepancy quasirandom distribution\n\nFor further details see [here](https://en.wikipedia.org/wiki/Sobol_sequence)",
+      "type": "object",
+      "properties": {
+        "nr_of_points": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "side_length": {
+          "$ref": "#/definitions/Point2Schema"
+        }
+      },
+      "required": [
+        "nr_of_points",
+        "side_length"
+      ]
+    },
+    "EnergyDistType": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Uniform": {
+              "$ref": "#/definitions/UniformDist"
+            }
+          },
+          "required": [
+            "Uniform"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "General2DGaussian": {
+              "$ref": "#/definitions/General2DGaussian"
+            }
+          },
+          "required": [
+            "General2DGaussian"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "UniformDist": {
+      "type": "object",
+      "properties": {
+        "total_energy": {
+          "$ref": "#/definitions/SiScalarSchema"
+        }
+      },
+      "required": [
+        "total_energy"
+      ]
+    },
+    "General2DGaussian": {
+      "type": "object",
+      "properties": {
+        "total_energy": {
+          "$ref": "#/definitions/SiScalarSchema"
+        },
+        "mu_xy": {
+          "$ref": "#/definitions/Point2Schema"
+        },
+        "sigma_xy": {
+          "$ref": "#/definitions/Point2Schema"
+        },
+        "power": {
+          "$ref": "#/definitions/SiScalarSchema"
+        },
+        "theta": {
+          "$ref": "#/definitions/SiScalarSchema"
+        },
+        "rectangular": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "total_energy",
+        "mu_xy",
+        "sigma_xy",
+        "power",
+        "theta",
+        "rectangular"
+      ]
+    },
+    "PointSrc": {
+      "description": "Represents a point source for ray tracing,\nstoring various distributions related to position, energy, and spectrum,\nalong with a reference length.\n\n# Fields\n\n* `pos` - Position distribution (`PosDistType`) determining how points are spatially distributed.\n* `energy` - Energy distribution (`EnergyDistType`) describing energy values for the rays.\n* `spect` - Spectral distribution (`SpecDistType`) defining wavelength properties of the rays.\n* `reference_length` - A length scale used as a reference in calculations (`Length`).",
+      "type": "object",
+      "properties": {
+        "pos_dist": {
+          "$ref": "#/definitions/PosDistType"
+        },
+        "energy_dist": {
+          "$ref": "#/definitions/EnergyDistType"
+        },
+        "spect_dist": {
+          "$ref": "#/definitions/SpecDistType"
+        },
+        "reference_length": {
+          "$ref": "#/definitions/SiScalarSchema"
+        }
+      },
+      "required": [
+        "pos_dist",
+        "energy_dist",
+        "spect_dist",
+        "reference_length"
+      ]
+    },
+    "ImageSrc": {
+      "description": "A ray source that emits rays from an image, with a defined cone angle per pixel.\n\n`ImageSrc` is used to simulate image-based light sources in optical setups.\nIt emits rays from an image plane, where each pixel launches rays within a\ndefined cone angle. This is particularly useful for visualizing image formation,\nfocus planes, or blur depending on the optical system.\n\n# Fields\n- `file_path`: Path to the input image file.\n- `pixel_size`: Size of each pixel on the image plane (usually in millimeters).\n- `total_energy`: Total energy emitted by the source.\n- `wave_length`: Wavelength of emitted light.\n- `cone_angle`: Angular spread of rays emitted from each pixel.",
+      "type": "object",
+      "properties": {
+        "file_path": {
+          "description": "path to the image file",
+          "type": "string"
+        },
+        "pixel_size": {
+          "description": "x & y dimensions of the image",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "total_energy": {
+          "description": "total energy",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "wave_length": {
+          "description": "wavelength",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        },
+        "cone_angle": {
+          "description": "cone angle of each point src per pixel",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SiScalarSchema"
+            }
+          ]
+        }
+      },
+      "required": [
+        "file_path",
+        "pixel_size",
+        "total_energy",
+        "wave_length",
+        "cone_angle"
       ]
     },
     "GhostFocusConfig": {

@@ -1,6 +1,6 @@
-//! Builder for the generation of [`LightData`](crate::light::LightData).
+//! Builder for the generation of [`Rays`](crate::light::Rays).
 //!
-//! This module provides a builder for the generation of [`LightData`](crate::light::LightData).
+//! This module provides a builder for the generation of [`Rays`](crate::light::Rays).
 use crate::generic_validators::StaticInRange;
 use crate::{
     degree,
@@ -25,7 +25,7 @@ use uom::si::{
     length::meter,
 };
 
-/// Builder for the generation of [`LightData::Geometric`](crate::light::lightdata::LightData::Geometric).
+/// Builder for the generation of geometric [`Rays`](crate::light::Rays).
 #[derive(Clone, Serialize, Deserialize, PartialEq, EnumIter, EnsureValidated, JsonSchema)]
 pub enum RayDataSource {
     /// Raw [`Rays`] data.

@@ -2,7 +2,7 @@ use crate::{
     analyzers::ghostfocus::AnalysisGhostFocus,
     core_optics::{NodeAttrExt, OpticNodeExt, node_attr::HasNodeAttr},
     error::OpmResult,
-    light::{LightRays, Rays},
+    light::{LightRayBundles, Rays},
     nodes::SourcePort,
     prelude::GhostFocusConfig,
 };
@@ -12,11 +12,11 @@ use uom::si::f64::Length;
 impl AnalysisGhostFocus for SourcePort {
     fn analyze(
         &mut self,
-        incoming_data: LightRays,
+        incoming_data: LightRayBundles,
         config: &GhostFocusConfig,
         _ray_collection: &mut Vec<Rays>,
         bounce_lvl: usize,
-    ) -> OpmResult<LightRays> {
+    ) -> OpmResult<LightRayBundles> {
         let rays = if self.passes_inverted() {
             // Light running back ends on the plane of the source. The source is no optical
             // component: it sends back no ghost and records no hit.
@@ -50,7 +50,7 @@ impl AnalysisGhostFocus for SourcePort {
             Vec::<Rays>::new()
         };
 
-        let mut out_light_rays = LightRays::default();
+        let mut out_light_rays = LightRayBundles::default();
         out_light_rays.insert("output_1".into(), rays);
         Ok(out_light_rays)
     }
@@ -89,7 +89,7 @@ mod test {
                 config.map_source(node.node_attr().uuid(), builder);
                 let output = AnalysisGhostFocus::analyze(
                     &mut node,
-                    LightRays::default(),
+                    LightRayBundles::default(),
                     &config,
                     &mut Vec::new(),
                     0,
@@ -114,7 +114,7 @@ mod test {
         testing_logger::setup();
         let output = AnalysisGhostFocus::analyze(
             &mut node,
-            LightRays::default(),
+            LightRayBundles::default(),
             &GhostFocusConfig::default(),
             &mut Vec::new(),
             0,
@@ -132,7 +132,7 @@ mod test {
         // Must succeed without error when no light arrives at the inverted source port
         let output = AnalysisGhostFocus::analyze(
             &mut node,
-            LightRays::default(),
+            LightRayBundles::default(),
             &GhostFocusConfig::default(),
             &mut Vec::new(),
             1,
@@ -150,7 +150,7 @@ mod test {
 
         let ray = Ray::new_collimated(millimeter!(0.0, 0.0, 0.0), nanometer!(1064.0), joule!(1.0))?;
         let rays = Rays::from(ray);
-        let input = LightRays::from([("output_1".into(), vec![rays.clone()])]);
+        let input = LightRayBundles::from([("output_1".into(), vec![rays.clone()])]);
 
         let output = AnalysisGhostFocus::analyze(
             &mut node,
@@ -177,7 +177,7 @@ mod test {
         )?;
         let output = AnalysisGhostFocus::analyze(
             &mut node,
-            LightRays::from([("output_1".into(), vec![Rays::from(ray.clone())])]),
+            LightRayBundles::from([("output_1".into(), vec![Rays::from(ray.clone())])]),
             &GhostFocusConfig::default(),
             &mut Vec::new(),
             1,

@@ -789,7 +789,7 @@ mod test {
         use opossum_core::{
             analyzers::{RayTraceConfig, raytrace::AnalysisRayTrace},
             joule,
-            light::LightResult,
+            light::LightRays,
             millimeter,
             nodes::round_collimated_ray_builder,
         };
@@ -801,7 +801,7 @@ mod test {
         );
         AnalysisRayTrace::calc_node_positions(
             &mut scenery,
-            LightResult::default(),
+            LightRays::default(),
             &config.for_positioning(),
         )
         .unwrap();
@@ -897,14 +897,12 @@ mod test {
     fn metered_ray_positions(
         scenery: &NodeGroup,
         source: Uuid,
-        meter: Uuid,
+        detector: Uuid,
     ) -> Vec<nalgebra::Point3<f64>> {
         use opossum_core::{
             analyzers::{Analyzer, RayTraceConfig, raytrace::RayTracingAnalyzer},
-            joule,
-            light::LightData,
-            millimeter,
-            nodes::{EnergyMeter, round_collimated_ray_builder},
+            joule, millimeter,
+            nodes::{SpotDiagram, round_collimated_ray_builder},
         };
         let mut scenery = scenery.clone();
         let mut config = RayTraceConfig::default();
@@ -918,13 +916,13 @@ mod test {
         RayTracingAnalyzer::new(config)
             .analyze(&mut scenery)
             .expect("the ray trace runs through");
-        let (meter, _) = scenery.node_recursive(meter).unwrap();
-        let Some(LightData::Geometric(rays)) = meter
+        let (detector, _) = scenery.node_recursive(detector).unwrap();
+        let Some(rays) = detector
             .as_any()
-            .downcast_ref::<EnergyMeter>()
-            .and_then(EnergyMeter::light_data)
+            .downcast_ref::<SpotDiagram>()
+            .and_then(SpotDiagram::recorded_rays)
         else {
-            panic!("the meter recorded no rays");
+            panic!("the detector recorded no rays");
         };
         rays.iter()
             .map(|ray| ray.position().map(|coordinate| coordinate.value))
@@ -942,7 +940,7 @@ mod test {
         use opossum_core::{
             core_optics::{Alignable, OpticNode},
             degree, millimeter,
-            nodes::{EnergyMeter, NodeReference, ParaxialSurface, SourcePort, ThinMirror},
+            nodes::{NodeReference, ParaxialSurface, SourcePort, SpotDiagram, ThinMirror},
         };
 
         let app_state = Data::new(AppState::default());
@@ -964,7 +962,7 @@ mod test {
             let mut back = NodeReference::from_node(&scenery.node(lens).unwrap()).unwrap();
             back.set_inverted(true).unwrap();
             let back = scenery.add_node(back).unwrap();
-            let meter = scenery.add_node(EnergyMeter::default()).unwrap();
+            let meter = scenery.add_node(SpotDiagram::default()).unwrap();
             for (src, src_port, target, target_port) in [
                 (source, "output_1", lens, "input_1"),
                 (lens, "output_1", mirror, "input_1"),

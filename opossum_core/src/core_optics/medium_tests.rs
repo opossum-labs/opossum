@@ -21,7 +21,7 @@ use crate::{
     geometry::{Extruded, FaceIndex, body::OPTIC_SHAPE},
     joule,
     light::{
-        LightData, LightRays, LightResult, Ray, Rays, Spectrum,
+        LightRayBundles, LightRays, LightSpectra, Ray, Rays, Spectrum,
         lightdata::energy_data_builder::EnergyDataBuilder, spectrum_helper::create_he_ne_spec,
     },
     material::{MATERIAL, Material},
@@ -170,9 +170,9 @@ fn retraced_energy_value_at(
         &crate::distributions::position::Hexapolar::new(millimeter!(1.0), 1)?,
     )?;
     let energy_before = rays.total_energy();
-    let incoming = LightResult::from([("input_1".into(), LightData::Geometric(rays))]);
+    let incoming = LightRays::from([("input_1".into(), rays)]);
     let outgoing = AnalysisRayTrace::analyze(lens, incoming, config)?;
-    let Some(LightData::Geometric(rays)) = outgoing.get("output_1") else {
+    let Some(rays) = outgoing.get("output_1") else {
         return Err(OpossumError::Analysis(
             "expected ray data at the output port".into(),
         ));
@@ -212,9 +212,9 @@ fn a_changed_material_takes_effect_in_the_next_analysis() -> OpmResult<()> {
             joule!(1.0),
             &crate::distributions::position::Hexapolar::new(millimeter!(5.0), 1)?,
         )?;
-        let incoming = LightResult::from([("input_1".into(), LightData::Geometric(rays))]);
+        let incoming = LightRays::from([("input_1".into(), rays)]);
         let outgoing = AnalysisRayTrace::analyze(lens, incoming, &config)?;
-        let Some(LightData::Geometric(rays)) = outgoing.get("output_1") else {
+        let Some(rays) = outgoing.get("output_1") else {
             return Err(OpossumError::Analysis(
                 "expected ray data at the output port".into(),
             ));
@@ -244,7 +244,7 @@ fn an_unresolved_material_is_refused_rather_than_refracted_with() -> OpmResult<(
         joule!(1.0),
         &crate::distributions::position::Hexapolar::new(millimeter!(1.0), 1)?,
     )?;
-    let incoming = LightResult::from([("input_1".into(), LightData::Geometric(rays))]);
+    let incoming = LightRays::from([("input_1".into(), rays)]);
     let error = AnalysisRayTrace::analyze(&mut lens, incoming, &RayTraceConfig::default())
         .expect_err("a lens without a resolved material refracted");
     assert!(error.to_string().contains("no material"), "{error}");
@@ -366,9 +366,9 @@ fn a_scenario_amplifies_the_energy_flow() -> OpmResult<()> {
     lens.prepare_volume(&config)?;
     let spectrum = create_he_ne_spec(1.0)?;
     let energy_before = spectrum.total_energy();
-    let incoming = LightResult::from([("input_1".into(), LightData::Energy(spectrum))]);
+    let incoming = LightSpectra::from([("input_1".into(), spectrum)]);
     let outgoing = AnalysisEnergy::analyze(&mut lens, incoming, &config)?;
-    let Some(LightData::Energy(spectrum)) = outgoing.get("output_1") else {
+    let Some(spectrum) = outgoing.get("output_1") else {
         panic!("expected energy data at the output port");
     };
     assert_abs_diff_eq!(
@@ -394,7 +394,6 @@ fn a_scenario_amplifies_the_energy_flow() -> OpmResult<()> {
 ///
 /// Returns an error if the analysis fails or its report holds no energy reading.
 fn metered_energy_of(model: &mut NodeGroup, source: Uuid, gains: PumpScenario) -> OpmResult<f64> {
-    model.clear_edges();
     model.reset_data();
     let mut config = RayTraceConfig::default();
     config.map_source(
@@ -696,7 +695,7 @@ fn a_scenario_amplifies_a_ghost_focus_pass() -> OpmResult<()> {
         &crate::distributions::position::Hexapolar::new(millimeter!(1.0), 1)?,
     )?;
     let energy_before = rays.total_energy();
-    let incoming = LightRays::from([("input_1".into(), vec![rays])]);
+    let incoming = LightRayBundles::from([("input_1".into(), vec![rays])]);
     let outgoing = AnalysisGhostFocus::analyze(&mut lens, incoming, &config, &mut Vec::new(), 0)?;
     let energy_after: uom::si::f64::Energy = outgoing
         .get("output_1")
@@ -852,9 +851,9 @@ fn every_ray_through_an_inverted_curved_amplifier_gains() -> OpmResult<()> {
     let (in_port, out_port) = single_io_port_names(&lens)?;
     let rays = bundle_into_the_anchor()?;
     let (ray_count, entering_energy) = (rays.nr_of_rays(true), largest_energy(&rays));
-    let incoming = LightResult::from([(in_port, LightData::Geometric(rays))]);
+    let incoming = LightRays::from([(in_port, rays)]);
     let outgoing = AnalysisRayTrace::analyze(&mut lens, incoming, &config)?;
-    let Some(LightData::Geometric(rays)) = outgoing.get(&out_port) else {
+    let Some(rays) = outgoing.get(&out_port) else {
         panic!("expected ray data at the output port");
     };
     assert_every_ray_gained(rays, ray_count, entering_energy);
@@ -871,7 +870,7 @@ fn every_ghost_focus_ray_through_an_inverted_curved_amplifier_gains() -> OpmResu
     let (in_port, out_port) = single_io_port_names(&lens)?;
     let rays = bundle_into_the_anchor()?;
     let (ray_count, entering_energy) = (rays.nr_of_rays(true), largest_energy(&rays));
-    let incoming = LightRays::from([(in_port, vec![rays])]);
+    let incoming = LightRayBundles::from([(in_port, vec![rays])]);
     let outgoing = AnalysisGhostFocus::analyze(&mut lens, incoming, &config, &mut Vec::new(), 0)?;
     let Some([rays, ..]) = outgoing.get(&out_port).map(Vec::as_slice) else {
         panic!("expected rays at the output port");
@@ -894,9 +893,9 @@ fn every_ray_gains_exp_of_its_path_between_the_refractions() -> OpmResult<()> {
     let (in_port, out_port) = single_io_port_names(&lens)?;
     let rays = bundle_into_the_anchor()?;
     let (ray_count, entering_energy) = (rays.nr_of_rays(true), largest_energy(&rays));
-    let incoming = LightResult::from([(in_port, LightData::Geometric(rays))]);
+    let incoming = LightRays::from([(in_port, rays)]);
     let outgoing = AnalysisRayTrace::analyze(&mut lens, incoming, &config)?;
-    let Some(LightData::Geometric(rays)) = outgoing.get(&out_port) else {
+    let Some(rays) = outgoing.get(&out_port) else {
         panic!("expected ray data at the output port");
     };
     assert_eq!(rays.nr_of_rays(true), ray_count);
@@ -936,9 +935,9 @@ fn an_inverted_aligned_lens_amplifies_as_recorded() -> OpmResult<()> {
     config.set_active_pump_scenario(Some(scenario_with_small_signal(lens.node_attr().uuid())?));
     lens.prepare_volume(&config)?;
     let (in_port, out_port) = single_io_port_names(&lens)?;
-    let incoming = LightResult::from([(in_port, LightData::Geometric(bundle_into_the_anchor()?))]);
+    let incoming = LightRays::from([(in_port, bundle_into_the_anchor()?)]);
     let outgoing = AnalysisRayTrace::analyze(&mut lens, incoming, &config)?;
-    let Some(LightData::Geometric(rays)) = outgoing.get(&out_port) else {
+    let Some(rays) = outgoing.get(&out_port) else {
         panic!("expected ray data at the output port");
     };
     assert_ray_bundle_snapshot(
@@ -1200,8 +1199,7 @@ fn an_energy_flow_refuses_a_path_dependent_model() -> OpmResult<()> {
     let mut config = EnergyConfig::default();
     config.set_active_pump_scenario(Some(scenario_with_small_signal(head.node_attr().uuid())?));
     head.prepare_volume(&config)?;
-    let incoming =
-        LightResult::from([("input_1".into(), LightData::Energy(create_he_ne_spec(1.0)?))]);
+    let incoming = LightSpectra::from([("input_1".into(), create_he_ne_spec(1.0)?)]);
     let result = AnalysisEnergy::analyze(&mut head, incoming, &config);
     assert!(
         result.is_err(),

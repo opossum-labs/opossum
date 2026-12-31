@@ -13,10 +13,7 @@ use crate::{
         Geometry, SurfaceGeometry,
         body::{OPTIC_SHAPE, default_optic_shape},
     },
-    light::{
-        LightData,
-        spectrum::{Spectrum, merge_spectra},
-    },
+    light::{Spectrum, spectrum::merge_spectra},
     nodes::NodeRegistration,
     properties::validator::Validator,
 };
@@ -106,61 +103,43 @@ impl BeamSplitter {
         }
     }
     fn split_spectrum(
-        input: Option<&LightData>,
+        input: Option<&Spectrum>,
         splitting_config: &SplittingConfig,
     ) -> OpmResult<(Option<Spectrum>, Option<Spectrum>)> {
-        if let Some(in1) = input {
-            match in1 {
-                LightData::Energy(spectrum) => {
-                    match splitting_config {
-                        SplittingConfig::Ratio(r) => {
-                            let mut s = spectrum.clone();
-                            s.scale_vertical(&r.value)?;
-                            let out1_spectrum = Some(s);
-                            let mut s = spectrum.clone();
-                            s.scale_vertical(&(1.0 - r.value))?;
-                            let out2_spectrum = Some(s);
-                            Ok((out1_spectrum, out2_spectrum))
-                        },
-                        SplittingConfig::Spectrum(spec) => {
-                            let mut s = spectrum.clone();
-                            let split_spectrum=s.split_by_spectrum(spec);
-                            let out1_spectrum = Some(s);
-                            let out2_spectrum = Some(split_spectrum);
-                            Ok((out1_spectrum, out2_spectrum))
-                        },
-                    }
-                },
-                _ => {
-                    Err(OpossumError::Analysis(
-                        "expected LightData::Energy value at input port. A reason might be that the wrong analzer was used for the given light source data type. Try to use another analyzer (e.g. ray tracing)".into(),
-                    ))
-                }
+        let Some(spectrum) = input else {
+            return Ok((None, None));
+        };
+        match splitting_config {
+            SplittingConfig::Ratio(r) => {
+                let mut s = spectrum.clone();
+                s.scale_vertical(&r.value)?;
+                let out1_spectrum = Some(s);
+                let mut s = spectrum.clone();
+                s.scale_vertical(&(1.0 - r.value))?;
+                let out2_spectrum = Some(s);
+                Ok((out1_spectrum, out2_spectrum))
             }
-        } else {
-            Ok((None, None))
+            SplittingConfig::Spectrum(spec) => {
+                let mut s = spectrum.clone();
+                let split_spectrum = s.split_by_spectrum(spec);
+                let out1_spectrum = Some(s);
+                let out2_spectrum = Some(split_spectrum);
+                Ok((out1_spectrum, out2_spectrum))
+            }
         }
     }
     fn analyze_energy(
         &self,
-        in1: Option<&LightData>,
-        in2: Option<&LightData>,
-    ) -> OpmResult<(Option<LightData>, Option<LightData>)> {
+        in1: Option<&Spectrum>,
+        in2: Option<&Spectrum>,
+    ) -> OpmResult<(Option<Spectrum>, Option<Spectrum>)> {
         let splitting_config = self.splitting_config()?;
         let (out1_1_spectrum, out1_2_spectrum) = Self::split_spectrum(in1, &splitting_config)?;
         let (out2_1_spectrum, out2_2_spectrum) = Self::split_spectrum(in2, &splitting_config)?;
 
         let out1_spec = merge_spectra(out1_1_spectrum, out2_2_spectrum);
         let out2_spec = merge_spectra(out1_2_spectrum, out2_1_spectrum);
-        let mut out1_data: Option<LightData> = None;
-        let mut out2_data: Option<LightData> = None;
-        if let Some(out1_spec) = out1_spec {
-            out1_data = Some(LightData::Energy(out1_spec));
-        }
-        if let Some(out2_spec) = out2_spec {
-            out2_data = Some(LightData::Energy(out2_spec));
-        }
-        Ok((out1_data, out2_data))
+        Ok((out1_spec, out2_spec))
     }
 }
 impl Splitter for BeamSplitter {}
@@ -195,7 +174,7 @@ mod test {
         coatings::{CoatingConstantR, CoatingType},
         core_optics::{NodeAttrExt, PortType, node_attr::HasNodeAttr},
         degree, joule,
-        light::{LightRays, LightResult, Rays},
+        light::{LightRayBundles, LightRays, Rays},
         millimeter, nanometer,
         nodes::{NodeGroup, SourcePort, round_collimated_ray_builder, test_helper::helper::*},
         percent,
@@ -286,10 +265,10 @@ mod test {
     fn ray_trace(splitter: &mut BeamSplitter, rays: Rays) -> OpmResult<(Rays, Rays)> {
         let output = AnalysisRayTrace::analyze(
             splitter,
-            LightResult::from([("input_1".into(), LightData::Geometric(rays))]),
+            LightRays::from([("input_1".into(), rays)]),
             &RayTraceConfig::default(),
         )?;
-        let (Some(LightData::Geometric(transmitted)), Some(LightData::Geometric(reflected))) = (
+        let (Some(transmitted), Some(reflected)) = (
             output.get("out1_trans1_refl2"),
             output.get("out2_trans2_refl1"),
         ) else {
@@ -344,7 +323,7 @@ mod test {
     ) -> OpmResult<(Rays, Rays)> {
         let output = AnalysisGhostFocus::analyze(
             splitter,
-            LightRays::from([(input.into(), vec![rays])]),
+            LightRayBundles::from([(input.into(), vec![rays])]),
             &GhostFocusConfig::default(),
             &mut Vec::new(),
             0,

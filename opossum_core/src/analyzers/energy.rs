@@ -12,7 +12,7 @@ use crate::{
     },
     error::{OpmResult, OpossumError},
     gain::{ActiveScenario, PumpConfig, PumpScenario},
-    light::{LightData, LightResult, Spectrum},
+    light::{LightSpectra, Spectrum},
     nodes::NodeGroup,
     prelude::EnergyDataBuilder,
     refractive_index::RefrIndexConst,
@@ -125,7 +125,7 @@ impl Analyzer for EnergyAnalyzer {
         };
         scenery.prepare_volume(&self.config)?;
         info!("Performing energy flow analysis of scenery{scenery_name}.");
-        AnalysisEnergy::analyze(scenery, LightResult::default(), &self.config)?;
+        AnalysisEnergy::analyze(scenery, LightSpectra::default(), &self.config)?;
         Ok(())
     }
     fn report(&self, scenery: &NodeGroup) -> OpmResult<AnalysisReport> {
@@ -156,9 +156,9 @@ pub trait AnalysisEnergy: OpticNode {
     /// or if the light cannot pass the volume of a volume node.
     fn analyze(
         &mut self,
-        mut incoming_data: LightResult,
+        mut incoming_data: LightSpectra,
         config: &EnergyConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightSpectra> {
         let in_ports = self.ports().names(&crate::core_optics::PortType::Input);
         let out_ports = self.ports().names(&crate::core_optics::PortType::Output);
 
@@ -180,16 +180,14 @@ pub trait AnalysisEnergy: OpticNode {
         let in_port = &in_ports[0];
         let out_port = &out_ports[0];
 
-        let Some(mut data) = incoming_data.remove(in_port) else {
-            return Ok(LightResult::default());
+        let Some(mut spectrum) = incoming_data.remove(in_port) else {
+            return Ok(LightSpectra::default());
         };
-        if let LightData::Energy(spectrum) = &mut data
-            && self.encloses_volume()?
-        {
-            self.pass_spectrum_through_volume(in_port, out_port, spectrum, config)?;
+        if self.encloses_volume()? {
+            self.pass_spectrum_through_volume(in_port, out_port, &mut spectrum, config)?;
         }
-        self.set_light_data(Some(data.clone()));
-        Ok(LightResult::from([(out_port.clone(), data)]))
+        self.record_spectrum(&spectrum);
+        Ok(LightSpectra::from([(out_port.clone(), spectrum)]))
     }
     /// Pass a spectrum through the volume of this node as a ray trace passes its rays (see
     /// [`OpticNodeExt::pass_through_volume_generic`]): the entry surface lets through what its
@@ -280,20 +278,18 @@ pub trait AnalysisEnergy: OpticNode {
     /// spectrum.
     fn reflect_incoming_energy(
         &self,
-        mut incoming_data: LightResult,
+        mut incoming_data: LightSpectra,
         config: &EnergyConfig,
-    ) -> OpmResult<LightResult> {
+    ) -> OpmResult<LightSpectra> {
         let (in_port, out_port) = single_io_port_names(self)?;
-        let Some(mut data) = incoming_data.remove(&in_port) else {
-            return Ok(LightResult::default());
+        let Some(mut spectrum) = incoming_data.remove(&in_port) else {
+            return Ok(LightSpectra::default());
         };
-        if let LightData::Energy(spectrum) = &mut data {
-            let surface = self.face_name(self.face_of_port(&in_port)?)?;
-            let coating = Box::<dyn Coating>::try_from(self.surface_config(&surface)?.coating())?;
-            let ambient = config.ambient_refractive_index();
-            *spectrum = spectrum.split_by_coating(coating.as_ref(), &ambient, &ambient)?;
-        }
-        Ok(LightResult::from([(out_port, data)]))
+        let surface = self.face_name(self.face_of_port(&in_port)?)?;
+        let coating = Box::<dyn Coating>::try_from(self.surface_config(&surface)?.coating())?;
+        let ambient = config.ambient_refractive_index();
+        spectrum = spectrum.split_by_coating(coating.as_ref(), &ambient, &ambient)?;
+        Ok(LightSpectra::from([(out_port, spectrum)]))
     }
 }
 
