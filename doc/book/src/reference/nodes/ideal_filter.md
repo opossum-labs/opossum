@@ -37,7 +37,11 @@ Ghost focus
   - `Constant`: one transmission between 0 (absorbs all light) and 1 (fully transparent) for all
     wavelengths, 1 by default.
   - `Spectral filter`: a transmission that depends on the wavelength: a band filter (band pass or
-    notch), an edge filter (long pass or short pass), or one read from a file.
+    notch), an edge filter (long pass or short pass), or one read from a file. It is known only from
+    `Start λ` to `End λ`, by default 1000 nm to 1100 nm for a band filter and 900 nm to 1100 nm for
+    an edge filter, or over the wavelengths in the file. Light outside this range stops the analysis
+    with an error, so the range has to cover all light that meets the filter. In an energy analysis,
+    that includes even the noise of a measured spectrum.
 
 `optic shape`
 : The extent of the filter, a circle of 12.5 mm radius by default; `Open` and a bore are refused (see

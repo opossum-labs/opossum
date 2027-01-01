@@ -73,4 +73,6 @@ view (see [Positioning → Beam Combiners and Parallel Paths](../positioning.md#
     fully transmitted (`input_1` → `out1_trans1_refl2`, `input_2` → `out2_trans2_refl1`); with 0,
     both are fully reflected.
   - `Spectral filter`: a transmission that depends on the wavelength: a band filter (band pass or
-    notch), an edge filter (long pass or short pass), or one read from a file.
+    notch), an edge filter (long pass or short pass), or one read from a file. Its range has to cover
+    all light that is split, or the analysis stops with an error (see
+    [Ideal filter](ideal_filter.md#filter-type-builder)).
