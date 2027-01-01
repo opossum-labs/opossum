@@ -159,6 +159,10 @@ An amplifier that cannot work is caught as early as possible:
 
 An undo is not checked, and neither is applying the result of an optimization.
 
+The warnings before an analysis do not only ask the gain models. Every component the light reaches tells whether it stops this
+kind of analysis (`OpticNode::reason_against_analysis`, as a bored mirror does) and whether it needs light that forms a pulse
+(`OpticNode::shows_pulse_profile`, as a pulse monitor does).
+
 ## Part 2: In the code
 
 All paths are relative to `opossum_core/src` unless stated otherwise.
@@ -178,14 +182,19 @@ All paths are relative to `opossum_core/src` unless stated otherwise.
 | `inversion_field.rs` | `Inversion`, `InversionField` | what the medium holds; the grid, the walk of a ray through it, and integrals along a line and over the medium |
 | `population.rs` | `Population`, `Decay` | the excited ions of a medium, their decay, the passes so far; writes the entry in the report |
 | `depletion.rs` | `Pass` | the rays of one pass and how they share the excited ions |
+| `arms.rs` | `Arms` | the light of a pass by the source and the path it came over: whether it interferes, and whether its pulses are long enough |
 | `pass_warning.rs` | `PassWarning` | what makes a pass unreliable, with the limits it is measured against |
 | `inversion_summary.rs` | `InversionSummary` | the quantities that follow from the inversion, for the editor and the report |
 | `pass_summary.rs` | `PassSummary`, `AmplifierPasses` | what each pass did, for the report |
 | `inversion_map.rs` | `InversionMap` | the maps of the inversion, for the report |
 
-Two files next to it belong to the picture: `material/spectroscopic.rs` holds the laser data of a material
-(`SpectroscopicProperties`, `CrossSection`), and `geometry/body/mod.rs` the body, which keeps the inversion and passes the
-rays on to the model (`propagate_inside`, `scale_rays_along_chords`).
+Two files next to it belong to the picture:
+
+- `material/spectroscopic.rs` holds the laser data of a material (`SpectroscopicProperties`, `CrossSection`). Its type
+  `CrossSections`, both cross sections at one wavelength, is the one place where `Spectral-Gain` computes a gain from the share
+  of excited ions.
+- `geometry/body/mod.rs` holds the body, which keeps the inversion and passes the rays on to the model (`propagate_inside`,
+  `scale_rays_along_chords`).
 
 Outside the core:
 
@@ -207,14 +216,16 @@ setup and its report. Its scenario `With saturation` says:
 
 **Step 1: prepare the medium.** `RayTracingAnalyzer::trace_positioned` calls `reset_data`, which clears the inversion of an
 earlier run, and then `prepare_volume` (`core_optics/optic_node.rs`), which recurses into groups. For the crystal, this
-installs the geometry anew, asks for the operating point and calls `SpectralGain::build_inversion`. This does four things:
+installs the geometry anew, asks for the operating point and calls `SpectralGain::build_inversion`. This does four things, the
+first three of them in `SpectralGain::populate`:
 
-1. `SpectralGain::populate` lays the grid over the crystal; a cell measures 0.3125 mm × 0.3125 mm × 1.25 mm. A `Const` pump
-   counts as an `AnalyticPump` that is flat both ways, so every cell gets β = 1.
+1. It lays the grid over the crystal; a cell measures 0.3125 mm × 0.3125 mm × 1.25 mm. A `Const` pump counts as an
+   `AnalyticPump` that is flat both ways, so every cell gets β = 1.
 2. `SpectralGain::peak_density` turns the axial gain into a density. It integrates β along the crystal axis
    (`InversionField::along_axis`), here 20 mm, and gets 1.49 · 10¹⁸ excited ions per cm³ where β is 1. A density below zero or
    above that of all ions is an error.
-3. `SpectralGain::summarize` computes what follows from it, the `InversionSummary`. 4.46 % of the ions are excited.
+3. `Reference::summarize` computes what follows from it, the `InversionSummary`. The `Reference` is the material at 794 nm, the
+   wavelength the gain refers to. 4.46 % of the ions are excited.
 4. The field is rescaled by that share and becomes a `Population`, with `pumped` and `left` still the same.
 
 **Step 2: the first pass.** `OpticNodeExt::pass_through_volume_generic` (`core_optics/optic_node_ext.rs`) refracts the rays at
@@ -226,7 +237,7 @@ middle part, as no medium is prepared then. `propagate_inside` passes on to `Spe
    host as a coefficient that gives the transmittance of the whole path. Invalid rays, and rays that miss the medium, take no
    part. `order_by_arrival` sorts the others.
 3. `Pass::resolution` and `Pass::warnings` judge the pass before it runs: too few rays, too coarse cells, overlap with an
-   earlier pass, light that interferes, a pulse that is too short.
+   earlier pass, light that interferes, a pulse that is too short. `Arms` answers the last two.
 4. `Pass::small_signal_gain` takes the gain along the center of the beam, for the report.
 5. `Pass::run` computes the pass in slices and sets the new energy of every ray (`Ray::scale_energy_along`).
 6. `Population::add_pass` writes the cells back into `left` and adds a `PassSummary`.
