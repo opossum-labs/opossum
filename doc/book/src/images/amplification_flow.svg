@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="850" viewBox="0 0 1120 850"
+     font-family="Helvetica, Arial, sans-serif">
+  <title>What the gain of a medium depends on</title>
+  <desc>Four bands from top to bottom. Defined by the user and stored in the .opm file: the pump
+        scenario, which gives a node a gain model and a pump, the material of the component and the
+        light of the sources. Prepared before the first ray: prepare_volume() calls
+        build_inversion() of the gain model. Without a gain model and with Const there is no
+        inversion. Small-Signal-Gain keeps one number for a medium that is not pumped or pumped
+        evenly, and a field of the pump shape for an analytic pump. Spectral-Gain keeps a population
+        on a grid for every pump, once as the pump left it and once as the light left it; the same
+        computation runs as inversion_summary() while the user edits. Applied in every pass:
+        propagate_inside() calls amplify_rays(). Without a gain model, with Const and with
+        Small-Signal-Gain, every ray is scaled on its own. With Spectral-Gain, all rays of the pass
+        act on the medium together, in the order they arrive; the main beam reads and changes what is
+        left, ghosts read what the pump left. An energy analysis has a way of its own, which only
+        Const supports. Result: the light behind the medium, and for Spectral-Gain an entry in the
+        report and warnings.</desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#4a5568"/>
+    </marker>
+    <marker id="arrow-edit" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2b6cb0"/>
+    </marker>
+  </defs>
+
+  <!-- A background of its own keeps the arrows readable on the dark book themes. -->
+  <rect x="0" y="0" width="1120" height="850" rx="8" fill="#ffffff"/>
+
+  <!-- ── band 1: defined by the user ──────────────────────────────────────── -->
+  <rect x="24" y="16" width="1072" height="150" rx="8" fill="#ebf8ff" stroke="#90cdf4"/>
+  <text x="40" y="38" font-size="11" fill="#4a5568"><tspan font-size="13" font-weight="bold"
+        fill="#2c5282">defined by the user</tspan> · stored in the .opm file</text>
+
+  <rect x="40" y="48" width="520" height="108" rx="6" fill="#ffffff" stroke="#3182ce"/>
+  <text x="300" y="67" font-size="13" text-anchor="middle" fill="#1a202c">pump scenario: a PumpConfig for each amplifying node</text>
+
+  <rect x="52" y="76" width="240" height="70" rx="5" fill="#ebf8ff" stroke="#63b3ed"/>
+  <text x="172" y="94" font-size="13" text-anchor="middle" fill="#1a202c">gain_model</text>
+  <text x="172" y="111" font-size="11" text-anchor="middle" fill="#4a5568">one of the models below,</text>
+  <text x="172" y="127" font-size="11" text-anchor="middle" fill="#4a5568">with its strength: factor, g₀,</text>
+  <text x="172" y="141" font-size="11" text-anchor="middle" fill="#4a5568">axial gain or stored energy</text>
+
+  <rect x="304" y="76" width="244" height="70" rx="5" fill="#ebf8ff" stroke="#63b3ed"/>
+  <text x="426" y="94" font-size="13" text-anchor="middle" fill="#1a202c">pump</text>
+  <text x="426" y="111" font-size="11" text-anchor="middle" fill="#4a5568">only the shape β, from 0 to 1:</text>
+  <text x="426" y="127" font-size="11" text-anchor="middle" fill="#4a5568">Unpumped, Const, Analytic</text>
+
+  <rect x="576" y="48" width="244" height="108" rx="6" fill="#ffffff" stroke="#3182ce"/>
+  <text x="698" y="67" font-size="13" text-anchor="middle" fill="#1a202c">material of the component</text>
+  <text x="698" y="90" font-size="11" text-anchor="middle" fill="#4a5568">absorption of the host: every model</text>
+  <text x="698" y="110" font-size="11" text-anchor="middle" fill="#4a5568">σₑ, σₐ, N_tot, τ_f:</text>
+  <text x="698" y="125" font-size="11" text-anchor="middle" fill="#4a5568">Spectral-Gain only</text>
+
+  <rect x="836" y="48" width="244" height="108" rx="6" fill="#ffffff" stroke="#3182ce"/>
+  <text x="958" y="67" font-size="13" text-anchor="middle" fill="#1a202c">light of the sources</text>
+  <text x="958" y="90" font-size="11" text-anchor="middle" fill="#4a5568">place, direction, energy: every model</text>
+  <text x="958" y="110" font-size="11" text-anchor="middle" fill="#4a5568">color in the gain, time of arrival,</text>
+  <text x="958" y="125" font-size="11" text-anchor="middle" fill="#4a5568">source and path: Spectral-Gain only</text>
+
+  <!-- ── band 2: prepared before the first ray ────────────────────────────── -->
+  <rect x="24" y="180" width="1072" height="220" rx="8" fill="#f0fff4" stroke="#9ae6b4"/>
+  <text x="40" y="200" font-size="13" font-weight="bold" fill="#276749">before the first ray</text>
+  <text x="1080" y="200" font-size="11" text-anchor="end" fill="#276749">prepare_volume() &#8594; build_inversion()</text>
+
+  <rect x="40" y="210" width="1040" height="26" rx="4" fill="#c6f6d5" stroke="#276749"/>
+  <line x1="195" y1="210" x2="195" y2="236" stroke="#276749"/>
+  <line x1="375" y1="210" x2="375" y2="236" stroke="#276749"/>
+  <line x1="685" y1="210" x2="685" y2="236" stroke="#276749"/>
+  <text x="117" y="228" font-size="13" text-anchor="middle" fill="#1a202c">None</text>
+  <text x="285" y="228" font-size="13" text-anchor="middle" fill="#1a202c">Const</text>
+  <text x="530" y="228" font-size="13" text-anchor="middle" fill="#1a202c">Small-Signal-Gain</text>
+  <text x="885" y="228" font-size="13" text-anchor="middle" fill="#1a202c">Spectral-Gain</text>
+
+  <rect x="40" y="250" width="150" height="56" rx="6" fill="#ffffff" stroke="#38a169"/>
+  <text x="115" y="273" font-size="12" text-anchor="middle" fill="#1a202c">no inversion</text>
+  <text x="115" y="291" font-size="11" text-anchor="middle" fill="#4a5568">a passive component</text>
+
+  <rect x="200" y="250" width="170" height="56" rx="6" fill="#ffffff" stroke="#38a169"/>
+  <text x="285" y="273" font-size="12" text-anchor="middle" fill="#1a202c">no inversion</text>
+  <text x="285" y="291" font-size="11" text-anchor="middle" fill="#4a5568">the pump does not count</text>
+
+  <rect x="380" y="250" width="144" height="72" rx="6" fill="#ffffff" stroke="#38a169"/>
+  <text x="452" y="272" font-size="12" text-anchor="middle" fill="#1a202c">Uniform</text>
+  <text x="452" y="290" font-size="11" text-anchor="middle" fill="#4a5568">Unpumped, Const:</text>
+  <text x="452" y="306" font-size="11" text-anchor="middle" fill="#4a5568">one number, no grid</text>
+
+  <rect x="536" y="250" width="144" height="72" rx="6" fill="#ffffff" stroke="#38a169"/>
+  <text x="608" y="272" font-size="12" text-anchor="middle" fill="#1a202c">Field</text>
+  <text x="608" y="290" font-size="11" text-anchor="middle" fill="#4a5568">Analytic:</text>
+  <text x="608" y="306" font-size="11" text-anchor="middle" fill="#4a5568">β in every cell</text>
+
+  <rect x="690" y="250" width="228" height="138" rx="6" fill="#ffffff" stroke="#38a169"/>
+  <text x="804" y="271" font-size="12" text-anchor="middle" fill="#1a202c">Population</text>
+  <text x="804" y="289" font-size="11" text-anchor="middle" fill="#4a5568">N₂/N_tot in every cell, for any pump</text>
+  <text x="804" y="305" font-size="11" text-anchor="middle" fill="#4a5568">populate() and summarize(): N₂,max</text>
+  <text x="804" y="320" font-size="11" text-anchor="middle" fill="#4a5568">from the strength and the material</text>
+  <rect x="700" y="332" width="100" height="46" rx="5" fill="#f0fff4" stroke="#68d391"/>
+  <text x="750" y="350" font-size="12" text-anchor="middle" fill="#1a202c">pumped</text>
+  <text x="750" y="367" font-size="11" text-anchor="middle" fill="#4a5568">by the pump</text>
+  <rect x="808" y="332" width="100" height="46" rx="5" fill="#f0fff4" stroke="#68d391"/>
+  <text x="858" y="350" font-size="12" text-anchor="middle" fill="#1a202c">left</text>
+  <text x="858" y="367" font-size="11" text-anchor="middle" fill="#4a5568">by the light</text>
+
+  <rect x="944" y="250" width="136" height="138" rx="6" fill="#ffffff" stroke="#2b6cb0" stroke-dasharray="5 4"/>
+  <text x="1012" y="284" font-size="12" text-anchor="middle" fill="#1a202c">inversion_summary()</text>
+  <text x="1012" y="304" font-size="11" text-anchor="middle" fill="#4a5568">while editing: the</text>
+  <text x="1012" y="320" font-size="11" text-anchor="middle" fill="#4a5568">same computation,</text>
+  <text x="1012" y="336" font-size="11" text-anchor="middle" fill="#4a5568">to check the edit and</text>
+  <text x="1012" y="352" font-size="11" text-anchor="middle" fill="#4a5568">to show the values</text>
+
+  <!-- band 1 to band 2 -->
+  <line x1="200" y1="146" x2="200" y2="206" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <text x="208" y="200" font-size="11" fill="#4a5568">picks the column</text>
+  <line x1="452" y1="146" x2="452" y2="246" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <path d="M 536 146 L 536 173 L 720 173 L 720 246" fill="none" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <line x1="608" y1="173" x2="608" y2="246" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <circle cx="608" cy="173" r="3" fill="#4a5568"/>
+  <line x1="780" y1="156" x2="780" y2="246" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <text x="788" y="200" font-size="11" fill="#4a5568">σ, N_tot, τ_f</text>
+  <line x1="918" y1="320" x2="940" y2="320" stroke="#2b6cb0" stroke-dasharray="5 4" marker-end="url(#arrow-edit)"/>
+
+  <!-- ── band 3: applied in every pass ────────────────────────────────────── -->
+  <rect x="24" y="412" width="1072" height="276" rx="8" fill="#faf5ff" stroke="#d6bcfa"/>
+  <text x="40" y="432" font-size="13" font-weight="bold" fill="#553c9a">in every pass</text>
+  <text x="1080" y="434" font-size="11" text-anchor="end" fill="#553c9a">propagate_inside() &#8594; amplify_rays()</text>
+
+  <line x1="160" y1="306" x2="160" y2="486" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <text x="168" y="466" font-size="11" fill="#4a5568">0</text>
+  <line x1="285" y1="306" x2="285" y2="486" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <text x="293" y="466" font-size="11" fill="#4a5568">ln(factor)</text>
+  <line x1="452" y1="322" x2="452" y2="486" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <text x="460" y="466" font-size="11" fill="#4a5568">g₀·β·chord</text>
+  <line x1="608" y1="322" x2="608" y2="486" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <text x="615" y="466" font-size="11" fill="#4a5568">Σ g₀·β·Δs</text>
+
+  <rect x="40" y="490" width="640" height="84" rx="6" fill="#ffffff" stroke="#805ad5"/>
+  <text x="360" y="511" font-size="13" text-anchor="middle" fill="#1a202c">scale_rays_along_chords(): every ray on its own</text>
+  <text x="360" y="531" font-size="12" text-anchor="middle" fill="#4a5568">E · exp(exponent of the model + ln T), T = transmittance of the host along the chord</text>
+  <text x="360" y="551" font-size="11" text-anchor="middle" fill="#4a5568">The medium stays as it is, so the order of the rays does not count.</text>
+  <text x="360" y="566" font-size="11" text-anchor="middle" fill="#4a5568">Every pass and every ghost finds the same.</text>
+
+  <rect x="40" y="590" width="430" height="84" rx="6" fill="#ffffff" stroke="#805ad5"/>
+  <text x="255" y="611" font-size="13" text-anchor="middle" fill="#1a202c">energy analysis: amplify_spectrum()</text>
+  <text x="255" y="630" font-size="11" text-anchor="middle" fill="#4a5568">no rays and no path · Const: spectrum × factor</text>
+  <text x="255" y="646" font-size="11" text-anchor="middle" fill="#4a5568">Small-Signal-Gain, Spectral-Gain: refused with an error</text>
+  <text x="255" y="662" font-size="11" text-anchor="middle" fill="#4a5568">the absorption of the host is not applied</text>
+
+  <rect x="690" y="444" width="390" height="230" rx="6" fill="#ffffff" stroke="#805ad5"/>
+  <text x="885" y="465" font-size="13" text-anchor="middle" fill="#1a202c">Pass: all rays together (depletion.rs)</text>
+  <text x="706" y="488" font-size="11" fill="#4a5568">1. cells and lengths of every ray: segments_along()</text>
+  <text x="706" y="506" font-size="11" fill="#4a5568">2. sort by time of arrival: order_by_arrival()</text>
+  <text x="706" y="524" font-size="11" fill="#4a5568">3. decay until the next arrival: Decay</text>
+  <text x="706" y="542" font-size="11" fill="#4a5568">4. in every cell E · exp((g − α)·l): cross()</text>
+  <text x="720" y="558" font-size="11" fill="#718096">g = σₑ·N₂ − σₐ·(N_tot − N₂), α = absorption of the host</text>
+  <text x="706" y="576" font-size="11" fill="#4a5568">5. slice full: bring the cells up to date, deplete()</text>
+
+  <rect x="702" y="592" width="178" height="70" rx="5" fill="#faf5ff" stroke="#b794f4"/>
+  <text x="791" y="611" font-size="12" text-anchor="middle" fill="#1a202c">main beam</text>
+  <text x="791" y="629" font-size="11" text-anchor="middle" fill="#4a5568">reads and changes left</text>
+  <text x="791" y="645" font-size="11" text-anchor="middle" fill="#4a5568">depletion off: no 3 and 5</text>
+  <rect x="890" y="592" width="178" height="70" rx="5" fill="#faf5ff" stroke="#b794f4"/>
+  <text x="979" y="611" font-size="12" text-anchor="middle" fill="#1a202c">ghosts</text>
+  <text x="979" y="629" font-size="11" text-anchor="middle" fill="#4a5568">read pumped, change nothing</text>
+  <text x="979" y="645" font-size="11" text-anchor="middle" fill="#4a5568">no 3 and 5</text>
+
+  <line x1="804" y1="388" x2="804" y2="440" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <path d="M 1080 120 L 1089 120 L 1089 506 L 1081 506" fill="none" stroke="#4a5568" marker-end="url(#arrow)"/>
+
+  <!-- ── band 4: result ───────────────────────────────────────────────────── -->
+  <rect x="24" y="700" width="1072" height="110" rx="8" fill="#fffaf0" stroke="#fbd38d"/>
+  <text x="40" y="720" font-size="13" font-weight="bold" fill="#9c4221">result</text>
+
+  <rect x="40" y="730" width="740" height="68" rx="6" fill="#ffffff" stroke="#dd6b20"/>
+  <text x="410" y="752" font-size="13" text-anchor="middle" fill="#1a202c">light behind the medium</text>
+  <text x="410" y="771" font-size="11" text-anchor="middle" fill="#4a5568">a new energy for every ray, in an energy analysis for every wavelength</text>
+  <text x="410" y="787" font-size="11" text-anchor="middle" fill="#4a5568">on to the exit surface and to the next nodes</text>
+
+  <rect x="792" y="730" width="288" height="68" rx="6" fill="#ffffff" stroke="#dd6b20"/>
+  <text x="936" y="752" font-size="13" text-anchor="middle" fill="#1a202c">report and log, Spectral-Gain only</text>
+  <text x="936" y="771" font-size="11" text-anchor="middle" fill="#4a5568">inversion, passes, maps: in the report</text>
+  <text x="936" y="787" font-size="11" text-anchor="middle" fill="#4a5568">PassWarning: in the log and in the report</text>
+
+  <line x1="255" y1="674" x2="255" y2="726" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <line x1="580" y1="574" x2="580" y2="726" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <line x1="735" y1="674" x2="735" y2="726" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <line x1="936" y1="674" x2="936" y2="726" stroke="#4a5568" marker-end="url(#arrow)"/>
+
+  <!-- ── legend ───────────────────────────────────────────────────────────── -->
+  <line x1="40" y1="832" x2="76" y2="832" stroke="#4a5568" marker-end="url(#arrow)"/>
+  <text x="84" y="836" font-size="11" fill="#4a5568">feeds into</text>
+  <line x1="180" y1="832" x2="216" y2="832" stroke="#2b6cb0" stroke-dasharray="5 4" marker-end="url(#arrow-edit)"/>
+  <text x="224" y="836" font-size="11" fill="#2b6cb0">outside an analysis, while the user edits</text>
+</svg>

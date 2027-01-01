@@ -521,6 +521,7 @@ does two things:
       (`scale_rays_along_chords`). `SpectralGain` follows the rays from cell to cell in the order they arrive and
       depletes the inversion of the body (`gain/depletion.rs`). What makes a pass unreliable comes back as
       `PassWarning`s, which the node logs under its name. Nothing here moves the rays, and a positioning run skips it.
+      [Amplification in the code](./amplification.md) follows this step in detail.
    3. `pass_through_surface_generic("output_1", &Refraction(Some(ambient index)), ..)` runs the same chain at face 1,
       the rear plane.
 

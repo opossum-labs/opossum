@@ -79,5 +79,6 @@
     - [Short pulses in an amplifier](./reference/derivations/short_pulses.md)
   - [For developers](./reference/developers.md)
     - [Component geometry](./reference/developers/component_geometry.md)
+    - [Amplification in the code](./reference/developers/amplification.md)
     - [3D view data flow](./reference/developers/scene_data_flow.md)
     - [Material registry](./reference/developers/material_registry.md)

@@ -277,7 +277,8 @@ good as the sampling: every cell the beam crosses has to be met by several rays,
 into its radius. The analysis warns where that is not so (see
 [Warnings of an analysis](../reference/pump_scenarios.md#warnings-of-an-analysis)), and
 [Rays and cells of a saturating amplifier](../reference/amplifier_resolution.md) tells how many are enough. The
-equations behind it are derived in [Saturation of an amplifier](../reference/derivations/saturation.md).
+equations behind it are derived in [Saturation of an amplifier](../reference/derivations/saturation.md). Developers
+find the way through the code in [Amplification in the code](../reference/developers/amplification.md).
 
 Excited ions also decay on their own, by spontaneous emission. If light arrives later than all light before it,
 by $\Delta t$, the share $e^{-\Delta t/\tau_f}$ of them is left, with the fluorescence lifetime $\tau_f$ of the
