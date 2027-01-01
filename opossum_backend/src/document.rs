@@ -1165,6 +1165,80 @@ pub(crate) mod test {
     }
 
     #[actix_web::test]
+    async fn test_patch_positions_analyzer_and_undo() {
+        use opossum_core::{
+            prelude::{AnalyzerType, EnergyConfig},
+            types::api_types::PositionUpdate,
+        };
+        use uuid::Uuid;
+
+        let app_state = Data::new(AppState::default());
+        let analyzer_id = {
+            let mut document = app_state.document.lock();
+            document.add_analyzer(AnalyzerType::Energy(EnergyConfig::default()))
+        };
+
+        let app = test::init_service(
+            App::new()
+                .app_data(app_state.clone())
+                .service(patch_positions)
+                .service(apply_document_delta),
+        )
+        .await;
+
+        let updates = vec![PositionUpdate {
+            uuid: analyzer_id,
+            is_optical: false,
+            gui_position: (250.0, -100.0),
+        }];
+        let req = test::TestRequest::patch()
+            .uri("/positions")
+            .set_json(&updates)
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
+        let delta = delta.expect("patch_positions must return a delta");
+
+        let pos = app_state
+            .document
+            .lock()
+            .analyzer(analyzer_id)
+            .unwrap()
+            .gui_position()
+            .unwrap();
+        assert_eq!((pos.x, pos.y), (250.0, -100.0));
+
+        // Undo reverts position
+        let resp = app
+            .call(apply_delta_request(delta, DeltaDirection::Undo))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let pos = app_state
+            .document
+            .lock()
+            .analyzer(analyzer_id)
+            .unwrap()
+            .gui_position()
+            .unwrap();
+        assert_eq!((pos.x, pos.y), (0.0, 0.0));
+
+        // Repositioning an unknown analyzer UUID returns 404
+        let updates = vec![PositionUpdate {
+            uuid: Uuid::new_v4(),
+            is_optical: false,
+            gui_position: (10.0, 10.0),
+        }];
+        let req = test::TestRequest::patch()
+            .uri("/positions")
+            .set_json(&updates)
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[actix_web::test]
     async fn test_undo_group_conversion_restores_internal_and_boundary_connections() {
         use opossum_core::{
             meter, nodes::Dummy, nodes::NodeGroup, types::api_types::ConvertToGroupRequest,
