@@ -71,13 +71,30 @@ impl Footprint {
 }
 
 /// Why the overlap of two paths is not certain.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Doubt {
     /// The beams overlap in part, which depends on their shape, or the light of one start point
     /// arrives at different places over both paths.
     Estimated,
     /// The beams are offset in a direction in which the start points have no extent.
     Unmeasured,
+}
+impl Doubt {
+    /// Returns the note of a report on light whose interference is in this doubt.
+    pub(super) const fn note(self) -> &'static str {
+        match self {
+            Self::Estimated => {
+                "The beams of several paths overlap only in part, or bring the light of one start \
+                 point to different places. How far they interfere is only estimated, as for \
+                 Gaussian beams."
+            }
+            Self::Unmeasured => {
+                "The beams of several paths arrive offset in a direction in which the start points \
+                 of the source have no extent, so their overlap is unknown and counts as complete. \
+                 More start points in that direction tell how far they interfere."
+            }
+        }
+    }
 }
 
 /// How far the light of two paths overlaps.

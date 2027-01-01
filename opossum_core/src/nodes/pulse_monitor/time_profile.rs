@@ -2,7 +2,11 @@
 //! The temporal profile of a pulse, its power over time, and how a
 //! [`PulseMonitor`](super::PulseMonitor) builds it from its rays.
 
-use std::{collections::HashMap, f64::consts::PI, fmt::Display};
+use std::{
+    collections::{BTreeMap, HashMap},
+    f64::consts::PI,
+    fmt::Display,
+};
 
 use super::{
     chirp_z::ChirpZPlanner,
@@ -136,18 +140,11 @@ impl ProfileMethod {
         }
         let (beamlets, _) = collect_beamlets(rays);
         let footprints = Footprints::from(&beamlets[..]);
-        let mut interference = Energy::zero();
-        for beamlet in &beamlets {
-            for paths in overlapping_paths(beamlet, &footprints) {
-                interference += if one_frequency(beamlet) {
-                    let pairs = interfering_envelopes(&paths, &footprints);
-                    pairs.iter().map(InterferingPair::energy).sum()
-                } else {
-                    interference_of_paths(&paths, &footprints)
-                };
-            }
-        }
-        interference
+        beamlets
+            .iter()
+            .flat_map(|beamlet| OverlappingPaths::of_beamlet(beamlet, &footprints))
+            .map(|paths| paths.interference())
+            .sum()
     }
 }
 impl Display for ProfileMethod {
@@ -206,6 +203,129 @@ impl BeamletSample {
         let delay = self.phase_delay_at(point) - other.phase_delay_at(point);
         let of_paths = Angle::new::<radian>((self.omega * delay).value);
         of_paths + self.surface_phase - other.surface_phase
+    }
+}
+
+/// Paths of one beamlet whose beams overlap, directly or over other paths, so that their light
+/// interferes. A path that overlaps no other one stands alone.
+struct OverlappingPaths<'a> {
+    /// The samples of each path, sorted by their place in the source. Each path brings energy.
+    paths: Vec<&'a [BeamletSample]>,
+    /// Whether the beamlet has one frequency alone, as that of a narrowband pulse.
+    is_narrowband: bool,
+    /// The point in the middle between the paths, where their waves are compared: the mean of the
+    /// places at which their light arrives, each path weighted alike. There the interference of two
+    /// equal Gaussian beams that are offset and tilted is exact.
+    common_point: Point3<Length>,
+    /// For each pair of paths, by their index, how far their beams overlap.
+    overlaps: Vec<(usize, usize, Overlap)>,
+}
+impl<'a> OverlappingPaths<'a> {
+    /// Splits a beamlet, sorted by path and sample, into groups of paths whose beams overlap (see
+    /// [`MIN_OVERLAP`]). Paths without energy are left out.
+    fn of_beamlet(beamlet: &'a [BeamletSample], footprints: &Footprints) -> Vec<Self> {
+        let is_narrowband = one_frequency(beamlet);
+        let overlaps = |a: &[BeamletSample], b: &[BeamletSample]| {
+            a.first()
+                .zip(b.first())
+                .is_some_and(|(a, b)| footprints.overlap(&a.tag, &b.tag).factor >= MIN_OVERLAP)
+        };
+        let mut groups: Vec<Vec<&[BeamletSample]>> = Vec::new();
+        for path in beamlet
+            .chunk_by(|a, b| a.tag.path == b.tag.path)
+            .filter(|path| path.iter().any(|s| s.energy > Energy::zero()))
+        {
+            // the path joins all groups it overlaps into one
+            let (joined, apart): (Vec<_>, Vec<_>) = groups
+                .into_iter()
+                .partition(|group| group.iter().any(|other| overlaps(other, path)));
+            groups = apart;
+            groups.push(joined.into_iter().flatten().chain([path]).collect());
+        }
+        groups
+            .into_iter()
+            .map(|paths| Self::new(paths, is_narrowband, footprints))
+            .collect()
+    }
+    /// Compares the given paths: where, and how far each pair of them overlaps.
+    fn new(paths: Vec<&'a [BeamletSample]>, is_narrowband: bool, footprints: &Footprints) -> Self {
+        let mut common_point = Vector3::<Length>::zeros();
+        for path in &paths {
+            let total = energy_of_samples(*path);
+            for sample in *path {
+                let weight = (sample.energy / total).value / to_f64(paths.len());
+                common_point += sample.position.coords.map(|coordinate| coordinate * weight);
+            }
+        }
+        let overlaps = paths
+            .iter()
+            .filter_map(|path| path.first())
+            .enumerate()
+            .array_combinations()
+            .map(|[(i, a), (j, b)]| (i, j, footprints.overlap(&a.tag, &b.tag)))
+            .collect();
+        Self {
+            paths,
+            is_narrowband,
+            common_point: common_point.into(),
+            overlaps,
+        }
+    }
+    /// Returns the energy the interference adds to that of the rays. It is negative where light cancels.
+    ///
+    /// It is `2·γ·√(E_a·E_b)·cos Δφ` for each pair of paths at each wavelength that arrives over both,
+    /// with the overlap γ and the phase difference Δφ at the common point. Over a whole period of its
+    /// field, light of different wavelengths adds up in energy alone. Narrowband light only interferes
+    /// while its envelopes arrive together (see [`interfering_envelopes`](Self::interfering_envelopes)).
+    fn interference(&self) -> Energy {
+        if self.is_narrowband {
+            let pairs = self.interfering_envelopes();
+            return pairs.iter().map(InterferingPair::energy).sum();
+        }
+        let of_samples = |a: &BeamletSample, b: &BeamletSample| {
+            let cosine = a.phase_against(b, &self.common_point).cos().value;
+            2.0 * (a.energy.value * b.energy.value).sqrt() * cosine
+        };
+        let of_pair = |(i, j, overlap): &(usize, usize, Overlap)| {
+            let (a, b) = (self.paths.get(*i)?, self.paths.get(*j)?);
+            let complete: f64 = a
+                .iter()
+                .merge_join_by(b.iter(), |a, b| a.tag.sample.cmp(&b.tag.sample))
+                .filter_map(EitherOrBoth::both)
+                .map(|(a, b)| of_samples(a, b))
+                .sum();
+            Some(overlap.factor * complete)
+        };
+        Energy::new::<joule>(self.overlaps.iter().filter_map(of_pair).sum())
+    }
+    /// Returns the interference of each pair of paths of a narrowband beamlet. While both arrive, with
+    /// the powers `P_a` and `P_b` of their envelopes, it adds the power `2·γ·√(P_a·P_b)·cos Δφ`, with the
+    /// overlap γ and the phase difference Δφ at the common point, which is the same over the whole
+    /// pulse.
+    fn interfering_envelopes(&self) -> Vec<InterferingPair> {
+        let envelope = |path: &&[BeamletSample]| step_profile(&tubes_of_path(path));
+        let envelopes: Vec<Option<TimeProfile>> = self.paths.iter().map(envelope).collect();
+        let of_pair = |(i, j, overlap): &(usize, usize, Overlap)| {
+            let (a, b) = (self.paths.get(*i)?.first()?, self.paths.get(*j)?.first()?);
+            let (of_a, of_b) = (envelopes.get(*i)?.as_ref()?, envelopes.get(*j)?.as_ref()?);
+            let cosine = a.phase_against(b, &self.common_point).cos().value;
+            let part = 2.0 * overlap.factor * cosine;
+            let pieces = of_a
+                .common_steps(of_b)
+                .into_iter()
+                .map(|(from, to, power_a, power_b)| TubePiece {
+                    from,
+                    to,
+                    energy: part * (power_a * power_b).sqrt() * (to - from),
+                })
+                .collect();
+            Some(InterferingPair {
+                pieces,
+                shared: of_a.shared_energy(of_b),
+                doubt: overlap.doubt,
+            })
+        };
+        self.overlaps.iter().filter_map(of_pair).collect()
     }
 }
 
@@ -619,31 +739,30 @@ impl TimeProfile {
         let mut fields = Vec::new();
         let mut colors_apart = Energy::zero();
         // the energy that arrives together over two paths whose overlap is in doubt
-        let (mut estimated, mut unmeasured) = (Energy::zero(), Energy::zero());
+        let mut doubtful: BTreeMap<Doubt, Energy> = BTreeMap::new();
         // the energy of the rays in the profile, and what their interference adds to it
         let (mut of_rays, mut interference) = (Energy::zero(), Energy::zero());
         let mut unfit = UnfitLight::default();
         for beamlet in &beamlets {
-            for paths in overlapping_paths(beamlet, &footprints) {
+            for overlapping in OverlappingPaths::of_beamlet(beamlet, &footprints) {
+                let paths = &overlapping.paths;
                 let energy = energy_of_samples(paths.iter().copied().flatten());
-                if one_frequency(beamlet) {
+                if overlapping.is_narrowband {
                     of_rays += energy;
                     pieces.extend(paths.iter().flat_map(|path| tubes_of_path(path)));
-                    for pair in interfering_envelopes(&paths, &footprints) {
+                    for pair in overlapping.interfering_envelopes() {
                         interference += pair.energy();
-                        match pair.doubt {
-                            Some(Doubt::Estimated) => estimated += pair.shared,
-                            Some(Doubt::Unmeasured) => unmeasured += pair.shared,
-                            None => {}
+                        if let Some(doubt) = pair.doubt {
+                            *doubtful.entry(doubt).or_default() += pair.shared;
                         }
                         pieces.extend(pair.pieces);
                     }
                     continue;
                 }
-                match CoherentBeamlet::new(&paths, &footprints) {
+                match CoherentBeamlet::new(&overlapping) {
                     Ok(field) => {
                         of_rays += energy;
-                        interference += interference_of_paths(&paths, &footprints);
+                        interference += overlapping.interference();
                         fields.push(field);
                         let are_apart = |s: &BeamletSample| footprints.are_colors_apart(&s.tag);
                         colors_apart += paths
@@ -664,28 +783,10 @@ impl TimeProfile {
                  place, so the duration of the pulse is only an estimate."
             )
         }));
-        let profile = if let Some(sampled) = sampled_profile(&fields, &pieces) {
-            estimated += sampled.estimated;
-            unmeasured += sampled.unmeasured;
-            Some(sampled.profile)
-        } else {
-            step_profile(&pieces)
-        };
-        if noted_share(estimated, total).is_some() {
-            notes.push(
-                "The beams of several paths overlap only in part, or bring the light of one start \
-                 point to different places. How far they interfere is only estimated, as for \
-                 Gaussian beams."
-                    .into(),
-            );
-        }
-        if noted_share(unmeasured, total).is_some() {
-            notes.push(
-                "The beams of several paths arrive offset in a direction in which the start points \
-                 of the source have no extent, so their overlap is unknown and counts as complete. \
-                 More start points in that direction tell how far they interfere."
-                    .into(),
-            );
+        let profile =
+            sampled_profile(&fields, &pieces, &mut doubtful).or_else(|| step_profile(&pieces));
+        for (doubt, energy) in doubtful {
+            notes.extend(noted_share(energy, total).map(|_| doubt.note().into()));
         }
         let is_dark = of_rays + interference <= MIN_BRIGHTNESS * of_rays;
         if is_dark && of_rays > Energy::zero() {
@@ -708,16 +809,15 @@ impl CoherentBeamlet {
     ///
     /// # Arguments
     ///
-    /// * `paths` - the samples of each path, sorted by their place in the source. Each path brings
-    ///   energy, and the paths overlap (see [`overlapping_paths`]).
-    /// * `footprints` - the footprints of all paths.
+    /// * `overlapping` - the paths of the beamlet that overlap.
     ///
     /// # Errors
     ///
     /// [`Unfit::OffGrid`] if the samples are not on one equidistant frequency grid,
     /// [`Unfit::Unresolved`] if the spectrum is narrower than that grid resolves, or
     /// [`Unfit::Aliased`] if the pulse is longer than the period of that grid.
-    fn new(paths: &[&[BeamletSample]], footprints: &Footprints) -> Result<Self, Unfit> {
+    fn new(overlapping: &OverlappingPaths<'_>) -> Result<Self, Unfit> {
+        let paths = &overlapping.paths;
         let samples = || paths.iter().copied().flatten();
         let (Some(first), Some(last)) = (
             samples().min_by_key(|s| s.tag.sample),
@@ -739,7 +839,6 @@ impl CoherentBeamlet {
         if sigma_omega < MIN_SPECTRAL_WIDTH * d_omega.value {
             return Err(Unfit::Unresolved);
         }
-        let common_point = common_point(paths);
         let fields: Vec<Vec<FieldTerm>> = paths
             .iter()
             .map(|path| {
@@ -747,7 +846,7 @@ impl CoherentBeamlet {
                     .map(|s| FieldTerm {
                         place: place(s),
                         omega: s.omega,
-                        phase_delay: s.phase_delay_at(&common_point),
+                        phase_delay: s.phase_delay_at(&overlapping.common_point),
                         surface_phase: s.surface_phase,
                         amplitude: (s.energy.value * d_omega.value / (2.0 * PI)).sqrt(),
                     })
@@ -779,16 +878,9 @@ impl CoherentBeamlet {
             let cells = (((to - from) * bandwidth).value / (2.0 * PI)).ceil() as usize;
             return Err(Unfit::Aliased(cells.saturating_add(1)));
         }
-        let overlaps = paths
-            .iter()
-            .filter_map(|path| path.first())
-            .enumerate()
-            .array_combinations()
-            .map(|[(i, a), (j, b)]| (i, j, footprints.overlap(&a.tag, &b.tag)))
-            .collect();
         Ok(Self {
             paths: fields,
-            overlaps,
+            overlaps: overlapping.overlaps.clone(),
             places,
             spacing,
             from,
@@ -859,136 +951,15 @@ impl CoherentBeamlet {
             .sum();
         Power::new::<watt>(fields.iter().sum::<Complex<f64>>().norm_sqr() - lost)
     }
-    /// Returns the power that arrives together over two paths whose overlap is in `doubt`: the lower
-    /// power of each such pair of the given fields (see [`fields_on_grid`](Self::fields_on_grid)).
-    fn doubtful_power(&self, fields: &[Complex<f64>], doubt: Doubt) -> Power {
-        let shared = self
-            .overlaps
-            .iter()
-            .filter(|(_, _, overlap)| overlap.doubt == Some(doubt))
-            .filter_map(|(i, j, _)| {
-                Some(fields.get(*i)?.norm_sqr().min(fields.get(*j)?.norm_sqr()))
-            })
-            .sum();
-        Power::new::<watt>(shared)
-    }
-}
-
-/// Splits a beamlet, sorted by path and sample, into groups of paths whose beams overlap (see
-/// [`MIN_OVERLAP`]), directly or over other paths. Paths without energy are left out.
-fn overlapping_paths<'a>(
-    beamlet: &'a [BeamletSample],
-    footprints: &Footprints,
-) -> Vec<Vec<&'a [BeamletSample]>> {
-    let overlaps = |a: &[BeamletSample], b: &[BeamletSample]| {
-        a.first()
-            .zip(b.first())
-            .is_some_and(|(a, b)| footprints.overlap(&a.tag, &b.tag).factor >= MIN_OVERLAP)
-    };
-    let mut groups: Vec<Vec<&[BeamletSample]>> = Vec::new();
-    for path in beamlet
-        .chunk_by(|a, b| a.tag.path == b.tag.path)
-        .filter(|path| path.iter().any(|s| s.energy > Energy::zero()))
-    {
-        // the path joins all groups it overlaps into one
-        let (joined, apart): (Vec<_>, Vec<_>) = groups
-            .into_iter()
-            .partition(|group| group.iter().any(|other| overlaps(other, path)));
-        groups = apart;
-        groups.push(joined.into_iter().flatten().chain([path]).collect());
-    }
-    groups
-}
-
-/// Returns the energy the interference of overlapping paths of a beamlet adds to that of its rays:
-/// `2·γ·√(E_a·E_b)·cos Δφ` for each pair of paths at each wavelength that arrives over both, with the
-/// overlap γ and the phase difference Δφ at the common point. Over a whole period of its field, light
-/// of different wavelengths adds up in energy alone.
-///
-/// # Arguments
-///
-/// * `paths` - the samples of each path, sorted by their place in the source (see
-///   [`overlapping_paths`]).
-/// * `footprints` - the footprints of all paths.
-fn interference_of_paths(paths: &[&[BeamletSample]], footprints: &Footprints) -> Energy {
-    let common_point = common_point(paths);
-    let of_samples = |a: &BeamletSample, b: &BeamletSample| {
-        let cosine = a.phase_against(b, &common_point).cos().value;
-        2.0 * (a.energy.value * b.energy.value).sqrt() * cosine
-    };
-    let energy = paths
-        .iter()
-        .array_combinations()
-        .filter_map(|[a, b]| {
-            let overlap = footprints.overlap(&a.first()?.tag, &b.first()?.tag);
-            let complete: f64 = a
-                .iter()
-                .merge_join_by(b.iter(), |a, b| a.tag.sample.cmp(&b.tag.sample))
-                .filter_map(EitherOrBoth::both)
-                .map(|(a, b)| of_samples(a, b))
-                .sum();
-            Some(overlap.factor * complete)
+    /// Returns the power that arrives together over each pair of paths whose overlap is in doubt, with
+    /// that doubt: the lower power of both of the given fields (see
+    /// [`fields_on_grid`](Self::fields_on_grid)).
+    fn doubtful_powers(&self, fields: &[Complex<f64>]) -> impl Iterator<Item = (Doubt, Power)> {
+        self.overlaps.iter().filter_map(|(i, j, overlap)| {
+            let shared = fields.get(*i)?.norm_sqr().min(fields.get(*j)?.norm_sqr());
+            Some((overlap.doubt?, Power::new::<watt>(shared)))
         })
-        .sum();
-    Energy::new::<joule>(energy)
-}
-
-/// Returns the interference of each pair of overlapping paths of a narrowband beamlet. While both
-/// arrive, with the powers `P_a` and `P_b` of their envelopes, it adds the power `2·γ·√(P_a·P_b)·cos Δφ`,
-/// with the overlap γ and the phase difference Δφ at the common point, which is the same over the
-/// whole pulse.
-///
-/// # Arguments
-///
-/// * `paths` - the samples of each path, sorted by their place in the source (see
-///   [`overlapping_paths`]).
-/// * `footprints` - the footprints of all paths.
-fn interfering_envelopes(
-    paths: &[&[BeamletSample]],
-    footprints: &Footprints,
-) -> Vec<InterferingPair> {
-    let common_point = common_point(paths);
-    let envelopes: Vec<(&BeamletSample, TimeProfile)> = paths
-        .iter()
-        .filter_map(|path| path.first().zip(step_profile(&tubes_of_path(path))))
-        .collect();
-    envelopes
-        .iter()
-        .array_combinations()
-        .map(|[(a, of_a), (b, of_b)]| {
-            let overlap = footprints.overlap(&a.tag, &b.tag);
-            let part = 2.0 * overlap.factor * a.phase_against(b, &common_point).cos().value;
-            let pieces = of_a
-                .common_steps(of_b)
-                .into_iter()
-                .map(|(from, to, power_a, power_b)| TubePiece {
-                    from,
-                    to,
-                    energy: part * (power_a * power_b).sqrt() * (to - from),
-                })
-                .collect();
-            InterferingPair {
-                pieces,
-                shared: of_a.shared_energy(of_b),
-                doubt: overlap.doubt,
-            }
-        })
-        .collect()
-}
-
-/// Returns the point in the middle between the paths of a beamlet, where their waves are compared:
-/// the mean of the places at which their light arrives, each path weighted alike. There the
-/// interference of two equal Gaussian beams that are offset and tilted is exact.
-fn common_point(paths: &[&[BeamletSample]]) -> Point3<Length> {
-    let mut sum = Vector3::<Length>::zeros();
-    for path in paths {
-        let total = energy_of_samples(*path);
-        for sample in *path {
-            let weight = (sample.energy / total).value / to_f64(paths.len());
-            sum += sample.position.coords.map(|coordinate| coordinate * weight);
-        }
     }
-    Point3::from(sum)
 }
 
 /// Groups the valid rays by beamlet, the bundle and the position they were sent out from, in the
@@ -1232,23 +1203,23 @@ fn step_profile(pieces: &[TubePiece]) -> Option<TimeProfile> {
     })
 }
 
-/// A profile sampled from coherent fields, and the energy in it that arrives together over two paths
-/// whose overlap is in doubt (see [`CoherentBeamlet::doubtful_power`]).
-struct SampledProfile {
-    profile: TimeProfile,
-    /// The energy in [`Doubt::Estimated`].
-    estimated: Energy,
-    /// The energy in [`Doubt::Unmeasured`].
-    unmeasured: Energy,
-}
-
 /// Samples the coherent fields and the tubes of narrowband beamlets on one time grid: from the
 /// earliest to the latest window or tube, at the finest step of the fields.
+///
+/// # Arguments
+///
+/// * `fields`, `pieces` - the fields and the tubes.
+/// * `doubtful` - gets the energy of the fields added that arrives together over two paths whose
+///   overlap is in doubt.
 ///
 /// # Returns
 ///
 /// `None` if there are no fields.
-fn sampled_profile(fields: &[CoherentBeamlet], pieces: &[TubePiece]) -> Option<SampledProfile> {
+fn sampled_profile(
+    fields: &[CoherentBeamlet],
+    pieces: &[TubePiece],
+    doubtful: &mut BTreeMap<Doubt, Energy>,
+) -> Option<TimeProfile> {
     let step = fields.iter().map(|f| f.step).reduce(Time::min)?;
     let ends = fields
         .iter()
@@ -1259,9 +1230,9 @@ fn sampled_profile(fields: &[CoherentBeamlet], pieces: &[TubePiece]) -> Option<S
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let count = ((end - start) / step).value.ceil() as usize + 1;
     let rounding = rounding_of_times(pieces);
-    // the powers of some beamlets, and their doubtful powers summed up over time
+    // the powers of some beamlets, and the energy in doubt
     let powers_of = |beamlets: &[CoherentBeamlet]| {
-        let (mut estimated, mut unmeasured) = (Power::zero(), Power::zero());
+        let mut doubtful: BTreeMap<Doubt, Energy> = BTreeMap::new();
         let mut powers = vec![Power::zero(); count];
         let mut planner = ChirpZPlanner::new();
         for beamlet in beamlets {
@@ -1272,24 +1243,25 @@ fn sampled_profile(fields: &[CoherentBeamlet], pieces: &[TubePiece]) -> Option<S
                     break;
                 }
                 *power += beamlet.power_of(&fields);
-                estimated += beamlet.doubtful_power(&fields, Doubt::Estimated);
-                unmeasured += beamlet.doubtful_power(&fields, Doubt::Unmeasured);
+                for (doubt, power) in beamlet.doubtful_powers(&fields) {
+                    *doubtful.entry(doubt).or_default() += power * step;
+                }
             }
         }
-        (powers, estimated, unmeasured)
+        (powers, doubtful)
     };
     let parts: Vec<_> = fields
         .par_chunks(fields.len().div_ceil(PARALLEL_PARTS))
         .map(powers_of)
         .collect();
-    let (mut estimated, mut unmeasured) = (Power::zero(), Power::zero());
     let mut powers = vec![Power::zero(); count];
-    for (of_part, estimated_part, unmeasured_part) in parts {
+    for (of_part, doubtful_part) in parts {
         for (power, part) in powers.iter_mut().zip(of_part) {
             *power += part;
         }
-        estimated += estimated_part;
-        unmeasured += unmeasured_part;
+        for (doubt, energy) in doubtful_part {
+            *doubtful.entry(doubt).or_default() += energy;
+        }
     }
     let samples = powers
         .into_iter()
@@ -1304,14 +1276,9 @@ fn sampled_profile(fields: &[CoherentBeamlet], pieces: &[TubePiece]) -> Option<S
             (t, power + tubes)
         })
         .collect();
-    let profile = TimeProfile {
+    Some(TimeProfile {
         samples,
         ..TimeProfile::default()
-    };
-    Some(SampledProfile {
-        profile,
-        estimated: estimated * step,
-        unmeasured: unmeasured * step,
     })
 }
 
