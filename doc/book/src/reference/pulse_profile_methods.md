@@ -131,6 +131,11 @@ The property `profile display` sets how the steps are shown:
 The FWHM in the report follows what is shown: 4.08 ps with `Exact` and 3.96 ps with `Midpoints`, where the
 pulse has 3.40 ps. The display smooths the steps, but it does not replace missing wavelengths.
 
+The beamlets of a beam often arrive slightly apart, for example where the wavefront on the monitor is curved.
+`Midpoints` therefore joins the middles for each beamlet and each of its paths on their own, and then adds up
+the curves. Only paths that interfere share one curve. A delay much shorter than a step does not show in the sum.
+`Exact` shows the steps of all beamlets added up, in which such delays split every edge into several small ones.
+
 The samples of a coherent field are no steps, so the display changes nothing for them. The area under the
 midpoints can differ from the energy of the pulse, most where the arrival times turn around; the `total energy`
 in the report always comes from the rays, with `Coherent` including their interference.
