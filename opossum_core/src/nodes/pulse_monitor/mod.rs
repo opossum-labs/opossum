@@ -1,9 +1,12 @@
 #![warn(missing_docs)]
 //! Pulse monitor: the temporal profile of the light and its mapping of time and wavelength.
 
+mod beamlet;
 mod chirp_z;
+mod coherent_field;
 mod footprint;
 pub mod pulse_data;
+mod ray_tubes;
 pub mod time_profile;
 pub use pulse_data::{PulseData, PulseSample};
 pub use time_profile::{ProfileDisplay, ProfileMethod, ProfileResult, TimeProfile};
@@ -394,4 +397,12 @@ impl AnalysisGhostFocus for PulseMonitor {}
 impl AnalysisRayTrace for PulseMonitor {}
 
 #[cfg(test)]
+mod beamlet_tests;
+#[cfg(test)]
+mod coherent_field_tests;
+#[cfg(test)]
 mod pulse_monitor_tests;
+#[cfg(test)]
+mod ray_tubes_tests;
+#[cfg(test)]
+mod test_helper;

@@ -10,7 +10,7 @@ use num_traits::Zero;
 use uom::si::f64::Energy;
 use uuid::Uuid;
 
-use super::time_profile::BeamletSample;
+use super::beamlet::BeamletSample;
 use crate::light::{LightPath, SourceSample};
 
 /// The RMS width, in meters, below which a beam has no measured extent. It is about a wavelength:
@@ -249,7 +249,7 @@ mod test {
         joule,
         light::{Ray, Rays, SurfaceOutcome},
         millimeter, nanometer,
-        nodes::pulse_monitor::time_profile::collect_beamlets,
+        nodes::pulse_monitor::beamlet::collect_beamlets,
     };
     use approx::assert_abs_diff_eq;
     use std::f64::consts::PI;

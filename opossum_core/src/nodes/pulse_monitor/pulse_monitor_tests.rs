@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    test_helper::{energy_of, one_beamlet},
+    *,
+};
 use crate::{
     analyzers::{
         AnalyzerType, RayTraceConfig,
@@ -34,7 +37,7 @@ use nalgebra::{Matrix3, Point2, Vector3};
 use num_traits::Zero;
 use std::f64::consts::PI;
 use uom::si::{
-    f64::{Length, Power, Time},
+    f64::{Length, Time},
     time::{picosecond, second},
 };
 
@@ -587,11 +590,7 @@ fn chirped_beamlet(center: f64, half_span: f64, phase: &SpectralPhase) -> OpmRes
         nanometer!(10.0),
         1.0,
     )?;
-    Rays::new_collimated_with_spectrum(
-        &ContinuousSpectrum::new(shape, phase.clone()),
-        &UniformDist::new(joule!(1.0))?,
-        &Hexapolar::new(millimeter!(1.0), 0)?,
-    )
+    one_beamlet(&ContinuousSpectrum::new(shape, phase.clone()))
 }
 /// A single grating of 300 lines/mm spreads the colors, and at one place behind it they arrive
 /// with the negative GDD of their angular dispersion, −λ³·g²·L/(2π·c²·cos²θ) at the distance L
@@ -820,13 +819,6 @@ fn both_arms_of_a_mach_zehnder_arrive_at_each_output() -> OpmResult<()> {
         }
     }
     Ok(())
-}
-/// The energy in J under points of a profile, joined by straight lines.
-fn energy_of(points: &[(Time, Power)]) -> f64 {
-    points
-        .windows(2)
-        .map(|pair| (0.5 * (pair[0].1 + pair[1].1) * (pair[1].0 - pair[0].0)).value)
-        .sum()
 }
 /// A Fourier-limited pulse of 1 J and 163 fs behind a Mach-Zehnder interferometer whose splitters
 /// transmit the share T and reflect R = 1 − T. Each reflection at a splitter turns the phase by
