@@ -1032,49 +1032,27 @@ fn a_run_stopped_by_light_tells_no_unplaceable_reason() -> OpmResult<()> {
 mod amplifier_check {
     use super::*;
     use crate::{
-        core_optics::NodeAttrExt,
-        gain::{InversionLevel, PumpConfig, PumpSource, SpectralGain},
-        material::{CrossSection, MATERIAL, SpectroscopicProperties},
+        gain::{InversionLevel, PumpConfig, PumpSource, SpectralGain, spectral::test::flat},
+        material::MATERIAL,
         opm_document::delta::{DeltaDirection, DocumentDelta},
         prelude::Proptype,
-        refractive_index::RefrIndexConst,
-    };
-    use uom::si::{
-        area::square_centimeter,
-        f64::{Area, Time, VolumetricNumberDensity},
-        time::microsecond,
-        volumetric_number_density::per_cubic_centimeter,
     };
 
     /// A medium like Ti:sapphire with flat cross sections: σ_e = 2.33·10⁻¹⁹ cm², no reabsorption,
     /// 3.33·10¹⁹ ions per cm³.
     fn laser_medium() -> OpmResult<Material> {
-        let flat = |cm2: f64| {
-            CrossSection::new(&[
-                (nanometer!(600.0), Area::new::<square_centimeter>(cm2)),
-                (nanometer!(1100.0), Area::new::<square_centimeter>(cm2)),
-            ])
-        };
-        let mut material = Material::from(RefrIndexConst::new(1.76)?);
-        material.spectroscopic = Some(SpectroscopicProperties::new(
-            flat(2.33e-19)?,
-            flat(0.0)?,
-            VolumetricNumberDensity::new::<per_cubic_centimeter>(3.33e19),
-            Time::new::<microsecond>(3.15),
-        )?);
-        Ok(material)
+        flat(2.33e-19, 0.0, 3.33e19)
     }
     /// A document with a lens named "crystal" of the given center thickness in mm and material,
     /// and an empty pump scenario.
     fn document_with(thickness: f64, material: Material) -> OpmResult<(OpmDocument, Uuid, Uuid)> {
-        let mut lens = Lens::new(
+        let lens = Lens::new(
             "crystal",
             millimeter!(1000.0),
             millimeter!(-1000.0),
             millimeter!(thickness),
-            RefrIndexConst::new(1.76)?,
+            material,
         )?;
-        lens.set_property(MATERIAL, material.into())?;
         let mut document = OpmDocument::default();
         let lens_id = document.scenery_mut().add_node(lens)?;
         let scenario_id = document.add_pump_scenario("pumped");

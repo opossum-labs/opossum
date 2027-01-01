@@ -146,50 +146,25 @@ mod test {
         analyzers::{AnalyzerType, RayTraceConfig},
         apertures::{CircleShape, OpticShape},
         core_optics::{NodeAttrExt, OpticNode},
-        gain::{AnalyticPump, InversionLevel, PumpSource, SpectralGain},
+        gain::{AnalyticPump, InversionLevel, PumpSource, SpectralGain, spectral::test::flat},
         geometry::body::OPTIC_SHAPE,
-        joule,
-        material::{CrossSection, MATERIAL, Material, SpectroscopicProperties},
-        millimeter, nanometer,
+        joule, millimeter,
         nodes::{Lens, NodeGroup, SourcePort, round_collimated_ray_builder},
         properties::Proptype,
-        refractive_index::RefrIndexConst,
     };
     use approx::assert_relative_eq;
     use std::f64::consts::PI;
-    use uom::si::{
-        area::square_centimeter,
-        f64::{Area, Time, VolumetricNumberDensity},
-        time::microsecond,
-        volumetric_number_density::per_cubic_centimeter,
-    };
 
     /// A lens of the given center thickness in mm, of a medium with flat cross sections:
     /// σ_e = 2.33·10⁻¹⁹ cm², no reabsorption, 3.33·10¹⁹ ions per cm³.
     fn crystal(thickness: f64) -> OpmResult<Lens> {
-        let flat = |cm2: f64| {
-            CrossSection::new(&[
-                (nanometer!(600.0), Area::new::<square_centimeter>(cm2)),
-                (nanometer!(1100.0), Area::new::<square_centimeter>(cm2)),
-            ])
-        };
-        let index = RefrIndexConst::new(1.76)?;
-        let mut material = Material::from(index.clone());
-        material.spectroscopic = Some(SpectroscopicProperties::new(
-            flat(2.33e-19)?,
-            flat(0.0)?,
-            VolumetricNumberDensity::new::<per_cubic_centimeter>(3.33e19),
-            Time::new::<microsecond>(3.15),
-        )?);
-        let mut lens = Lens::new(
+        Lens::new(
             "crystal",
             millimeter!(1000.0),
             millimeter!(-1000.0),
             millimeter!(thickness),
-            index,
-        )?;
-        lens.set_property(MATERIAL, material.into())?;
-        Ok(lens)
+            flat(2.33e-19, 0.0, 3.33e19)?,
+        )
     }
 
     /// The share of excited ions for G₀ = 5 is ln 5/(σ_e·N_tot·L): 10.372 % at L = 2 cm, half of it

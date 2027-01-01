@@ -57,6 +57,12 @@ impl From<opossum_core::error::OpossumError> for ReporterError {
     }
 }
 
+impl From<askama::Error> for ReporterError {
+    fn from(err: askama::Error) -> Self {
+        Self::Html(format!("Template rendering error: {err}"))
+    }
+}
+
 impl From<std::io::Error> for ReporterError {
     fn from(err: std::io::Error) -> Self {
         Self::Io(err)

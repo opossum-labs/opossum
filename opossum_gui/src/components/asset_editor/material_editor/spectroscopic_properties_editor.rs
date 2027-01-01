@@ -5,7 +5,10 @@ use crate::{
         inputs::absorption_editor::{format_spectrum_summary, selected_file_path},
         node_editor::{
             hooks::use_synced_signal,
-            inputs::input_components::{LabeledFileInput, LabeledOptionalQuantityInput},
+            inputs::{
+                input_components::{LabeledFileInput, LabeledOptionalQuantityInput},
+                save_if_valid,
+            },
         },
         primitives::card::{Card, CardContent, CardHeader, CardTitle},
     },
@@ -54,14 +57,11 @@ impl Draft {
         ) else {
             return;
         };
-        match SpectroscopicProperties::new(emission, absorption, density, lifetime) {
-            Ok(spectroscopic) => on_change.call(SpectroscopicPropertiesChangeEvent {
-                spectroscopic: Some(spectroscopic),
-            }),
-            Err(err) => OPOSSUM_UI_LOGS.write().add_log(&format!(
-                "Validation failed in spectroscopic properties: {err}"
-            )),
-        }
+        let entered = SpectroscopicProperties::new(emission, absorption, density, lifetime);
+        let changed = entered.map(|spectroscopic| SpectroscopicPropertiesChangeEvent {
+            spectroscopic: Some(spectroscopic),
+        });
+        save_if_valid(changed, on_change);
     }
 }
 

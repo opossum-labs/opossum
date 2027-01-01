@@ -3,7 +3,7 @@ use askama::Template;
 use log::{info, warn};
 use opossum_core::{
     core_optics::node_attr::HasNodeAttr,
-    gain::{AmplifierPasses, InversionSummary},
+    gain::{AmplifierPasses, InversionSummary, PassReliability, PassSummary},
     nodes::WavefrontDecomposition,
     properties::{
         Properties, Proptype,
@@ -49,11 +49,10 @@ fn render_plotly_prop<T: Plottable>(
     plottable.to_plotly_html(&div_id)?.map_or_else(
         || Ok(String::from("<em>No plot data available</em>")),
         |snippet| {
-            HtmlPlotlyTemplate {
+            let template = HtmlPlotlyTemplate {
                 plotly_snippet: &snippet,
-            }
-            .render()
-            .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}")))
+            };
+            Ok(template.render()?)
         },
     )
 }
@@ -100,7 +99,7 @@ struct HtmlDecompTemplate {
     modes: Vec<HtmlDecompMode>,
 }
 
-fn render_decomposition_html(decomp_data: &WavefrontDecomposition) -> askama::Result<String> {
+fn render_decomposition_html(decomp_data: &WavefrontDecomposition) -> ReporterResult<String> {
     const NOISE_THRESHOLD_LAMBDA: f64 = 1e-6;
     let wvl = decomp_data.wavelength;
     let residual_rms_val = if decomp_data.decomposition.residual_rms.abs() < NOISE_THRESHOLD_LAMBDA
@@ -143,7 +142,7 @@ fn render_decomposition_html(decomp_data: &WavefrontDecomposition) -> askama::Re
         metadata,
         modes,
     };
-    template.render()
+    Ok(template.render()?)
 }
 
 #[derive(Template)]
@@ -160,7 +159,7 @@ struct HtmlInversionTemplate {
 /// # Errors
 ///
 /// This function returns an error if the template cannot be rendered.
-fn render_inversion_html(summary: &InversionSummary) -> askama::Result<String> {
+fn render_inversion_html(summary: &InversionSummary) -> ReporterResult<String> {
     let fluence =
         |value: RadiantExposure| format!("{:.3} J/cm²", value.get::<joule_per_square_centimeter>());
     let mut quantities = vec![
@@ -196,11 +195,11 @@ fn render_inversion_html(summary: &InversionSummary) -> askama::Result<String> {
         quantities.push(("Axial gain G₀", format!("{:.3}", axis.gain)));
         quantities.push(("Stored fluence on the axis", fluence(axis.stored_fluence)));
     }
-    HtmlInversionTemplate {
+    let template = HtmlInversionTemplate {
         quantities,
         crystal_axis_in_medium: summary.axis.is_some(),
-    }
-    .render()
+    };
+    Ok(template.render()?)
 }
 
 /// What stands in a table where there is no value.
@@ -221,7 +220,7 @@ struct HtmlTableTemplate {
 /// # Errors
 ///
 /// This function returns an error if a template cannot be rendered.
-fn render_passes_html(passes: &AmplifierPasses) -> askama::Result<String> {
+fn render_passes_html(passes: &AmplifierPasses) -> ReporterResult<String> {
     let mut html = pass_energies_table(passes).render()?;
     if passes.passes.iter().any(|pass| pass.reliability.is_some()) {
         html += &pass_reliability_table(passes).render()?;
@@ -229,106 +228,117 @@ fn render_passes_html(passes: &AmplifierPasses) -> askama::Result<String> {
     Ok(html)
 }
 
-/// Tabulate how reliable the passes through an amplifier are, with a row for each pass.
-fn pass_reliability_table(passes: &AmplifierPasses) -> HtmlTableTemplate {
-    let rows = (1..).zip(&passes.passes).map(|(number, pass)| {
-        let values = pass.reliability.map_or_else(
-            || vec![NO_VALUE.into(); 4],
-            |reliability| {
-                vec![
-                    format!("{:.1}", reliability.rays_per_cell),
-                    format!("{:.1}", reliability.cells_per_radius),
-                    format!("{}", reliability.slices),
-                    format!("{:.0e}", reliability.photon_balance.abs()),
-                ]
-            },
-        );
+/// Tabulate the passes through an amplifier, with a row for each of them.
+///
+/// # Arguments
+///
+/// * `caption` - what the table shows.
+/// * `passes` - the passes in the order they were computed.
+/// * `columns` - the columns behind the number of the pass: the label, what it means, and the value
+///   for a pass.
+fn pass_table(
+    caption: &'static str,
+    passes: &[PassSummary],
+    columns: &[(&'static str, &'static str, &dyn Fn(&PassSummary) -> String)],
+) -> HtmlTableTemplate {
+    let rows = (1..).zip(passes).map(|(number, pass)| {
+        let values = columns.iter().map(|(_, _, value)| value(pass));
         iter::once(format!("{number}")).chain(values).collect()
     });
+    let labels = columns.iter().map(|(label, meaning, _)| (*label, *meaning));
     HtmlTableTemplate {
-        caption: "How reliable each pass is",
-        columns: vec![
-            ("Pass", "in the order the passes were computed"),
+        caption,
+        columns: iter::once(("Pass", "in the order the passes were computed"))
+            .chain(labels)
+            .collect(),
+        rows: rows.collect(),
+    }
+}
+
+/// Tabulate how reliable the passes through an amplifier are.
+fn pass_reliability_table(passes: &AmplifierPasses) -> HtmlTableTemplate {
+    let of = |pass: &PassSummary, show: &dyn Fn(PassReliability) -> String| {
+        pass.reliability.map_or_else(|| NO_VALUE.into(), show)
+    };
+    pass_table(
+        "How reliable each pass is",
+        &passes.passes,
+        &[
             (
                 "Rays per cell",
                 "rays that share a cell of the medium, on average; with too few, the energy comes \
                  out too low",
+                &|pass| of(pass, &|r| format!("{:.1}", r.rays_per_cell)),
             ),
             (
                 "Cells per beam radius",
                 "cells across the radius of the beam, where it is narrower; with too few, the \
                  energy comes out too high",
+                &|pass| of(pass, &|r| format!("{:.1}", r.cells_per_radius)),
             ),
             (
                 "Slices",
                 "parts the light was split into, between which the medium was brought up to date; \
                  a smaller fluence step gives more of them",
+                &|pass| of(pass, &|r| format!("{}", r.slices)),
             ),
             (
                 "Photon balance",
                 "photons the light gained less ions the medium lost, relative to all there were; \
                  only rounding may be left",
+                &|pass| of(pass, &|r| format!("{:.0e}", r.photon_balance.abs())),
             ),
         ],
-        rows: rows.collect(),
-    }
+    )
 }
 
-/// Tabulate what the passes through an amplifier did, with a row for each pass below one for the
-/// medium as the pump left it.
+/// Tabulate what the passes through an amplifier did, below a row for the medium as the pump left it.
 fn pass_energies_table(passes: &AmplifierPasses) -> HtmlTableTemplate {
     let energy = |value: Energy| format_quantity(joule, value);
     let factor = |value: Option<f64>| value.map_or_else(|| NO_VALUE.into(), |v| format!("{v:.3}"));
-    let mut rows = vec![vec![
-        "pumped".into(),
-        NO_VALUE.into(),
-        NO_VALUE.into(),
-        NO_VALUE.into(),
-        NO_VALUE.into(),
-        NO_VALUE.into(),
-        energy(passes.stored_energy),
-    ]];
-    rows.extend((1..).zip(&passes.passes).map(|(number, pass)| {
-        vec![
-            format!("{number}"),
-            energy(pass.energy_in),
-            energy(pass.energy_out),
-            factor(pass.gain()),
-            factor(pass.small_signal_gain),
-            energy(pass.extracted),
-            energy(pass.stored_energy_left),
-        ]
-    }));
-    HtmlTableTemplate {
-        caption: "What each pass did",
-        columns: vec![
-            ("Pass", "in the order the passes were computed"),
+    let mut table = pass_table(
+        "What each pass did",
+        &passes.passes,
+        &[
             (
                 "Energy in",
                 "energy of the light in the medium, behind the face it enters by",
+                &|pass| energy(pass.energy_in),
             ),
             (
                 "Energy out",
                 "energy of the light in the medium, in front of the face it leaves by",
+                &|pass| energy(pass.energy_out),
             ),
-            ("Gain", "energy out divided by energy in"),
+            ("Gain", "energy out divided by energy in", &|pass| {
+                factor(pass.gain())
+            }),
             (
                 "Small signal gain G₀",
                 "gain the pass found in the center of the light, at the reference wavelength and \
                  without the absorption of the host material",
+                &|pass| factor(pass.small_signal_gain),
             ),
             (
                 "Extracted",
                 "energy the light took from the ions, also what the host material absorbed of it",
+                &|pass| energy(pass.extracted),
             ),
             (
                 "Stored energy left",
                 "energy stored in the medium behind the pass, counted at the reference wavelength; \
                  it also falls as excited ions decay",
+                &|pass| energy(pass.stored_energy_left),
             ),
         ],
-        rows,
+    );
+    let mut pumped = vec![NO_VALUE.to_owned(); table.columns.len()];
+    if let [first, .., last] = &mut pumped[..] {
+        *first = "pumped".into();
+        *last = energy(passes.stored_energy);
     }
+    table.rows.insert(0, pumped);
+    table
 }
 
 /// Convert a [`Proptype`] into an HTML string representation.
@@ -369,19 +379,14 @@ pub fn proptype_to_html(
         }
         Proptype::WaveFrontData(_) | Proptype::FluenceData(_) | Proptype::InversionMap(_) => {
             let src = format!("data_{report_number}/{id}_{property_name}.png");
-            HtmlImageTemplate { src: &src }
-                .render()
-                .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}")))
+            Ok(HtmlImageTemplate { src: &src }.render()?)
         }
-        Proptype::NodeReport(report) => HtmlNodeReport::from_node_report(report, report_number)
-            .render()
-            .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}"))),
-        Proptype::WavefrontDecomposition(decomp) => render_decomposition_html(decomp)
-            .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}"))),
-        Proptype::InversionSummary(summary) => render_inversion_html(summary)
-            .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}"))),
-        Proptype::AmplifierPasses(passes) => render_passes_html(passes)
-            .map_err(|e| ReporterError::Html(format!("Template rendering error: {e}"))),
+        Proptype::NodeReport(report) => {
+            Ok(HtmlNodeReport::from_node_report(report, report_number).render()?)
+        }
+        Proptype::WavefrontDecomposition(decomp) => render_decomposition_html(decomp),
+        Proptype::InversionSummary(summary) => render_inversion_html(summary),
+        Proptype::AmplifierPasses(passes) => render_passes_html(passes),
         Proptype::Fluence(value) => Ok(format!(
             "{}{}",
             format_value_with_prefix(value.get::<joule_per_square_centimeter>()),
@@ -994,8 +999,6 @@ mod test {
     /// without light has no gain and nothing to rely on.
     #[test]
     fn the_passes_of_an_amplifier_are_two_tables() -> ReporterResult<()> {
-        use opossum_core::gain::{PassReliability, PassSummary};
-
         let pass = PassSummary {
             energy_in: joule!(0.005),
             energy_out: joule!(0.009),
