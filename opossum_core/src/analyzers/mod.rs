@@ -12,18 +12,22 @@ pub mod propagation_strategy;
 pub mod raytrace;
 
 use crate::{
-    error::OpmResult, gain::PumpScenario, material::Material, nodes::NodeGroup,
-    properties::proptype::AssetRef, reporting::analysis_report::AnalysisReport,
+    error::OpmResult, gain::PumpScenario, light::lightdata::ray_data_source::RayDataSource,
+    material::Material, nodes::NodeGroup, properties::proptype::AssetRef,
+    reporting::analysis_report::AnalysisReport,
 };
 pub use analyzable::Analyzable;
 pub use energy::EnergyConfig;
 pub use ghostfocus::GhostFocusConfig;
 pub use raytrace::RayTraceConfig;
 
+use num_traits::Zero;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
+use uom::si::f64::Energy;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 /// Lightweight discriminant representing the kind of analyzer without configuration payload.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -131,6 +135,25 @@ impl AnalyzerType {
                 light.set_positioning_run(true);
                 Some(light)
             }
+        }
+    }
+    /// Returns the rays this analysis defines for a source, and the energy below which it drops them at
+    /// the source, or `None` for a source without light and for an analysis that defines spectra only.
+    ///
+    /// A ray trace drops weak rays, a ghost focus analysis follows them all.
+    pub(crate) fn rays_of(&self, source_id: &Uuid) -> Option<(&RayDataSource, Energy)> {
+        let (light, dropped_below) = match self {
+            Self::Energy(_) => return None,
+            Self::RayTrace(config) => (config.get_source(source_id), config.min_energy_per_ray()),
+            Self::GhostFocus(config) => (config.get_source(source_id), Energy::zero()),
+        };
+        Some((light?.source(), dropped_below))
+    }
+    /// Returns whether this analysis defines light for a source, as rays or as a spectrum.
+    pub(crate) fn defines_light_of(&self, source_id: &Uuid) -> bool {
+        match self {
+            Self::Energy(config) => config.get_source(source_id).is_some(),
+            Self::RayTrace(_) | Self::GhostFocus(_) => self.rays_of(source_id).is_some(),
         }
     }
     /// Returns the ambient medium this analysis traces its light through, so reading or writing a

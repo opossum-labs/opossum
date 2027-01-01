@@ -3,7 +3,7 @@
 use super::splitter::Splitter;
 use crate::{
     analyzers::{
-        GhostFocusConfig, RayTraceConfig,
+        AnalyzerKind, GhostFocusConfig, RayTraceConfig,
         energy::{AnalysisEnergy, EnergyConfig},
         ghostfocus::AnalysisGhostFocus,
         raytrace::AnalysisRayTrace,
@@ -151,7 +151,7 @@ impl Default for BoredMirror {
 }
 impl BoredMirror {
     /// Why an energy analysis refuses light that reaches a bored mirror.
-    pub(crate) const REASON_AGAINST_ENERGY_ANALYSIS: &'static str = "an energy analysis knows no geometry, so it cannot split the light at the bore. Use a ray \
+    const REASON_AGAINST_ENERGY_ANALYSIS: &'static str = "an energy analysis knows no geometry, so it cannot split the light at the bore. Use a ray \
          tracing analysis instead";
     /// Creates a new flat [`BoredMirror`] (see [`BoredMirror::default`]) with the given name.
     #[must_use]
@@ -179,6 +179,10 @@ impl BoredMirror {
     }
 }
 impl OpticNode for BoredMirror {
+    fn reason_against_analysis(&self, analysis: AnalyzerKind) -> Option<&'static str> {
+        (analysis == AnalyzerKind::Energy).then_some(Self::REASON_AGAINST_ENERGY_ANALYSIS)
+    }
+
     fn create_geometry(&self) -> OpmResult<Option<Geometry>> {
         let (Ok(Proptype::RadiusOfCurvature(curvature)), Ok(Proptype::Length(center_thickness))) = (
             self.node_attr.get_property("radius of curvature"),

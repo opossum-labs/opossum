@@ -283,8 +283,13 @@ impl OpticNode for PulseMonitor {
         self.light_data = ld;
     }
 
+    /// Only a ray trace carries the arrival times of the light.
+    fn shows_pulse_profile(&self, analysis: AnalyzerKind) -> bool {
+        analysis == AnalyzerKind::RayTrace
+    }
+
     fn node_report(&self, uuid: &str, analyzer: AnalyzerKind) -> OpmResult<NodeReportResult> {
-        if analyzer != AnalyzerKind::RayTrace {
+        if !self.shows_pulse_profile(analyzer) {
             return Ok(NodeReportResult::incompatible_warning(format!(
                 "Node '{}' ({}): A pulse can only be displayed for a ray tracing analysis.",
                 self.name(),

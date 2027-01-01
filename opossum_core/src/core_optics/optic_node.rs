@@ -66,6 +66,19 @@ pub trait OpticNode: VisualNode + HasNodeAttr + OpticNodeAny {
         false
     }
 
+    /// States why an analysis of the given kind stops with an error when light reaches this node,
+    /// whatever the light, so that a user can learn of it before the analysis runs.
+    fn reason_against_analysis(&self, _analysis: AnalyzerKind) -> Option<&'static str> {
+        None
+    }
+
+    /// Whether this node shows the temporal profile of a pulse in an analysis of the given kind. It
+    /// then needs light that forms one (see
+    /// [`RayDataSource::reason_against_pulse`](crate::prelude::RayDataSource::reason_against_pulse)).
+    fn shows_pulse_profile(&self, _analysis: AnalyzerKind) -> bool {
+        false
+    }
+
     /// Sets the 3D positioning strategy of this optical node and updates optical surfaces.
     ///
     /// # Errors
