@@ -2242,4 +2242,58 @@ mod test {
         );
         Ok(())
     }
+    /// In an asymmetric double pass (tilted return mirror), the return axis arrives at the second
+    /// pass off-axis and at an angle relative to the first pass. Positioning must adopt the
+    /// existing placement silently without warning about an inconsistent optical axis, whether the
+    /// original node or its reference is reached first.
+    #[test]
+    fn an_asymmetric_double_pass_through_a_reference_emits_no_positioning_warning() -> OpmResult<()>
+    {
+        for forward_reference in [false, true] {
+            let mut scenery = NodeGroup::default();
+            let source = scenery.add_node(SourcePort::default())?;
+            let mut lens = Lens::default();
+            let mut reference = NodeReference::from_node(&OpticRef::new(Box::new(lens.clone())))?;
+            if forward_reference {
+                lens.set_inverted(true)?;
+            } else {
+                reference.set_inverted(true)?;
+            }
+            let lens = scenery.add_node(lens)?;
+            let reference = scenery.add_node(reference)?;
+            let mirror =
+                scenery.add_node(ThinMirror::new("mirror").with_tilt(degree!(1.0, 0.0, 0.0))?)?;
+            let screen = scenery.add_node(Dummy::default())?;
+
+            let (first, second) = if forward_reference {
+                (reference, lens)
+            } else {
+                (lens, reference)
+            };
+            scenery.connect_nodes(source, "output_1", first, "input_1", millimeter!(100.0))?;
+            scenery.connect_nodes(first, "output_1", mirror, "input_1", millimeter!(40.0))?;
+            scenery.connect_nodes(mirror, "output_1", second, "output_1", millimeter!(40.0))?;
+            scenery.connect_nodes(second, "input_1", screen, "input_1", millimeter!(100.0))?;
+
+            testing_logger::setup();
+            position_from_source(&mut scenery, source)?;
+
+            assert_same_placements(
+                &[placement(&scenery, lens)?],
+                &[placement(&scenery, reference)?],
+            );
+            testing_logger::validate(|logs| {
+                let warnings: Vec<&str> = logs
+                    .iter()
+                    .filter(|log| log.level == log::Level::Warn)
+                    .map(|log| log.body.as_str())
+                    .collect();
+                assert!(
+                    warnings.is_empty(),
+                    "forward_reference={forward_reference}: unexpected warnings: {warnings:?}"
+                );
+            });
+        }
+        Ok(())
+    }
 }
