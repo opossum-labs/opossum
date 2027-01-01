@@ -115,6 +115,32 @@ mod test {
         assert!(energy_output2.abs_diff_eq(&0.7, f64::EPSILON));
         Ok(())
     }
+    /// Light of different wavelengths at both inputs adds up at each output, whichever input has the
+    /// longer one. Merging two spectra may lose 3.3e-12 of a line by rounding, as the test
+    /// `merging_keeps_the_energy_of_both_spectra` derives.
+    #[test]
+    fn analyze_two_inputs_of_different_wavelengths() -> OpmResult<()> {
+        let mut node =
+            BeamSplitter::new("test", &SplittingConfigBuilder::FixedRatio(percent!(60.0)))?;
+        let line = |wavelength: f64, energy: f64| {
+            let lines = vec![(nanometer!(wavelength), joule!(energy))];
+            EnergyDataBuilder::LaserLines(EnergyLaserLines::new(lines, nanometer!(0.1))?).build()
+        };
+        for (first, second) in [(633.0, 635.0), (635.0, 633.0)] {
+            let input = LightResult::from([
+                ("input_1".into(), LightData::Energy(line(first, 1.0)?)),
+                ("input_2".into(), LightData::Energy(line(second, 0.5)?)),
+            ]);
+            let output = AnalysisEnergy::analyze(&mut node, input, &EnergyConfig::default())?;
+            for (port, energy) in [("out1_trans1_refl2", 0.8), ("out2_trans2_refl1", 0.7)] {
+                let Some(LightData::Energy(spectrum)) = output.get(port) else {
+                    panic!("no spectrum at {port}");
+                };
+                assert_abs_diff_eq!(spectrum.total_energy(), energy, epsilon = 3.3e-12);
+            }
+        }
+        Ok(())
+    }
     #[test]
     fn analyze_one_input_longpass() -> OpmResult<()> {
         let edge_filter = EdgeFilter::new(

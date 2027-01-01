@@ -38,6 +38,10 @@ use uom::{
     },
 };
 
+/// The share of a slot of a [`Spectrum`] that may lie outside another spectrum by rounding alone.
+/// Equal wavelengths err by some 1e-16 µm, 1e-11 of a slot as fine as 0.01 nm.
+const SLOT_ROUNDING: f64 = 1e-6;
+
 /// Structure for handling spectral data.
 ///
 /// This structure handles an array of values over a given wavelength range. Although the interface
@@ -467,120 +471,106 @@ impl Spectrum {
         self.set_data(spectrum)?;
         Ok(())
     }
+    /// Integrate the values of this [`Spectrum`] over a range of wavelengths.
+    ///
+    /// # Arguments
+    ///
+    /// * `from`, `to` - the ends of the range in µm.
+    ///
+    /// # Returns
+    ///
+    /// The integral, and the width of the part of the range that lies within this spectrum.
+    fn integral_within(&self, from: f64, to: f64) -> (f64, f64) {
+        let data = self.data.get();
+        let first = data
+            .partition_point(|(wavelength, _)| *wavelength <= from)
+            .saturating_sub(1);
+        data[first..]
+            .windows(2)
+            .take_while(|slot| slot[0].0 < to)
+            .fold((0.0, 0.0), |(integral, covered), slot| {
+                let width = slot[1].0.min(to) - slot[0].0.max(from);
+                (slot[0].1.mul_add(width, integral), covered + width)
+            })
+    }
     /// Resample a provided [`Spectrum`] to match the given one.
     ///
-    /// This function maps values and wavelengths of a provided spectrum to the structure of self. This function conserves the total
-    /// energy if the the given interval is fully contained in self. This does not necessarily conserve peak widths or positions.  
-    ///
-    /// # Panics
-    ///
-    /// Panics if ???.
+    /// This function keeps the wavelengths of self and gives each slot the energy the provided
+    /// spectrum holds there. All old values are lost: a slot outside the provided spectrum is empty.
+    /// The total energy is conserved if the provided spectrum lies within self, peak widths and
+    /// positions not necessarily.
     pub fn resample(&mut self, spectrum: &Self) {
-        let mut src_it = spectrum.data.get().windows(2);
-        let src_interval = src_it.next();
-        if src_interval.is_none() {
-            return;
-        }
-        let mut src_lower = src_interval.unwrap()[0].0;
-        let mut src_upper = src_interval.unwrap()[1].0;
-        let mut src_idx: usize = 0;
-        let lambdas_s: Vec<f64> = self.lambda_vec();
-        let mut bucket_it = lambdas_s.windows(2);
-        let bucket_interval = bucket_it.next();
-        if bucket_interval.is_none() {
-            return;
-        }
-        let mut bucket_lower = bucket_interval.unwrap()[0];
-        let mut bucket_upper = bucket_interval.unwrap()[1];
-        let mut bucket_idx: usize = 0;
-
-        // Initial reset of the first bucket
-        self.data
-            .replace(bucket_idx, (self.data[bucket_idx].0, 0.0))
-            .unwrap();
-
-        // Skip source intervals that end before the first bucket starts
-        // Use a small epsilon to avoid skipping intervals that just barely touch/overlap
-        #[allow(clippy::while_float)]
-        while src_upper <= bucket_lower + f64::EPSILON {
-            if let Some(src_interval) = src_it.next() {
-                src_lower = src_interval[0].0;
-                src_upper = src_interval[1].0;
-                src_idx += 1;
-            } else {
-                break;
-            }
-        }
-
-        loop {
-            let ratio = calc_ratio(bucket_lower, bucket_upper, src_lower, src_upper);
-            let bucket_value = spectrum.data[src_idx].1 * ratio * (src_upper - src_lower)
-                / (bucket_upper - bucket_lower);
-
-            // Add contribution to current bucket
-            self.data
-                .replace(
-                    bucket_idx,
-                    (
-                        self.data[bucket_idx].0,
-                        self.data[bucket_idx].1 + bucket_value,
-                    ),
-                )
-                .unwrap();
-
-            // Logic to advance Source or Bucket
-            // If source ends before (or at) bucket end, we are done with this source bin -> Advance Source
-            if src_upper < bucket_upper + f64::EPSILON {
-                if let Some(src_interval) = src_it.next() {
-                    src_lower = src_interval[0].0;
-                    src_upper = src_interval[1].0;
-                    src_idx += 1;
-                    continue;
-                }
-                break; // No more source
-            }
-            // If source extends beyond bucket, we are done with this bucket -> Advance Bucket
-            else if let Some(bucket_interval) = bucket_it.next() {
-                bucket_lower = bucket_interval[0];
-                bucket_upper = bucket_interval[1];
-                bucket_idx += 1;
-
-                // Reset the NEW bucket before adding to it
-                self.data
-                    .replace(bucket_idx, (self.data[bucket_idx].0, 0.0))
-                    .unwrap();
-                continue;
-            }
-            break; // No more buckets
-        }
+        let mut data: Vec<(f64, f64)> = self
+            .data
+            .get()
+            .windows(2)
+            .map(|slot| {
+                let (from, to) = (slot[0].0, slot[1].0);
+                let (integral, _) = spectrum.integral_within(from, to);
+                // a wavelength given twice makes a slot without a width, which holds no energy
+                let value = if integral > 0.0 {
+                    integral / (to - from)
+                } else {
+                    0.0
+                };
+                (from, value)
+            })
+            .collect();
+        // the last wavelength only ends the last slot
+        data.extend(self.data.last().map(|(wavelength, _)| (*wavelength, 0.0)));
+        let _ = self.set_data(data);
     }
-    /// Filter the spectrum with another given spectrum by multiplying the data values. The given spectrum is resampled before the multiplication.
-    pub fn filter(&mut self, filter_spectrum: &Self) {
-        let mut resampled_spec = self.clone();
-        resampled_spec.resample(filter_spectrum);
-        let _ = self.set_data(
-            self.data
-                .iter()
-                .zip(resampled_spec.data.iter())
-                .map(|d| (d.0.0, d.0.1 * d.1.1))
-                .collect::<Vec<(f64, f64)>>(),
-        );
+    /// Filter the spectrum with another given spectrum: each slot keeps the share that the filter
+    /// transmits on average within it.
+    ///
+    /// # Arguments
+    ///
+    /// * `filter_spectrum` - the transmission of the filter.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if there is light outside the range of the filter spectrum,
+    /// which does not say how much of it passes.
+    pub fn filter(&mut self, filter_spectrum: &Self) -> OpmResult<()> {
+        let mut data = self
+            .data
+            .get()
+            .windows(2)
+            .map(|slot| {
+                let ((from, value), to) = (slot[0], slot[1].0);
+                // without light, it does not matter how much the filter transmits
+                if value * (to - from) == 0.0 {
+                    return Ok((from, 0.0));
+                }
+                let (integral, covered) = filter_spectrum.integral_within(from, to);
+                if covered >= (1.0 - SLOT_ROUNDING) * (to - from) {
+                    return Ok((from, value * (integral / covered)));
+                }
+                let range = filter_spectrum.range();
+                let [from, to] = [from, to].map(|wavelength| micrometer!(wavelength));
+                let [from, to, start, end] = [from, to, range.start, range.end]
+                    .map(|wavelength| wavelength.into_format_args(nanometer, Abbreviation));
+                Err(OpossumError::Spectrum(format!(
+                    "there is light from {from:.2} to {to:.2}, but the transmission is only given \
+                     from {start:.2} to {end:.2}"
+                )))
+            })
+            .collect::<OpmResult<Vec<_>>>()?;
+        // the last wavelength only ends the last slot
+        data.extend(self.data.last().map(|(wavelength, _)| (*wavelength, 0.0)));
+        self.set_data(data)
     }
     /// Filter a spectrum with a given filter type.
     ///
     /// # Errors
     ///
-    /// This function will return an error if .
+    /// This function returns an error if a constant transmission is negative, or if there is light
+    /// outside the range of a filter spectrum (see [`filter`](Self::filter)).
     pub fn filter_with_type(&mut self, filter_type: &crate::nodes::FilterType) -> OpmResult<()> {
         match filter_type {
-            crate::nodes::FilterType::Constant(t) => {
-                self.scale_vertical(&t.transmission().value)?;
-            }
-            crate::nodes::FilterType::Spectrum(s2) => {
-                self.filter(s2);
-            }
+            crate::nodes::FilterType::Constant(t) => self.scale_vertical(&t.transmission().value),
+            crate::nodes::FilterType::Spectrum(s2) => self.filter(s2),
         }
-        Ok(())
     }
     /// Split this spectrum at a surface with the given coating: this spectrum keeps the
     /// transmitted part, and the reflected part is returned. Each wavelength is split by the
@@ -629,42 +619,32 @@ impl Spectrum {
         self.set_data(transmitted)?;
         Ok(reflected_part)
     }
-    /// Modify and generate spectrum for a beamsplitter.
+    /// Split this spectrum at a beam splitter: this spectrum keeps the transmitted part, and the
+    /// reflected part is returned.
     ///
-    /// Returns the reflected/split part as a new Spectrum.
-    /// Self is modified to represent the transmitted part.
+    /// # Arguments
     ///
-    /// # Panics
+    /// * `filter_spectrum` - the transmission of the beam splitter.
     ///
-    /// This function might theoretically panic if the calculated spectrum values
-    /// do not pass the validation.
-    #[must_use]
-    pub fn split_by_spectrum(&mut self, filter_spectrum: &Self) -> Self {
-        // Resample to match the incoming spectrum
-        let mut transmission_factors = self.clone();
-        transmission_factors.resample(filter_spectrum);
-        let mut transmitted_data = Vec::with_capacity(self.data.len());
-        let mut reflected_data = Vec::with_capacity(self.data.len());
-
-        for (input_bin, filter_bin) in self.data.iter().zip(transmission_factors.data.iter()) {
-            let wavelength = input_bin.0;
-            let input_energy = input_bin.1;
-            let transmission = filter_bin.1.clamp(0.0, 1.0);
-            let reflection = 1.0 - transmission;
-            let transmitted_energy = input_energy * transmission;
-            let reflected_energy = input_energy * reflection;
-
-            transmitted_data.push((wavelength, transmitted_energy));
-            reflected_data.push((wavelength, reflected_energy));
-        }
-        self.set_data(transmitted_data)
-            .expect("Validation failed during split_by_spectrum update");
-        let mut split_spectrum = Self::default();
-        split_spectrum
-            .set_data(reflected_data)
-            .expect("Validation failed for split spectrum");
-
-        split_spectrum
+    /// # Returns
+    ///
+    /// The reflected part, all light that is not transmitted.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if there is light outside the range of the transmission (see
+    /// [`filter`](Self::filter)), or if the transmission is larger than 1.
+    pub fn split_by_spectrum(&mut self, filter_spectrum: &Self) -> OpmResult<Self> {
+        let mut reflected = self.clone();
+        self.filter(filter_spectrum)?;
+        let data = reflected
+            .data
+            .iter()
+            .zip(self.data.iter())
+            .map(|((wavelength, value), (_, transmitted))| (*wavelength, value - transmitted))
+            .collect();
+        reflected.set_data(data)?;
+        Ok(reflected)
     }
     /// Add a given spectrum.
     ///
@@ -858,18 +838,6 @@ impl Debug for Spectrum {
             )?;
         }
         Ok(())
-    }
-}
-fn calc_ratio(bucket_left: f64, bucket_right: f64, source_left: f64, source_right: f64) -> f64 {
-    let overlap_start = f64::max(bucket_left, source_left);
-    let overlap_end = f64::min(bucket_right, source_right);
-    let overlap_width = overlap_end - overlap_start;
-    let source_width = source_right - source_left;
-
-    if overlap_width > 0.0 && source_width > 0.0 {
-        overlap_width / source_width
-    } else {
-        0.0
     }
 }
 
@@ -1332,18 +1300,29 @@ mod test {
         assert!(s.scale_vertical(&-0.5).is_err());
         Ok(())
     }
+    /// The integral covers exactly the part of the range that lies within the spectrum, here of a
+    /// single slot with the value 0.5.
     #[test]
-    fn calc_ratio_test() {
-        assert_eq!(calc_ratio(1.0, 2.0, 3.0, 4.0), 0.0); // bucket completely outside
-        assert_eq!(calc_ratio(1.0, 4.0, 2.0, 3.0), 1.0); // bucket contains source
-        assert_eq!(calc_ratio(2.0, 3.0, 0.0, 4.0), 0.25); // bucket is part of source
-        assert_eq!(calc_ratio(0.0, 1.0, 0.0, 2.0), 0.5); // bucket is part of source (matching left)
-        assert_eq!(calc_ratio(1.0, 2.0, 0.0, 2.0), 0.5); // bucket is part of source (matching right)
-        assert_eq!(calc_ratio(0.0, 2.0, 1.0, 3.0), 0.5); // bucket is left outside source
-        assert_eq!(calc_ratio(0.0, 2.0, 1.0, 2.0), 1.0); // bucket is left outside source (matching)
-        assert_eq!(calc_ratio(2.0, 4.0, 1.0, 3.0), 0.5); // bucket is right outside source
-        assert_eq!(calc_ratio(1.0, 4.0, 1.0, 3.0), 1.0); // bucket is right outside source (matching)
-        assert_eq!(calc_ratio(1.0, 2.0, 1.0, 2.0), 1.0); // bucket matches source
+    fn integral_within() -> OpmResult<()> {
+        for ((from, to), (start, end), covered) in [
+            ((2.0, 3.0), (4.0, 5.0), 0.0), // range completely to the left
+            ((4.0, 5.0), (2.0, 3.0), 0.0), // range completely to the right
+            ((2.0, 5.0), (3.0, 4.0), 1.0), // range contains the slot
+            ((3.0, 4.0), (1.0, 5.0), 1.0), // range is part of the slot
+            ((1.0, 2.0), (1.0, 3.0), 1.0), // range is part of the slot (matching left)
+            ((2.0, 3.0), (1.0, 3.0), 1.0), // range is part of the slot (matching right)
+            ((1.0, 3.0), (2.0, 4.0), 1.0), // range begins in front of the slot
+            ((1.0, 3.0), (2.0, 3.0), 1.0), // range begins in front of the slot (matching right)
+            ((3.0, 5.0), (2.0, 4.0), 1.0), // range ends behind the slot
+            ((2.0, 5.0), (2.0, 4.0), 2.0), // range ends behind the slot (matching left)
+            ((2.0, 3.0), (2.0, 3.0), 1.0), // range matches the slot
+        ] {
+            let mut spectrum = Spectrum::default();
+            spectrum.set_data(vec![(start, 0.5), (end, 0.0)])?;
+            let expected = (0.5 * covered, covered);
+            assert_eq!(spectrum.integral_within(from, to), expected);
+        }
+        Ok(())
     }
     #[test]
     fn resample() -> OpmResult<()> {
@@ -1431,6 +1410,131 @@ mod test {
         assert_eq!(s.data_vec(), vec![0.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0]);
         Ok(())
     }
+    /// Returns a spectrum of laser lines, given by their wavelengths in nm and their energies in J.
+    fn laser_lines(lines: &[(f64, f64)], resolution: f64) -> OpmResult<Spectrum> {
+        let lines = lines.iter().map(|(w, e)| (nanometer!(*w), joule!(*e)));
+        let lines = EnergyLaserLines::new(lines.collect(), nanometer!(resolution))?;
+        Spectrum::from_laser_lines(&lines)
+    }
+    /// Returns the transmission of a filter with an edge at 600 nm, given from 500 nm to 700 nm.
+    ///
+    /// # Arguments
+    ///
+    /// * `edge` - on which side of the edge it transmits more.
+    /// * `low`, `high` - its transmission on both sides in percent.
+    fn edge_at_600_nm(edge: EdgeFilterType, low: f64, high: f64) -> OpmResult<Spectrum> {
+        let filter = EdgeFilter::new(
+            edge,
+            nanometer!(600.0),
+            percent!(low)..percent!(high),
+            None,
+            nanometer!(500.0)..nanometer!(700.0),
+            nanometer!(1.0),
+        )?;
+        Ok(filter.into())
+    }
+    /// A slot the provided spectrum does not reach keeps nothing of its old value, on either side.
+    #[test]
+    fn resample_leaves_nothing_outside_the_provided_spectrum() -> OpmResult<()> {
+        let mut s1 = Spectrum::default();
+        s1.set_data((1..=6).map(|i| (f64::from(i), 1.0)).collect())?;
+        let mut s2 = Spectrum::new(micrometer!(3.0)..micrometer!(4.0), micrometer!(0.5))?;
+        s2.add_single_peak(micrometer!(3.0), 1.0)?;
+        s1.resample(&s2);
+        assert_eq!(s1.data_vec(), vec![0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+        Ok(())
+    }
+    /// Measured data may hold a wavelength twice. The slot between has no width and so no energy,
+    /// whether light is added to it or passes a filter.
+    #[test]
+    fn a_wavelength_given_twice_holds_no_energy() -> OpmResult<()> {
+        let mut twice = Spectrum::default();
+        twice.set_data(vec![(0.55, 2.0), (0.56, 1.0), (0.56, 3.0), (0.57, 0.0)])?;
+        let energy = twice.total_energy();
+        twice.filter(&edge_at_600_nm(EdgeFilterType::ShortPass, 10.0, 90.0)?)?;
+        assert_relative_eq!(twice.total_energy(), 0.9 * energy, max_relative = 1e-15);
+        twice.add(&laser_lines(&[(560.0, 1.0)], 0.1)?);
+        assert_relative_eq!(
+            twice.total_energy(),
+            0.9f64.mul_add(energy, 1.0),
+            max_relative = 3.3e-12
+        );
+        Ok(())
+    }
+    /// Two spectra keep their energy when they are merged, whichever of them ends first: one behind
+    /// the other, or one within the range of the other and sampled five times finer.
+    ///
+    /// The common grid may begin a little behind the first line: converting its wavelength to meters
+    /// and back rounds it three times by up to 1.1e-16 µm. That is 3.3e-12 of a slot of 1e-4 µm.
+    #[test]
+    fn merging_keeps_the_energy_of_both_spectra() -> OpmResult<()> {
+        let apart = [
+            laser_lines(&[(633.0, 1.0)], 0.1)?,
+            laser_lines(&[(635.0, 0.5)], 0.1)?,
+        ];
+        let nested = [
+            laser_lines(&[(950.0, 0.3), (1050.0, 0.2)], 0.5)?,
+            laser_lines(&[(1020.0, 1.0)], 0.1)?,
+        ];
+        for [first, second] in [apart, nested] {
+            for (a, b) in [(&first, &second), (&second, &first)] {
+                let merged = merge_spectra(Some(a.clone()), Some(b.clone())).unwrap();
+                assert_relative_eq!(merged.total_energy(), 1.5, max_relative = 3.3e-12);
+            }
+        }
+        Ok(())
+    }
+    /// A filter does not say how much it transmits outside its range, so light there is an error,
+    /// also if only a part of a slot of 0.1 nm lies outside. The light stays as it was then. Slots
+    /// without light may lie outside, and the range may end at the very end of a slot.
+    #[test]
+    fn a_filter_rejects_light_outside_its_range() -> OpmResult<()> {
+        let filter = edge_at_600_nm(EdgeFilterType::ShortPass, 10.0, 90.0)?;
+        let mut on_a_wide_grid =
+            Spectrum::new(nanometer!(400.0)..nanometer!(800.0), nanometer!(0.5))?;
+        on_a_wide_grid.add_single_peak(nanometer!(650.0), 1.0)?;
+        for (light, transmitted) in [
+            (laser_lines(&[(550.0, 1.0), (650.0, 1.0)], 0.1)?, Some(1.0)),
+            (laser_lines(&[(500.0, 1.0)], 0.1)?, Some(0.9)),
+            (laser_lines(&[(699.9, 1.0)], 0.1)?, Some(0.1)),
+            (on_a_wide_grid, Some(0.1)),
+            (laser_lines(&[(499.95, 1.0)], 0.1)?, None),
+            (laser_lines(&[(699.95, 1.0)], 0.1)?, None),
+            (laser_lines(&[(400.0, 1.0), (650.0, 1.0)], 0.1)?, None),
+            (laser_lines(&[(650.0, 1.0), (1053.0, 1.0)], 0.1)?, None),
+        ] {
+            let mut rest = light.clone();
+            let reflected = rest.split_by_spectrum(&filter);
+            if let Some(transmitted) = transmitted {
+                let expected = light.total_energy() - transmitted;
+                assert_relative_eq!(rest.total_energy(), transmitted, max_relative = 1e-12);
+                assert_relative_eq!(reflected?.total_energy(), expected, max_relative = 1e-12);
+            } else {
+                let error = reflected.unwrap_err().to_string();
+                assert!(error.contains("500.00 nm to 700.00 nm"), "{error}");
+                assert_eq!(rest, light);
+            }
+        }
+        Ok(())
+    }
+    /// Where a beam splitter transmits everything, it reflects nothing at all, not even by rounding.
+    /// Any rest would count as light, and a filter behind it would reject it outside its range. Lines
+    /// whose slots of 0.01 nm to 1 nm end where the transmission does are no exception, although
+    /// rounding puts many of these ends a little behind it.
+    #[test]
+    fn a_fully_transmitted_line_leaves_no_reflected_light() -> OpmResult<()> {
+        let longpass = edge_at_600_nm(EdgeFilterType::LongPass, 0.0, 100.0)?;
+        for i in 1..=100 {
+            let inside = (610.0 + 0.77 * f64::from(i), 0.1);
+            let width = 0.01 * f64::from(i);
+            for (wavelength, width) in [inside, (700.0 - width, width)] {
+                let mut line = laser_lines(&[(wavelength, 1.0)], width)?;
+                let reflected = line.split_by_spectrum(&longpass)?;
+                assert_eq!(reflected.total_energy(), 0.0, "{wavelength} nm");
+            }
+        }
+        Ok(())
+    }
     #[test]
     fn serialize() -> OpmResult<()> {
         let s = prep()?;
@@ -1508,7 +1612,7 @@ mod test {
             vec![(nanometer!(1050.0), joule!(100.0))],
             nanometer!(5.0),
         )?)?;
-        let split_spectrum = input_laser.split_by_spectrum(&longpass);
+        let split_spectrum = input_laser.split_by_spectrum(&longpass)?;
         assert_abs_diff_eq!(input_laser.total_energy(), 100.0);
         assert_abs_diff_eq!(split_spectrum.total_energy(), 0.0);
         Ok(())
@@ -1528,7 +1632,7 @@ mod test {
             vec![(nanometer!(1000.0), joule!(100.0))],
             nanometer!(0.2),
         )?)?;
-        let split_spectrum = input_laser.split_by_spectrum(&longpass);
+        let split_spectrum = input_laser.split_by_spectrum(&longpass)?;
         assert_abs_diff_eq!(input_laser.total_energy(), 50.0, epsilon = 1.0e-8);
         assert_abs_diff_eq!(split_spectrum.total_energy(), 50.0, epsilon = 1.0e-8);
         Ok(())

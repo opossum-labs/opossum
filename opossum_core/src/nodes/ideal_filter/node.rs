@@ -238,7 +238,7 @@ mod test {
         core_optics::{NodeAttrExt, node_attr::NodePositioning},
         distributions::position::Hexapolar,
         joule,
-        light::spectrum_helper::create_he_ne_spec,
+        light::{Spectrum, spectrum_helper::create_he_ne_spec},
         millimeter, nanometer,
         nodes::{
             ideal_filter::SpectralFilterBuilder,
@@ -249,7 +249,7 @@ mod test {
             },
         },
         percent,
-        prelude::Isometry,
+        prelude::{EdgeFilter, EdgeFilterType, EnergyLaserLines, Isometry},
         utils::test_helper::helper::check_logs,
     };
     use approx::assert_abs_diff_eq;
@@ -408,6 +408,62 @@ mod test {
             assert_abs_diff_eq!(output.total_energy().get::<joule>(), 0.3);
         } else {
             panic!("wrong data LightData format")
+        }
+        Ok(())
+    }
+    /// An energy analysis treats light as a ray trace does: a filter attenuates what lies within the
+    /// range of its spectrum and rejects what lies outside, as it does not say how much of that passes.
+    /// Within the range, only rounding is left, some 1e-16 J for each of the seven rays.
+    #[test]
+    fn both_analyses_reject_light_outside_the_range_of_a_filter() -> OpmResult<()> {
+        let edge = EdgeFilter::new(
+            EdgeFilterType::ShortPass,
+            nanometer!(600.0),
+            percent!(10.0)..percent!(90.0),
+            None,
+            nanometer!(500.0)..nanometer!(700.0),
+            nanometer!(1.0),
+        )?;
+        let mut node = IdealFilter::new("test", &FilterTypeBuilder::Spectrum(edge.into()))?;
+        node.set_positioning(NodePositioning::Absolute(Isometry::identity()))?;
+        let energy_behind = |output: OpmResult<LightResult>| match output.ok()?.get("output_1")? {
+            LightData::Energy(spectrum) => Some(spectrum.total_energy()),
+            LightData::Geometric(rays) => Some(rays.total_energy().get::<joule>()),
+            _ => None,
+        };
+        for (wavelength, transmission) in [
+            (400.0, None),
+            (550.0, Some(0.9)),
+            (650.0, Some(0.1)),
+            (1053.0, None),
+        ] {
+            let lines = vec![(nanometer!(wavelength), joule!(1.0))];
+            let lines = EnergyLaserLines::new(lines, nanometer!(0.1))?;
+            let spectrum = LightData::Energy(Spectrum::from_laser_lines(&lines)?);
+            let rays = LightData::Geometric(Rays::new_uniform_collimated(
+                nanometer!(wavelength),
+                joule!(1.0),
+                &Hexapolar::new(millimeter!(5.0), 1)?,
+            )?);
+            let [spectrum, rays] =
+                [spectrum, rays].map(|light| LightResult::from([("input_1".into(), light)]));
+            for energy in [
+                energy_behind(AnalysisEnergy::analyze(
+                    &mut node,
+                    spectrum,
+                    &EnergyConfig::default(),
+                )),
+                energy_behind(AnalysisRayTrace::analyze(
+                    &mut node,
+                    rays,
+                    &RayTraceConfig::default(),
+                )),
+            ] {
+                assert_eq!(energy.is_some(), transmission.is_some(), "{wavelength} nm");
+                if let (Some(energy), Some(transmission)) = (energy, transmission) {
+                    assert_abs_diff_eq!(energy, transmission, epsilon = 1e-14);
+                }
+            }
         }
         Ok(())
     }

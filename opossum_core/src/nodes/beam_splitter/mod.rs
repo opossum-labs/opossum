@@ -124,7 +124,7 @@ impl BeamSplitter {
                         },
                         SplittingConfig::Spectrum(spec) => {
                             let mut s = spectrum.clone();
-                            let split_spectrum=s.split_by_spectrum(spec);
+                            let split_spectrum=s.split_by_spectrum(spec)?;
                             let out1_spectrum = Some(s);
                             let out2_spectrum = Some(split_spectrum);
                             Ok((out1_spectrum, out2_spectrum))
