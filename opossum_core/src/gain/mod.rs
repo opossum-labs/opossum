@@ -11,6 +11,7 @@
 //! Each escalation stage of the gain modelling adds one further [`GainModel`] variant rather than a
 //! parallel set of node types.
 
+mod arms;
 mod depletion;
 #[cfg(test)]
 mod depletion_tests;
