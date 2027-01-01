@@ -39,6 +39,7 @@ use crate::{
         ray::TIME_ROUNDING,
         spectral_samples::{frequency_spacing, rms_widths},
     },
+    material::spectroscopic::CrossSections,
     utils::{
         math_utils::weighted_standard_deviation,
         physical_constants::{angular_frequency, photon_energy, speed_of_light_in_vacuum},
@@ -56,7 +57,7 @@ use std::{
     f64::consts::LN_2,
 };
 use uom::si::f64::{
-    AngularVelocity, Area, Energy, Length, ReciprocalLength, Time, Volume, VolumetricNumberDensity,
+    AngularVelocity, Energy, Length, ReciprocalLength, Time, Volume, VolumetricNumberDensity,
 };
 use uuid::Uuid;
 
@@ -66,10 +67,8 @@ const FAINT_SHARE: f64 = 0.005;
 
 /// How the medium acts on light of one wavelength.
 pub(super) struct Interaction {
-    /// The emission cross section of an excited ion.
-    pub emission: Area,
-    /// The absorption cross section of an ion that is not excited.
-    pub reabsorption: Area,
+    /// The cross sections of the ions.
+    pub sections: CrossSections,
     /// The absorption of the host material per length.
     pub host_absorption: ReciprocalLength,
 }
@@ -126,8 +125,7 @@ impl Passage<'_> {
     /// * `dopant_density` - the density of all dopant ions.
     fn cross(&self, cells: &[CrossedCell], dopant_density: VolumetricNumberDensity) -> Crossing {
         let Interaction {
-            emission,
-            reabsorption,
+            sections,
             host_absorption,
         } = self.interaction;
         let photon = photon_energy(self.ray.wavelength());
@@ -138,9 +136,7 @@ impl Passage<'_> {
             .iter()
             .map(|&(number, length)| {
                 let cell = &cells[number];
-                let gain: ReciprocalLength = (emission * cell.excited
-                    - reabsorption * (1.0 - cell.excited))
-                    * dopant_density;
+                let gain = sections.gain_coefficient(cell.excited, dopant_density);
                 let exponent = ((gain - host_absorption) * length).value;
                 let mean_factor = if exponent == 0.0 {
                     1.0
@@ -157,8 +153,8 @@ impl Passage<'_> {
                 };
                 energy *= exponent.exp();
                 CellLoad {
-                    fluence: ((emission + reabsorption) * photons).value,
-                    absorbed: (reabsorption * photons).value,
+                    fluence: (sections.total() * photons).value,
+                    absorbed: (sections.absorption * photons).value,
                 }
             })
             .collect();
@@ -643,7 +639,7 @@ impl<'a> Pass<'a> {
     /// * `body` - the volume of the medium.
     /// * `field` - the share of excited ions the light before left in the cells of the medium.
     /// * `decay` - how they decay until this light arrives.
-    /// * `emission`, `reabsorption` - the cross sections at the wavelength the gain is asked for.
+    /// * `sections` - the cross sections at the wavelength the gain is asked for.
     ///
     /// # Returns
     ///
@@ -654,8 +650,7 @@ impl<'a> Pass<'a> {
         body: &dyn Body,
         field: &InversionField,
         mut decay: Decay,
-        emission: Area,
-        reabsorption: Area,
+        sections: CrossSections,
     ) -> Option<f64> {
         let not_decayed = decay.until(self.start + self.passages.first()?.arrival);
         let frame = body.isometry();
@@ -664,9 +659,8 @@ impl<'a> Pass<'a> {
             &frame.inverse_transform_point(&self.center),
             &frame.inverse_transform_vector_f64(&self.direction),
         )?;
-        let exponent = ((emission + reabsorption) * excited * not_decayed - reabsorption * length)
-            * self.dopant_density;
-        Some(exponent.value.exp())
+        let exponent = sections.gain_exponent(excited * not_decayed, length, self.dopant_density);
+        Some(exponent.exp())
     }
     /// Return when the light of this pass has left the medium.
     fn leaves(&self) -> Time {

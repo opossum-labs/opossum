@@ -48,12 +48,11 @@ use crate::{
     generic_validators::{AllFinite, AllNormal, AllPositive},
     geometry::body::Body,
     light::{Rays, Spectrum},
-    material::{Material, SpectroscopicProperties},
+    material::{Material, SpectroscopicProperties, spectroscopic::CrossSections},
     utils::{default_from_name::DefaultFromName, physical_constants::photon_energy, to_f64},
     validated,
 };
 use num_traits::Zero;
-use opm_macros_lib::EnsureValidated;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::FRAC_PI_4, fmt::Display};
@@ -157,24 +156,16 @@ impl TryFrom<NonValidatedSpectralGain> for SpectralGain {
 /// Parameters of a gain computed from the spectroscopy of the medium.
 ///
 /// See the [module documentation](self) for what the model does.
-#[derive(
-    Serialize, Deserialize, ToSchema, Debug, Clone, Copy, PartialEq, EnsureValidated, JsonSchema,
-)]
+#[derive(Serialize, Deserialize, ToSchema, Debug, Clone, Copy, PartialEq, JsonSchema)]
 #[serde(try_from = "NonValidatedSpectralGain")]
 pub struct SpectralGain {
-    #[validate(skip)]
     level: InversionLevel,
-    #[validate(skip)]
     #[schema(value_type = Option<f64>)]
     #[schemars(with = "Option<f64>")]
     reference_wavelength: Option<Length>,
-    #[validate(skip)]
     grid: MediumGrid,
-    #[validate(skip)]
     fluence_step: f64,
-    #[validate(skip)]
     depletion: bool,
-    #[validate(skip)]
     inversion_maps: bool,
 }
 
@@ -347,25 +338,40 @@ impl SpectralGain {
     pub const fn grid(&self) -> CellIndex {
         self.grid.cells()
     }
-    /// Return the wavelength the level refers to in the given material.
+    /// Return the given material at the wavelength the level refers to.
     ///
     /// # Errors
     ///
     /// This function returns an error if no reference wavelength is set and the emission cross
-    /// section of the material is zero everywhere.
-    fn reference_wavelength_in(
-        &self,
-        name: &str,
-        spectroscopy: &SpectroscopicProperties,
-    ) -> OpmResult<Length> {
-        self.reference_wavelength
-            .or_else(|| spectroscopy.emission_cross_section().peak_wavelength())
+    /// section of the material is zero everywhere, if the reference wavelength lies outside a cross
+    /// section, or if both are zero there.
+    fn reference_in<'a>(&self, material: LaserMaterial<'a>) -> OpmResult<Reference<'a>> {
+        let name = material.name;
+        let wavelength = self
+            .reference_wavelength
+            .or_else(|| {
+                let emission = material.spectroscopy.emission_cross_section();
+                emission.peak_wavelength()
+            })
             .ok_or_else(|| {
                 OpossumError::Other(format!(
                     "the emission cross section of material '{name}' is zero everywhere, so it \
                      has no peak to refer the inversion to"
                 ))
-            })
+            })?;
+        let sections = material.cross_sections(wavelength)?;
+        if sections.total() <= Area::zero() {
+            return Err(OpossumError::Other(format!(
+                "both cross sections of material '{name}' are zero at {:.1} nm, so no inversion \
+                 can be referred to that wavelength",
+                wavelength.get::<nanometer>()
+            )));
+        }
+        Ok(Reference {
+            material,
+            wavelength,
+            sections,
+        })
     }
     /// Return the density of excited ions where the pump shape reaches `β = 1`.
     ///
@@ -373,33 +379,21 @@ impl SpectralGain {
     ///
     /// * `shape` - the normalized pump shape `β`, laid out over the body.
     /// * `body` - the medium.
-    /// * `name` - the name of the material, for the error messages.
-    /// * `spectroscopy` - the spectroscopic properties of the material.
+    /// * `reference` - its material at the wavelength the level refers to.
     ///
     /// # Errors
     ///
-    /// This function returns an error if the reference wavelength lies outside a cross section,
-    /// both cross sections are zero there, the pump does not reach what the level refers to (the
-    /// crystal axis or the medium), or the level would need fewer excited ions than none or more
+    /// This function returns an error if the pump does not reach what the level refers to (the
+    /// crystal axis or the medium), or if the level would need fewer excited ions than none or more
     /// than the medium is doped with. The last message states the largest level possible.
     fn peak_density(
         &self,
         shape: &InversionField,
         body: &dyn Body,
-        name: &str,
-        spectroscopy: &SpectroscopicProperties,
+        reference: &Reference<'_>,
     ) -> OpmResult<VolumetricNumberDensity> {
-        let wavelength = self.reference_wavelength_in(name, spectroscopy)?;
-        let (sigma_e, sigma_a) = cross_sections(name, spectroscopy, wavelength)?;
-        let sigma = sigma_e + sigma_a;
-        if sigma <= Area::zero() {
-            return Err(OpossumError::Other(format!(
-                "both cross sections of material '{name}' are zero at {:.1} nm, so no inversion \
-                 can be referred to that wavelength",
-                wavelength.get::<nanometer>()
-            )));
-        }
-        let doped = spectroscopy.dopant_density();
+        let name = reference.material.name;
+        let doped = reference.material.spectroscopy.dopant_density();
         match self.level {
             InversionLevel::AxialGain(gain) => {
                 let (beta_length, length) = shape.along_axis(body)?;
@@ -410,15 +404,16 @@ impl SpectralGain {
                             .into(),
                     ));
                 }
-                let unpumped = (sigma_a * doped * length).value;
+                let sections = reference.sections;
+                let unpumped = sections.gain_exponent(Length::zero(), length, doped);
                 let peak = VolumetricNumberDensity::new::<per_cubic_meter>(
-                    ((gain.ln() + unpumped) / (sigma * beta_length)).value,
+                    ((gain.ln() - unpumped) / (sections.total() * beta_length)).value,
                 );
                 if peak < VolumetricNumberDensity::zero() {
                     return Err(OpossumError::Other(format!(
                         "an axial gain of {gain} is less than the unpumped medium transmits along \
                          its axis, {:.6}",
-                        (-unpumped).exp()
+                        unpumped.exp()
                     )));
                 }
                 if peak > doped {
@@ -427,13 +422,13 @@ impl SpectralGain {
                          '{name}' excited; with all of them excited the gain along the axis is \
                          {:.4}",
                         100.0 * (peak / doped).value,
-                        ((sigma * doped * beta_length).value - unpumped).exp()
+                        sections.gain_exponent(beta_length, length, doped).exp()
                     )));
                 }
                 Ok(peak)
             }
             InversionLevel::StoredEnergy { energy } => {
-                let photon = photon_energy(wavelength);
+                let photon = photon_energy(reference.wavelength);
                 let volume = shape.volume_integral();
                 if volume <= Volume::zero() {
                     return Err(OpossumError::Other(
@@ -457,8 +452,8 @@ impl SpectralGain {
             }
         }
     }
-    /// Lay out the model's grid over the medium, fill it with the pump shape and derive the density
-    /// of excited ions at the peak of that shape from the inversion level.
+    /// Lay out the model's grid over the medium, fill it with the pump shape and derive from the
+    /// inversion level what that shape amounts to.
     ///
     /// An unpumped medium holds no excited ions, whatever the level says.
     ///
@@ -470,117 +465,131 @@ impl SpectralGain {
     ///
     /// # Returns
     ///
-    /// The normalized pump shape `β` and the density of excited ions where `β = 1`.
+    /// The normalized pump shape `β` and the summary of the inversion. That states the density of
+    /// excited ions where `β = 1`.
     ///
     /// # Errors
     ///
-    /// This function returns an error if the medium has no spectroscopic properties, the grid
-    /// cannot be laid over it, or the level cannot be reached (see [`Self::peak_density`]).
+    /// This function returns an error if the medium has no spectroscopic properties, the level
+    /// cannot refer to them (see [`Self::reference_in`]) or cannot be reached (see
+    /// [`Self::peak_density`]), or the grid cannot be laid over the medium.
     fn populate(
         &self,
         body: &dyn Body,
         config: &PumpConfig,
         lay_grid: &dyn Fn(CellIndex) -> OpmResult<InversionField>,
-    ) -> OpmResult<(InversionField, VolumetricNumberDensity)> {
-        let (name, spectroscopy) = spectroscopy(body.material())?;
+    ) -> OpmResult<(InversionField, InversionSummary)> {
+        let reference = self.reference_in(LaserMaterial::of(body.material())?)?;
         let mut shape = lay_grid(self.grid())?;
         let pump = match config.pump() {
-            PumpSource::Unpumped => return Ok((shape, VolumetricNumberDensity::zero())),
+            PumpSource::Unpumped => None,
             // a uniform pump is the shaped one that is flat both ways
-            PumpSource::Const => AnalyticPump::default(),
-            PumpSource::Analytic(pump) => pump,
+            PumpSource::Const => Some(AnalyticPump::default()),
+            PumpSource::Analytic(pump) => Some(pump),
         };
-        pump.deposit_shape(&mut shape)?;
-        let peak = self.peak_density(&shape, body, name, spectroscopy)?;
-        Ok((shape, peak))
+        let peak = if let Some(pump) = pump {
+            pump.deposit_shape(&mut shape)?;
+            self.peak_density(&shape, body, &reference)?
+        } else {
+            VolumetricNumberDensity::zero()
+        };
+        let summary = reference.summarize(&shape, body, peak)?;
+        Ok((shape, summary))
     }
-    /// State what the inversion of a populated medium amounts to.
-    ///
-    /// # Arguments
-    ///
-    /// * `body` - the medium.
-    /// * `shape`, `peak` - its inversion, as [`Self::populate`] returns it.
+}
+
+/// The material filling a medium, with the spectroscopic properties the model computes from.
+#[derive(Clone, Copy)]
+struct LaserMaterial<'a> {
+    /// Its name, for the error messages.
+    name: &'a str,
+    spectroscopy: &'a SpectroscopicProperties,
+}
+impl<'a> LaserMaterial<'a> {
+    /// Return the given material of a medium as a laser material.
     ///
     /// # Errors
     ///
-    /// This function returns an error if the medium has no spectroscopic properties, if no reference
-    /// wavelength is set and the material does not emit, or if the reference wavelength lies outside
-    /// a cross section or both are zero there.
+    /// This function returns an error if the medium holds no single material or its material has no
+    /// spectroscopic properties.
+    fn of(material: Option<&'a Material>) -> OpmResult<Self> {
+        let material = material.ok_or_else(|| {
+            OpossumError::Other("the medium holds no single material to amplify in".into())
+        })?;
+        let name = material.name();
+        let spectroscopy = material.spectroscopic.as_ref().ok_or_else(|| {
+            OpossumError::Other(format!(
+                "material '{name}' has no spectroscopic properties, which the spectral gain needs"
+            ))
+        })?;
+        Ok(Self { name, spectroscopy })
+    }
+    /// Return the cross sections at a wavelength.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error, naming the material, if the wavelength lies outside either
+    /// table.
+    fn cross_sections(&self, wavelength: Length) -> OpmResult<CrossSections> {
+        self.spectroscopy
+            .cross_sections(wavelength)
+            .map_err(|e| OpossumError::Other(format!("material '{}': {e}", self.name)))
+    }
+}
+
+/// A laser material at the wavelength its inversion refers to.
+struct Reference<'a> {
+    material: LaserMaterial<'a>,
+    wavelength: Length,
+    /// The cross sections at that wavelength. They are not both zero.
+    sections: CrossSections,
+}
+impl Reference<'_> {
+    /// State what the inversion of a medium of this material amounts to.
+    ///
+    /// # Arguments
+    ///
+    /// * `shape` - the normalized pump shape `β`, laid out over the body.
+    /// * `body` - the medium.
+    /// * `peak` - the density of excited ions where `β = 1`.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the material does not saturate at the reference wavelength.
     fn summarize(
         &self,
-        body: &dyn Body,
         shape: &InversionField,
+        body: &dyn Body,
         peak: VolumetricNumberDensity,
     ) -> OpmResult<InversionSummary> {
-        let (name, spectroscopy) = spectroscopy(body.material())?;
-        let wavelength = self.reference_wavelength_in(name, spectroscopy)?;
-        let (sigma_e, sigma_a) = cross_sections(name, spectroscopy, wavelength)?;
-        let sigma = sigma_e + sigma_a;
+        let Self {
+            material: LaserMaterial { spectroscopy, .. },
+            wavelength,
+            sections,
+        } = *self;
         let doped = spectroscopy.dopant_density();
+        let peak_fraction = (peak / doped).value;
         let photon = photon_energy(wavelength);
         // The only error here is an axis that misses the medium, which leaves the rest defined.
         let axis = shape
             .along_axis(body)
             .ok()
             .map(|(beta_length, length)| AxisSummary {
-                gain: (sigma * peak * beta_length - sigma_a * doped * length)
-                    .value
+                gain: sections
+                    .gain_exponent(peak_fraction * beta_length, length, doped)
                     .exp(),
                 stored_fluence: photon * peak * beta_length,
             });
         Ok(InversionSummary {
             reference_wavelength: wavelength,
             peak_density: peak,
-            peak_fraction: (peak / doped).value,
-            peak_gain_coefficient: sigma * peak - sigma_a * doped,
+            peak_fraction,
+            peak_gain_coefficient: sections.gain_coefficient(peak_fraction, doped),
             saturation_fluence: spectroscopy.saturation_fluence(wavelength)?,
             stored_energy: photon * peak * shape.volume_integral(),
             axis,
         })
     }
-}
-
-/// Return the name and the spectroscopic properties of the material filling a medium.
-///
-/// # Errors
-///
-/// This function returns an error if the medium holds no single material or its material has no
-/// spectroscopic properties.
-fn spectroscopy(material: Option<&Material>) -> OpmResult<(&str, &SpectroscopicProperties)> {
-    let material = material.ok_or_else(|| {
-        OpossumError::Other("the medium holds no single material to amplify in".into())
-    })?;
-    let spectroscopy = material.spectroscopic.as_ref().ok_or_else(|| {
-        OpossumError::Other(format!(
-            "material '{}' has no spectroscopic properties, which the spectral gain needs",
-            material.name()
-        ))
-    })?;
-    Ok((material.name(), spectroscopy))
-}
-
-/// Return the emission and the absorption cross section of a material at a wavelength.
-///
-/// # Errors
-///
-/// This function returns an error, naming the material, if the wavelength lies outside either
-/// table.
-fn cross_sections(
-    name: &str,
-    spectroscopy: &SpectroscopicProperties,
-    wavelength: Length,
-) -> OpmResult<(Area, Area)> {
-    let named = |e: OpossumError| OpossumError::Other(format!("material '{name}': {e}"));
-    Ok((
-        spectroscopy
-            .emission_cross_section()
-            .at(wavelength)
-            .map_err(named)?,
-        spectroscopy
-            .absorption_cross_section()
-            .at(wavelength)
-            .map_err(named)?,
-    ))
 }
 
 impl From<SpectralGain> for super::GainModel {
@@ -602,10 +611,11 @@ impl Extraction for SpectralGain {
     }
     /// The gain needs both cross sections of the material, as a pass through the medium does.
     fn reason_against_wavelength(&self, body: &dyn Body, wavelength: Length) -> Option<String> {
-        let (name, spectroscopy) = spectroscopy(body.material()).ok()?;
-        if cross_sections(name, spectroscopy, wavelength).is_ok() {
+        let material = LaserMaterial::of(body.material()).ok()?;
+        if material.cross_sections(wavelength).is_ok() {
             return None;
         }
+        let LaserMaterial { name, spectroscopy } = material;
         let emission = spectroscopy.emission_cross_section().as_ref().range();
         let absorption = spectroscopy.absorption_cross_section().as_ref().range();
         Some(format!(
@@ -626,12 +636,11 @@ impl Extraction for SpectralGain {
         body: &dyn Body,
         config: &PumpConfig,
     ) -> OpmResult<Option<Inversion>> {
-        let (mut field, peak) = self.populate(body, config, &|cells| {
+        let (mut field, summary) = self.populate(body, config, &|cells| {
             InversionField::from_body(body, cells)
         })?;
-        let summary = self.summarize(body, &field, peak)?;
         field.rescale(summary.peak_fraction);
-        let (_, spectroscopy) = spectroscopy(body.material())?;
+        let LaserMaterial { spectroscopy, .. } = LaserMaterial::of(body.material())?;
         let population = Population::new(
             field,
             summary,
@@ -649,8 +658,8 @@ impl Extraction for SpectralGain {
         config: &PumpConfig,
         lay_grid: &dyn Fn(CellIndex) -> OpmResult<InversionField>,
     ) -> OpmResult<Option<InversionSummary>> {
-        let (shape, peak) = self.populate(body, config, lay_grid)?;
-        self.summarize(body, &shape, peak).map(Some)
+        let (_, summary) = self.populate(body, config, lay_grid)?;
+        Ok(Some(summary))
     }
     fn amplify_rays(
         &self,
@@ -665,14 +674,13 @@ impl Extraction for SpectralGain {
                     .into(),
             ));
         };
-        let (name, spectroscopy) = spectroscopy(body.material())?;
+        let material = LaserMaterial::of(body.material())?;
         let interaction = |wavelength: Length, path: Length| {
-            let (emission, reabsorption) = cross_sections(name, spectroscopy, wavelength)?;
+            let sections = material.cross_sections(wavelength)?;
             // A fixed attenuation knows no coefficient either, so it follows from the whole path.
             let transmittance = absorption.transmittance(wavelength, path)?;
             Ok(Interaction {
-                emission,
-                reabsorption,
+                sections,
                 host_absorption: -transmittance.ln() / path,
             })
         };
@@ -682,7 +690,7 @@ impl Extraction for SpectralGain {
             &population.pumped
         };
         let decay = population.decay;
-        let doped = spectroscopy.dopant_density();
+        let doped = material.spectroscopy.dopant_density();
         let pass = Pass::new(body, field, doped, rays_bundle, interaction)?;
         if !depletes {
             pass.run(None, decay)?;
@@ -694,12 +702,12 @@ impl Extraction for SpectralGain {
             .then(|| pass.resolution(body, field))
             .flatten();
         let warnings = resolution.map_or_else(Vec::new, |resolution| {
-            let line_width = spectroscopy.emission_cross_section().line_width();
+            let emission = material.spectroscopy.emission_cross_section();
+            let line_width = emission.line_width();
             pass.warnings(resolution, &population.passes, line_width)
         });
-        let reference = population.summary.reference_wavelength;
-        let (emission, reabsorption) = cross_sections(name, spectroscopy, reference)?;
-        let small_signal_gain = pass.small_signal_gain(body, field, decay, emission, reabsorption);
+        let sections = material.cross_sections(population.summary.reference_wavelength)?;
+        let small_signal_gain = pass.small_signal_gain(body, field, decay, sections);
         let outcome = pass.run(self.depletion.then_some(self.fluence_step), decay)?;
         if let Some(Inversion::Population(population)) = body.inversion_mut() {
             population.add_pass(outcome, small_signal_gain, resolution)?;
@@ -858,7 +866,8 @@ pub(crate) mod test {
                 body.inversion()
             );
         };
-        let (_, spectroscopy) = spectroscopy(body.material()).expect("the medium amplifies");
+        let LaserMaterial { spectroscopy, .. } =
+            LaserMaterial::of(body.material()).expect("the medium amplifies");
         let excited = cells(pumped.dimensions())
             .filter_map(|cell| pumped.population(cell))
             .fold(0.0, f64::max);

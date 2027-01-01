@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 use uom::si::{
     angular_velocity::radian_per_second,
     area::{square_centimeter, square_meter},
-    f64::{AngularVelocity, Area, Length, RadiantExposure, Time, VolumetricNumberDensity},
+    f64::{
+        AngularVelocity, Area, Length, RadiantExposure, ReciprocalLength, Time,
+        VolumetricNumberDensity,
+    },
     length::{micrometer, nanometer},
 };
 
@@ -168,6 +171,53 @@ impl AsRef<Spectrum> for CrossSection {
     }
 }
 
+/// The cross sections of a laser medium at one wavelength.
+///
+/// With the share `b` of the dopant ions excited, the medium gains `g = (σ_e·b − σ_a·(1 − b))·N_tot`
+/// per length. All gains of a model follow from this one place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CrossSections {
+    /// The emission cross section `σ_e` of an excited ion.
+    pub emission: Area,
+    /// The absorption cross section `σ_a` of an ion that is not excited.
+    pub absorption: Area,
+}
+
+impl CrossSections {
+    /// Returns `σ_e + σ_a`: by how much the gain grows with each excited ion.
+    pub fn total(&self) -> Area {
+        self.emission + self.absorption
+    }
+    /// Returns the gain per length, negative where the medium absorbs.
+    ///
+    /// # Arguments
+    ///
+    /// * `excited` - the share `b` of the dopant ions that is excited.
+    /// * `dopant_density` - the density `N_tot` of all dopant ions.
+    pub fn gain_coefficient(
+        &self,
+        excited: f64,
+        dopant_density: VolumetricNumberDensity,
+    ) -> ReciprocalLength {
+        (self.emission * excited - self.absorption * (1.0 - excited)) * dopant_density
+    }
+    /// Returns the integral `∫ g ds` of the gain along a line, the logarithm of its small-signal gain.
+    ///
+    /// # Arguments
+    ///
+    /// * `excited` - the integral `∫ b ds` of the share of excited ions along the line.
+    /// * `length` - the length of the line in the medium.
+    /// * `dopant_density` - the density `N_tot` of all dopant ions.
+    pub fn gain_exponent(
+        &self,
+        excited: Length,
+        length: Length,
+        dopant_density: VolumetricNumberDensity,
+    ) -> f64 {
+        (self.total() * dopant_density * excited - self.absorption * dopant_density * length).value
+    }
+}
+
 /// The spectroscopic properties of a laser medium.
 ///
 /// An amplifier model computes its gain from them as `g(λ) = σ_e(λ)·N₂ − σ_a(λ)·(N_tot − N₂)`. A
@@ -233,6 +283,21 @@ impl SpectroscopicProperties {
     pub const fn fluorescence_lifetime(&self) -> Time {
         *self.fluorescence_lifetime.get()
     }
+    /// Returns both cross sections at a wavelength.
+    ///
+    /// # Arguments
+    ///
+    /// * `wavelength` - the wavelength of the light.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the wavelength lies outside either table.
+    pub(crate) fn cross_sections(&self, wavelength: Length) -> OpmResult<CrossSections> {
+        Ok(CrossSections {
+            emission: self.emission_cross_section.at(wavelength)?,
+            absorption: self.absorption_cross_section.at(wavelength)?,
+        })
+    }
     /// Returns the saturation fluence `F_sat = hν/(σ_e + σ_a)` at a wavelength. After a fluence F
     /// has passed a point, the distance of the inversion there from transparency has fallen by the
     /// factor `exp(−F/F_sat)`.
@@ -246,8 +311,7 @@ impl SpectroscopicProperties {
     /// This function returns an error if the wavelength lies outside either table, or if both
     /// cross sections are zero there, so that the medium does not saturate.
     pub fn saturation_fluence(&self, wavelength: Length) -> OpmResult<RadiantExposure> {
-        let sigma = self.emission_cross_section.at(wavelength)?
-            + self.absorption_cross_section.at(wavelength)?;
+        let sigma = self.cross_sections(wavelength)?.total();
         if sigma <= Area::new::<square_meter>(0.0) {
             return Err(OpossumError::Other(format!(
                 "both cross sections are zero at {:.1} nm, so the medium does not saturate there",
@@ -264,7 +328,7 @@ mod test {
     use crate::nanometer;
     use approx::assert_relative_eq;
     use uom::si::{
-        radiant_exposure::joule_per_square_meter, time::microsecond,
+        length::meter, radiant_exposure::joule_per_square_meter, time::microsecond,
         volumetric_number_density::per_cubic_meter,
     };
 
@@ -378,6 +442,33 @@ mod test {
             6207.643_303_590_403,
             max_relative = 8.0 * f64::EPSILON
         );
+        Ok(())
+    }
+
+    /// With σ_e = 3·10⁻²³ m², σ_a = 10⁻²³ m² and 3.3·10²⁵ ions per m³, a medium gains 990 per m with
+    /// all ions excited, absorbs 330 per m with none, and is transparent with σ_a/(σ_e + σ_a) = 1/4 of
+    /// them. Along a line of 2 m the exponent is that coefficient times 2 m for the mean share. Each
+    /// value is rounded a few times at terms of up to 1000: 10⁻¹².
+    #[test]
+    fn the_gain_follows_from_the_share_of_excited_ions() -> OpmResult<()> {
+        let medium = properties(3e-23, 1e-23)?;
+        let (sections, doped) = (
+            medium.cross_sections(nanometer!(800.0))?,
+            medium.dopant_density(),
+        );
+        assert_relative_eq!(sections.total().value, 4e-23, max_relative = 1e-14);
+        let line = Length::new::<meter>(2.0);
+        for (share, expected) in [(1.0, 990.0), (0.25, 0.0), (0.0, -330.0)] {
+            let coefficient = sections.gain_coefficient(share, doped).value;
+            assert_relative_eq!(coefficient, expected, epsilon = 1e-12, max_relative = 1e-14);
+            let exponent = sections.gain_exponent(share * line, line, doped);
+            assert_relative_eq!(
+                exponent,
+                2.0 * expected,
+                epsilon = 1e-12,
+                max_relative = 1e-14
+            );
+        }
         Ok(())
     }
 
