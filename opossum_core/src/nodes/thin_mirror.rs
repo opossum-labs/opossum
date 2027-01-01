@@ -5,20 +5,16 @@ use crate::{
         GhostFocusConfig, RayTraceConfig,
         energy::{AnalysisEnergy, EnergyConfig},
         ghostfocus::AnalysisGhostFocus,
-        propagation_strategy::MissedSurfaceStrategy,
         raytrace::AnalysisRayTrace,
     },
     coatings::CoatingConstantR,
-    core_optics::{
-        NodeAttr, OpticNode, OpticNodeExt, PortType, SurfacePorts, node_attr::HasNodeAttr,
-        surface_effect::Refraction,
-    },
+    core_optics::{NodeAttr, OpticNode, OpticNodeExt, SurfacePorts},
     error::{OpmResult, OpossumError},
     geometry::{
         Geometry, SurfaceGeometry, SurfaceShape,
         body::{OPTIC_SHAPE, default_optic_shape},
     },
-    light::{LightRayBundles, LightRays, LightSpectra, Rays, rays::ReflectedPart},
+    light::{LightRayBundles, LightRays, LightSpectra, Rays},
     millimeter,
     nodes::NodeRegistration,
     percent,
@@ -145,36 +141,7 @@ impl AnalysisGhostFocus for ThinMirror {
         _ray_collection: &mut Vec<Rays>,
         _bounce_lvl: usize,
     ) -> OpmResult<LightRayBundles> {
-        let in_port = &self.ports().names(&PortType::Input)[0];
-        let out_port = &self.ports().names(&PortType::Output)[0];
-
-        let mut rays_bundle = incoming_data
-            .get(in_port)
-            .map_or_else(Vec::<Rays>::new, std::clone::Clone::clone);
-        let mut ray_trace_config = RayTraceConfig::default();
-        ray_trace_config.set_missed_surface_strategy(MissedSurfaceStrategy::Ignore);
-        for rays in &mut rays_bundle {
-            let mut input = LightRays::default();
-            input.insert(in_port.clone(), rays.clone());
-            let out = AnalysisRayTrace::analyze(self, input, &ray_trace_config)?;
-
-            if let Some(r) = out.get(out_port) {
-                *rays = r.clone();
-            }
-        }
-        let Some(surf) = self.get_optic_surface_mut(in_port) else {
-            return Err(OpossumError::Analysis(format!(
-                "Cannot find surface: \"{in_port}\" of node: \"{}\"",
-                self.node_attr().name()
-            )));
-        };
-        for rays in &mut rays_bundle {
-            surf.evaluate_fluence_of_ray_bundle(rays, config.fluence_estimator())?;
-        }
-
-        let mut out_light_rays = LightRayBundles::default();
-        out_light_rays.insert(out_port.clone(), rays_bundle.clone());
-        Ok(out_light_rays)
+        self.reflect_incoming_ghost_bundles(incoming_data, config)
     }
 }
 impl AnalysisEnergy for ThinMirror {
@@ -193,33 +160,7 @@ impl AnalysisRayTrace for ThinMirror {
         incoming_data: LightRays,
         config: &RayTraceConfig,
     ) -> OpmResult<LightRays> {
-        let in_port = &self.ports().names(&PortType::Input)[0];
-        let out_port = &self.ports().names(&PortType::Output)[0];
-        let Some(data) = incoming_data.get(in_port) else {
-            return Ok(LightRays::default());
-        };
-        let mut rays = data.clone();
-        let face = self.face_of_port(in_port)?;
-        let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
-            return Err(OpossumError::Analysis("no surface found. Aborting".into()));
-        };
-        let (mut reflected, lost) = geometry.interact_with_rays(
-            face,
-            &mut rays,
-            &Refraction(None),
-            ReflectedPart::Main,
-            *config.missed_surface_strategy(),
-        )?;
-        self.drop_weak_rays(in_port, &mut reflected, lost, config)?;
-        Ok(LightRays::from([(out_port.into(), reflected)]))
-    }
-
-    fn calc_node_positions(
-        &mut self,
-        incoming_data: LightRays,
-        config: &RayTraceConfig,
-    ) -> OpmResult<LightRays> {
-        AnalysisRayTrace::analyze(self, incoming_data, config)
+        self.reflect_incoming_rays(incoming_data, config)
     }
 }
 
