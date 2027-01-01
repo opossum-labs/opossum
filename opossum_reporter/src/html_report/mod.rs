@@ -228,18 +228,24 @@ fn render_passes_html(passes: &AmplifierPasses) -> ReporterResult<String> {
     Ok(html)
 }
 
+/// A column of a table of passes: the label, what it means, and the value for a pass.
+type PassColumn<'a> = (
+    &'static str,
+    &'static str,
+    &'a dyn Fn(&PassSummary) -> String,
+);
+
 /// Tabulate the passes through an amplifier, with a row for each of them.
 ///
 /// # Arguments
 ///
 /// * `caption` - what the table shows.
 /// * `passes` - the passes in the order they were computed.
-/// * `columns` - the columns behind the number of the pass: the label, what it means, and the value
-///   for a pass.
+/// * `columns` - the columns behind the number of the pass.
 fn pass_table(
     caption: &'static str,
     passes: &[PassSummary],
-    columns: &[(&'static str, &'static str, &dyn Fn(&PassSummary) -> String)],
+    columns: &[PassColumn<'_>],
 ) -> HtmlTableTemplate {
     let rows = (1..).zip(passes).map(|(number, pass)| {
         let values = columns.iter().map(|(_, _, value)| value(pass));

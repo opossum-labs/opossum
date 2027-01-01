@@ -85,7 +85,8 @@ impl Arm {
 
 /// The light of a pass, sorted by the source and the path it came over.
 pub(super) struct Arms {
-    arms: IndexMap<(Uuid, LightPath), Arm>,
+    /// The arms by the source and the path of their light.
+    by_origin: IndexMap<(Uuid, LightPath), Arm>,
     /// The number of cells the pass crosses.
     cells: usize,
     /// All light of the pass: the sum of the energy of each ray times the length of its way.
@@ -99,7 +100,7 @@ impl Arms {
     /// * `cells` - the number of cells the pass crosses.
     pub(super) fn new(cells: usize) -> Self {
         Self {
-            arms: IndexMap::new(),
+            by_origin: IndexMap::new(),
             cells,
             light: 0.0,
         }
@@ -119,7 +120,7 @@ impl Arms {
             return;
         };
         let arm = self
-            .arms
+            .by_origin
             .entry((tag.bundle, tag.path))
             .or_insert_with(|| Arm {
                 beamlets: HashSet::new(),
@@ -149,7 +150,7 @@ impl Arms {
     /// * `rounding` - how far equal arrivals may lie apart by rounding alone.
     pub(super) fn interference(&self, rounding: Time) -> f64 {
         let interfering: f64 = self
-            .arms
+            .by_origin
             .iter()
             .array_combinations()
             .filter(|[((source, _), one), ((other_source, _), other)]| {
@@ -185,7 +186,7 @@ impl Arms {
     ///
     /// The two numbers, or `None` without a pulse.
     pub(super) fn shortest_pulse(&self, line_width: Option<AngularVelocity>) -> Option<(f64, f64)> {
-        let pulses = self.arms.values().filter(|arm| arm.is_continuous());
+        let pulses = self.by_origin.values().filter(|arm| arm.is_continuous());
         pulses
             .map(|pulse| {
                 let (duration, bandwidth) = rms_widths(&pulse.samples.values().copied());
