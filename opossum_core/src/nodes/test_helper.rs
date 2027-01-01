@@ -373,13 +373,8 @@ pub mod helper {
     /// # Panics
     ///
     /// Panics if the detector holds back a ray, records other rays than expected or does not warn.
-    /// Assert that the valid rays in `rays` have the expected y-heights in millimeter.
-    pub fn assert_recorded_ray_heights(rays: &Rays, expected: &[f64]) {
-        let recorded: Vec<f64> = rays
-            .iter()
-            .filter(|ray| ray.valid())
-            .map(|ray| ray.position().y.get::<millimeter>())
-            .collect();
+    /// Assert that the recorded y-heights in millimeter match `expected`.
+    pub fn assert_recorded_heights(recorded: &[f64], expected: &[f64]) {
         assert_eq!(
             recorded.len(),
             expected.len(),

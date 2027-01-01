@@ -638,16 +638,25 @@ mod test {
         );
         RayTracingAnalyzer::new(config).analyze(&mut scenery)?;
         let node = scenery.node(meter)?;
-        let rays = node
-            .as_any()
-            .downcast_ref::<SpotDiagram>()
-            .and_then(SpotDiagram::recorded_rays)
-            .expect("the detector recorded rays");
-        let in_tubes = rays.iter().all(|ray| ray.source().is_some());
+        let hit_map = node
+            .get_optic_surface("input_1")
+            .expect("the detector has an input surface")
+            .hit_map();
+        let ray_maps: Vec<_> = hit_map
+            .hit_map()
+            .iter()
+            .flat_map(|bounced| bounced.hit_map().values())
+            .collect();
+        assert!(!ray_maps.is_empty(), "the detector recorded hits");
+        assert!(
+            ray_maps.iter().all(|map| !map.hit_points().is_empty()),
+            "each recorded hit map contains hits"
+        );
+        let in_tubes = ray_maps.iter().all(|map| map.follows_tubes());
         assert_eq!(
             in_tubes,
-            rays.iter().any(|ray| ray.source().is_some()),
-            "all rays or none stand in tubes"
+            ray_maps.iter().any(|map| map.follows_tubes()),
+            "all hit maps or none follow ray tubes"
         );
         Ok(in_tubes)
     }

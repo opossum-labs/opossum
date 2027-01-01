@@ -34,7 +34,8 @@ use crate::{
 use log::warn;
 use opm_macros_lib::OpmNode;
 use serde::{Deserialize, Serialize};
-use wavefront_data::WaveFrontMap;
+use std::borrow::Cow;
+use wavefront_data::{WaveFrontData, WaveFrontMap};
 
 inventory::submit! {
     NodeRegistration::new::<WaveFront>("wavefront monitor", "wavefront detector")
@@ -61,7 +62,7 @@ inventory::submit! {
 #[opm_node("goldenrod1")]
 pub struct WaveFront {
     #[serde(skip)]
-    rays: Option<Rays>,
+    wavefront_data: Option<WaveFrontData>,
     node_attr: NodeAttr,
     apodization_warning: bool,
     /// Optional custom reference surface for wavefront evaluation (e.g. a sphere), with its vertex
@@ -107,7 +108,7 @@ impl Default for WaveFront {
             )
             .unwrap();
         let mut wf = Self {
-            rays: None,
+            wavefront_data: None,
             node_attr,
             apodization_warning: false,
             reference_surface: None,
@@ -144,6 +145,31 @@ impl WaveFront {
     pub fn set_reference_surface(&mut self, shape: SurfaceShape) -> OpmResult<()> {
         self.reference_surface = Some(shape);
         self.update_surfaces()
+    }
+    /// Returns the recorded [`WaveFrontData`] (prior to optional tilt removal), if any.
+    #[must_use]
+    pub const fn recorded_wavefront_data(&self) -> Option<&WaveFrontData> {
+        self.wavefront_data.as_ref()
+    }
+    fn remove_tilt_enabled(&self) -> bool {
+        self.node_attr
+            .get_property("remove tilt")
+            .ok()
+            .and_then(|p| match p {
+                Proptype::Bool(b) => Some(*b),
+                _ => None,
+            })
+            .unwrap_or(false)
+    }
+    fn effective_first_map(&self) -> Option<Cow<'_, WaveFrontMap>> {
+        let map = self.wavefront_data.as_ref()?.wavefront_error_maps.first()?;
+        if self.remove_tilt_enabled() {
+            let mut detilted = map.clone();
+            detilted.remove_tilt().ok()?;
+            Some(Cow::Owned(detilted))
+        } else {
+            Some(Cow::Borrowed(map))
+        }
     }
     /// Helper function to evaluate and append polynomial basis decomposition to the report properties.
     fn add_decomposition_properties(
@@ -217,11 +243,7 @@ impl OpticNode for WaveFront {
         }
         let mut props = Properties::default();
 
-        if let Some(rays) = &self.rays {
-            let iso = self
-                .effective_surface_iso("input_1")
-                .unwrap_or_else(|_| Isometry::identity());
-
+        if let Some(wf_data) = &self.wavefront_data {
             let Ok(Proptype::Bool(remove_tilt)) = self.node_attr.get_property("remove tilt") else {
                 return Err(OpossumError::Analysis(
                     "cannot read `remove tilt` flag".into(),
@@ -242,13 +264,24 @@ impl OpticNode for WaveFront {
             };
             let zernike_order = usize::try_from(*max_order).unwrap_or(0);
 
-            let wf_data_opt =
-                wavefront_data::WaveFrontData::from_rays(rays, true, false, &iso, *remove_tilt);
+            let maps_opt: OpmResult<Vec<WaveFrontMap>> = if *remove_tilt {
+                wf_data
+                    .wavefront_error_maps
+                    .iter()
+                    .cloned()
+                    .map(|mut map| {
+                        map.remove_tilt()?;
+                        Ok(map)
+                    })
+                    .collect()
+            } else {
+                Ok(wf_data.wavefront_error_maps.clone())
+            };
 
-            if let Ok(ref wf_data) = wf_data_opt
-                && !wf_data.wavefront_error_maps.is_empty()
+            if let Ok(ref maps) = maps_opt
+                && !maps.is_empty()
             {
-                for wf_error_map in &wf_data.wavefront_error_maps {
+                for wf_error_map in maps {
                     let wvl_nm = wf_error_map
                         .wavelength()
                         .get::<uom::si::length::nanometer>();
@@ -301,10 +334,14 @@ impl OpticNode for WaveFront {
         Ok(NodeReportResult::Report(report))
     }
     fn record_rays(&mut self, rays: &Rays) {
-        self.rays = Some(rays.clone());
+        let iso = self
+            .effective_surface_iso("input_1")
+            .unwrap_or_else(|_| Isometry::identity());
+        self.wavefront_data =
+            Some(WaveFrontData::from_rays(rays, true, false, &iso, false).unwrap_or_default());
     }
     fn clear_recorded_data(&mut self) {
-        self.rays = None;
+        self.wavefront_data = None;
     }
     fn observable_metrics(&self, analyzer: AnalyzerKind) -> Vec<ObservableDescriptor> {
         match analyzer {
@@ -354,25 +391,7 @@ impl OpticNode for WaveFront {
     }
 
     fn read_observable(&self, metric_name: &str) -> Option<f64> {
-        let rays = self.rays.as_ref()?;
-
-        let iso = self
-            .effective_surface_iso("input_1")
-            .unwrap_or_else(|_| Isometry::identity());
-
-        let remove_tilt = self
-            .node_attr
-            .get_property("remove tilt")
-            .ok()
-            .and_then(|p| match p {
-                Proptype::Bool(b) => Some(*b),
-                _ => None,
-            })
-            .unwrap_or(false);
-
-        let wf_data =
-            wavefront_data::WaveFrontData::from_rays(rays, true, false, &iso, remove_tilt).ok()?;
-        let map = wf_data.wavefront_error_maps.first()?;
+        let map = self.effective_first_map()?;
         let wvl_m = map.wavelength().get::<uom::si::length::meter>();
 
         let lower = metric_name.to_lowercase();
@@ -402,25 +421,7 @@ impl OpticNode for WaveFront {
     }
 
     fn read_observable_vector(&self, metric_name: &str) -> Option<Vec<f64>> {
-        let rays = self.rays.as_ref()?;
-
-        let iso = self
-            .effective_surface_iso("input_1")
-            .unwrap_or_else(|_| Isometry::identity());
-
-        let remove_tilt = self
-            .node_attr
-            .get_property("remove tilt")
-            .ok()
-            .and_then(|p| match p {
-                Proptype::Bool(b) => Some(*b),
-                _ => None,
-            })
-            .unwrap_or(false);
-
-        let wf_data =
-            wavefront_data::WaveFrontData::from_rays(rays, true, false, &iso, remove_tilt).ok()?;
-        let map = wf_data.wavefront_error_maps.first()?;
+        let map = self.effective_first_map()?;
 
         let lower = metric_name.to_lowercase();
         match lower.as_str() {
@@ -472,7 +473,7 @@ mod test {
     #[test]
     fn default() {
         let node = WaveFront::default();
-        assert!(node.rays.is_none());
+        assert!(node.wavefront_data.is_none());
         assert_eq!(node.name(), "wavefront monitor");
         assert_eq!(node.node_type(), "wavefront monitor");
         assert!(!node.inverted());
@@ -482,7 +483,7 @@ mod test {
     fn new() -> OpmResult<()> {
         let meter = WaveFront::new("test")?;
         assert_eq!(meter.name(), "test");
-        assert!(meter.rays.is_none());
+        assert!(meter.wavefront_data.is_none());
         Ok(())
     }
     #[test]
@@ -543,10 +544,11 @@ mod test {
     fn records_inside_and_passes_all() -> OpmResult<()> {
         test_detector_records_inside_and_passes_all::<WaveFront>(|monitor, expected, is_ghost| {
             if !is_ghost {
-                assert_recorded_ray_heights(
-                    monitor.rays.as_ref().expect("wavefront recorded rays"),
-                    expected,
-                );
+                let map = monitor
+                    .recorded_wavefront_data()
+                    .and_then(|data| data.wavefront_error_maps.first())
+                    .expect("wavefront recorded map");
+                assert_recorded_heights(map.y(), expected);
             }
         })
     }
@@ -570,7 +572,7 @@ mod test {
             wf.node_report("", AnalyzerKind::Energy)?,
             NodeReportResult::Incompatible(_)
         ));
-        wf.rays = Some(Rays::new_uniform_collimated(
+        wf.record_rays(&Rays::new_uniform_collimated(
             nanometer!(1053.0),
             joule!(1.0),
             &Hexapolar::new(millimeter!(1.), 1)?,
@@ -598,7 +600,7 @@ mod test {
         wf.node_attr.set_property("zernike max order", 2.into())?; // Order 2: 6 modes (j=1..6)
 
         // Generate hexapolar rays with 2 rings (enough points for 6 modes)
-        wf.rays = Some(Rays::new_uniform_collimated(
+        wf.record_rays(&Rays::new_uniform_collimated(
             nanometer!(1053.0),
             joule!(1.0),
             &Hexapolar::new(millimeter!(2.0), 2)?,
@@ -638,6 +640,39 @@ mod test {
         let sum_sq: f64 = vec_data.iter().map(|&r| r * r).sum();
         let rms_from_vec = (sum_sq / n).sqrt();
         assert_relative_eq!(rms, rms_from_vec, epsilon = 1e-12);
+        Ok(())
+    }
+
+    #[test]
+    fn remove_tilt_applies_after_recording_and_reset_clears() -> OpmResult<()> {
+        use crate::light::Ray;
+
+        let mut wf = WaveFront::default();
+        let mut rays = Rays::default();
+        // Three rays forming a pure tilted wavefront (OPD linear in x)
+        for (x_mm, opl_nm) in [(-1.0, 100.0), (0.0, 600.0), (1.0, 1100.0)] {
+            let mut ray =
+                Ray::new_collimated(millimeter!(x_mm, 0.0, 0.0), nanometer!(1000.0), joule!(1.0))?;
+            ray.propagate(nanometer!(opl_nm))?;
+            rays.add_ray(ray);
+        }
+        wf.record_rays(&rays);
+
+        let rms_with_tilt = wf
+            .read_observable("wavefront rms")
+            .expect("wavefront rms must exist");
+        assert!(rms_with_tilt > 0.1);
+
+        // Enabling `remove tilt` after recording must take effect without re-recording
+        wf.node_attr.set_property("remove tilt", true.into())?;
+        let rms_detilted = wf
+            .read_observable("wavefront rms")
+            .expect("detilted wavefront rms must exist");
+        assert_relative_eq!(rms_detilted, 0.0, epsilon = 1e-12);
+
+        wf.reset_data();
+        assert!(wf.recorded_wavefront_data().is_none());
+        assert_eq!(wf.read_observable("wavefront rms"), None);
         Ok(())
     }
 }
