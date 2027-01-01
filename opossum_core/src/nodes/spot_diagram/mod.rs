@@ -2,7 +2,7 @@
 //! Spot diagram detector node.
 
 pub mod spot_data;
-pub use spot_data::SpotDiagramData;
+pub use spot_data::{SpotDiagramData, SpotHit};
 
 use crate::{
     analyzers::{
@@ -54,7 +54,7 @@ inventory::submit! {
 #[derive(OpmNode, Clone, Debug)]
 #[opm_node("darkorange")]
 pub struct SpotDiagram {
-    rays: Option<Rays>,
+    spots: Option<Vec<SpotHit>>,
     node_attr: NodeAttr,
     apodization_warning: bool,
 }
@@ -81,7 +81,7 @@ impl Default for SpotDiagram {
             )
             .expect("Hardcoded property creation must not fail");
         let mut sd = Self {
-            rays: None,
+            spots: None,
             node_attr,
             apodization_warning: false,
         };
@@ -105,36 +105,10 @@ impl SpotDiagram {
         Ok(sd)
     }
 
-    /// Returns the raw ray bundle recorded by this [`SpotDiagram`], if any.
+    /// Returns the local detector-frame spot hits recorded by this [`SpotDiagram`], if any.
     #[must_use]
-    pub const fn recorded_rays(&self) -> Option<&Rays> {
-        self.rays.as_ref()
-    }
-
-    /// Returns the ray bundle transformed into local detector surface coordinates.
-    ///
-    /// Returns `None` if no geometric ray data has been recorded.
-    #[must_use]
-    pub fn transformed_rays(&self) -> Option<Rays> {
-        let rays = self.rays.as_ref()?;
-
-        let input_port = self
-            .ports()
-            .names(&PortType::Input)
-            .first()
-            .cloned()
-            .unwrap_or_else(|| "input_1".to_string());
-
-        let iso = self
-            .effective_surface_iso(&input_port)
-            .unwrap_or_else(|_| Isometry::identity());
-
-        let mut transformed_rays = Rays::default();
-        for ray in rays {
-            transformed_rays.add_ray(ray.inverse_transformed_ray(&iso));
-        }
-
-        Some(transformed_rays)
+    pub fn recorded_spots(&self) -> Option<&[SpotHit]> {
+        self.spots.as_deref()
     }
 }
 impl OpticNode for SpotDiagram {
@@ -188,13 +162,13 @@ impl OpticNode for SpotDiagram {
     }
 
     fn read_observable(&self, metric_name: &str) -> Option<f64> {
-        let rays = self.transformed_rays()?;
+        let spots = self.spots.as_deref()?;
         match metric_name {
-            "rms beam radius" => rays.energy_weighted_beam_radius_rms().map(|r| r.value),
-            "geo beam radius" => rays.beam_radius_geo().map(|r| r.value),
-            "centroid x" => rays.energy_weighted_centroid().map(|c| c.x.value),
-            "centroid y" => rays.energy_weighted_centroid().map(|c| c.y.value),
-            "valid rays" => Some(to_f64(rays.nr_of_rays(true))),
+            "rms beam radius" => spot_data::energy_weighted_beam_radius_rms(spots).map(|r| r.value),
+            "geo beam radius" => spot_data::beam_radius_geo(spots).map(|r| r.value),
+            "centroid x" => spot_data::energy_weighted_centroid(spots).map(|(x, _)| x.value),
+            "centroid y" => spot_data::energy_weighted_centroid(spots).map(|(_, y)| y.value),
+            "valid rays" => Some(to_f64(spots.len())),
             _ => None,
         }
     }
@@ -202,28 +176,26 @@ impl OpticNode for SpotDiagram {
     fn read_observable_vector(&self, metric_name: &str) -> Option<Vec<f64>> {
         match metric_name {
             "rms beam radius" => {
-                let rays = self.transformed_rays()?;
-                let valid_rays: Vec<_> = rays.iter().filter(|r| r.valid()).collect();
-                let n = valid_rays.len();
+                let spots = self.spots.as_deref()?;
+                let n = spots.len();
                 if n == 0 {
                     return None;
                 }
 
-                let total_energy = rays.total_energy().get::<uom::si::energy::joule>();
+                let total_energy = spot_data::total_energy(spots).get::<uom::si::energy::joule>();
                 if total_energy <= 0.0 || !total_energy.is_finite() {
                     return None;
                 }
 
-                let centroid = rays.energy_weighted_centroid()?;
+                let (centroid_x, centroid_y) = spot_data::energy_weighted_centroid(spots)?;
                 let scale_count = to_f64(2 * n);
 
                 let mut residuals = Vec::with_capacity(2 * n);
-                for ray in valid_rays {
-                    let ray_energy = ray.energy().get::<uom::si::energy::joule>().max(0.0);
+                for spot in spots {
+                    let ray_energy = spot.energy.get::<uom::si::energy::joule>().max(0.0);
                     let weight_factor = (scale_count * (ray_energy / total_energy)).sqrt();
-                    let pos = ray.position();
-                    residuals.push(weight_factor * (pos.x.value - centroid.x.value));
-                    residuals.push(weight_factor * (pos.y.value - centroid.y.value));
+                    residuals.push(weight_factor * (spot.x.value - centroid_x.value));
+                    residuals.push(weight_factor * (spot.y.value - centroid_y.value));
                 }
                 Some(residuals)
             }
@@ -241,47 +213,33 @@ impl OpticNode for SpotDiagram {
         }
 
         let mut props = Properties::default();
-        let mut report = if let Some(transformed_rays) = self.transformed_rays() {
-            let input_port = self
-                .ports()
-                .names(&PortType::Input)
-                .first()
-                .cloned()
-                .unwrap_or_else(|| "input_1".to_string());
-
-            let iso = self
-                .effective_surface_iso(&input_port)
-                .unwrap_or_else(|_| Isometry::identity());
-
-            // Create compact wavelength-resolved spot diagram property from raw rays
-            if let Some(rays) = &self.rays {
-                if let Ok(spot_data) = SpotDiagramData::from_rays(rays, &iso, nanometer!(0.2)) {
-                    props.create("Spot diagram", "2D spot diagram", spot_data.into())?;
-                } else {
-                    props.create(
-                        "note",
-                        "spot diagram warning",
-                        "Spot diagram could not be calculated. This could happen, if all rays miss the detector or are apodized.".into(),
-                    )?;
-                }
+        let mut report = if let Some(spots) = self.spots.as_deref() {
+            if let Ok(spot_data) = SpotDiagramData::from_hits(spots, nanometer!(0.2)) {
+                props.create("Spot diagram", "2D spot diagram", spot_data.into())?;
+            } else {
+                props.create(
+                    "note",
+                    "spot diagram warning",
+                    "Spot diagram could not be calculated. This could happen, if all rays miss the detector or are apodized.".into(),
+                )?;
             }
 
-            if let Some(c) = transformed_rays.energy_weighted_centroid() {
+            if let Some((cx, cy)) = spot_data::energy_weighted_centroid(spots) {
                 props.create(
                     "centroid x",
                     "x position of energy-weighted centroid",
-                    c.x.into(),
+                    cx.into(),
                 )?;
                 props.create(
                     "centroid y",
                     "y position of energy-weighted centroid",
-                    c.y.into(),
+                    cy.into(),
                 )?;
             }
-            if let Some(radius) = transformed_rays.beam_radius_geo() {
+            if let Some(radius) = spot_data::beam_radius_geo(spots) {
                 props.create("geo beam radius", "geometric beam radius", radius.into())?;
             }
-            if let Some(radius) = transformed_rays.energy_weighted_beam_radius_rms() {
+            if let Some(radius) = spot_data::energy_weighted_beam_radius_rms(spots) {
                 props.create(
                     "rms beam radius",
                     "energy-weighted rms beam radius",
@@ -304,11 +262,22 @@ impl OpticNode for SpotDiagram {
     }
 
     fn record_rays(&mut self, rays: &Rays) {
-        self.rays = Some(rays.clone());
+        let input_port = self
+            .ports()
+            .names(&PortType::Input)
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "input_1".to_string());
+
+        let iso = self
+            .effective_surface_iso(&input_port)
+            .unwrap_or_else(|_| Isometry::identity());
+
+        self.spots = Some(SpotHit::from_rays(rays, &iso));
     }
 
     fn clear_recorded_data(&mut self) {
-        self.rays = None;
+        self.spots = None;
     }
 }
 
@@ -333,7 +302,7 @@ mod test {
     #[test]
     fn default() {
         let node = SpotDiagram::default();
-        assert!(node.rays.is_none());
+        assert!(node.spots.is_none());
         assert_eq!(node.name(), "spot diagram");
         assert_eq!(node.node_type(), "spot diagram");
         assert!(!node.inverted());
@@ -344,7 +313,7 @@ mod test {
     fn new() -> OpmResult<()> {
         let spot = SpotDiagram::new("test")?;
         assert_eq!(spot.name(), "test");
-        assert!(spot.rays.is_none());
+        assert!(spot.spots.is_none());
         Ok(())
     }
 
@@ -372,11 +341,11 @@ mod test {
     #[test]
     fn reset_data() {
         let mut spot = SpotDiagram {
-            rays: Some(Rays::default()),
+            spots: Some(Vec::new()),
             ..Default::default()
         };
         spot.reset_data();
-        assert!(spot.rays.is_none());
+        assert!(spot.spots.is_none());
     }
 
     #[test]
@@ -418,12 +387,16 @@ mod test {
 
     #[test]
     fn records_inside_and_passes_all() -> OpmResult<()> {
+        use uom::si::length::millimeter;
         test_detector_records_inside_and_passes_all::<SpotDiagram>(|diagram, expected, is_ghost| {
             if !is_ghost {
-                assert_recorded_ray_heights(
-                    diagram.rays.as_ref().expect("spot diagram recorded rays"),
-                    expected,
-                );
+                let heights: Vec<f64> = diagram
+                    .recorded_spots()
+                    .expect("spot diagram recorded spots")
+                    .iter()
+                    .map(|spot| spot.y.get::<millimeter>())
+                    .collect();
+                assert_recorded_heights(&heights, expected);
             }
         })
     }
@@ -482,14 +455,14 @@ mod test {
         let nr_of_props = node_props.iter().fold(0, |c, _p| c + 1);
         assert_eq!(nr_of_props, 0);
 
-        sd.rays = Some(Rays::default());
+        sd.record_rays(&Rays::default());
         let NodeReportResult::Report(node_report) = sd.node_report("", AnalyzerKind::RayTrace)?
         else {
             panic!("Node report should be `Report` variant");
         };
         assert!(node_report.properties().contains("Spot diagram"));
 
-        sd.rays = Some(Rays::new_uniform_collimated(
+        sd.record_rays(&Rays::new_uniform_collimated(
             nanometer!(1053.0),
             joule!(1.0),
             &Hexapolar::new(Length::zero(), 1)?,
@@ -565,7 +538,7 @@ mod test {
         let mut sd = SpotDiagram::default();
         assert_eq!(sd.read_observable("rms beam radius"), None);
 
-        sd.rays = Some(Rays::new_uniform_collimated(
+        sd.record_rays(&Rays::new_uniform_collimated(
             nanometer!(1053.0),
             joule!(1.0),
             &Hexapolar::new(Length::zero(), 1)?,
@@ -599,7 +572,7 @@ mod test {
             radian!(0.0),
             true,
         )?;
-        sd.rays = Some(Rays::new_collimated(
+        sd.record_rays(&Rays::new_collimated(
             nanometer!(1053.0),
             &energy_strategy,
             &pos_strategy,

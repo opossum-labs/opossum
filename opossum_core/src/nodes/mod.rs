@@ -65,7 +65,7 @@ pub use source_helper::{
 };
 pub use source_port::{ALIGNMENT_WAVELENGTH, SourcePort};
 pub use spectrometer::{Spectrometer, SpectrometerType};
-pub use spot_diagram::{SpotDiagram, SpotDiagramData};
+pub use spot_diagram::{SpotDiagram, SpotDiagramData, SpotHit};
 pub use thin_mirror::ThinMirror;
 use uom::si::f64::Length;
 pub use wavefront::WaveFront;

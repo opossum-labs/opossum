@@ -50,7 +50,7 @@ inventory::submit! {
 #[opm_node("darkgreen")]
 pub struct RayPropagationVisualizer {
     #[serde(skip)]
-    rays: Option<Rays>,
+    ray_position_histories: Option<RayPositionHistories>,
     node_attr: NodeAttr,
     apodization_warning: bool,
 }
@@ -76,7 +76,7 @@ impl Default for RayPropagationVisualizer {
             .unwrap();
 
         let mut rpv = Self {
-            rays: None,
+            ray_position_histories: None,
             node_attr,
             apodization_warning: false,
         };
@@ -107,6 +107,12 @@ impl RayPropagationVisualizer {
         }
         Ok(rpv)
     }
+
+    /// Returns the recorded [`RayPositionHistories`], if any.
+    #[must_use]
+    pub const fn recorded_histories(&self) -> Option<&RayPositionHistories> {
+        self.ray_position_histories.as_ref()
+    }
 }
 
 impl OpticNode for RayPropagationVisualizer {
@@ -134,9 +140,7 @@ impl OpticNode for RayPropagationVisualizer {
         let mut report =
             NodeReport::new(self.node_type(), self.name(), uuid, Properties::default());
 
-        if let Some(rays) = &self.rays
-            && let Ok(mut ray_position_histories) = rays.get_rays_position_history(true)
-        {
+        if let Some(mut ray_position_histories) = self.ray_position_histories.clone() {
             // Use the exact property key "view direction" (with space) matching Default::default()
             if let Ok(Proptype::Vec3(view_vec)) = self.properties().get("view direction") {
                 ray_position_histories.plot_view_direction = Some(*view_vec);
@@ -161,11 +165,11 @@ impl OpticNode for RayPropagationVisualizer {
     }
 
     fn record_rays(&mut self, rays: &Rays) {
-        self.rays = Some(rays.clone());
+        self.ray_position_histories = rays.get_rays_position_history(true).ok();
     }
 
     fn clear_recorded_data(&mut self) {
-        self.rays = None;
+        self.ray_position_histories = None;
     }
 }
 

@@ -17,7 +17,7 @@ use crate::{
 #[test]
 fn default() {
     let node = RayPropagationVisualizer::default();
-    assert!(node.rays.is_none());
+    assert!(node.ray_position_histories.is_none());
     assert_eq!(node.name(), "ray propagation");
     assert_eq!(node.node_type(), "ray propagation");
     assert!(!node.inverted());
@@ -28,7 +28,7 @@ fn default() {
 fn new() -> OpmResult<()> {
     let meter = RayPropagationVisualizer::new("test", None)?;
     assert_eq!(meter.name(), "test");
-    assert!(meter.rays.is_none());
+    assert!(meter.ray_position_histories.is_none());
     Ok(())
 }
 
@@ -111,13 +111,13 @@ fn report() -> OpmResult<()> {
     let nr_of_props = node_props.iter().fold(0, |c, _p| c + 1);
     assert_eq!(nr_of_props, 0);
 
-    fd.rays = Some(Rays::default());
+    fd.record_rays(&Rays::default());
     let NodeReportResult::Report(node_report) = fd.node_report("", AnalyzerKind::RayTrace)? else {
         panic!("Report should not be `None`");
     };
     assert!(!node_report.properties().contains("Ray plot"));
 
-    fd.rays = Some(Rays::new_uniform_collimated(
+    fd.record_rays(&Rays::new_uniform_collimated(
         nanometer!(1053.0),
         joule!(1.0),
         &Hexapolar::new(millimeter!(1.), 1)?,
@@ -351,6 +351,29 @@ fn node_report_applies_plot_view_direction_from_properties() -> OpmResult<()> {
 
     assert_eq!(histories.plot_view_direction, Some(expected_view_dir));
     assert_relative_eq!(histories.ray_transparency, 0.75);
+
+    // Updating view direction after recording must be reflected in subsequent reports
+    let updated_view_dir = Vector3::new(0.0, 0.0, 1.0);
+    visualizer
+        .node_attr
+        .set_property("view direction", updated_view_dir.into())?;
+    let NodeReportResult::Report(updated_report) =
+        visualizer.node_report("test-uuid", AnalyzerKind::RayTrace)?
+    else {
+        panic!("Expected NodeReportResult::Report");
+    };
+    let Proptype::RayPositionHistory(updated_histories) =
+        updated_report.properties().get("Ray plot")?
+    else {
+        panic!("Expected Proptype::RayPositionHistory for 'Ray plot'");
+    };
+    assert_eq!(
+        updated_histories.plot_view_direction,
+        Some(updated_view_dir)
+    );
+
+    visualizer.reset_data();
+    assert!(visualizer.recorded_histories().is_none());
 
     Ok(())
 }

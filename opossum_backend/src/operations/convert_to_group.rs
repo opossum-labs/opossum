@@ -898,7 +898,7 @@ mod test {
         scenery: &NodeGroup,
         source: Uuid,
         detector: Uuid,
-    ) -> Vec<nalgebra::Point3<f64>> {
+    ) -> Vec<nalgebra::Point2<f64>> {
         use opossum_core::{
             analyzers::{Analyzer, RayTraceConfig, raytrace::RayTracingAnalyzer},
             joule, millimeter,
@@ -917,15 +917,16 @@ mod test {
             .analyze(&mut scenery)
             .expect("the ray trace runs through");
         let (detector, _) = scenery.node_recursive(detector).unwrap();
-        let Some(rays) = detector
+        let Some(spots) = detector
             .as_any()
             .downcast_ref::<SpotDiagram>()
-            .and_then(SpotDiagram::recorded_rays)
+            .and_then(SpotDiagram::recorded_spots)
         else {
-            panic!("the detector recorded no rays");
+            panic!("the detector recorded no spots");
         };
-        rays.iter()
-            .map(|ray| ray.position().map(|coordinate| coordinate.value))
+        spots
+            .iter()
+            .map(|spot| nalgebra::Point2::new(spot.x.value, spot.y.value))
             .collect()
     }
 

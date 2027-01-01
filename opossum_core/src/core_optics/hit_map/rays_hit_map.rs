@@ -130,7 +130,7 @@ impl RaysHitMap {
         Ok(())
     }
     /// Returns whether every hit of this map stands in the ray tubes of its source.
-    const fn follows_tubes(&self) -> bool {
+    pub(crate) const fn follows_tubes(&self) -> bool {
         self.vertices.len() == self.hit_points.len()
     }
     /// Merge this [`RaysHitMap`] with another [`RaysHitMap`].
