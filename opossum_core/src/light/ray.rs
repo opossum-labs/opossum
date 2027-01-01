@@ -663,7 +663,9 @@ impl Ray {
     pub const fn set_invalid(&mut self) {
         self.valid = false;
     }
-    /// Get [`Ray`] translated and rotated by given [`Isometry`]
+    /// Get [`Ray`] translated and rotated by given [`Isometry`].
+    ///
+    /// If the ray carries an up direction, it is rotated along with the ray.
     #[must_use]
     pub fn transformed_ray(&self, isometry: &Isometry) -> Self {
         let transformed_position = isometry.transform_point(&self.pos);
@@ -671,9 +673,14 @@ impl Ray {
         let mut new_ray = self.clone();
         new_ray.pos = transformed_position;
         new_ray.dir = transformed_dir;
+        new_ray.up_direction = self
+            .up_direction
+            .map(|up| isometry.transform_vector_f64(&up));
         new_ray
     }
-    /// Get [`Ray`] inverse translated and rotated by given [`Isometry`]
+    /// Get [`Ray`] inverse translated and rotated by given [`Isometry`].
+    ///
+    /// If the ray carries an up direction, it is inverse-rotated along with the ray.
     #[must_use]
     pub fn inverse_transformed_ray(&self, isometry: &Isometry) -> Self {
         let transformed_position = isometry.inverse_transform_point(&self.pos);
@@ -681,6 +688,9 @@ impl Ray {
         let mut new_ray = self.clone();
         new_ray.pos = transformed_position;
         new_ray.dir = transformed_dir;
+        new_ray.up_direction = self
+            .up_direction
+            .map(|up| isometry.inverse_transform_vector_f64(&up));
         new_ray
     }
     /// Returns the number of bounces of this [`Ray`].
@@ -1451,6 +1461,25 @@ mod test {
         assert_relative_eq!(new_ray.dir, vector![0.0, 0.0, 1.0]);
         assert_eq!(new_ray.wvl, ray.wvl);
         assert_eq!(new_ray.e, ray.e);
+        Ok(())
+    }
+    #[test]
+    fn transformed_ray_rotates_up_direction() -> OpmResult<()> {
+        let mut ray = Ray::origin_along_z(nanometer!(1053.), joule!(1.))?;
+        let iso = Isometry::new(meter!(1.0, 2.0, 3.0), degree!(0.0, 0.0, 90.0))?;
+        assert_eq!(ray.transformed_ray(&iso).up_direction, None);
+        assert_eq!(ray.inverse_transformed_ray(&iso).up_direction, None);
+
+        ray.set_up_direction(Vector3::y());
+        let transformed = ray.transformed_ray(&iso);
+        assert_relative_eq!(transformed.up_direction.unwrap(), -Vector3::x());
+
+        let round_trip = transformed.inverse_transformed_ray(&iso);
+        assert_relative_eq!(round_trip.up_direction.unwrap(), Vector3::y());
+        assert_relative_eq!(round_trip.dir, ray.dir);
+
+        let inv = ray.inverse_transformed_ray(&iso);
+        assert_relative_eq!(inv.up_direction.unwrap(), Vector3::x());
         Ok(())
     }
     #[test]
