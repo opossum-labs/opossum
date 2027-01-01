@@ -299,46 +299,6 @@ pub async fn patch_analyzer(
     apply_and_encode_delta(document, &delta, true)
 }
 
-/// Update the GUI position of an analyzer
-///
-/// This endpoint is used by the frontend to update the 2D canvas coordinates
-/// of an analyzer node after a drag-and-drop operation.
-#[utoipa::path(
-    tag = "analyzer",
-    params(("uuid" = Uuid, Path, description = "UUID of the analyzer")),
-    request_body(
-        content = inline((f64, f64)),
-        description = "New X and Y coordinates as a simple JSON array", 
-        content_type = "application/json", 
-        example = json!([150.5, -20.0])
-    ),
-    responses(
-        (status = OK, description = "GUI position successfully updated", body = Option<EncodedDocumentDelta>),
-        (status = NOT_FOUND, body = ErrorResponse, description = "Analyzer UUID not found", content_type="application/json")
-    )
-)]
-#[put("/{uuid}/gui_position")]
-pub async fn put_analyzer_gui_position(
-    data: web::Data<AppState>,
-    path: web::Path<Uuid>,
-    gui_position: web::Json<(f64, f64)>,
-) -> Result<HttpResponse, BackEndErrorResponse> {
-    let uuid = path.into_inner();
-    let new_pos = gui_position.into_inner();
-    let mut document = data.document.lock();
-
-    let old_pos = analyzer_mut_or_404(&mut document, uuid)?
-        .gui_position()
-        .map_or((0., 0.), |p| (p.x, p.y));
-
-    let delta = DocumentDelta::RepositionAnalyzer {
-        id: uuid,
-        old_pos,
-        new_pos,
-    };
-    apply_and_encode_delta(document, &delta, true)
-}
-
 /// Set which pump scenarios an analyzer runs in
 ///
 /// An analyzer produces one report per listed scenario, in the given order; an empty list is a
@@ -444,7 +404,6 @@ pub fn config(cfg: &mut ServiceConfig<'_>) {
     cfg.service(post_analyzer);
     cfg.service(patch_analyzer);
     cfg.service(delete_analyzer);
-    cfg.service(put_analyzer_gui_position);
     cfg.service(put_analyzer_pump_scenarios);
     cfg.service(put_analyzer_name);
 }
@@ -651,56 +610,6 @@ mod test {
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 
-    #[actix_web::test]
-    async fn test_put_analyzer_gui_position_and_undo() {
-        let app_state = Data::new(AppState::default());
-        let analyzer_id = {
-            let mut document = app_state.document.lock();
-            document.add_analyzer(AnalyzerType::Energy(EnergyConfig::default()))
-        };
-
-        let app = test::init_service(
-            App::new()
-                .app_data(app_state.clone())
-                .service(put_analyzer_gui_position)
-                .service(apply_document_delta),
-        )
-        .await;
-
-        // Update coordinates
-        let req = test::TestRequest::put()
-            .uri(&format!("/{analyzer_id}/gui_position"))
-            .set_json((250.0, -100.0))
-            .to_request();
-        let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let delta: Option<EncodedDocumentDelta> = test::read_body_json(resp).await;
-        let delta = delta.expect("put_analyzer_gui_position must return a delta");
-
-        let pos = app_state
-            .document
-            .lock()
-            .analyzer(analyzer_id)
-            .unwrap()
-            .gui_position()
-            .unwrap();
-        assert_eq!((pos.x, pos.y), (250.0, -100.0));
-
-        // Undo reverts position
-        let resp = app
-            .call(apply_delta_request(delta, DeltaDirection::Undo))
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-
-        // Repositioning an unknown UUID returns 404
-        let req = test::TestRequest::put()
-            .uri(&format!("/{}/gui_position", Uuid::new_v4()))
-            .set_json((10.0, 10.0))
-            .to_request();
-        let resp = app.call(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-    }
     #[actix_web::test]
     async fn test_post_analyzer_and_undo_redo() {
         let app_state = Data::new(AppState::default());
