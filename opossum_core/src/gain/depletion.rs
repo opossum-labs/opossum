@@ -181,13 +181,27 @@ struct CrossedCell {
     index: CellIndex,
     /// The volume of the medium in the cell.
     volume: Volume,
-    /// The share of the dopant ions that is excited.
+    /// The share of the dopant ions that is excited, as the light of the current slice finds it.
     excited: f64,
+    /// The light of the current slice so far.
+    slice: CellLoad,
 }
 impl CrossedCell {
-    /// Return the share of the dopant ions that is excited behind the given light.
-    fn excited_behind(&self, load: &CellLoad) -> f64 {
-        self.excited.mul_add(1.0 - load.fluence, load.absorbed)
+    /// Return the share of the dopant ions that is excited behind the slice so far.
+    fn excited_behind_slice(&self) -> f64 {
+        self.excited
+            .mul_add(1.0 - self.slice.fluence, self.slice.absorbed)
+    }
+    /// Bring the cell up to date with what the slice did to it, and start the next slice.
+    fn deplete(&mut self) {
+        self.excited = self.excited_behind_slice();
+        self.slice = CellLoad::default();
+    }
+    /// Let the excited ions decay until the share `left` of them is left, also of those the slice so
+    /// far has excited.
+    fn decay(&mut self, left: f64) {
+        self.excited *= left;
+        self.slice.absorbed *= left;
     }
 }
 
@@ -385,6 +399,7 @@ impl<'a> Pass<'a> {
                 index,
                 volume: field.crossed_volume(index),
                 excited: field.population(index).unwrap_or_default(),
+                slice: CellLoad::default(),
             })
             .collect();
         let mut pass = Self {
@@ -762,9 +777,8 @@ impl<'a> Pass<'a> {
         let leaves = self.leaves();
         let limit = fluence_step.unwrap_or(f64::INFINITY);
         let mut slices = 0;
-        let mut slice = vec![CellLoad::default(); self.cells.len()];
         let mut slice_is_empty = true;
-        let excited = excited_volume(&self.cells, &slice);
+        let excited = excited_volume(&self.cells);
         let (mut not_decayed, mut decayed) = (1.0, Volume::zero());
         let rounding = self.rounding;
         for group in self
@@ -774,8 +788,8 @@ impl<'a> Pass<'a> {
             if let (Some(_), Some(first)) = (fluence_step, group.first()) {
                 let left = decay.until(self.start + first.arrival);
                 not_decayed *= left;
-                decayed += excited_volume(&self.cells, &slice) * (1.0 - left);
-                let_decay(&mut self.cells, &mut slice, left);
+                decayed += excited_volume(&self.cells) * (1.0 - left);
+                self.cells.iter_mut().for_each(|cell| cell.decay(left));
             }
             let mut remaining = 1.0;
             loop {
@@ -792,11 +806,12 @@ impl<'a> Pass<'a> {
                 }
                 // In an unchanged medium the load grows with the energy, so the largest share of
                 // the group that fits into the slice follows from the most exposed cell.
-                let share = slice
+                let share = self
+                    .cells
                     .iter()
                     .zip(&group_load)
                     .filter(|(_, load)| load.fluence > 0.0)
-                    .map(|(taken, load)| (limit - taken.fluence) / load.fluence)
+                    .map(|(cell, load)| (limit - cell.slice.fluence) / load.fluence)
                     .fold(remaining, f64::min)
                     .max(0.0);
                 if slice_is_empty && remaining - share >= remaining {
@@ -807,8 +822,8 @@ impl<'a> Pass<'a> {
                             .into(),
                     ));
                 }
-                for (taken, load) in slice.iter_mut().zip(&group_load) {
-                    taken.add(*load, share);
+                for (cell, load) in self.cells.iter_mut().zip(&group_load) {
+                    cell.slice.add(*load, share);
                 }
                 for (passage, crossing) in group.iter_mut().zip(&crossings) {
                     passage.leaving += crossing.leaving * share;
@@ -819,16 +834,16 @@ impl<'a> Pass<'a> {
                 if remaining <= 0.0 {
                     break;
                 }
-                deplete(&mut self.cells, &mut slice);
+                self.cells.iter_mut().for_each(CrossedCell::deplete);
                 slice_is_empty = true;
                 slices += 1;
             }
         }
         if fluence_step.is_some() {
-            deplete(&mut self.cells, &mut slice);
+            self.cells.iter_mut().for_each(CrossedCell::deplete);
         }
         let ions = |volume: Volume| (self.dopant_density * volume).value;
-        let ions_lost = ions(excited - decayed - excited_volume(&self.cells, &slice));
+        let ions_lost = ions(excited - decayed - excited_volume(&self.cells));
         let photons = |energy: &dyn Fn(&Passage<'_>) -> Energy| -> f64 {
             let of = |p: &Passage<'_>| (energy(p) / photon_energy(p.ray.wavelength())).value;
             self.passages.iter().map(of).sum()
@@ -860,26 +875,11 @@ impl<'a> Pass<'a> {
     }
 }
 
-/// Bring the cells up to date with what a slice of light did to them, and start the next slice.
-fn deplete(cells: &mut [CrossedCell], slice: &mut [CellLoad]) {
-    for (cell, load) in cells.iter_mut().zip(slice) {
-        cell.excited = cell.excited_behind(load);
-        *load = CellLoad::default();
-    }
-}
-/// Let the excited ions decay until the share `left` of them is left, also of those the slice so far
-/// has excited and the cells do not hold yet.
-fn let_decay(cells: &mut [CrossedCell], slice: &mut [CellLoad], left: f64) {
-    for (cell, load) in cells.iter_mut().zip(slice) {
-        cell.excited *= left;
-        load.absorbed *= left;
-    }
-}
 /// Return the volume of the medium in the cells, weighted with the share of its ions that is excited
 /// behind the slice so far.
-fn excited_volume(cells: &[CrossedCell], slice: &[CellLoad]) -> Volume {
-    let excited = |(cell, load): (&CrossedCell, _)| cell.volume * cell.excited_behind(load);
-    cells.iter().zip(slice).map(excited).sum()
+fn excited_volume(cells: &[CrossedCell]) -> Volume {
+    let excited = |cell: &CrossedCell| cell.volume * cell.excited_behind_slice();
+    cells.iter().map(excited).sum()
 }
 
 /// The length of a path through the medium, given by its parts in the cells.
