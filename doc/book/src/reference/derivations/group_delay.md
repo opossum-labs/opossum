@@ -28,7 +28,7 @@ $$\tau = \frac{s}{c}\left(n + \omega\frac{\mathrm{d}n}{\mathrm{d}\omega}\right) 
 
 A ray takes both from the refractive index model of the medium, at its own wavelength: its optical path length grows by $n\,s$, its time by $n_g\,s/c$. The derivative $\mathrm{d}n/\mathrm{d}\lambda$ is not a difference between neighboring rays but the exact derivative of the formula of the model.
 
-An ideal lens (see [Paraxial surface](../nodes/paraxial_surface.md)) has no dispersion, so it changes the phase and the group delay alike. A ray that crosses it at the distance $r$ from the axis loses $\sqrt{r^2 + f^2} - |f|$ of path, exactly what a ray from the focal point gains by running to that height instead of along the axis. Rays from the focal point therefore arrive at a plane behind the lens all at the same time.
+An ideal lens (see [Paraxial surface](../nodes/paraxial_surface.md)) has no dispersion, so it changes the phase and the group delay alike. A ray that crosses a focusing lens at the distance $r$ from the axis loses $\sqrt{r^2 + f^2} - |f|$ of path, exactly what a ray from the focal point gains by running to that height instead of along the axis. Rays from the focal point therefore arrive at a plane behind the lens all at the same time. In a defocusing lens, which is thicker at its edge, the ray gains this path instead: light that runs towards the focal point behind the lens reaches it earlier at that height than on the axis, by just as much. A telescope of two ideal lenses, focusing or not, therefore keeps a plane wave plane.
 
 ## The dispersion of glass
 

@@ -554,7 +554,15 @@ impl Ray {
     /// Refract a ray on a paraxial surface of a given focal length.
     ///
     /// Modify the ray direction in order to simulate a perfect lens. **Note**: This function also
-    /// modifies the path length of a ray in order to return correct values for the wavefront.
+    /// modifies the path length and the time of a ray in order to return correct values for the
+    /// wavefront and the arrival of a pulse. At the distance r from the axis, a ray loses the path
+    /// `√(r² + f²) − |f|` in a focusing lens, which is thinner there, and gains it in a defocusing one.
+    ///
+    /// # Arguments
+    ///
+    /// * `focal_length` - the focal length, negative for a defocusing lens.
+    /// * `iso` - the frame of the lens, its axis along z.
+    ///
     /// # Errors
     ///
     /// This function will return an error if the given focal length is zero or not finite
@@ -579,7 +587,12 @@ impl Ray {
             .value
             .mul_add(self.pos.x.value, self.pos.y.value * self.pos.y.value);
         let f_square = (focal_length * focal_length).value;
-        let correction = focal_length.abs() - meter!((r_square + f_square).sqrt());
+        let detour = meter!((r_square + f_square).sqrt()) - focal_length.abs();
+        let correction = if focal_length.is_sign_positive() {
+            -detour
+        } else {
+            detour
+        };
         self.path_length += correction;
         self.time += correction / speed_of_light_in_vacuum();
         //back to original position
@@ -2163,31 +2176,72 @@ mod test {
         );
         Ok(())
     }
-    /// Rays from the focal point of an ideal lens leave it collimated and arrive at a plane behind
-    /// it at the same time, like a real lens without dispersion.
+    /// Rays that belong to the focal point of an ideal lens leave it collimated and arrive at a plane
+    /// behind it at the same time, like a real lens without dispersion.
+    ///
+    /// The lens stands at z = 0 and the plane at 50 mm. The rays of the focusing lens start in its focal
+    /// point, 100 mm in front of it. Those of the defocusing lens run towards its focal point, 100 mm
+    /// behind it, and start together on a sphere of 150 mm around it. Along the axis this is 150 mm and
+    /// 100 mm of way, and a dozen roundings of 1.1e-16 leave all rays far within 1e-12 of it.
     #[test]
     fn an_ideal_lens_is_isochronous() -> OpmResult<()> {
-        let focal_length = millimeter!(100.0);
-        let mut times = Vec::new();
-        for slope in [0.0, 0.05, 0.1, 0.2] {
-            let mut ray = Ray::new(
-                millimeter!(0.0, 0.0, -100.0),
-                vector![slope, 0.0, 1.0],
-                nanometer!(800.0),
-                joule!(1.0),
-            )?;
-            ray.propagate(millimeter!(100.0) / ray.direction().z)?;
-            ray.refract_paraxial(focal_length, &Isometry::identity())?;
-            ray.propagate(millimeter!(50.0) / ray.direction().z)?;
-            times.push(ray.time.value);
+        for (focal_length, radius, way) in [(100.0, 0.0, 150.0), (-100.0, 150.0, 100.0)] {
+            for slope in [0.0, 0.05, 0.1, 0.2] {
+                let direction = vector![slope, 0.0, 1.0].normalize();
+                let start = direction * -radius;
+                let mut ray = Ray::new(
+                    millimeter!(start.x, start.y, start.z - focal_length),
+                    direction,
+                    nanometer!(800.0),
+                    joule!(1.0),
+                )?;
+                ray.propagate(-ray.position().z / ray.direction().z)?;
+                ray.refract_paraxial(millimeter!(focal_length), &Isometry::identity())?;
+                assert_abs_diff_eq!(ray.direction(), Vector3::z(), epsilon = 1e-12);
+                ray.propagate(millimeter!(50.0) / ray.direction().z)?;
+                assert_relative_eq!(
+                    ray.time.value,
+                    seconds_over(millimeter!(way)),
+                    epsilon = 0.0,
+                    max_relative = 1e-12
+                );
+                assert_relative_eq!(
+                    ray.path_length().value,
+                    millimeter!(way).value,
+                    epsilon = 0.0,
+                    max_relative = 1e-12
+                );
+            }
         }
-        for time in &times {
-            assert_relative_eq!(
-                *time,
-                seconds_over(millimeter!(150.0)),
-                epsilon = 0.0,
-                max_relative = 1e-12
-            );
+        Ok(())
+    }
+    /// A telescope of two ideal lenses keeps a plane wave plane: rays at all heights arrive behind it at
+    /// the same time. The lenses are as far apart as the sum of their focal lengths, which is the way
+    /// along the axis. The Galilean telescope widens the beam by 1.5 like the Keplerian one, with a
+    /// defocusing first lens. The roundings are those of [`an_ideal_lens_is_isochronous`].
+    #[test]
+    fn a_telescope_of_ideal_lenses_keeps_a_plane_wave_plane() -> OpmResult<()> {
+        let second = millimeter!(300.0);
+        for first in [millimeter!(200.0), millimeter!(-200.0)] {
+            let distance = first + second;
+            let behind = Isometry::new(
+                Point3::new(Length::zero(), Length::zero(), distance),
+                degree!(0.0, 0.0, 0.0),
+            )?;
+            for height in [0.0, 5.0, 20.0] {
+                let start = millimeter!(0.0, height, 0.0);
+                let mut ray = Ray::new_collimated(start, nanometer!(800.0), joule!(1.0))?;
+                ray.refract_paraxial(first, &Isometry::identity())?;
+                ray.propagate(distance / ray.direction().z)?;
+                ray.refract_paraxial(second, &behind)?;
+                assert_abs_diff_eq!(ray.direction(), Vector3::z(), epsilon = 1e-12);
+                assert_relative_eq!(
+                    ray.time.value,
+                    seconds_over(distance),
+                    epsilon = 0.0,
+                    max_relative = 1e-12
+                );
+            }
         }
         Ok(())
     }
