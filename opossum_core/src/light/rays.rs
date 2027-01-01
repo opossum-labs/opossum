@@ -10,24 +10,30 @@ use crate::{
     distributions::{
         energy::EnergyDistribution,
         position::{Hexapolar, PositionDistribution},
-        spectral::{SpectralDistribution, central_wavelength, laser_lines::MIN_WAVELENGTH_DIFF_NM},
+        spectral::{SpectralDistribution, central_wavelength},
     },
     error::{OpmResult, OpossumError},
     geometry::Rim,
     joule,
-    light::{LightAmount, Ray, RayMesh, RaySource, SourceSample, Spectrum},
+    light::{
+        LightAmount, Ray, RayMesh, RaySource, SourceSample, Spectrum,
+        spectral_samples::frequency_spacing,
+    },
     meter, millimeter, nanometer,
     nodes::{
         fluence_detector::fluence_data::FluenceData,
         ray_propagation_visualizer::{RayPositionHistories, RayPositionHistorySpectrum},
     },
-    prelude::EnergyLaserLines,
     properties::Proptype,
     refractive_index::RefractiveIndexType,
-    utils::{filter_data::get_unique_finite_values_sorted, geom_transformation::Isometry, to_f64},
+    utils::{
+        filter_data::get_unique_finite_values_sorted, geom_transformation::Isometry,
+        physical_constants::angular_frequency, to_f64,
+    },
 };
 use approx::relative_eq;
 use image::{GrayImage, ImageReader};
+use indexmap::IndexMap;
 use itertools::{Itertools, izip};
 use kahan::KahanSummator;
 use log::warn;
@@ -35,7 +41,7 @@ use nalgebra::{DMatrix, MatrixXx2, MatrixXx3, Point2, Point3, Vector3, distance,
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use spade::Triangulation;
-use std::{fmt::Display, ops::Range, path::Path, sync::Arc};
+use std::{collections::BTreeMap, fmt::Display, ops::Range, path::Path, sync::Arc};
 use uom::{
     num_traits::Zero,
     si::{
@@ -45,6 +51,10 @@ use uom::{
     },
 };
 use uuid::Uuid;
+
+/// The width in nm a laser line gets in a [`Spectrum`], as it has none of its own.
+const LINE_WIDTH_NM: f64 = 0.2;
+
 /// Struct containing all relevant information of a ray bundle
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
 pub struct Rays {
@@ -972,118 +982,59 @@ impl Rays {
         }
         Some(min..max)
     }
-    /// Calculates a suggested spectral resolution based on the distribution of rays.
+    /// Creates the [`Spectrum`] of the valid rays, with a slot for each wavelength of their sources.
     ///
-    /// This uses the [Freedman-Diaconis rule](https://en.wikipedia.org/wiki/Freedman%E2%80%93Diaconis_rule)
-    /// to determine a bin width that minimizes the difference between the histogram and the
-    /// theoretical underlying distribution. This helps to avoid "needle" spectra when
-    /// converting discrete rays to a continuous spectrum.
+    /// A sample of a continuous spectrum stands for the wavelengths up to the next sample, so its
+    /// energy fills them. This shows the spectrum as the source defines it, however many rays carry
+    /// it. A laser line has no width of its own and fills 0.2 nm. The light of several sources adds
+    /// up.
     ///
-    /// # Returns
-    /// A `Length` representing the suggested resolution (bin width).
-    /// Returns a default of 0.2 nm if the calculation cannot be performed (e.g. too few rays or all wavelengths are the same).
-    ///
-    /// # Panics
-    ///
-    /// This function might theoretically panic if the wavelength range could not be determined.
-    #[must_use]
-    pub fn suggest_spectral_resolution(&self) -> Length {
-        let mut wvls: Vec<f64> = self
-            .ray_bundle
-            .iter()
-            .filter(|r| r.valid())
-            .map(|r| r.wavelength().get::<nanometer>())
-            .collect();
-
-        let n = to_f64(wvls.len());
-
-        // fallback for small or empty sets
-        if n < 2.0 {
-            return nanometer!(0.2);
-        }
-        // sort for quantile calculation
-        wvls.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-
-        // Calc inter quartile
-        #[allow(clippy::cast_possible_truncation)]
-        #[allow(clippy::cast_sign_loss)]
-        let q1 = wvls[(n * 0.25) as usize];
-        #[allow(clippy::cast_possible_truncation)]
-        #[allow(clippy::cast_sign_loss)]
-        let q3 = wvls[(n * 0.75) as usize];
-        let iqr = q3 - q1;
-
-        // Freedman-Diaconis-rule: BinWidth = 2 * IQR / n^(1/3)
-        // but we skip the factor 2 because it seems to be too consevative...
-        let bin_width_nm = if iqr > f64::EPSILON {
-            iqr / n.cbrt()
-        } else {
-            // Fallback: If IQR 0 (e.g.. all rays have almost the same wavelength),
-            // we use range / sqrt(n) (one could also use the standard deviation)
-            let range = wvls.last().unwrap() - wvls.first().unwrap();
-            if range > f64::EPSILON {
-                range / n.sqrt()
-            } else {
-                0.2 // if exactly the same wavelength
-            }
-        };
-        nanometer!(bin_width_nm)
-    }
-    /// Create a continuous [`Spectrum`] with automatically determined resolution.
-    ///
-    /// This function uses `suggest_spectral_resolution` to calculate an optimal bin width
-    /// to avoid aliasing artifacts ("needles") and calls `to_spectrum` with this value.
+    /// Two wavelengths alone count as laser lines. So do all raw rays, which do not know their place
+    /// in a spectrum (see [`SourceSample`]).
     ///
     /// # Errors
     ///
-    /// This functions returns an error if [`Rays`] is empty.
-    pub fn to_auto_spectrum(&self) -> OpmResult<Spectrum> {
-        let optimal_resolution = self.suggest_spectral_resolution();
-        self.to_spectrum(&optimal_resolution)
-    }
-    /// Create a [`Spectrum`] (with a given resolution) from a ray bundle.
-    ///
-    /// This functions creates a spectrum by adding all individual `valid` rays from ray bundle with
-    /// respect to their particular wavelength and energy.
-    ///
-    /// # Errors
-    ///
-    /// This function will return an error if
-    ///   - [`Rays`] is empty
-    ///   - the `resolution` is invalid (negative, infinite)
-    pub fn to_spectrum(&self, resolution: &Length) -> OpmResult<Spectrum> {
-        let mut lines = self
-            .ray_bundle
-            .iter()
-            .filter(|r| r.valid())
-            .map(|r| (r.wavelength(), r.energy()))
-            .collect::<Vec<(Length, Energy)>>();
-        if lines.is_empty() {
-            return Err(OpossumError::Other(
-                "ray bundle is empty - cannot create spectrum".into(),
-            ));
+    /// This function returns an error if there is no valid ray.
+    pub fn to_spectrum(&self) -> OpmResult<Spectrum> {
+        // for each source and wavelength: the wavelength, its place in the spectrum and its energy
+        let mut sources: IndexMap<_, BTreeMap<_, _>> = IndexMap::new();
+        for ray in self.ray_bundle.iter().filter(|ray| ray.valid()) {
+            let (wavelength, tag) = (ray.wavelength(), ray.source_sample());
+            let place = tag.map_or(0, |tag| tag.sample);
+            let (.., energy) = sources
+                .entry(tag.map(|tag| tag.bundle))
+                .or_default()
+                .entry(wavelength.value.to_bits())
+                .or_insert_with(|| (wavelength, place, Energy::zero()));
+            *energy += ray.energy();
         }
-
-        // sort lines by wavelength
-        lines.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-
-        // Aggregate energy for duplicate wavelengths
-        let mut unique_lines: Vec<(Length, Energy)> = Vec::new();
-        for (wvl, energy) in lines {
-            if let Some(last) = unique_lines.last_mut() {
-                if (last.0 - wvl).abs() < Length::new::<nanometer>(MIN_WAVELENGTH_DIFF_NM) {
-                    last.1 += energy;
-                } else {
-                    unique_lines.push((wvl, energy));
-                }
-            } else {
-                unique_lines.push((wvl, energy));
+        let mut slots = Vec::new();
+        for samples in sources.values() {
+            let samples: Vec<_> = samples.values().collect();
+            let frequencies = samples
+                .iter()
+                .map(|(w, place, _)| (*place, angular_frequency(*w)));
+            // two wavelengths always lie on a grid, so it takes three to tell a continuous spectrum
+            let spacing = frequency_spacing(&frequencies).filter(|_| samples.len() > 2);
+            for (i, &&(wavelength, place, energy)) in samples.iter().enumerate() {
+                let step = spacing.map_or_else(
+                    || nanometer!(LINE_WIDTH_NM) / wavelength,
+                    |spacing| spacing.abs() / angular_frequency(wavelength),
+                );
+                let neighbor_or = |index: usize, missing: Length| {
+                    samples
+                        .get(index)
+                        .filter(|(_, other, _)| spacing.is_some() && other.abs_diff(place) == 1)
+                        .map_or(missing, |(neighbor, ..)| *neighbor)
+                };
+                let previous = neighbor_or(i.wrapping_sub(1), wavelength / (1.0 + step.value));
+                let next = neighbor_or(i + 1, wavelength * (1.0 + step.value));
+                // the empty slot lets a line or the edge of a gap rise as steeply as it falls
+                slots.push((previous..wavelength, Energy::zero()));
+                slots.push((wavelength..next, energy));
             }
         }
-
-        let spectrum =
-            Spectrum::from_laser_lines(&EnergyLaserLines::new(unique_lines, *resolution)?)?;
-        Ok(spectrum)
+        Spectrum::from_slots(&slots)
     }
     /// Set the refractive index of the medium all [`Rays`] are propagating in.
     ///
@@ -2011,7 +1962,7 @@ mod test {
         rays.add_ray(ray);
         let ray = Ray::new_collimated(Point3::origin(), nanometer!(1052.1), e)?;
         rays.add_ray(ray);
-        let spectrum = rays.to_spectrum(&nanometer!(0.5))?;
+        let spectrum = rays.to_spectrum()?;
         assert_abs_diff_eq!(
             spectrum.total_energy(),
             4.0,
@@ -2020,7 +1971,7 @@ mod test {
         let mut ray = Ray::new_collimated(Point3::origin(), nanometer!(1052.1), e)?;
         ray.set_invalid();
         rays.add_ray(ray);
-        let spectrum = rays.to_spectrum(&nanometer!(0.5))?;
+        let spectrum = rays.to_spectrum()?;
         assert_abs_diff_eq!(
             spectrum.total_energy(),
             4.0,
@@ -2039,9 +1990,7 @@ mod test {
         let ray = Ray::new_collimated(Point3::origin(), nanometer!(527.0), e)?;
         rays.add_ray(ray);
         assert_relative_eq!(
-            rays.to_spectrum(&nanometer!(0.1))?
-                .center_wavelength()
-                .value,
+            rays.to_spectrum()?.center_wavelength().value,
             nanometer!(790.0).value
         );
         Ok(())

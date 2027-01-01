@@ -163,15 +163,14 @@ impl Spectrometer {
             .as_ref()
             .and_then(|light_data| match light_data {
                 LightData::Energy(s) => Some(s.clone()),
-                LightData::Geometric(r) => r.to_auto_spectrum().ok(),
+                LightData::Geometric(r) => r.to_spectrum().ok(),
                 LightData::Fourier => None,
                 LightData::GhostFocus(r) => {
                     let mut all_rays = Rays::default();
                     for rays in r {
                         all_rays.merge(rays);
                     }
-                    // Prefer adaptive binning consistent with geometric rays
-                    all_rays.to_auto_spectrum().ok()
+                    all_rays.to_spectrum().ok()
                 }
             })
     }
@@ -307,17 +306,219 @@ mod test {
     use crate::{
         analyzers::energy::EnergyConfig,
         core_optics::PortType,
-        distributions::position::Hexapolar,
+        distributions::{
+            energy::UniformDist,
+            position::Hexapolar,
+            spectral::{
+                ContinuousSpectrum, Gaussian, LaserLines, SpectralDistribution, SpectralPhase,
+            },
+        },
         joule,
         light::{
             LightResult, Rays,
             spectrum_helper::{create_he_ne_spec, create_visible_spec},
         },
-        nanometer,
+        micrometer, millimeter, nanometer,
         nodes::test_helper::helper::*,
     };
+    use approx::assert_relative_eq;
     use num_traits::Zero;
+    use std::f64::consts::LN_2;
     use uom::si::f64::Length;
+
+    /// Returns a continuous spectrum: a Gaussian, sampled within a range.
+    ///
+    /// # Arguments
+    ///
+    /// * `range` - the shortest and the longest wavelength, in nm.
+    /// * `samples` - the number of wavelengths.
+    /// * `center`, `fwhm` - its center and its full width at half maximum, in nm.
+    fn gaussian(
+        range: (f64, f64),
+        samples: usize,
+        center: f64,
+        fwhm: f64,
+    ) -> OpmResult<ContinuousSpectrum> {
+        let range = (nanometer!(range.0), nanometer!(range.1));
+        let shape = Gaussian::new(range, samples, nanometer!(center), nanometer!(fwhm), 1.0)?;
+        Ok(ContinuousSpectrum::new(shape, SpectralPhase::default()))
+    }
+    /// Returns laser lines, given by their wavelengths in nm and their shares of the energy.
+    fn laser_lines(lines: &[(f64, f64)]) -> OpmResult<LaserLines> {
+        LaserLines::new(lines.iter().map(|(w, e)| (nanometer!(*w), *e)).collect())
+    }
+    /// Returns the rays of a source of 1 J: one for each wavelength at each of its start points.
+    ///
+    /// # Arguments
+    ///
+    /// * `spectrum` - its spectrum.
+    /// * `rings` - the rings of start points around the one in the middle, 6, 12, 18, … each.
+    fn rays_of(spectrum: &dyn SpectralDistribution, rings: u8) -> OpmResult<Rays> {
+        Rays::new_collimated_with_spectrum(
+            spectrum,
+            &UniformDist::new(joule!(1.0))?,
+            &Hexapolar::new(millimeter!(1.0), rings)?,
+        )
+    }
+    /// Returns a spectrometer that has recorded the given rays.
+    fn spectrometer_behind(rays: Rays) -> Spectrometer {
+        let mut spectrometer = Spectrometer::default();
+        spectrometer.set_light_data(Some(LightData::Geometric(rays)));
+        spectrometer
+    }
+    /// Returns the value of a spectrum at a wavelength in J/µm, zero outside its range.
+    fn value_at(spectrum: &Spectrum, wavelength: Length) -> f64 {
+        spectrum.get_value(&wavelength).unwrap_or_default()
+    }
+
+    /// The recorded spectrum is the Gaussian of its source at every wavelength, however many rays
+    /// carry it.
+    ///
+    /// The samples lie δk = 3.33e-6/nm apart in 1/λ, and each holds the energy of λ²·δk in
+    /// wavelength. Its bar is λ²·δk/(1 − λ·δk) wide, the last one λ²·δk, so the ratio of two bars is
+    /// off by at most λ·δk = 2.84e-3 at 852 nm.
+    ///
+    /// The FWHM is read off straight lines between the bars, which can only widen it. The highest
+    /// one lies up to half a step of 2.13 nm beside the peak, which lowers the half maximum by up to
+    /// 0.20 % of the peak. The lines run up to 0.084 % above the Gaussian. Where it falls by 1 %
+    /// of its height in 0.144 nm, both make up to 0.081 nm together.
+    #[test]
+    fn records_the_spectrum_of_the_source() -> OpmResult<()> {
+        let source = gaussian((748.0, 852.0), 50, 800.0, 40.0)?;
+        let shape = |wavelength: Length| {
+            let distance = (wavelength - nanometer!(800.0)) / nanometer!(40.0);
+            (-4.0 * LN_2 * distance.value.powi(2)).exp()
+        };
+        let samples = source.generate()?;
+        let first = samples[0].0;
+        for rings in [0, 20] {
+            let spectrometer = spectrometer_behind(rays_of(&source, rings)?);
+            let spectrum = spectrometer.get_spectrum().unwrap();
+            for &(wavelength, _) in &samples {
+                assert_relative_eq!(
+                    value_at(&spectrum, wavelength) / value_at(&spectrum, first),
+                    shape(wavelength) / shape(first),
+                    max_relative = 2.84e-3
+                );
+            }
+            let fwhm = spectrometer.read_observable("fwhm").unwrap() * 1e9;
+            assert!((40.0..40.081).contains(&fwhm), "{rings} rings: {fwhm} nm");
+        }
+        Ok(())
+    }
+    /// A laser line is a bar of 0.2 nm that holds its energy, and between two lines there is no
+    /// light, however many lines and rays there are. So the FWHM of a spectrum whose other lines
+    /// stay below half of its highest one is the width of that line.
+    ///
+    /// The empty bar in front of a line at λ is 0.2²/λ narrower, half of which the FWHM loses: up
+    /// to 3.8e-5 nm at 527 nm, a share of 1.9e-4.
+    #[test]
+    fn records_laser_lines_as_narrow_bars() -> OpmResult<()> {
+        let width = nanometer!(0.2);
+        for lines in [
+            &[(1053.0, 1.0)][..],
+            &[(527.0, 0.25), (1053.0, 0.75)],
+            &[(800.0, 0.2), (850.0, 0.2), (1000.0, 0.6)],
+        ] {
+            for rings in [0, 5] {
+                let spectrometer = spectrometer_behind(rays_of(&laser_lines(lines)?, rings)?);
+                let spectrum = spectrometer.get_spectrum().unwrap();
+                for &(wavelength, energy) in lines {
+                    let line = nanometer!(wavelength);
+                    // 0.2 nm are 2e-4 µm
+                    assert_relative_eq!(
+                        value_at(&spectrum, line),
+                        energy / 2e-4,
+                        max_relative = 1e-9
+                    );
+                    for beside in [line - width, line + width, line + 20.0 * width] {
+                        assert_eq!(value_at(&spectrum, beside), 0.0);
+                    }
+                }
+                assert_relative_eq!(
+                    spectrometer.read_observable("fwhm").unwrap() * 1e9,
+                    0.2,
+                    max_relative = 2e-4
+                );
+            }
+        }
+        Ok(())
+    }
+    /// Wavelengths that do not arrive leave a gap and do not change the rest of the spectrum.
+    ///
+    /// The bar in front of a gap is λ²·δk wide instead of λ²·δk/(1 − λ·δk), so its value may differ
+    /// by λ·δk, 2.84e-3 at most (see [`records_the_spectrum_of_the_source`]). Behind a gap, the
+    /// spectrum rises from the last missing wavelength on. Rounding may shift that point by some
+    /// 2e-16·λ, 1e-13 of the way to the next sample, and no bar is higher than 24 J/µm.
+    #[test]
+    fn missing_wavelengths_leave_a_gap() -> OpmResult<()> {
+        let source = gaussian((748.0, 852.0), 50, 800.0, 40.0)?;
+        let mut rays = rays_of(&source, 0)?;
+        let complete = spectrometer_behind(rays.clone()).get_spectrum().unwrap();
+        let is_missing = |sample: usize| [0, 1, 20, 21, 22, 30, 48, 49].contains(&sample);
+        for (sample, ray) in rays.iter_mut().enumerate() {
+            if is_missing(sample) {
+                ray.set_invalid();
+            }
+        }
+        let spectrum = spectrometer_behind(rays).get_spectrum().unwrap();
+        for (sample, (wavelength, _)) in source.generate()?.into_iter().enumerate() {
+            let value = value_at(&spectrum, wavelength);
+            if is_missing(sample) {
+                assert!(value < 2.4e-12, "sample {sample}: {value}");
+            } else {
+                let expected = value_at(&complete, wavelength);
+                assert_relative_eq!(value, expected, max_relative = 2.84e-3);
+            }
+        }
+        Ok(())
+    }
+    /// The light of two sources adds up, although their wavelengths lie at different places.
+    ///
+    /// Both spectra are flat, so each source spreads its 1 J evenly over its range and the last
+    /// bar: 41.051 nm and 41.449 nm. The bars follow 1 − λ·δk, which changes by less than 1e-4
+    /// over the range. Only the last bar lacks that factor, 1.3e-3 for the first source at 820 nm.
+    #[test]
+    fn adds_up_the_light_of_two_sources() -> OpmResult<()> {
+        let flat = 1e6;
+        let mut rays = rays_of(&gaussian((780.0, 820.0), 41, 800.0, flat)?, 1)?;
+        rays.add_rays(&mut rays_of(
+            &gaussian((790.0, 830.0), 30, 800.0, flat)?,
+            1,
+        )?);
+        let spectrum = spectrometer_behind(rays).get_spectrum().unwrap();
+        let both = nanometer!(790.0)..nanometer!(820.0);
+        let values: Vec<f64> = spectrum
+            .iter()
+            .filter(|(wavelength, _)| both.contains(&micrometer!(*wavelength)))
+            .map(|(_, value)| *value)
+            .collect();
+        // at least the samples of both sources
+        assert!(values.len() >= 30 + 22, "{}", values.len());
+        for value in values {
+            assert_relative_eq!(value, 1e3 / 41.051 + 1e3 / 41.449, max_relative = 1.4e-3);
+        }
+        Ok(())
+    }
+    /// No light gets lost, whatever the spectrum. Three lines at equal steps of frequency, as
+    /// those of harmonics, cannot be told from a continuous spectrum, whose next sample would lie
+    /// at an infinite wavelength here.
+    #[test]
+    fn records_all_light() -> OpmResult<()> {
+        for spectrum in [
+            &gaussian((1004.0, 1104.0), 50, 1054.0, 10.0)? as &dyn SpectralDistribution,
+            &laser_lines(&[(1050.0, 0.7), (525.0, 0.2), (350.0, 0.1)])?,
+            &laser_lines(&[(1053.0, 0.5), (1053.1, 0.5)])?,
+        ] {
+            let spectrometer = spectrometer_behind(rays_of(spectrum, 2)?);
+            assert_relative_eq!(
+                spectrometer.read_observable("total energy").unwrap(),
+                1.0,
+                max_relative = 1e-9
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn debug() -> OpmResult<()> {

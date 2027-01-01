@@ -14,6 +14,7 @@ use crate::{
     utils::{math_utils::full_width_at_half_maximum, to_f64, try_f64_to_usize},
     validated, validated_type, validated_vec, validated_vec_type,
 };
+use itertools::Itertools;
 use kahan::KahanSummator;
 use log::warn;
 use nalgebra::Vector3;
@@ -32,7 +33,7 @@ use uom::{
     fmt::DisplayStyle::Abbreviation,
     si::{
         energy::joule,
-        f64::Length,
+        f64::{Energy, Length},
         length::{micrometer, nanometer},
     },
 };
@@ -199,6 +200,39 @@ impl Spectrum {
             s.add_single_peak(line.0, line.1.get::<joule>())?;
         }
         Ok(s)
+    }
+    /// Creates a [`Spectrum`] from slots of wavelengths, each filled evenly with its energy.
+    ///
+    /// Where slots overlap, their energies add up, and where there is none, the spectrum is zero.
+    ///
+    /// # Arguments
+    ///
+    /// * `slots` - each slot, from its shortest to its longest wavelength, and its energy.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if there is no slot, or if a wavelength is not positive and
+    /// finite.
+    pub(crate) fn from_slots(slots: &[(Range<Length>, Energy)]) -> OpmResult<Self> {
+        let mut data: Vec<(f64, f64)> = slots
+            .iter()
+            .flat_map(|(slot, _)| [slot.start, slot.end])
+            .map(|edge| edge.get::<micrometer>())
+            .sorted_by(f64::total_cmp)
+            .dedup()
+            .map(|edge| (edge, 0.0))
+            .collect();
+        for (slot, energy) in slots {
+            let (start, end) = (slot.start.get::<micrometer>(), slot.end.get::<micrometer>());
+            let index_of = |edge: f64| data.partition_point(|(other, _)| *other < edge);
+            let filled = index_of(start)..index_of(end);
+            for (_, value) in &mut data[filled] {
+                *value += energy.get::<joule>() / (end - start);
+            }
+        }
+        let mut spectrum = Self::default();
+        spectrum.set_data(data)?;
+        Ok(spectrum)
     }
     /// Get the data vector
     ///
