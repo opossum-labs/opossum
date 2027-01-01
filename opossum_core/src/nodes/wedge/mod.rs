@@ -1,7 +1,10 @@
 #[cfg(test)]
 use crate::refractive_index::RefractiveIndex;
 use crate::{
-    analyzers::energy::AnalysisEnergy,
+    analyzers::{
+        GhostFocusConfig, RayTraceConfig, energy::AnalysisEnergy, ghostfocus::AnalysisGhostFocus,
+        raytrace::AnalysisRayTrace,
+    },
     core_optics::{NodeAttr, OpticNode, OpticNodeExt, SurfacePorts},
     degree,
     error::{OpmResult, OpossumError},
@@ -9,6 +12,7 @@ use crate::{
         Geometry,
         body::{OPTIC_SHAPE, default_optic_shape},
     },
+    light::{LightRayBundles, LightRays, Rays},
     material::{MATERIAL, Material},
     millimeter,
     nodes::NodeRegistration,
@@ -17,9 +21,6 @@ use crate::{
 use num_traits::Zero;
 use opm_macros_lib::OpmNode;
 use uom::si::f64::{Angle, Length};
-
-mod analysis_ghostfocus;
-mod analysis_raytrace;
 
 inventory::submit! {
     NodeRegistration::new::<Wedge>("wedge", "wedged substrate (prism)")
@@ -156,6 +157,28 @@ impl OpticNode for Wedge {
     }
 }
 impl AnalysisEnergy for Wedge {}
+
+impl AnalysisRayTrace for Wedge {
+    fn analyze(
+        &mut self,
+        incoming_data: LightRays,
+        config: &RayTraceConfig,
+    ) -> OpmResult<LightRays> {
+        self.unified_analyze_volume_node(incoming_data, config)
+    }
+}
+
+impl AnalysisGhostFocus for Wedge {
+    fn analyze(
+        &mut self,
+        incoming_data: LightRayBundles,
+        config: &GhostFocusConfig,
+        _ray_collection: &mut Vec<Rays>,
+        _bounce_lvl: usize,
+    ) -> OpmResult<LightRayBundles> {
+        self.unified_analyze_volume_node_ghost_focus(incoming_data, config)
+    }
+}
 
 #[cfg(test)]
 mod test {

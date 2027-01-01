@@ -5,7 +5,7 @@ use crate::{
         GhostFocusConfig, RayTraceConfig,
         energy::{AnalysisEnergy, EnergyConfig},
         ghostfocus::AnalysisGhostFocus,
-        propagation_strategy::{MissedSurfaceStrategy, PropagationStrategy},
+        propagation_strategy::PropagationStrategy,
         raytrace::AnalysisRayTrace,
     },
     coatings::{Coating, CoatingConstantR},
@@ -266,35 +266,7 @@ impl AnalysisGhostFocus for ReflectiveGrating {
         _ray_collection: &mut Vec<Rays>,
         _bounce_lvl: usize,
     ) -> OpmResult<LightRayBundles> {
-        let in_port = &self.ports().names(&PortType::Input)[0];
-        let out_port = &self.ports().names(&PortType::Output)[0];
-
-        let mut rays_bundle = incoming_data
-            .get(in_port)
-            .map_or_else(Vec::<Rays>::new, std::clone::Clone::clone);
-        let mut ray_trace_config = RayTraceConfig::default();
-        ray_trace_config.set_missed_surface_strategy(MissedSurfaceStrategy::Ignore);
-        for rays in &mut rays_bundle {
-            let mut input = LightRays::default();
-            input.insert(in_port.clone(), rays.clone());
-            let out = AnalysisRayTrace::analyze(self, input, &ray_trace_config)?;
-
-            if let Some(r) = out.get(out_port) {
-                *rays = r.clone();
-            }
-        }
-        let Some(surf) = self.get_optic_surface_mut(in_port) else {
-            return Err(OpossumError::Analysis(format!(
-                "Cannot find surface: \"{in_port}\" of node: \"{}\"",
-                self.node_attr().name()
-            )));
-        };
-        for rays in &mut rays_bundle {
-            surf.evaluate_fluence_of_ray_bundle(rays, config.fluence_estimator())?;
-        }
-        let mut out_light_rays = LightRayBundles::default();
-        out_light_rays.insert(out_port.clone(), rays_bundle.clone());
-        Ok(out_light_rays)
+        self.reflect_incoming_ghost_bundles(incoming_data, config)
     }
 }
 impl AnalysisEnergy for ReflectiveGrating {
@@ -407,7 +379,9 @@ impl OpticNode for ReflectiveGrating {
 mod test {
     use super::*;
     use crate::{
-        analyzers::{RayTraceConfig, energy::EnergyConfig},
+        analyzers::{
+            RayTraceConfig, energy::EnergyConfig, propagation_strategy::MissedSurfaceStrategy,
+        },
         core_optics::{NodeAttrExt, PortType, node_attr::NodePositioning},
         degree,
         geometry::SurfaceGeometry,

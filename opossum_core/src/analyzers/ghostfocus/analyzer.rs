@@ -4,10 +4,15 @@ use uuid::Uuid;
 
 use super::{GhostFocusConfig, GhostFocusHistory};
 use crate::{
-    analyzers::{Analyzer, raytrace::AnalysisRayTrace},
-    core_optics::{NodeAttrExt, OpticNodeExt, node_attr::HasNodeAttr},
-    error::OpmResult,
-    light::{LightRayBundles, Rays},
+    analyzers::{
+        Analyzer, RayTraceConfig, propagation_strategy::MissedSurfaceStrategy,
+        raytrace::AnalysisRayTrace,
+    },
+    core_optics::{
+        NodeAttrExt, OpticNodeExt, node_attr::HasNodeAttr, optic_node_ext::single_io_port_names,
+    },
+    error::{OpmResult, OpossumError},
+    light::{LightRayBundles, LightRays, Rays},
     nodes::NodeGroup,
     prelude::{OpticNode, Properties, Proptype},
     properties::proptype::{count_str, format_value_with_prefix},
@@ -205,6 +210,54 @@ pub trait AnalysisGhostFocus: OpticNode + AnalysisRayTrace {
         _bounce_lvl: usize,
     ) -> OpmResult<LightRayBundles> {
         self.analyze_single_surface_ghostfocus(incoming_data, config, "input_1")
+    }
+    /// Trace every incoming ghost ray bundle through [`AnalysisRayTrace::analyze`] with
+    /// [`MissedSurfaceStrategy::Ignore`] and evaluate fluence on the input surface.
+    ///
+    /// This is the ghost-focus counterpart of
+    /// [`AnalysisRayTrace::reflect_incoming_rays`] for reflective single-surface nodes such as
+    /// [`ThinMirror`](crate::nodes::ThinMirror),
+    /// [`ParabolicMirror`](crate::nodes::ParabolicMirror), and
+    /// [`ReflectiveGrating`](crate::nodes::ReflectiveGrating).
+    ///
+    /// # Arguments
+    ///
+    /// * `incoming_data` - the [`LightRayBundles`] arriving at the node.
+    /// * `config` - the [`GhostFocusConfig`] providing the fluence estimator.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the node does not have exactly one input and one output
+    /// port, if ray tracing any bundle fails, if the input surface cannot be found, or if fluence
+    /// evaluation fails.
+    fn reflect_incoming_ghost_bundles(
+        &mut self,
+        incoming_data: LightRayBundles,
+        config: &GhostFocusConfig,
+    ) -> OpmResult<LightRayBundles> {
+        let (in_port, out_port) = single_io_port_names(self)?;
+        let mut rays_bundle = incoming_data
+            .get(&in_port)
+            .map_or_else(Vec::<Rays>::new, Clone::clone);
+        let mut ray_trace_config = RayTraceConfig::default();
+        ray_trace_config.set_missed_surface_strategy(MissedSurfaceStrategy::Ignore);
+        for rays in &mut rays_bundle {
+            let input = LightRays::from([(in_port.clone(), rays.clone())]);
+            let out = AnalysisRayTrace::analyze(self, input, &ray_trace_config)?;
+            if let Some(r) = out.get(&out_port) {
+                *rays = r.clone();
+            }
+        }
+        let Some(surf) = self.get_optic_surface_mut(&in_port) else {
+            return Err(OpossumError::Analysis(format!(
+                "Cannot find surface: \"{in_port}\" of node: \"{}\"",
+                self.node_attr().name()
+            )));
+        };
+        for rays in &mut rays_bundle {
+            surf.evaluate_fluence_of_ray_bundle(rays, config.fluence_estimator())?;
+        }
+        Ok(LightRayBundles::from([(out_port, rays_bundle)]))
     }
 }
 #[cfg(test)]

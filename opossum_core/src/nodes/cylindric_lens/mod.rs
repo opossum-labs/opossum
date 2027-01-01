@@ -2,11 +2,15 @@
 //! Cylindric lens with spherical or flat surfaces.
 
 use crate::{
-    analyzers::energy::AnalysisEnergy,
+    analyzers::{
+        GhostFocusConfig, RayTraceConfig, energy::AnalysisEnergy, ghostfocus::AnalysisGhostFocus,
+        raytrace::AnalysisRayTrace,
+    },
     apertures::{OpticShape, RectangleShape},
     core_optics::{NodeAttr, OpticNode, OpticNodeExt, SurfacePorts},
     error::{OpmResult, OpossumError},
     geometry::{Geometry, body::OPTIC_SHAPE},
+    light::{LightRayBundles, LightRays, Rays},
     material::{MATERIAL, Material},
     millimeter,
     nodes::NodeRegistration,
@@ -15,9 +19,6 @@ use crate::{
 use log::warn;
 use opm_macros_lib::OpmNode;
 use uom::si::f64::Length;
-
-mod analysis_ghostfocus;
-mod analysis_raytrace;
 
 inventory::submit! {
     NodeRegistration::new::<CylindricLens>("cylindric lens", "cylindric lens")
@@ -183,6 +184,28 @@ impl OpticNode for CylindricLens {
     }
 }
 impl AnalysisEnergy for CylindricLens {}
+
+impl AnalysisRayTrace for CylindricLens {
+    fn analyze(
+        &mut self,
+        incoming_data: LightRays,
+        config: &RayTraceConfig,
+    ) -> OpmResult<LightRays> {
+        self.unified_analyze_volume_node(incoming_data, config)
+    }
+}
+
+impl AnalysisGhostFocus for CylindricLens {
+    fn analyze(
+        &mut self,
+        incoming_data: LightRayBundles,
+        config: &GhostFocusConfig,
+        _ray_collection: &mut Vec<Rays>,
+        _bounce_lvl: usize,
+    ) -> OpmResult<LightRayBundles> {
+        self.unified_analyze_volume_node_ghost_focus(incoming_data, config)
+    }
+}
 #[cfg(test)]
 mod test {
     use super::*;

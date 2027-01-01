@@ -6,10 +6,16 @@ use super::AnalyzerRegistration;
 use super::{Analyzer, AnalyzerType};
 use crate::{
     analyzers::propagation_strategy::{MissedSurfaceStrategy, PropagationStrategy},
-    core_optics::{OpticNode, OpticNodeExt, node_attr::HasNodeAttr, optic_surface::OpticSurface},
+    core_optics::{
+        OpticNode, OpticNodeExt, node_attr::HasNodeAttr, optic_node_ext::single_io_port_names,
+        optic_surface::OpticSurface, surface_effect::Refraction,
+    },
     error::{OpmResult, OpossumError},
     gain::{ActiveScenario, PumpConfig, PumpScenario},
-    light::{LightAmount, LightRays, Rays, lightdata::ray_data_builder::RayDataBuilder},
+    light::{
+        LightAmount, LightRays, Rays, lightdata::ray_data_builder::RayDataBuilder,
+        rays::ReflectedPart,
+    },
     material::Material,
     nodes::NodeGroup,
     picojoule,
@@ -433,6 +439,53 @@ pub trait AnalysisRayTrace: OpticNode {
             return Ok(Isometry::identity());
         };
         self.axis_entrance_frame_through(face)
+    }
+    /// Reflect the rays arriving at the single input port off its surface and send the reflected
+    /// bundle on through the single output port.
+    ///
+    /// This is the ray-tracing counterpart of
+    /// [`AnalysisEnergy::reflect_incoming_energy`](crate::analyzers::energy::AnalysisEnergy::reflect_incoming_energy):
+    /// it resolves the node's single input and output port, reflects the incoming rays with
+    /// [`Refraction(None)`](crate::core_optics::surface_effect::Refraction) and
+    /// [`ReflectedPart::Main`](crate::light::rays::ReflectedPart::Main), drops weak rays below
+    /// the configured threshold, and returns the reflected bundle at the output port (or an empty
+    /// map if no rays arrive).
+    ///
+    /// # Arguments
+    ///
+    /// * `incoming_data` - the [`LightRays`] arriving at the node.
+    /// * `config` - the [`RayTraceConfig`] for this analysis.
+    ///
+    /// # Errors
+    ///
+    /// This function returns an error if the node does not have exactly one input and one output
+    /// port, if its surface geometry is missing, or if ray-surface interaction or weak-ray
+    /// filtering fails.
+    fn reflect_incoming_rays(
+        &mut self,
+        mut incoming_data: LightRays,
+        config: &RayTraceConfig,
+    ) -> OpmResult<LightRays> {
+        let (in_port, out_port) = single_io_port_names(self)?;
+        let Some(mut rays) = incoming_data.remove(&in_port) else {
+            return Ok(LightRays::default());
+        };
+        if rays.is_empty() {
+            return Ok(LightRays::default());
+        }
+        let face = self.face_of_port(&in_port)?;
+        let Some(geometry) = self.node_attr_mut().runtime_geometry_mut() else {
+            return Err(OpossumError::Analysis("no surface found. Aborting".into()));
+        };
+        let (mut reflected_rays, lost) = geometry.interact_with_rays(
+            face,
+            &mut rays,
+            &Refraction(None),
+            ReflectedPart::Main,
+            *config.missed_surface_strategy(),
+        )?;
+        self.drop_weak_rays(&in_port, &mut reflected_rays, lost, config)?;
+        Ok(LightRays::from([(out_port, reflected_rays)]))
     }
 }
 
