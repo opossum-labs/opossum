@@ -8,7 +8,9 @@ use super::{
     },
     chirp_z::ChirpZPlanner,
     footprint::{Doubt, Footprints, Overlap},
-    ray_tubes::{TubePiece, instant_note, rounding_of_times, step_profile, tubes_of_path},
+    ray_tubes::{
+        TubePiece, instant_note, profile_of_tubes, rounding_of_times, step_profile, tubes_of_path,
+    },
     time_profile::{ProfileResult, TimeProfile, noted_share},
 };
 use crate::{
@@ -105,7 +107,7 @@ pub(super) fn profile_from_coherent_field(rays: &Rays) -> ProfileResult {
     let footprints = Footprints::from(&beamlets[..]);
     let total = energy_of_samples(beamlets.iter().flatten());
     let mut notes: Vec<String> = untagged_note(untagged).into_iter().collect();
-    let mut pieces = Vec::new();
+    let (mut pieces, mut curves) = (Vec::new(), Vec::new());
     let mut fields = Vec::new();
     let mut colors_apart = Energy::zero();
     // the energy that arrives together over two paths whose overlap is in doubt
@@ -119,14 +121,17 @@ pub(super) fn profile_from_coherent_field(rays: &Rays) -> ProfileResult {
             let energy = energy_of_samples(paths.iter().copied().flatten());
             if overlapping.is_narrowband {
                 of_rays += energy;
-                pieces.extend(paths.iter().flat_map(|path| tubes_of_path(path)));
+                let mut tubes: Vec<_> = paths.iter().flat_map(|path| tubes_of_path(path)).collect();
                 for pair in overlapping.interfering_envelopes() {
                     interference += pair.energy();
                     if let Some(doubt) = pair.doubt {
                         *doubtful.entry(doubt).or_default() += pair.shared;
                     }
-                    pieces.extend(pair.pieces);
+                    tubes.extend(pair.pieces);
                 }
+                // one curve for all: the interference alone may be negative
+                curves.extend(step_profile(&tubes).map(|profile| profile.middles_of_steps()));
+                pieces.append(&mut tubes);
                 continue;
             }
             match CoherentBeamlet::new(&overlapping) {
@@ -153,8 +158,8 @@ pub(super) fn profile_from_coherent_field(rays: &Rays) -> ProfileResult {
              place, so the duration of the pulse is only an estimate."
         )
     }));
-    let profile =
-        sampled_profile(&fields, &pieces, &mut doubtful).or_else(|| step_profile(&pieces));
+    let profile = sampled_profile(&fields, &pieces, &mut doubtful)
+        .or_else(|| profile_of_tubes(&pieces, curves));
     for (doubt, energy) in doubtful {
         notes.extend(noted_share(energy, total).map(|_| doubt.note().into()));
     }

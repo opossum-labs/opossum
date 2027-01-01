@@ -8,7 +8,9 @@ use super::{
     time_profile::{ProfileResult, TimeProfile, noted_share},
 };
 use crate::light::{Rays, SourceSample, ray::TIME_ROUNDING, spectral_samples::rms_widths};
+use itertools::{EitherOrBoth, Itertools};
 use num_traits::Zero;
+use std::cmp::Ordering;
 use uom::si::f64::{Energy, Power, Time};
 
 /// The stretch, the product `2·σ_t·σ_ω` of a beamlet, below which its ray tubes are not valid: the
@@ -66,10 +68,10 @@ pub(super) fn profile_from_ray_tubes(rays: &Rays) -> ProfileResult {
     let mut notes: Vec<String> = untagged_note(untagged).into_iter().collect();
     let footprints = Footprints::from(&beamlets[..]);
     let total = energy_of_samples(beamlets.iter().flatten());
-    let mut pieces = Vec::new();
+    let (mut pieces, mut curves) = (Vec::new(), Vec::new());
     let (mut overlap, mut collapsed) = (Energy::zero(), Energy::zero());
     for beamlet in &beamlets {
-        overlap += add_tubes_of_paths(beamlet, &footprints, &mut pieces);
+        overlap += add_tubes_of_paths(beamlet, &footprints, &mut pieces, &mut curves);
         collapsed += chains(beamlet)
             .filter(|chain| stretch(chain).is_some_and(|stretch| stretch < MIN_TUBE_STRETCH))
             .map(energy_of_samples)
@@ -90,7 +92,7 @@ pub(super) fn profile_from_ray_tubes(rays: &Rays) -> ProfileResult {
              hold there."
         )
     }));
-    let profile = step_profile(&pieces);
+    let profile = profile_of_tubes(&pieces, curves);
     notes.extend(instant_note(&pieces, total, profile.is_some()));
     ProfileResult { profile, notes }
 }
@@ -112,6 +114,13 @@ pub(super) fn tubes_of_path(path: &[BeamletSample]) -> Vec<TubePiece> {
 
 /// Adds the tubes of a beamlet, sorted by path and sample, each path with tubes of its own.
 ///
+/// # Arguments
+///
+/// * `beamlet` - the samples of the beamlet.
+/// * `footprints` - tell which paths overlap.
+/// * `pieces` - gets the tubes added.
+/// * `curves` - gets the middles of the steps of each path added, for [`profile_of_tubes`].
+///
 /// # Returns
 ///
 /// The energy that arrives together over two paths whose beams overlap, where the light interferes:
@@ -120,6 +129,7 @@ fn add_tubes_of_paths(
     beamlet: &[BeamletSample],
     footprints: &Footprints,
     pieces: &mut Vec<TubePiece>,
+    curves: &mut Vec<Vec<(Time, Power)>>,
 ) -> Energy {
     let mut overlap = Energy::zero();
     let mut profiles: Vec<(SourceSample, TimeProfile)> = Vec::new();
@@ -131,6 +141,7 @@ fn add_tubes_of_paths(
                 .filter(|(tag, _)| footprints.overlap(tag, &ray.tag).factor >= MIN_OVERLAP)
                 .map(|(_, other)| profile.shared_energy(other))
                 .sum::<Energy>();
+            curves.push(profile.middles_of_steps());
             profiles.push((ray.tag, profile));
         }
         pieces.append(&mut tubes);
@@ -202,6 +213,8 @@ pub(super) fn rounding_of_times(pieces: &[TubePiece]) -> Time {
 /// [`displayed`](TimeProfile::displayed) would show. Likewise a piece no longer than that carries no
 /// power.
 ///
+/// The profile has no [`midpoints`](TimeProfile::midpoints), which [`profile_of_tubes`] adds.
+///
 /// # Returns
 ///
 /// `None` if no piece has a length.
@@ -241,6 +254,65 @@ pub(super) fn step_profile(pieces: &[TubePiece]) -> Option<TimeProfile> {
         samples,
         ..TimeProfile::default()
     })
+}
+
+/// Builds the profile of all tubes: the sum of their steps, and as its
+/// [`midpoints`](TimeProfile::midpoints) the sum of the given curves.
+///
+/// The middles are taken before the sum. Start positions that arrive slightly apart split every edge of
+/// the summed steps, and the middles of the tiny steps in between would turn a smooth curve into stairs.
+///
+/// # Arguments
+///
+/// * `pieces` - the tubes of all light.
+/// * `curves` - for each part of the light that adds up in power with the rest, the middles of its
+///   steps (see [`TimeProfile::middles_of_steps`]).
+///
+/// # Returns
+///
+/// `None` if no piece has a length.
+pub(super) fn profile_of_tubes(
+    pieces: &[TubePiece],
+    curves: Vec<Vec<(Time, Power)>>,
+) -> Option<TimeProfile> {
+    let rounding = rounding_of_times(pieces);
+    let midpoints = curves
+        .into_iter()
+        .tree_reduce(|a, b| sum_of_curves(&a, &b, rounding))
+        .unwrap_or_default();
+    step_profile(pieces).map(|profile| TimeProfile {
+        midpoints,
+        ..profile
+    })
+}
+
+/// Returns the sum of two curves, each given by points in ascending time that are joined by straight
+/// lines, and zero outside them. It has a point wherever one of the curves has one. Points whose times
+/// differ by no more than `rounding` become one.
+fn sum_of_curves(a: &[(Time, Power)], b: &[(Time, Power)], rounding: Time) -> Vec<(Time, Power)> {
+    let power_at = |curve: &[(Time, Power)], time: Time| {
+        let (before, after) = curve.split_at(curve.partition_point(|(t, _)| *t <= time));
+        match (before.last(), after.first()) {
+            (Some((from, p_from)), Some((to, p_to))) => {
+                *p_from + (*p_to - *p_from) * ((time - *from) / (*to - *from))
+            }
+            _ => Power::zero(),
+        }
+    };
+    a.iter()
+        .merge_join_by(b, |(t_a, _), (t_b, _)| {
+            if (*t_a - *t_b).abs() <= rounding {
+                Ordering::Equal
+            } else {
+                t_a.value.total_cmp(&t_b.value)
+            }
+        })
+        .map(|points| match points {
+            EitherOrBoth::Both((t_a, p_a), (t_b, p_b)) => (t_a.min(*t_b), *p_a + *p_b),
+            EitherOrBoth::Left((time, power)) => (*time, *power + power_at(b, *time)),
+            EitherOrBoth::Right((time, power)) => (*time, *power + power_at(a, *time)),
+        })
+        .collect()
 }
 
 /// Returns the note on energy left out because it arrives at single instants: all of it, if

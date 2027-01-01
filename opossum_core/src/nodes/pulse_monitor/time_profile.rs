@@ -38,6 +38,11 @@ pub struct TimeProfile {
     /// The time and the power of each point, in ascending time.
     #[schemars(with = "Vec<(SiScalarSchema, SiScalarSchema)>")]
     pub samples: Vec<(Time, Power)>,
+    /// The points of the curve [`ProfileDisplay::Midpoints`] shows for a profile of steps. Empty if the
+    /// samples form no steps, as those of a coherent field.
+    #[serde(default)]
+    #[schemars(with = "Vec<(SiScalarSchema, SiScalarSchema)>")]
+    pub midpoints: Vec<(Time, Power)>,
     /// How the profile is shown and its FWHM measured.
     #[serde(default)]
     pub display: ProfileDisplay,
@@ -55,6 +60,8 @@ pub struct TimeProfile {
 pub enum ProfileDisplay {
     /// The middles of the steps joined by straight lines, from zero at the start to zero at the
     /// end. Smoother, and closer to a smooth pulse; a sharp edge spreads over about one step.
+    /// The light of each start position has a curve of its own, and the curves add up, so start
+    /// positions that arrive slightly apart leave no stairs.
     /// The samples of a coherent field form no steps and are joined as they are.
     #[default]
     Midpoints,
@@ -156,31 +163,28 @@ pub(super) fn noted_share(part: Energy, total: Energy) -> Option<f64> {
     (part > MAX_UNNOTED_SHARE * total).then(|| (part / total).get::<percent>())
 }
 impl TimeProfile {
-    /// Returns the points of the profile as its [`ProfileDisplay`] shows them.
-    ///
-    /// For [`ProfileDisplay::Midpoints`] the middle of every step, a stretch of constant power
-    /// between two points of different times, replaces its two ends. The first and the last point
-    /// stay, and so do points that bound no step, as the samples of a field.
+    /// Returns the points of the profile as its [`ProfileDisplay`] shows them: the
+    /// [`midpoints`](Self::midpoints) of a profile of steps, or else its samples.
     #[must_use]
-    pub fn displayed(&self) -> Vec<(Time, Power)> {
-        if self.display == ProfileDisplay::Exact {
-            return self.samples.clone();
+    pub fn displayed(&self) -> &[(Time, Power)] {
+        if self.display == ProfileDisplay::Midpoints && !self.midpoints.is_empty() {
+            &self.midpoints
+        } else {
+            &self.samples
         }
-        let mut shown = Vec::with_capacity(self.samples.len());
-        let mut ends_step = false;
-        for (index, &(time, power)) in self.samples.iter().enumerate() {
-            let next = self.samples.get(index + 1);
-            let step_end = next.filter(|(t, p)| time < *t && power == *p);
-            let is_outer = index == 0 || next.is_none();
-            if is_outer || !(ends_step || step_end.is_some()) {
-                shown.push((time, power));
-            }
-            if let Some((end, _)) = step_end {
-                shown.push(((time + *end) / 2.0, power));
-            }
-            ends_step = step_end.is_some();
-        }
-        shown
+    }
+    /// Returns the middle of each step of a profile of steps, between its first and its last point.
+    pub(super) fn middles_of_steps(&self) -> Vec<(Time, Power)> {
+        let middles = self
+            .steps()
+            .map(|(from, to, power)| ((from + to) / 2.0, power));
+        let (first, last) = (self.samples.first(), self.samples.last());
+        first
+            .copied()
+            .into_iter()
+            .chain(middles)
+            .chain(last.copied())
+            .collect()
     }
     /// Returns the start, the end and the power of each step of a profile of steps, in ascending
     /// time.
@@ -324,6 +328,7 @@ mod test {
             display: ProfileDisplay::Exact,
             ..TimeProfile::default()
         };
+        profile.midpoints = profile.middles_of_steps();
         assert_eq!(profile.displayed(), steps);
         profile.display = ProfileDisplay::Midpoints;
         let expected = points(&[(0.0, 0.0), (1.0, 1.0), (2.5, 3.0), (3.0, 0.0)]);
@@ -359,7 +364,7 @@ mod test {
         let triangle = [(5.0, 0.0), (8.0, 2.0), (11.0, 0.0)];
         for (points, variance) in [(&step[..], 3.0_f64), (&triangle[..], 1.5)] {
             for display in [ProfileDisplay::Exact, ProfileDisplay::Midpoints] {
-                let profile = TimeProfile {
+                let mut profile = TimeProfile {
                     samples: points
                         .iter()
                         .map(|&(ps, w)| (Time::new::<picosecond>(ps), Power::new::<watt>(w)))
@@ -367,6 +372,7 @@ mod test {
                     display,
                     ..TimeProfile::default()
                 };
+                profile.midpoints = profile.middles_of_steps();
                 assert_relative_eq!(
                     profile.rms_duration().unwrap().get::<picosecond>(),
                     variance.sqrt(),

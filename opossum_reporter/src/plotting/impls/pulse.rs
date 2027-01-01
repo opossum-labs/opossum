@@ -144,6 +144,11 @@ mod test {
                 (ps(1003.0), Power::new::<watt>(2.0)),
                 (ps(1003.0), Power::new::<watt>(0.0)),
             ],
+            midpoints: vec![
+                (ps(1001.0), Power::new::<watt>(0.0)),
+                (ps(1002.0), Power::new::<watt>(2.0)),
+                (ps(1003.0), Power::new::<watt>(0.0)),
+            ],
             display: ProfileDisplay::Exact,
             first_arrival: ps(1001.5),
         };

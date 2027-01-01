@@ -80,17 +80,20 @@ fn a_narrowband_flat_top_is_rebuilt_exactly() -> OpmResult<()> {
     );
     Ok(())
 }
-/// The light of one sample per 50 ps around 2.5 ns, 6 samples of 1 J from each start point, as a
-/// flat top of 300 ps sends it.
+/// The energies of a flat top of 300 ps in the samples of [`pulse_arriving`].
+const FLAT_TOP: [f64; 6] = [1.0; 6];
+
+/// The same pulse from several start points, with one sample per 50 ps from 2.5 ns on.
 ///
 /// # Arguments
 ///
+/// * `energies` - the energy of each sample in J.
 /// * `delays` - how much later than the first one each start point arrives.
-fn flat_top_arriving(delays: &[Time]) -> OpmResult<Rays> {
+fn pulse_arriving(energies: &[f64], delays: &[Time]) -> OpmResult<Rays> {
     let mut rays = Vec::new();
     for (beamlet, delay) in delays.iter().enumerate() {
-        for sample in 0..6 {
-            let mut ray = Ray::origin_along_z(nanometer!(800.0), joule!(1.0))?;
+        for (sample, energy) in energies.iter().enumerate() {
+            let mut ray = Ray::origin_along_z(nanometer!(800.0), joule!(*energy))?;
             let time = Time::new::<picosecond>(2500.0 + 50.0 * to_f64(sample)) + *delay;
             let tag = SourceSample::new(Uuid::nil(), beamlet, sample)?;
             ray.set_start(time, Length::zero(), tag);
@@ -112,7 +115,7 @@ fn rounded_arrival_times_make_no_steps() -> OpmResult<()> {
     let delays = [0.0, 1.0, 0.0, 2.0, 1.0, 2.0, 0.0].map(|digits| digits * last_digit());
     for method in [ProfileMethod::Incoherent, ProfileMethod::Coherent] {
         for count in [1, delays.len()] {
-            let rays = flat_top_arriving(delays.get(..count).unwrap())?;
+            let rays = pulse_arriving(&FLAT_TOP, delays.get(..count).unwrap())?;
             let profile = method.profile(&rays).profile.unwrap();
             assert_relative_eq!(
                 profile.fwhm().unwrap().get::<picosecond>(),
@@ -123,6 +126,65 @@ fn rounded_arrival_times_make_no_steps() -> OpmResult<()> {
             assert_relative_eq!(energy_of(&profile.samples), energy, max_relative = 1e-12);
             // the two ends of each of the 7 tubes, and zero before and behind them
             assert_eq!(profile.samples.len(), 16, "{method}, {count} start points");
+            // the middles of the 7 tubes, and zero before and behind them
+            assert_eq!(profile.displayed().len(), 9, "{method}, {count} points");
+        }
+    }
+    Ok(())
+}
+/// Three start points send the same rising pulse, 30 fs apart. The shown curve rises as steadily as that
+/// of one of them, without a jump where the steps of the three start points change.
+///
+/// Samples of 1, 3, 5 and 7 J, 50 ps apart, span tubes of 2, 4 and 6 J, whose middles lie at 25, 75 and
+/// 125 ps with 0.04, 0.08 and 0.12 J/ps. Between the outer two, one start point delayed by d shows
+/// 0.02 J/ps + 0.0008 J/ps²·(t − d), and all three 0.06 J/ps + 0.0024 J/ps²·(t − 0.03 ps). The five middles
+/// from 25.06 to 125 ps lie on this line. If the steps were added up first, the curve would jump from
+/// 0.16 to 0.20 J/ps at 50 ps, where the line is at 0.18 J/ps.
+///
+/// Times of 2.6 ns are rounded by 5e-25 s, 1e-14 of a tube, so 1e-12 holds for the power.
+#[test]
+fn start_points_slightly_apart_show_no_stairs() -> OpmResult<()> {
+    let delays = [0.0, 0.03, 0.06].map(Time::new::<picosecond>);
+    let rays = pulse_arriving(&[1.0, 3.0, 5.0, 7.0], &delays)?;
+    for method in [ProfileMethod::Incoherent, ProfileMethod::Coherent] {
+        let profile = method.profile(&rays).profile.unwrap();
+        let on_the_line: Vec<(f64, f64)> = profile
+            .displayed()
+            .iter()
+            .map(|(time, power)| (time.get::<picosecond>() - 2500.0, power.value * 1e-12))
+            .filter(|(ps, _)| (25.05..125.01).contains(ps))
+            .collect();
+        assert_eq!(on_the_line.len(), 5, "{method}: {on_the_line:?}");
+        for (ps, power) in on_the_line {
+            let expected = 0.0024_f64.mul_add(ps - 0.03, 0.06);
+            assert_relative_eq!(power, expected, max_relative = 1e-12);
+        }
+    }
+    Ok(())
+}
+/// Two paths of one start position that arrive at the same time and in phase: the shown curve has the
+/// shape of that of one path. `Incoherent` adds up the powers, twice that of one path, and `Coherent` the
+/// amplitudes, which gives four times as much. The phases agree exactly, so only the sums of a few
+/// powers round.
+#[test]
+fn the_midpoints_hold_all_paths_and_their_interference() -> OpmResult<()> {
+    let samples = [(0, 0.0), (1, 10.0), (2, 30.0), (3, 35.0)];
+    let one = arm(SurfaceOutcome::Transmitted, &samples)?;
+    let other = arm(SurfaceOutcome::Reflected, &samples)?;
+    let alone = profile_from_ray_tubes(&rays_of(one.clone()))
+        .profile
+        .unwrap();
+    let both = rays_of(one.into_iter().chain(other).collect());
+    for (method, factor) in [
+        (ProfileMethod::Incoherent, 2.0),
+        (ProfileMethod::Coherent, 4.0),
+    ] {
+        let profile = method.profile(&both).profile.unwrap();
+        // the middles of the 5 tubes, and zero before and behind them
+        assert_eq!(profile.displayed().len(), 7, "{method}");
+        for ((time, power), (t, p)) in profile.displayed().iter().zip(alone.displayed().iter()) {
+            assert_relative_eq!(time.value, t.value, max_relative = 1e-12);
+            assert_relative_eq!(power.value, factor * p.value, max_relative = 1e-12);
         }
     }
     Ok(())
@@ -132,7 +194,7 @@ fn rounded_arrival_times_make_no_steps() -> OpmResult<()> {
 #[test]
 fn a_real_delay_keeps_its_steps() -> OpmResult<()> {
     let delay = nanometer!(1.0) / speed_of_light_in_vacuum();
-    let rays = flat_top_arriving(&[Time::zero(), delay])?;
+    let rays = pulse_arriving(&FLAT_TOP, &[Time::zero(), delay])?;
     let profile = profile_from_ray_tubes(&rays).profile.unwrap();
     assert_eq!(profile.samples.len(), 32);
     Ok(())
