@@ -32,6 +32,12 @@ Ghost focus
 `Wavefront RMS`
 : The root mean square of the map.
 
+`Estimated Strehl Ratio`
+: An estimate of the Strehl ratio computed from `Wavefront RMS` using the Mahajan approximation
+  $S \approx \exp\!\left(-(2\pi \cdot \sigma_{\text{RMS}})^2\right)$. This approximation is only
+  reliable above `0.6`; if the estimate falls below `0.6`, the report adds a warning note that it
+  should be treated as a rough estimate only.
+
 `Note`
 : With `remove tilt` switched on, that a tilt was subtracted.
 

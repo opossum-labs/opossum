@@ -11,10 +11,17 @@ use log::warn;
 use nalgebra::{DVector, MatrixXx3, Point2, Vector2};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::f64::consts::TAU;
 use uom::si::{
     f64::Length,
     length::{millimeter, nanometer},
 };
+
+/// Lower validity threshold for the RMS-based Strehl ratio estimate (Mahajan approximation).
+///
+/// Below this value, `S = exp(-(2π · RMS)²)` becomes increasingly inaccurate because the actual
+/// Strehl ratio depends strongly on the specific aberration distribution.
+pub const STREHL_VALIDITY_THRESHOLD: f64 = 0.6;
 
 /// This [`WaveFrontData`] struct holds a vector of wavefront-error maps.
 /// The vector of [`WaveFrontMap`] is necessary, e.g., to store the wavefront data for each spectral component of a pulse.
@@ -334,6 +341,19 @@ impl WaveFrontMap {
     #[must_use]
     pub const fn ptv(&self) -> f64 {
         self.ptv
+    }
+
+    /// Returns the estimated Strehl ratio calculated from the wavefront RMS using the
+    /// Mahajan (exponential Maréchal) approximation:
+    ///
+    /// $S \approx \exp\!\left(-(2\pi \cdot \sigma_{\text{RMS}})^2\right)$
+    ///
+    /// where $\sigma_{\text{RMS}}$ is the wavefront RMS error in waves ($\lambda$).
+    /// This estimate is only reliable for values above [`STREHL_VALIDITY_THRESHOLD`].
+    #[must_use]
+    pub fn strehl_ratio(&self) -> f64 {
+        let phase_rms = TAU * self.rms;
+        (-(phase_rms * phase_rms)).exp()
     }
     /// Calculates the maximum radial distance of all points from the origin in millimeters.
     #[must_use]
@@ -655,6 +675,59 @@ mod test {
                 assert_relative_eq!(mode.coefficient, 0.0, epsilon = 1e-10);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn strehl_ratio_values() -> OpmResult<()> {
+        let wvl = nanometer!(1000.0);
+
+        // Flat wavefront (RMS = 0) -> Strehl = 1.0
+        let wf_flat = WaveFrontMap::new(&MatrixXx3::zeros(4), wvl)?;
+        assert_relative_eq!(wf_flat.strehl_ratio(), 1.0, epsilon = 1e-12);
+
+        // Two-point symmetric wavefront with OPD = ±sigma has RMS = sigma.
+        // At lambda/14 (diffraction-limited criterion), S = exp(-(2*pi/14)^2) ≈ 0.8176
+        let mut wf_dat = MatrixXx3::zeros(2);
+        let sigma_diff_limit = 1.0 / 14.0;
+        wf_dat[(0, 2)] = -sigma_diff_limit;
+        wf_dat[(1, 2)] = sigma_diff_limit;
+        let wf_diff_limit = WaveFrontMap::new(&wf_dat, wvl)?;
+        let expected_diff_limit = (-(TAU * sigma_diff_limit).powi(2)).exp();
+        assert_relative_eq!(
+            wf_diff_limit.strehl_ratio(),
+            expected_diff_limit,
+            epsilon = 1e-12
+        );
+        assert!(wf_diff_limit.strehl_ratio() > STREHL_VALIDITY_THRESHOLD);
+
+        // Large aberration (RMS = 0.25 lambda) -> S < 0.6, strictly positive
+        wf_dat[(0, 2)] = -0.25;
+        wf_dat[(1, 2)] = 0.25;
+        let wf_large = WaveFrontMap::new(&wf_dat, wvl)?;
+        let expected_large = (-(TAU * 0.25).powi(2)).exp();
+        assert_relative_eq!(wf_large.strehl_ratio(), expected_large, epsilon = 1e-12);
+        assert!(wf_large.strehl_ratio() > 0.0);
+        assert!(wf_large.strehl_ratio() < STREHL_VALIDITY_THRESHOLD);
+
+        Ok(())
+    }
+
+    #[test]
+    fn strehl_ratio_after_remove_tilt() -> OpmResult<()> {
+        let mut wf_dat = MatrixXx3::zeros(3);
+        for (idx, (x, opd)) in [(-1.0, -0.5), (0.0, 0.0), (1.0, 0.5)]
+            .into_iter()
+            .enumerate()
+        {
+            wf_dat[(idx, 0)] = x;
+            wf_dat[(idx, 2)] = opd;
+        }
+        let mut wf_map = WaveFrontMap::new(&wf_dat, nanometer!(1000.0))?;
+        assert!(wf_map.strehl_ratio() < STREHL_VALIDITY_THRESHOLD);
+
+        wf_map.remove_tilt()?;
+        assert_relative_eq!(wf_map.strehl_ratio(), 1.0, epsilon = 1e-12);
         Ok(())
     }
 }
