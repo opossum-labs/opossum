@@ -35,7 +35,9 @@ use log::warn;
 use opm_macros_lib::OpmNode;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use wavefront_data::{WaveFrontData, WaveFrontMap};
+use wavefront_data::{STREHL_VALIDITY_THRESHOLD, WaveFrontData, WaveFrontMap};
+
+const LOW_STREHL_WARNING: &str = "The estimated Strehl ratio is below 0.6. The RMS-based Mahajan approximation is only reliable above 0.6 and should be treated as a rough estimate only.";
 
 inventory::submit! {
     NodeRegistration::new::<WaveFront>("wavefront monitor", "wavefront detector")
@@ -119,6 +121,9 @@ impl Default for WaveFront {
     }
 }
 impl WaveFront {
+    /// Report property and observable metric name for the estimated Strehl ratio.
+    pub const ESTIMATED_STREHL_RATIO_PROP: &str = "Estimated Strehl Ratio";
+
     /// Creates a new [`WaveFront`] Monitor with the given `name`.
     /// # Attributes
     /// - `name`: name of the [`WaveFront`] Monitor
@@ -170,6 +175,56 @@ impl WaveFront {
         } else {
             Some(Cow::Borrowed(map))
         }
+    }
+    /// Helper function to append the report properties of a single [`WaveFrontMap`].
+    ///
+    /// Returns `true` if the estimated Strehl ratio falls below [`STREHL_VALIDITY_THRESHOLD`].
+    fn add_map_report_properties(
+        props: &mut Properties,
+        wf_error_map: &WaveFrontMap,
+        remove_tilt: bool,
+        decomp_zernike: bool,
+        zernike_order: usize,
+    ) -> OpmResult<bool> {
+        let wvl_nm = wf_error_map
+            .wavelength()
+            .get::<uom::si::length::nanometer>();
+        let strehl = wf_error_map.strehl_ratio();
+
+        props.create(
+            &format!("Wavefront Map at {wvl_nm:.3} nm"),
+            "Wavefront error map with respect to the chief ray (closest ray to the optical axis) for a specific spectral band",
+            wf_error_map.clone().into(),
+        )?;
+        props.create(
+            "Wavefront PtV",
+            "Wavefront Peak-to-Valley value with respect to the chief ray (closest ray to the optical axis) for a specific spectral band",
+            Proptype::WfLambda(wf_error_map.ptv(), wf_error_map.wavelength()),
+        )?;
+        props.create(
+            "Wavefront RMS",
+            "Wavefront root mean square value with respect to the chief ray (closest ray to the optical axis) for a specific spectral band",
+            Proptype::WfLambda(wf_error_map.rms(), wf_error_map.wavelength()),
+        )?;
+        props.create(
+            Self::ESTIMATED_STREHL_RATIO_PROP,
+            "Estimated Strehl ratio calculated from the Wavefront RMS using the Mahajan approximation S = exp(-(2π · RMS)²)",
+            Proptype::F64(strehl),
+        )?;
+
+        if remove_tilt {
+            props.create(
+                "Note",
+                "note",
+                "A possible wavefront tilt has been subtracted.".into(),
+            )?;
+        }
+
+        if decomp_zernike {
+            Self::add_decomposition_properties(props, wf_error_map, zernike_order)?;
+        }
+
+        Ok(strehl < STREHL_VALIDITY_THRESHOLD)
     }
     /// Helper function to evaluate and append polynomial basis decomposition to the report properties.
     fn add_decomposition_properties(
@@ -242,6 +297,7 @@ impl OpticNode for WaveFront {
             )));
         }
         let mut props = Properties::default();
+        let mut low_strehl_warning = false;
 
         if let Some(wf_data) = &self.wavefront_data {
             let Ok(Proptype::Bool(remove_tilt)) = self.node_attr.get_property("remove tilt") else {
@@ -282,40 +338,14 @@ impl OpticNode for WaveFront {
                 && !maps.is_empty()
             {
                 for wf_error_map in maps {
-                    let wvl_nm = wf_error_map
-                        .wavelength()
-                        .get::<uom::si::length::nanometer>();
-
-                    props.create(
-                        &format!("Wavefront Map at {wvl_nm:.3} nm"),
-                        "Wavefront error map with respect to the chief ray (closest ray to the optical axis) for a specific spectral band",
-                        wf_error_map.clone().into(),
-                    )?;
-                    props.create(
-                        "Wavefront PtV",
-                        "Wavefront Peak-to-Valley value with respect to the chief ray (closest ray to the optical axis) for a specific spectral band",
-                        Proptype::WfLambda(wf_error_map.ptv(), wf_error_map.wavelength()),
-                    )?;
-                    props.create(
-                        "Wavefront RMS",
-                        "Wavefront root mean square value with respect to the chief ray (closest ray to the optical axis) for a specific spectral band",
-                        Proptype::WfLambda(wf_error_map.rms(), wf_error_map.wavelength()),
-                    )?;
-
-                    if *remove_tilt {
-                        props.create(
-                            "Note",
-                            "note",
-                            "A possible wavefront tilt has been subtracted.".into(),
-                        )?;
-                    }
-
-                    if *decomp_zernike {
-                        Self::add_decomposition_properties(
-                            &mut props,
-                            wf_error_map,
-                            zernike_order,
-                        )?;
+                    if Self::add_map_report_properties(
+                        &mut props,
+                        wf_error_map,
+                        *remove_tilt,
+                        *decomp_zernike,
+                        zernike_order,
+                    )? {
+                        low_strehl_warning = true;
                     }
                 }
             } else {
@@ -330,6 +360,9 @@ impl OpticNode for WaveFront {
         let mut report = NodeReport::new(self.node_type(), self.name(), uuid, props);
         if self.apodization_warning {
             report.add_note(ReportNote::new(ReportLevel::Warning, APERTURE_LIMIT_NOTE));
+        }
+        if low_strehl_warning {
+            report.add_note(ReportNote::new(ReportLevel::Warning, LOW_STREHL_WARNING));
         }
         Ok(NodeReportResult::Report(report))
     }
@@ -359,6 +392,12 @@ impl OpticNode for WaveFront {
                     MetricDimension::Dimensionless,
                 )
                 .with_default_target(0.0),
+                ObservableDescriptor::new(
+                    Self::ESTIMATED_STREHL_RATIO_PROP,
+                    "Estimated Strehl ratio from wavefront RMS (Mahajan approximation)",
+                    MetricDimension::Dimensionless,
+                )
+                .with_default_target(1.0),
                 // Optical path difference (OPD) in SI base units (meters)
                 ObservableDescriptor::new(
                     "Wavefront RMS OPD",
@@ -399,6 +438,7 @@ impl OpticNode for WaveFront {
             // Metrics in waves (dimensionless)
             "wavefront rms" | "rms" => Some(map.rms()),
             "wavefront ptv" | "ptv" => Some(map.ptv()),
+            "estimated strehl ratio" | "strehl ratio" | "strehl" => Some(map.strehl_ratio()),
 
             // Metrics in meters (Length)
             "wavefront rms opd" | "rms opd" => Some(map.rms() * wvl_m),
@@ -587,8 +627,44 @@ mod test {
         assert!(props.contains("Wavefront Map at 1053.000 nm"));
         assert!(props.contains("Wavefront RMS"));
         assert!(props.contains("Wavefront PtV"));
+        assert!(props.contains("Estimated Strehl Ratio"));
+        let Ok(Proptype::F64(strehl)) = props.get("Estimated Strehl Ratio") else {
+            panic!("Expected F64 property for Estimated Strehl Ratio");
+        };
+        assert_relative_eq!(*strehl, 1.0, epsilon = 1e-12);
+        assert!(node_report.notes().is_empty());
         let nr_of_props = props.iter().count();
-        assert_eq!(nr_of_props, 3);
+        assert_eq!(nr_of_props, 4);
+
+        Ok(())
+    }
+    #[test]
+    fn report_low_strehl_emits_warning() -> OpmResult<()> {
+        use crate::light::Ray;
+
+        let mut wf = WaveFront::default();
+        let mut rays = Rays::default();
+        // Two rays with 0.5 lambda OPD difference -> RMS = 0.25 lambda -> Strehl ≈ 0.085 < 0.6
+        let r1 = Ray::new_collimated(millimeter!(0.0, 0.0, 0.0), nanometer!(1000.0), joule!(1.0))?;
+        let mut r2 =
+            Ray::new_collimated(millimeter!(1.0, 0.0, 0.0), nanometer!(1000.0), joule!(1.0))?;
+        r2.propagate(nanometer!(500.0))?;
+        rays.add_ray(r1);
+        rays.add_ray(r2);
+        wf.record_rays(&rays);
+
+        let NodeReportResult::Report(node_report) = wf.node_report("", AnalyzerKind::RayTrace)?
+        else {
+            panic!("Wrong report variant");
+        };
+        let Ok(Proptype::F64(strehl)) = node_report.properties().get("Estimated Strehl Ratio")
+        else {
+            panic!("Expected F64 property for Estimated Strehl Ratio");
+        };
+        assert!(*strehl < STREHL_VALIDITY_THRESHOLD);
+        assert_eq!(node_report.notes().len(), 1);
+        assert_eq!(node_report.notes()[0].level, ReportLevel::Warning);
+        assert_eq!(node_report.notes()[0].message, LOW_STREHL_WARNING);
 
         Ok(())
     }
@@ -615,8 +691,9 @@ mod test {
         assert!(props.contains("Wavefront Map at 1053.000 nm"));
         assert!(props.contains("Wavefront RMS"));
         assert!(props.contains("Wavefront PtV"));
+        assert!(props.contains("Estimated Strehl Ratio"));
         assert!(props.contains("Zernike Decomposition at 1053.000 nm"));
-        assert_eq!(props.nr_of_props(), 4);
+        assert_eq!(props.nr_of_props(), 5);
         Ok(())
     }
 
@@ -669,10 +746,48 @@ mod test {
             .read_observable("wavefront rms")
             .expect("detilted wavefront rms must exist");
         assert_relative_eq!(rms_detilted, 0.0, epsilon = 1e-12);
+        let strehl_detilted = wf
+            .read_observable("Estimated Strehl Ratio")
+            .expect("detilted estimated strehl ratio must exist");
+        assert_relative_eq!(strehl_detilted, 1.0, epsilon = 1e-12);
 
         wf.reset_data();
         assert!(wf.recorded_wavefront_data().is_none());
         assert_eq!(wf.read_observable("wavefront rms"), None);
+        assert_eq!(wf.read_observable("Estimated Strehl Ratio"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn observable_strehl_ratio() -> OpmResult<()> {
+        let wf = WaveFront::default();
+        let metrics = wf.observable_metrics(AnalyzerKind::RayTrace);
+        let strehl_desc = metrics
+            .iter()
+            .find(|m| m.name == "Estimated Strehl Ratio")
+            .expect("Estimated Strehl Ratio observable must be registered");
+        assert_eq!(strehl_desc.dimension, MetricDimension::Dimensionless);
+        assert_eq!(strehl_desc.default_target, Some(1.0));
+        assert!(wf.observable_metrics(AnalyzerKind::Energy).is_empty());
+
+        let mut wf = wf;
+        wf.record_rays(&Rays::new_uniform_collimated(
+            nanometer!(1053.0),
+            joule!(1.0),
+            &Hexapolar::new(millimeter!(1.0), 1)?,
+        )?);
+        assert_relative_eq!(
+            wf.read_observable("Estimated Strehl Ratio").unwrap(),
+            1.0,
+            epsilon = 1e-12
+        );
+        assert_relative_eq!(
+            wf.read_observable("strehl ratio").unwrap(),
+            1.0,
+            epsilon = 1e-12
+        );
+        assert_relative_eq!(wf.read_observable("strehl").unwrap(), 1.0, epsilon = 1e-12);
+        assert_eq!(wf.read_observable_vector("Estimated Strehl Ratio"), None);
         Ok(())
     }
 }

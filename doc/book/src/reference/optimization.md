@@ -58,7 +58,7 @@ The center panel defines the weighted terms of the merit function $\Phi(\mathbf{
 ### Operand categories
 
 `Observable Metrics`
-: Any scalar metric exposed by a detector for a configured [analyzer](./analyzers.md) (e.g., `rms beam radius`, `geo beam radius`, `centroid x/y`, `Wavefront PtV`, `Wavefront RMS`, `Peak Fluence`, `Energy`). Multiple analyzers can be combined in the same merit function.
+: Any scalar metric exposed by a detector for a configured [analyzer](./analyzers.md) (e.g., `rms beam radius`, `geo beam radius`, `centroid x/y`, `Wavefront PtV`, `Wavefront RMS`, `Estimated Strehl Ratio`, `Peak Fluence`, `Energy`). Multiple analyzers can be combined in the same merit function.
 
 `Min Edge Thickness`
 : Enforces a minimum mechanical rim thickness $t_{\text{edge}} \ge t_{\min}$ on thick lenses (`Lens`, `CylindricLens`) to prevent self-intersecting surfaces. Default target: `1.0 mm`, default weight: `5.0`.
