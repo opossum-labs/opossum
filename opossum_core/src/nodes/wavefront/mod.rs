@@ -121,6 +121,9 @@ impl Default for WaveFront {
     }
 }
 impl WaveFront {
+    /// Report property and observable metric name for the estimated Strehl ratio.
+    pub const ESTIMATED_STREHL_RATIO_PROP: &str = "Estimated Strehl Ratio";
+
     /// Creates a new [`WaveFront`] Monitor with the given `name`.
     /// # Attributes
     /// - `name`: name of the [`WaveFront`] Monitor
@@ -204,7 +207,7 @@ impl WaveFront {
             Proptype::WfLambda(wf_error_map.rms(), wf_error_map.wavelength()),
         )?;
         props.create(
-            "Estimated Strehl Ratio",
+            Self::ESTIMATED_STREHL_RATIO_PROP,
             "Estimated Strehl ratio calculated from the Wavefront RMS using the Mahajan approximation S = exp(-(2π · RMS)²)",
             Proptype::F64(strehl),
         )?;
@@ -390,7 +393,7 @@ impl OpticNode for WaveFront {
                 )
                 .with_default_target(0.0),
                 ObservableDescriptor::new(
-                    "Estimated Strehl Ratio",
+                    Self::ESTIMATED_STREHL_RATIO_PROP,
                     "Estimated Strehl ratio from wavefront RMS (Mahajan approximation)",
                     MetricDimension::Dimensionless,
                 )

@@ -3,7 +3,7 @@ use askama::Template;
 use log::{info, warn};
 use opossum_core::{
     core_optics::node_attr::HasNodeAttr,
-    nodes::WavefrontDecomposition,
+    nodes::{WaveFront, WavefrontDecomposition},
     properties::{
         Properties, Proptype,
         proptype::{AssetRef, format_quantity, format_value_with_prefix},
@@ -151,7 +151,13 @@ pub fn proptype_to_html(
     match prop {
         Proptype::String(value) => Ok(escape_html(value)),
         Proptype::I32(value) => Ok(value.to_string()),
-        Proptype::F64(value) => Ok(format!("{value:.6}")),
+        Proptype::F64(value) => {
+            if property_name == WaveFront::ESTIMATED_STREHL_RATIO_PROP {
+                Ok(format!("{value:.2}"))
+            } else {
+                Ok(format!("{value:.6}"))
+            }
+        }
         Proptype::Bool(value) => Ok(value.to_string()),
         Proptype::SpectrometerType(value) => Ok(escape_html(&value.to_string())),
         Proptype::MeterType(value) => Ok(escape_html(&value.to_string())),
@@ -518,6 +524,24 @@ mod test {
         assert_eq!(
             proptype_to_html(&Proptype::F64(-3.1415926537), "id", "prop", 0)?,
             "-3.141593"
+        );
+        assert_eq!(
+            proptype_to_html(
+                &Proptype::F64(0.817623),
+                "id",
+                WaveFront::ESTIMATED_STREHL_RATIO_PROP,
+                0
+            )?,
+            "0.82"
+        );
+        assert_eq!(
+            proptype_to_html(
+                &Proptype::F64(1.0),
+                "id",
+                WaveFront::ESTIMATED_STREHL_RATIO_PROP,
+                0
+            )?,
+            "1.00"
         );
         assert_eq!(
             proptype_to_html(&Proptype::Bool(true), "id", "prop", 0)?,
